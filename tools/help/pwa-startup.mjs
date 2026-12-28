@@ -56,40 +56,53 @@ async function scene(master) {
 const assetId = (bytes) =>
   createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 
-// Draw DEV as outlines so the install tile needs no fonts or runtime overlay.
-// Fit the smaller maskable composition inside the central 80% safe circle.
-function developmentTile(master, maskable) {
-  const mark = maskable ? "translate(1010 315) scale(.63)" : "translate(1005 295) scale(.79)";
-  const badge = maskable ? "translate(944 442) scale(.76)" : "translate(971 467)";
-  const tile = master.replace(/<g transform="[^"]+">/, `<g transform="${mark} translate(-1020 -357)">`);
-  if (tile === master) throw Error("Missing Classic icon transform");
-  return tile.replace(' rx="132"', "").replace("</svg>", `
-  <g transform="${badge}">
-    <rect width="306" height="134" rx="43" fill="#65f1cb" stroke="#050e11" stroke-width="13"/>
-    <path fill="#05242a" fill-rule="evenodd" d="
+// Keep the published tile at its original size. A top-left corner clears
+// both the circuit and the upper-right area used by notification badges.
+function developmentCorner(maskable) {
+  const corner = maskable
+    ? "M0 51V0H51Z"
+    : "M0 42V21.53A21.53 21.53 0 0 1 21.53 0H42Z";
+  // Inset the lettering on the full-bleed tile for circular launcher masks.
+  const center = maskable ? 21.5 : 16.3;
+  return `<path fill="#65f1cb" d="${corner}"/>
+    <path fill="#05242a" fill-rule="evenodd"
+      transform="translate(${center} ${center}) rotate(-45) scale(.114 .12) translate(-153 -67)" d="
       M39 29H70C124 29 124 105 70 105H39Z M60 47V87H69C94 87 94 47 69 47Z
       M121 29H177V46H142V58H174V75H142V88H178V105H121Z
-      M185 29H208L227 82L245 29H267L238 105H215Z"/>
-  </g>
-</svg>`);
+      M185 29H208L227 82L245 29H267L238 105H215Z"/>`;
+}
+
+function stampVector(svg, maskable) {
+  // The Classic master and its full-bleed variant share this viewBox.
+  if (!svg.includes('viewBox="714 51 613 613"'))
+    throw Error("Review the development corner against the new icon viewBox");
+  return svg.replace("</svg>",
+    `  <g transform="translate(714 51) scale(6.13)">${developmentCorner(maskable)}</g>\n</svg>`);
 }
 
 async function developmentIcons(pwa, master, Resvg, html) {
-  const tile = developmentTile(master, false);
-  const png = (width) => new Resvg(tile, {
-    fitTo: { mode: "width", value: width },
-    font: { loadSystemFonts: false },
+  // Render the touch icon from the vector at native resolution. Overlay the
+  // existing PNGs one-to-one to preserve the pixels of both published sizes.
+  const touch = new Resvg(stampVector(master, false), {
+    fitTo: { mode: "width", value: 180 },
   }).render().asPng();
-  for (const size of [192, 512])
-    await writeFile(join(pwa, `icon-${size}.png`), png(size));
-  await writeFile(join(pwa, "maskable.svg"), developmentTile(master, true));
+  for (const size of [192, 512]) {
+    const path = join(pwa, `icon-${size}.png`);
+    const base = await readFile(path, "base64");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}">
+      <image width="${size}" height="${size}" xlink:href="data:image/png;base64,${base}"/>
+      <g transform="scale(${size / 100})">${developmentCorner(false)}</g>
+    </svg>`;
+    await writeFile(path, new Resvg(svg).render().asPng());
+  }
+  const maskPath = join(pwa, "maskable.svg");
+  await writeFile(maskPath, stampVector(await readFile(maskPath, "utf8"), true));
   const manifestPath = join(pwa, "manifest.webmanifest");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   const name = "Mesh Talk Dev";
   manifest.short_name = manifest.name = name;
   await writeFile(manifestPath, JSON.stringify(manifest));
   // Safari prioritizes apple-touch-icon. Give it a fresh, immutable URL.
-  const touch = png(180);
   const file = `touch-dev-${assetId(touch)}.png`;
   await writeFile(join(pwa, file), touch);
   const link = '<link rel="apple-touch-icon" href="./icon-192.png" />';

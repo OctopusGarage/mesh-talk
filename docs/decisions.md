@@ -2135,7 +2135,9 @@ Complete browser, device and messaging acceptance before opening the
 integration PR. After review and merge, the existing main-branch Pages
 workflow publishes the production PWA. The development site remains available
 across releases as a prerelease environment. The explicit `--pwa-dev` build
-labels the installation Mesh Talk Dev and adds DEV to the Classic tile.
+labels the installation Mesh Talk Dev and adds a triangular DEV corner to
+the upper left of the Classic tile. Preserve the original mark at its exact
+size and position. Keep the upper right free for notification badges.
 Use a content-addressed Apple touch icon. Keep the manifest ID, start URL,
 scope, application code and worker logic identical across builds from the
 same revision. Only icon artwork, installation labels, their references

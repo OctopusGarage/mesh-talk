@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Resvg } from "@resvg/resvg-js";
 import test from "node:test";
 import { parse } from "parse5";
 import assert from "node:assert/strict";
@@ -401,6 +402,31 @@ test("public site builds share the manual and honor a custom project subpath", a
   await assert.rejects(access(join(out, "market")));
 });
 
+function assertCornerOnly(base, stamped, size, leg) {
+  // Compare rendered RGBA, including transparent edges, at the launcher size.
+  function pixels(bytes) {
+    const art = bytes[0] === 137
+      ? `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}">
+          <image width="${size}" height="${size}" xlink:href="data:image/png;base64,${bytes.toString("base64")}"/>
+        </svg>`
+      : bytes;
+    return new Resvg(art, { fitTo: { mode: "width", value: size } }).render().pixels;
+  }
+  const before = pixels(base);
+  const after = pixels(stamped);
+  let changed = 0;
+  for (let y = 0; y < size; ++y) {
+    for (let x = 0; x < size; ++x) {
+      const i = 4 * (y * size + x);
+      if (before.readUInt32LE(i) === after.readUInt32LE(i)) continue;
+      assert.ok(x + y < size * leg, "Change outside the top-left triangle");
+      assert.ok(before[i + 1] < 60 && before[i + 2] < 60, "Badge covers the Classic mark");
+      changed++;
+    }
+  }
+  assert.ok(changed > size * size * 0.04, "Missing development corner");
+}
+
 test("only development installation artwork, labels and their digests differ across PWA channels", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
@@ -472,14 +498,18 @@ test("only development installation artwork, labels and their digests differ acr
   assert.deepEqual(JSON.parse(await dev("manifest.webmanifest")), {
     ...manifest, name: "Mesh Talk Dev", short_name: "Mesh Talk Dev",
   });
-  assert.match((await dev("maskable.svg")).toString(), /fill="#65f1cb"/);
+  const original = (file) => readFile(join(out, "pwa", file));
+  assertCornerOnly(await original("maskable.svg"), await dev("maskable.svg"), 512, 0.51);
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
   for (const [file, size] of [[touch[1], 180], ["icon-192.png", 192], ["icon-512.png", 512]]) {
     const png = await dev(file);
     assert.equal(png.readUInt32BE(16), size);
     assert.equal(png.readUInt32BE(20), size);
+    const base = size === 180
+      ? await readFile(new URL("../../src-tauri/icons-src", import.meta.url))
+      : await original(file);
+    assertCornerOnly(base, png, size, 0.42);
     if (size === 180) assert.equal(digest(png).slice(0, 12), touch[2]);
-    else assert.notEqual(digest(png), precache[file]);
   }
   const devWorker = (await dev("sw.js")).toString();
   const devCache = JSON.parse(devWorker.match(/^const files = (.+);$/m)[1]);
