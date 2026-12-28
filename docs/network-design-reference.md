@@ -460,14 +460,17 @@ their exact retry deadline, even without a remote continuation. Control, Directo
 and Optional pages retry once after 250 ms when a local reservation prevents any
 exchange. This covers the entire Optional sweep because a deferred Draft page
 also delays later channel custody observations. The existing scheduler retains
-the cursor and digest. Further consecutive admission failures use the ordinary
-five-second delay. Repeated wakes
-cannot bypass that deadline; releasing capacity resumes the saved page without
-requiring another discovery or user action.
-During an Optional sweep, a transport close before a v2 control or v3 custody
-reply retains the page for one retry after 250 ms. A second close uses the
-existing domain cooldown. A successful exchange restores the retry allowance.
-The existing lane owns the deadline and no additional worker or timer runs.
+the cursor and digest. Group inventory gets one further local admission turn
+after 500 ms. Subsequent admission failures use the ordinary five-second delay.
+Repeated wakes cannot bypass that deadline. Releasing capacity resumes the saved
+page without requiring another discovery or user action.
+
+If the transport closes before the first reply on a Directory v4 inventory
+page or an Optional v2 control or v3 custody page, the worker preserves the
+same page and digest for one retry after 250 ms. The first close still counts
+toward exchange backoff. A second close uses the existing domain cooldown.
+A successful exchange restores the retry allowance. The lane retains its
+existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify
 each hint. Changed routes or a new network bypass old pacing; local capacity
 pressure is not negative peer evidence. Deferred prefixes cannot hide later peers,

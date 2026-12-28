@@ -144,6 +144,13 @@ one additional early attempt on the existing directory cursor. Keep optional
 pages, remote errors and sustained contention on their existing schedules.
 See the [admission regression](ai-coding-reliability.md).
 
+The document worker also preserves the cursor's one 250 ms retry when a
+Directory inventory or Optional control or custody exchange closes before
+the first reply. Applying the generic five-second delay here consumed the
+entire mandatory wake window. Count the failure and retain the normal
+cooldown for repeated closure. See the
+[document retry rules](network-design-reference.md#person-presence-contract).
+
 ## Keep preference admission within the policy change window
 
 When Appearance is enabled with History off, one local capacity rejection

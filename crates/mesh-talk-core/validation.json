@@ -933,6 +933,7 @@
             "queued_setup_accepts_retired_completion_racing_cross_source_cancel_intent",
             "queued_padding_requires_current_consumed_input_and_retired_terminal_comparison",
             "queued_setup_wake_requires_exact_receiver_commit_and_preserves_duplicate_boundary",
+            "queued_setup_requires_both_startup_routes_on_the_shared_requester",
             "newer_terminal_reuses_completed_background_before_stale_foreground_suffix",
             "queued_background_hold_distinguishes_foreground_pair_from_interrupted_resume",
             "foreground_fork_keeps_original_partial_checkpoint_and_failure_knowledge",
@@ -1151,6 +1152,8 @@
           "filters": [
             "node::account_documents::",
             "node::account_sync::personal_replay_tests::",
+            "node::account_sync::selection_tests::account_wake_keeps_mandatory_controls_live_with_optional_categories_off",
+            "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access",
             "node::account_group::tests::owner_targets::modern_owner_transfers_to_the_target_account_without_changing_grants",
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
@@ -1177,7 +1180,7 @@
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
           {
-            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
+            "name": "Local admission defers Control, Directory and Optional pages by 250 ms. Group inventory gets one more 500 ms turn before five-second backoff. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. The worker preserves the page, digest and one 250 ms retry for a close before the first Directory inventory or Optional control or custody reply. Repeated closure retains the domain cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
           {

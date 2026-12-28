@@ -312,7 +312,7 @@ impl ControlComparisonStart {
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-struct DocumentCheckpoint {
+pub(in crate::node) struct DocumentCheckpoint {
     cursor: super::account_documents::sync::DocumentSyncCursor,
     control_start: Option<ControlComparisonStart>,
     exchange_failures: u8,
@@ -338,6 +338,30 @@ impl std::ops::DerefMut for DocumentCheckpoint {
     }
 }
 impl DocumentCheckpoint {
+    pub(in crate::node) async fn pull_page(
+        &mut self,
+        node: &Arc<Node>,
+        peer: &PeerRecord,
+    ) -> Result<(), NodeError> {
+        let close_retry_spent = self.cursor.close_retry_spent();
+        let result = node
+            .pull_account_documents_page(peer, &mut self.cursor)
+            .await;
+        if result.is_ok() {
+            self.exchange_failures = 0;
+        } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
+            let delay = Duration::from_secs((5u64 << self.exchange_failures.min(6)).min(300));
+            self.exchange_failures = self.exchange_failures.saturating_add(1);
+            // Count every failed exchange, but preserve the cursor's one short
+            // retry when this attempt closed before the first document header.
+            let first_close = !close_retry_spent && self.cursor.close_retry_spent();
+            if !first_close && let Some(at) = self.retry_at {
+                self.retry_at = Some(at.max(std::time::Instant::now() + delay));
+            }
+        }
+        result
+    }
+
     fn begin_refresh(&mut self) -> bool {
         if !self.cursor.begin_refresh() {
             return false;
@@ -3548,19 +3572,9 @@ impl Node {
                             hook(peer.public.clone(), paid_resume).await;
                         }
                     }
-                    let result = node.pull_account_documents_page(&peer, &mut state).await;
-                    if result.is_ok() {
-                        state.exchange_failures = 0;
-                        if state.control_page_completed() {
-                            node.renew_sibling_availability(&peer.public, availability_scope);
-                        }
-                    } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
-                        let delay =
-                            Duration::from_secs((5u64 << state.exchange_failures.min(6)).min(300));
-                        state.exchange_failures = state.exchange_failures.saturating_add(1);
-                        if let Some(at) = state.retry_at {
-                            state.retry_at = Some(at.max(std::time::Instant::now() + delay));
-                        }
+                    if state.pull_page(&node, &peer).await.is_ok() && state.control_page_completed()
+                    {
+                        node.renew_sibling_availability(&peer.public, availability_scope);
                     }
                     (key, peer, state)
                 }));

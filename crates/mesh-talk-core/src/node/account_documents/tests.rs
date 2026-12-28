@@ -4651,28 +4651,19 @@ async fn assert_optional_close_retry(
     peer: &crate::discovery::roster::PeerRecord,
     domain: AccountDocumentDomain,
 ) {
+    use crate::node::account_sync::DocumentCheckpoint;
     use std::time::Instant;
-    let mut optional = sync::DocumentSyncCursor::optional();
+    let mut optional = DocumentCheckpoint::from(sync::DocumentSyncCursor::optional());
     optional.domain = domain as usize;
     let started = Instant::now();
-    assert!(
-        target
-            .pull_account_documents_page(peer, &mut optional)
-            .await
-            .is_err()
-    );
+    assert!(optional.pull_page(target, peer).await.is_err());
     assert!(optional.pending && !optional.requires_upgrade);
     assert_eq!(optional.domain, domain as usize);
     let delay = std::time::Duration::from_millis(250);
     assert!((started + delay..=Instant::now() + delay).contains(&optional.retry_at.unwrap()));
     assert!(!optional.begin_refresh());
     optional.retry_at = Some(Instant::now());
-    assert!(
-        target
-            .pull_account_documents_page(peer, &mut optional)
-            .await
-            .is_err()
-    );
+    assert!(optional.pull_page(target, peer).await.is_err());
     assert!(optional.status(target.device_sync_policy()).2);
 }
 

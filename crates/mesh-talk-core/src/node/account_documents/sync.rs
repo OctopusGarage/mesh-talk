@@ -389,6 +389,10 @@ impl DocumentSyncCursor {
         self.admission_deferrals != 0
     }
 
+    pub(in crate::node) fn close_retry_spent(&self) -> bool {
+        self.page_close_retried
+    }
+
     #[cfg(test)]
     pub(in crate::node) fn mandatory() -> Self {
         Self {
@@ -2139,34 +2143,31 @@ mod group_control_tests {
 
     #[tokio::test]
     async fn directory_retries_one_headerless_close_before_inventory_cooldown() {
+        use crate::node::account_sync::DocumentCheckpoint;
         for recover in [false, true] {
             let mut fixture = UpgradeFixture::inbound_only().await;
-            let mut cursor = DocumentSyncCursor::directory();
+            let mut cursor = DocumentCheckpoint::from(DocumentSyncCursor::directory());
             let domain = cursor.domain;
             cursor.digests[domain] = [7; 32];
             for turn in 0..2 {
                 if turn == 1 && recover {
-                    fixture
-                        .target
-                        .pull_account_documents_page(&fixture.peer, &mut cursor)
+                    cursor
+                        .pull_page(&fixture.target, &fixture.peer)
                         .await
                         .unwrap();
                     assert!(cursor.page_completed && !cursor.inventory_upgrade);
+                    assert!(!cursor.close_retry_spent());
                     break;
                 }
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let mut peer = fixture.peer.clone();
                 peer.addr = listener.local_addr().unwrap();
                 let before = Instant::now();
-                let (result, body) = tokio::join!(
-                    fixture
-                        .target
-                        .pull_account_documents_page(&peer, &mut cursor),
-                    async {
+                let (result, body) =
+                    tokio::join!(cursor.pull_page(&fixture.target, &peer), async {
                         let (_, body) = receive_document_request(&fixture.source, listener).await;
                         body
-                    }
-                );
+                    });
                 assert!(result.is_err());
                 let request: DocumentRequest = serde_json::from_slice(&body).unwrap();
                 assert_eq!(request.domain, AccountDocumentDomain::GroupInventory);
@@ -2181,9 +2182,11 @@ mod group_control_tests {
                             .contains(&cursor.retry_at.unwrap())
                     );
                     assert!(!cursor.begin_refresh());
-                    cursor.retry_at = Some(Instant::now());
+                    tokio::time::sleep_until(cursor.retry_at.unwrap().into()).await;
                 } else {
                     assert!(cursor.inventory_upgrade);
+                    // The short retry still charged the first failed exchange.
+                    assert!(cursor.retry_at.unwrap() >= before + Duration::from_secs(10));
                     assert!(
                         cursor.inventory_retry_at.unwrap() >= before + Duration::from_secs(300)
                     );

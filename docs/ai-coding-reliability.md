@@ -1850,8 +1850,12 @@ Distinguish a closed transport before the first inventory header from
 local admission pressure. Exercise a real authenticated Directory request,
 close it before the header and require the same page and digest to survive.
 Verify both recovery and repeated closure with
-`directory_retries_one_headerless_close_before_inventory_cooldown`. Keep the
-mixed-version fallback test and the eight-second sibling delivery bounds.
+`directory_retries_one_headerless_close_before_inventory_cooldown`. Check the
+deadline on the [worker checkpoint](../crates/mesh-talk-core/src/node/account_sync.rs)
+after its exchange backoff runs. A correct inner cursor deadline can still
+be overwritten before the scheduler sees it. Exercise the same checkpoint on
+Optional control and custody replies. Keep the mixed-version fallback test
+and the eight-second sibling delivery bounds.
 
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent
@@ -4502,9 +4506,13 @@ and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/f
 The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
 checks both cached sibling proofs before advertising the offline holder.
 A successful pull cannot certify an outgoing Wake. Before the explicit role
-pull in simultaneous message and File fixtures, observe each publisher's
-acknowledgement from its exact sibling under the existing cold deadline.
-The requester's acknowledgement alone cannot prove the result path.
+pull in simultaneous message, File and queued-source fixtures, observe each
+publisher's acknowledgement from its exact sibling under the existing cold
+deadline. The requester's acknowledgement alone cannot prove the result path.
+For two sources sharing a requester, verify both routes and restore the
+requester's original observer in reverse installation order. The
+`queued_setup_requires_both_startup_routes_on_the_shared_requester` test
+checks peer isolation and observer cleanup.
 Both single-executor partial-page cases keep the real owner Wake. Check that
 no requester Wake reached the owner during prefix setup, then start that
 publisher at admission within the original receipt budget. Multi-executor
