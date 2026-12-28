@@ -4412,6 +4412,11 @@ In `selected_same_source_control_latency`, renew the same signed endpoints
 before A admission, B preparation and held-page release. The 15-second
 presence lease can expire within the 30-second setup budget. Keep the
 8-second receipt bound and require current Control settlement.
+Use the existing per-direction page observer before the initial signed role
+pull. Even a retired pair and an authenticated capability can coincide with
+an active Directory or Optional setup page. Check immediate continuations
+and deferred retries separately in
+`executor_setup_waits_for_both_directions_before_the_natural_hold`.
 The
 growing-history fixture measures exact durable originals during continuation,
 then checks the full public

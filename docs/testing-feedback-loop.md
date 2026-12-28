@@ -1263,6 +1263,12 @@ case also requires the selected source's authenticated startup WakeAck,
 both File capabilities and retirement of the reverse page in the existing
 cold budget. Leave deliberately gated publishers behind their original gates.
 
+Before the first signed role pull in a same-source comparison, require every
+sibling direction to finish its active Directory and Optional setup pages.
+An immediate continuation still owns the pass. A deferred retry does not.
+Keep this check inside the existing cold budget. No idle condition applies
+to the held read, operation admission, private receipt or recovery.
+
 In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for
 all three hosts. Launch the external host only after the authenticated History
