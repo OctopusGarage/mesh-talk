@@ -175,6 +175,157 @@ the operations exercised by its endpoints.
 | Media across separate NATs | The [desktop](../../crates/mesh-talk-core/src/node/call/turn.rs) can request short-lived credentials from a pinned office. The [foreground PWA](../../pwa/src/voice-session.ts) defaults to direct ICE. Per-call approval enables a signed TURN grant over the selected public office socket for mixed or relay-only ICE. | For browser relay support, require an explicitly approved issuer and credentials scoped to setup. Block direct candidates, verify the selected relay pair and bidirectional audio, then block TURN too and verify bounded failure and microphone release. |
 | Device continuity | A passkey can authorize an office operation or unlock local records. New device certification still requires an authorized device. | Test an already certified phone with its desktop offline separately from enrolling a fresh phone. Independent enrollment requires the reviewed recovery design below. |
 
+## Proposed contact and presence parity
+
+This is a design for [interchangeable access nodes](../roadmap.md#interchangeable-phone-access-nodes).
+The [current phone replica](../network/post-office-federation.md#phone-directory-replicas)
+belongs to one installation. Its encryption key lives in that installation.
+The current public [Worker](../../services/public-post-office/office-core.mjs)
+and [native service](../../crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/public_presence.rs)
+hold a mailbox lease and return a bridge result for one peer. A working
+mailbox cannot establish directory coverage.
+
+After enrollment and initial replication, two authorized phones must be able
+to see one another through a common public office with every desktop and LAN
+bridge stopped. A phone on the Contacts tab must both appear online and see
+eligible peers without selecting a chat. Apply the same contract through an
+authorized desktop gateway, a LAN office and either public host. Convergence
+requires a common route or authorized forwarding. An isolated office cannot
+report a change it has never received.
+
+Negotiate contact replication, presence publication and presence subscriptions
+separately on authenticated connections. Prefer a healthy eligible route for
+each operation. A chat pinned to another office keeps its original outbox.
+For older nodes continue the current scoped operations. Retain the previous
+verified view while capabilities are absent. A portable initial snapshot
+requires fresh authorization and portable identity proofs. A phone-local
+backup or a desktop response signed for a single challenge cannot establish
+that authority for another installation.
+
+### Durable account contacts
+
+1. Keep enrollment, device withdrawal and grant changes under the existing
+   [account authority](../decisions.md#one-phone-enrollment-across-same-account-desktops).
+   Issue separate, versioned rights to read the account's contacts, write
+   selected fields, publish availability and subscribe to permitted peers.
+   An existing mail grant alone confers none of the new rights. Keep the
+   account signing key off the phone. A phone signs its own changes under
+   an account-issued delegation. Never accept those changes as ordinary
+   account-signed documents.
+2. Key a row by owner account and contact account. Keep certified device
+   identities, verified public profile revisions and private nicknames
+   separate. Reuse the existing account preference and removal owners on
+   desktop. Respect the selected sync categories and
+   [device-local visibility rules](../features/privacy-controls.md#network-privacy-and-contact-lists).
+   Discovery, a missing row, local hiding and a new message have distinct
+   effects. Never upload a filtered screen as a replacement contact list.
+3. Bootstrap with an authorized snapshot and per-writer checkpoints. Bind
+   each subsequent change to the account, grant generation, writer device,
+   monotonic sequence, affected field and observed predecessor. Seal it
+   for authorized devices using the existing endpoint primitives. Offices
+   retain opaque pages and independent delivery cursors. Deduplicate by
+   signed change identity across routes. A server cursor or phone clock
+   cannot order changes from different writers. Apply unrelated fields
+   independently. Preserve conflicting offline nickname edits for explicit
+   resolution with the same deterministic presentation on every device.
+   A stale edit cannot undo a removal. Keep deletion evidence across
+   compaction and follow the existing rules for reopening a conversation.
+4. Commit the local edit and its pending publication together. Distinguish
+   local save, office custody and application by another device. Pull
+   missing ranges on reconnect or a coalesced change hint. Verify a complete
+   replacement before switching the local snapshot and checkpoint together.
+   A stale office catches up from a verified device or authorized replica.
+   A gap beyond retained history requires a new verified snapshot. Fetch
+   only changed visible avatars by digest. A failed avatar fetch keeps the
+   previous verified picture.
+5. Recheck the current grant before every commit or disclosure. Stop a
+   withdrawn writer, reject late work from its retired generation and
+   exclude it from future encrypted updates. Require current authority
+   before accepting new work after a grant gap. Revocation cannot erase
+   previously disclosed data from an unreachable device.
+
+### Expiring presence across accounts
+
+Use the existing foreground connection owner for two independent operations.
+
+- **Publish once per device and selected route.** An eligible desktop or
+  unlocked foreground PWA publishes one signed availability lease, independent
+  of the open conversation. Bind the proof to the certified device, audience,
+  grant generation, session, sequence and original expiry. Reuse the 15-second
+  validity limit and the existing non-overlapping renewal cadence. On hide,
+  lock or retirement stop renewal and attempt withdrawal when possible.
+  A suspended phone can miss the last send. Expiry must suffice.
+- **Subscribe by authorized interest.** The subject authorizes the audience
+  under its visibility policy. Exchange short-lived, audience-bound opaque
+  references through verified introductions or authorized account sync.
+  A local address-book entry alone cannot authorize tracking. Batch the
+  selected chat, visible rows and nearby rows first. Update the interest
+  set on scrolling or contact changes. Issue a bounded initial response,
+  then coalesce changes and renewed proofs before expiry. Use a subscription
+  generation and sequence to detect gaps. Rebuild live state after a gap,
+  using bounded HTTPS reads when WSS is unavailable. Never replay expired
+  observations from durable history.
+
+The Worker dispatches mail to an account Durable Object. Add an internal
+presence operation owned by the publishing account. The viewer's authorized
+session forwards only scoped subscription requests to that owner. Check the
+audience at the publisher before returning minimal proofs. Give the native
+host the same boundary. Neither host exposes arbitrary account lookup or
+reads another account's mailbox. Treat timing, fan-out and repeated
+subscriptions as observable metadata. Omit private names, contact lists
+and LAN addresses from presence and diagnostics. After [Worker hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+or native restart, reauthorize and rebuild missing subscriptions. A surviving
+socket alone cannot renew a lease.
+
+For different sites, forward the original proof only over approved paths
+within its audience. Suppress repeats by issuer, device, session and sequence.
+Never extend expiry on forwarding. Keep observations per device and source.
+One valid device makes the account online. Expiring one source cannot hide
+another device. Apply the shared [presentation windows](../network-design-reference.md#person-presence-contract)
+from the original observation. A missing route or withheld coverage leaves
+status unknown. Show offline only after adequate authorized coverage and
+expiry. An explicit withdrawal takes precedence over presentation tolerance.
+Presence never changes a pinned recipient, delivery status or read cursor.
+
+### Implementation and acceptance order
+
+1. **Protect the local view.** Exercise [phone refresh](../../pwa/src/app.ts)
+   under timeout, 5xx, invalid proof, permission denial and revocation.
+   Keep the last locally authorized rows on transient failure. Reject an
+   invalid replacement. Quarantine a denied route and enforce actual account
+   withdrawal immediately. Never use a fallback to widen permissions.
+2. **Prove independent presence.** Put proof and admission rules in
+   `mesh-talk-protocol` with WASM bindings. Exercise Desktop and PWA publishers
+   independently against each host. Stop the bridge before either phone
+   starts. Use phones A1 and A2 on account A and B1 on account B. With
+   no chat open, B1 must still see A when A1 locks and A2 stays active.
+   Then lock A2. Check expiry, invisible mode, withdrawal and host restart.
+3. **Prove contact sync.** Edit B's private nickname on A1. A2 must see
+   the change and B1 must never receive it. Test concurrent edits, verified
+   avatar changes and removals with a second authorized device. Interrupt a
+   page and reconnect through a stale office. Verify matching rows after
+   restart, unchanged drafts and no reappearance of deleted contacts.
+4. **Prove route independence.** Repeat with only the desktop, only a LAN
+   office, only a public office, two connected offices and a partition.
+   Run the same assertions against the Worker and native public office.
+   Verify real iPhone foreground, lock, resume and Wi-Fi to cellular handoff.
+   Keep transport details in connection settings.
+
+Proposed starting limits for the pilot are 64 interests per page, two pages
+in flight and one coalesced pending refresh per session. Bound bytes as well
+as rows. Overflow invalidates the affected subscription for bounded repair.
+Use the existing [event and deadline owners](event-driven-design.md#register-relay-work-with-its-owner).
+Measure 10, 64 and 2,048 contacts at fixed visible count. Require zero
+per-contact timers, zero directory scans on an unchanged heartbeat and zero
+renewals after suspension. Record first status latency, renewal bytes,
+publisher fan-out, per-account Worker requests, reconnect cost and return to
+idle. A constant publisher request count does not bound server fan-out.
+
+Design precedents include [encrypted linked-device state](https://engineering.fb.com/2021/07/14/security/whatsapp-multi-device/),
+[versioned roster repair](https://www.rfc-editor.org/rfc/rfc6121.html#section-2.6)
+and [selective presence distribution](https://spec.matrix.org/latest/server-server-api/#presence).
+Keep Mesh Talk's authorization, disclosure and expiry contracts.
+
 ## TypeScript, WASM and device continuity
 
 See [mobile architecture decisions](../requirements/mobile-architecture-decisions.md)

@@ -2199,6 +2199,11 @@ foreground workflows within their grants. Keep account authority on linked
 devices and push registration independent of chat routing. Count a verified
 foreground phone lease toward account presence even with no open conversation.
 
+Require a public-only acceptance case with all desktops and LAN bridges
+stopped. Two phones on one account must exchange authorized contact changes.
+A third phone on another account must see and share permitted presence with
+the first account without opening a chat. See the [proposed design](architecture/shared-client-office-architecture.md#proposed-contact-and-presence-parity).
+
 ## Browser enrollment certifies a device without exporting the account secret
 
 The browser holds its own signing and exchange keys. A browser-scoped invitation

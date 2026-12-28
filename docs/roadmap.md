@@ -221,6 +221,8 @@ The phone can replicate encrypted snapshots through approved offices and
 renew foreground leases outside chat. See [limits and scope](network/post-office-federation.md#phone-directory-replicas).
 Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
 mail independently, but native directory lookups currently use a bridge.
+The [contact and presence proposal](architecture/shared-client-office-architecture.md#proposed-contact-and-presence-parity)
+describes independent public operation, privacy boundaries and acceptance.
 
 Offer the same phone operations through the paired computer, LAN offices
 and self-hosted public offices. Discover versioned capabilities after verifying
