@@ -105,19 +105,34 @@ test("negative and nonnumeric local durations remain unmeasured", () => {
   assert.equal(result.local.executed.run.count, 0);
 });
 
-test("collection caps run samples and paginates jobs for each latest attempt", async () => {
+test("collection caps workflows, paginates every attempt and excludes copied intervals offline", async () => {
   const { collect } = await import("../validation/latency.mjs");
   const calls = [];
-  const snapshot = collect("owner/repo", 1, endpoint => {
+  const current = { id: 10, run_attempt: 2, head_sha: "a".repeat(40), status: "completed", run_started_at: at(500) };
+  const snapshot = await collect("owner/repo", 1, endpoint => {
     calls.push(endpoint);
-    if (endpoint.includes("/actions/runs?")) return { workflow_runs: [{ id: 10, run_attempt: 2 }, { id: 11, run_attempt: 1 }] };
-    if (endpoint.endsWith("page=1")) return { total_count: 2, jobs: [{ id: 20 }] };
-    return { total_count: 2, jobs: [{ id: 21 }] };
+    if (endpoint.includes("/actions/runs?")) return { workflow_runs: [current, { id: 11, run_attempt: 1 }] };
+    if (endpoint.endsWith("/attempts/1")) return { ...current, run_attempt: 1, run_started_at: at(0), conclusion: "failure" };
+    if (endpoint.endsWith("/actions/runs/10")) return current;
+    const retry = endpoint.includes("/attempts/2/");
+    if (endpoint.endsWith("page=1")) return { total_count: 2, jobs: [job({ id: retry ? 20 : 10, runner_id: 17 })] };
+    return { total_count: 2, jobs: [retry ? job({ id: 21, started_at: at(510), completed_at: at(550), steps: [] }) :
+      job({ id: 11, conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [], started_at: at(1) })] };
   });
   assert.equal(snapshot.runs.length, 1);
   assert.equal(snapshot.runs[0].jobs.length, 2);
-  assert.equal(calls.length, 3);
-  assert.match(calls[1], /runs\/10\/attempts\/2\/jobs/);
+  assert.equal(calls.filter(url => url.includes("/jobs?")).length, 4);
+  assert.ok(calls.every(url => !url.includes("/runs/11")));
+  const report = summarize(JSON.parse(JSON.stringify(snapshot)));
+  assert.equal(report.jobs.completed.run.totalSeconds, 70);
+  assert.equal(report.jobs.cancelled.run.count, 0);
+  assert.equal(report.jobs.cancelled.queue.totalSeconds, 390);
+  assert.equal(report.steps.testing.totalSeconds, 10);
+  assert.deepEqual(report.runs.map(r => r.attempt), [1, 2]);
+  assert.equal(report.runs[1].elapsedSeconds, 50);
+  assert.match(formatReport(report), /Run 10 attempt 2.*copied=1.*unknown-origin=0/u);
+  assert.equal(summarize({ runs: snapshot.runs }).sample.runs, 1);
+  assert.throws(() => summarize({ runs: [{ jobs: {} }] }), /Run jobs must be an array/);
   assert.match(snapshot.capturedAt, /^\d{4}-/);
 });
 

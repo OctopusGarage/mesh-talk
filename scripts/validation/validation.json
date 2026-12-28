@@ -577,6 +577,10 @@
             "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
           },
           {
+            "name": "Count executed jobs across retries once. Keep current verdicts separate from copied jobs and unallocated waits.",
+            "reference": "docs/testing-feedback-loop.md#measure-feedback-before-tuning-capacity"
+          },
+          {
             "name": "Discard stale heads and refresh changed attempts. Keep step classifications advisory.",
             "reference": "docs/testing-feedback-loop.md#continue-independent-work-during-pr-checks"
           }
@@ -737,6 +741,7 @@
         "scripts/diagnostics/pr-first-failure.test.mjs",
         "scripts/diagnostics/main-first-failure.test.mjs",
         "scripts/diagnostics/ci-timing-report.test.mjs",
+        "scripts/diagnostics/validation-latency.test.mjs",
         "scripts/ci/backend-coverage.test.mjs",
         "scripts/ci/native-host-coverage.test.mjs",
         "scripts/ci/notification-native.test.mjs",

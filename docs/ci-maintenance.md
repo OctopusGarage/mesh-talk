@@ -297,6 +297,12 @@ Where a step mixes compilation and tests, use its logs or Cargo timings and mark
 any unresolved split as unknown. API dispatch timestamps can include `needs`
 waits; they do not by themselves measure runner queue time.
 
+For partial reruns, keep the latest job verdicts for diagnosis and count
+runner time across all attempts. Use the shared
+[attempt accounting](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to exclude copied jobs, report uncertain origins and separate time spent
+waiting for a runner that was never assigned.
+
 For unexplained native-runner variation, retain comparable complete observations
 and collect resource evidence before changing concurrency or compile profiles.
 The existing native macOS coverage owner records CPU count, physical memory,

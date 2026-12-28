@@ -4143,6 +4143,10 @@ uses the existing version fixture while retaining real stage and output-limit
 children, original watchdogs and verified completion receipts. Confirm the probes
 were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
+When the [stage test](../scripts/diagnostics/validation-stage.test.mjs)
+calls a stage directly, isolate version probes in the process that performs
+them and restore the original spawn function after the test. Recovery must
+reclaim the same lease, execute the real child and retire the lease.
 
 For a restart test that reopens persistent state, keep one executable for
 the lifetime of that profile. A concurrent Cargo build can replace a shared
@@ -5083,6 +5087,13 @@ and require fresh execution when evidence cannot be verified. The
 [workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
 [coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
 cover these dependencies.
+
+For CI measurements, distinguish the latest reported verdict from the execution
+that produced it. A partial rerun can give an old job a new ID. Check execution
+identity within the same workflow run before adding runner time, and keep
+unallocated waits separate. The [timing report](../scripts/diagnostics/ci-timing-report.test.mjs)
+and [latency report](../scripts/diagnostics/validation-latency.test.mjs)
+exercise overlapping pages, repeated executions and ambiguous intervals.
 
 Dependency verification scope must bind identity to the actual tested merge and
 consumer boundary, not only a bot author or version label. Independently revalidate
