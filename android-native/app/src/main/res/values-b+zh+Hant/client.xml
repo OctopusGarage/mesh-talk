@@ -256,4 +256,11 @@
     <string name="call_not_connected">未接通</string>
     <string name="call_interrupted">通話中斷</string>
     <string name="call_history_error">無法儲存通話記錄。</string>
+    <string name="share_to">傳送給</string>
+    <string name="share_from">使用 %1$s 傳送</string>
+    <string name="share_sign_in">登入後選擇分享對象。</string>
+    <string name="share_file_only">僅傳送檔案，不含其他應用程式附加的文字。</string>
+    <string name="share_unavailable">無法開啟分享內容。請嘗試分享單一檔案或一小段純文字。</string>
+    <string name="share_rejected">訊息未傳送。</string>
+    <string name="share_uncertain">無法確認是否已傳送。再次分享前，請先查看聊天記錄。</string>
 </resources>

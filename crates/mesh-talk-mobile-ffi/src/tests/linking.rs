@@ -1,6 +1,7 @@
 mod adopting;
 mod groups;
 mod personal;
+mod sharing;
 mod temporary;
 
 #[test]

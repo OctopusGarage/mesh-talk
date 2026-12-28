@@ -257,6 +257,27 @@ for the radio, power and process-lifetime results.
 | React on one device and recall on another. Page across the recalled message and open a saved copy. | Resolve the same logical ID with no original text in the timeline or quote. Keep the independent Favorite. |
 | Transfer ownership, remove a member or dissolve during catch-up. | Recheck account and group identity at confirmation. Old controls and stale drafts cannot authorize a new send. Retained history follows Core policy. |
 
+### Sharing from Android
+
+Run `tests::linking::sharing::`, `tests::linking::temporary::`,
+`ShareReviewTest` and `IncomingShareDeviceTest` for
+[system sharing](../architecture/android-client-design.md#receive-a-share-from-another-app).
+Check the offline request, independent draft and exact retry after restart.
+Keep a distinct pending send. Check foreign operation IDs, a real direct
+recipient, a pending invitation, a joined group and a temporary chat.
+
+1. Start a share with the app closed. Check that neither content nor
+   destination appears before login. Cancel on the sign-in screen.
+   Repeat while editing a draft. Verify the sending account and destination
+   before confirming. Return to the draft and verify a single new message.
+2. Send a second share during confirmation. Cancel, rotate, lock, switch
+   users and reopen from history. No stale confirmation may submit.
+3. Use a separate application with a document provider. Share one binary
+   file with a caption. Check its name, size, original bytes and omitted
+   caption. Remove the grant after metadata lookup, repeat with inconsistent
+   clip data and try a local path. No failed request may read a private
+   file, submit a replacement payload or overwrite another picker result.
+
 ### Attachment transfer
 
 Run the mobile binding tests under `tests::attachments::`,

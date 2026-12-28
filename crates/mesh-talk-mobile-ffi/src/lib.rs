@@ -312,7 +312,34 @@ impl MobileSession {
         reply_to: Option<String>,
         request_id: String,
     ) -> Result<String> {
-        self.access(|s, runtime| s.send(runtime, account, text, reply_to, request_id))
+        self.access(|s, runtime| {
+            s.send(
+                runtime,
+                account,
+                text,
+                chat::TextOrigin::Composer(reply_to),
+                request_id,
+            )
+        })
+    }
+
+    /// Share one confirmed text with a fresh device-bound operation ID.
+    /// None indicates direct local acceptance. Group execution can be pending.
+    pub fn share_text(
+        &self,
+        destination: String,
+        text: String,
+        request: String,
+    ) -> Result<Option<GroupStatus>> {
+        if destination.len() == 32 {
+            self.access(|s, runtime| {
+                s.send(runtime, destination, text, chat::TextOrigin::Share, request)?;
+                Ok(None)
+            })
+        } else {
+            self.submit_group_text(destination, request, text, chat::TextOrigin::Share)
+                .map(Some)
+        }
     }
 
     /// Participant retirement permanently closes the core's work gate. Reopen

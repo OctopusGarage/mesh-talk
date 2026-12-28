@@ -1,5 +1,6 @@
 package org.octopusgarage.meshtalk
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -84,9 +85,26 @@ class MainActivity : ComponentActivity() {
         if (needsPermission()) prompt.launch { permission.launch(LAN) } else phone.startDiscovery()
     }
 
+    private fun receiveShare(source: Intent) {
+        if (source.action != Intent.ACTION_SEND) return
+        // The next rotation must use only the in-memory, unconfirmed selection.
+        setIntent(Intent(this, MainActivity::class.java))
+        if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val input = readShare(source)
+        if (input == null || !phone.shares.offer(input)) {
+            android.widget.Toast.makeText(this, R.string.share_unavailable, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveShare(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (savedInstanceState == null) receiveShare(intent)
         enableEdgeToEdge()
         setContent {
             val state by phone.state.collectAsStateWithLifecycle()
@@ -132,6 +150,7 @@ class MainActivity : ComponentActivity() {
                                 val identity = state.me
                                 val archive = phone.archives.view
                                 val call = phone.calls.view
+                                val share = phone.shares.review
                                 if (identity != null && call != null) {
                                     key(call.id, call.account) { CallScreen(call, phone.calls) }
                                 } else if (join != null) {
@@ -141,7 +160,8 @@ class MainActivity : ComponentActivity() {
                                 } else if (identity == null) {
                                     key(state.lockGeneration, state.entry?.form) {
                                         Welcome(state, phone::unlock, phone::unlockOnDevice,
-                                            ::scanForDevices, phone::selectForm, phone::retryAccounts, ::chooseArchive)
+                                            ::scanForDevices, phone::selectForm, phone::retryAccounts, ::chooseArchive,
+                                            if (share == null) null else phone.shares::close)
                                     }
                                 } else if (attachment != null) {
                                     AttachmentScreen(attachment, phone.files, phone.forwarding,
@@ -161,6 +181,8 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         recoveryFile.launch("Mesh-Talk-recovery.txt")
                                     }
+                                } else if (share != null) {
+                                    ShareScreen(share, identity, phone)
                                 } else {
                                     val screens = rememberSaveableStateHolder()
                                     if (state.peer != null) Conversation(state, phone)

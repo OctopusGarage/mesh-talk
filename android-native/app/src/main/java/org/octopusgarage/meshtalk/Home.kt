@@ -51,6 +51,7 @@ internal fun Welcome(
     selectForm: (AccountForm) -> Unit,
     retry: () -> Unit,
     archive: (ArchiveChoice) -> Unit,
+    cancelShare: (() -> Unit)?,
 ) {
     val colors = LocalMeshColors.current
     var name by remember { mutableStateOf("") }
@@ -96,6 +97,10 @@ internal fun Welcome(
                 },
                 color = colors.muted_foreground, lineHeight = 22.sp,
             )
+            if (cancelShare != null) {
+                Text(stringResource(R.string.share_sign_in))
+                TextButton(onClick = cancelShare) { Text(stringResource(R.string.cancel)) }
+            }
             if (creating) {
                 if (entry.hasAccounts) {
                     TextButton(onClick = { selectForm(entry.back().form) }, enabled = !working) {

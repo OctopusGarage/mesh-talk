@@ -256,4 +256,11 @@
     <string name="call_not_connected">Did not connect</string>
     <string name="call_interrupted">Call interrupted</string>
     <string name="call_history_error">Could not save the call record.</string>
+    <string name="share_to">Send to</string>
+    <string name="share_from">From %1$s</string>
+    <string name="share_sign_in">Sign in to choose where to send the shared item.</string>
+    <string name="share_file_only">Only the file will be sent. Text from the other app is excluded.</string>
+    <string name="share_unavailable">Cannot open this share. Try sharing one file or a short plain text message.</string>
+    <string name="share_rejected">Message not sent.</string>
+    <string name="share_uncertain">Couldn’t confirm the send. Check the chat before sharing again.</string>
 </resources>

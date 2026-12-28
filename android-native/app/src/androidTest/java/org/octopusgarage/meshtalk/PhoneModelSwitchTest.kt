@@ -54,6 +54,7 @@ class PhoneModelSwitchTest {
                 assertNull(locked.me)
                 assertNull(locked.peer)
                 assertNull(locked.appearance)
+                assertNull(phone.shares.review)
                 assertNull(phone.profile.view)
                 assertTrue(locked.people.isEmpty() && locked.messages.isEmpty())
                 assertEquals(Composer(), locked.composer)
@@ -69,10 +70,20 @@ class PhoneModelSwitchTest {
             val first = phone.state.value.me
             withContext(Dispatchers.Main) { phone.chooseAppearance(AppearanceField.LANGUAGE, "es") }
             await { it.appearance?.language == "es" && !it.changingAppearance }
+            val share = withContext(Dispatchers.Main) {
+                val recipient = ForwardRecipient(checkNotNull(first).accountId, "One", true)
+                assertTrue(phone.shares.offer(ShareInput.Text("Only the first selection")))
+                val chosen = checkNotNull(phone.shares.review)
+                assertFalse(phone.shares.offer(ShareInput.Text("Replacement")))
+                assertSame(chosen, phone.shares.review)
+                phone.shares.choose(chosen, recipient, "One")
+                checkNotNull(phone.shares.review).also { assertTrue(it.canSend(first)) }
+            }
             val pendingMicrophone = withContext(Dispatchers.Main) {
                 phone.edit(Composer("Only Alice"))
                 phone.linking.showDevices()
                 phone.files.open(checkNotNull(first).accountId, "One")
+                assertFalse(phone.shares.offer(ShareInput.Text("Later")))
                 checkNotNull(phone.files.view).target
             }
             switch()
@@ -84,6 +95,8 @@ class PhoneModelSwitchTest {
             openNotes()
             assertNotEquals(first, phone.state.value.me)
             withContext(Dispatchers.Main) {
+                phone.shares.send(share)
+                assertNull(phone.shares.review)
                 val files = phone.files
                 files.open(checkNotNull(phone.state.value.me).accountId, "Two")
                 // An old grant cannot start a recorder on the new account.

@@ -848,6 +848,36 @@ acceptance cannot confirm recipient delivery. Preserve both composers.
 Measure the longest offline admission and lock latency at the window limit
 on a physical phone before release.
 
+### Receive a share from another app
+
+Choose Mesh Talk in the [Android Sharesheet](https://developer.android.com/training/sharing/receive)
+to send plain text, a photo or one file. An incoming share enters the one
+phone task. It cannot sign in, choose a contact or supply an operation ID.
+Keep one pending item in memory. The signed-out screen shows only an
+invitation to sign in and a cancel action. Discard the item on lock,
+process death or cancellation. Rotation uses the current view model.
+An activity restored from history cannot replay the intent.
+
+After sign-in use the [forwarding recipient picker](#forward-selected-text)
+for Message Yourself, chats, nearby contacts and active permanent groups.
+Show the sending account and full destination ID before confirmation.
+Ignore any caller-supplied destination. Admit the confirmed text through
+the ordinary account queue or group operation with a fresh device-bound
+request ID. The share never stages, clears or replies to the conversation
+draft, even if the text matches it. A busy or completed confirmation
+cannot submit twice. On an uncertain outcome check the destination
+before sharing again. Group execution can remain pending after admission.
+
+Accept one nonblank `text/plain` body within the 8 KiB composer limit or
+one explicitly granted `content` stream. Reject multiple items, conflicting
+stream and clip URIs, file paths and malformed extras. If a file includes
+text, show that only the file will be sent. Check the [explicit read grant](https://developer.android.com/privacy-and-security/risks/content-resolver)
+before asking the provider for metadata and again before copying bytes.
+Use the [attachment pipeline](#send-and-save-attachments) for naming,
+size limits, cancellation, encryption and final authority. Request no
+persistable permission. Idle and signed-out sessions perform no provider
+reads or network work on behalf of the share.
+
 ### Send and save attachments
 
 Open the attachment action in a private chat, Message Yourself or an

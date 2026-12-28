@@ -80,6 +80,9 @@ Keep [Android document grants](architecture/android-client-design.md#send-and-sa
 in the phone UI. Use one bounded, disposable stream per profile and the
 same verified copy operation as Drive. A failed provider write must leave
 the original bytes available for another export.
+Keep [incoming Android shares](architecture/android-client-design.md#receive-a-share-from-another-app)
+outside the composer. Only an explicit confirmation under the active account
+can submit text or read the contents of a granted provider stream.
 Use the [portable backup](architecture/android-client-design.md#back-up-and-restore-a-phone)
 from the signed-out phone screen with fresh credentials and a per-export
 key. Verify the provider copy. Restore only to a new, verified device

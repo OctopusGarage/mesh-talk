@@ -100,6 +100,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val favorites = FavoriteController(messageAccess)
     val forwarding = ForwardController(messageAccess)
     val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
+    val shares = ShareController(viewModelScope, messageAccess, { ui.me }, files)
     val reactions = ReactionReader(io) { account ->
         session?.takeIf { ui.peer?.accountId == account }
     }
@@ -816,6 +817,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        shares.close()
         calls.reset()
         archives.close(keepPicker = true)
         if (ui.entry == null && session == null) return
@@ -866,6 +868,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         calls.reset()
         archives.close()
+        shares.close()
         files.clear()
         profile.clear()
         security.clear()

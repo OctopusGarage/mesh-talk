@@ -39,6 +39,13 @@ pub(crate) use unread::Reads;
 
 const MAX_TEXT: usize = 8 * 1024;
 
+// A share is confirmed separately. It never owns the composer, a reply
+// target, or a prior ambiguous submission waiting in the conversation.
+pub(crate) enum TextOrigin {
+    Composer(Option<String>),
+    Share,
+}
+
 #[derive(uniffi::Record)]
 pub struct Person {
     pub account_id: String,
@@ -299,7 +306,7 @@ impl State {
         runtime: &Runtime,
         account: String,
         text: String,
-        reply_to: Option<String>,
+        origin: TextOrigin,
         request_id: String,
     ) -> Result<String> {
         key(&account)?;
@@ -307,15 +314,18 @@ impl State {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
+        let reply_to = match &origin {
+            TextOrigin::Composer(reply) => reply.as_deref(),
+            TextOrigin::Share => {
+                self.local_operation(&request_id)?;
+                None
+            }
+        };
         let request = OutgoingMessageRequest {
             request_id: decode(&request_id)?,
             destination: MessageDestination::Account(account.clone()),
             text: text.as_bytes().to_vec(),
-            reply_to: reply_to
-                .as_deref()
-                .map(decode)
-                .transpose()?
-                .map(EventId::new),
+            reply_to: reply_to.map(decode).transpose()?.map(EventId::new),
             expires_at_ms: None,
             body: None,
         };
@@ -324,9 +334,16 @@ impl State {
             .message_request_receipt(&request.request_id)
             .is_none()
         {
-            self.prepare_text(&account, &text, reply_to.as_deref(), &request_id)?;
-            if !notes && self.lan.is_none() {
-                self.offline_routes()?;
+            match origin {
+                TextOrigin::Composer(_) => {
+                    self.prepare_text(&account, &text, reply_to, &request_id)?;
+                    if !notes && self.lan.is_none() {
+                        self.offline_routes()?;
+                    }
+                }
+                TextOrigin::Share => {
+                    self.forward_target(account.clone())?;
+                }
             }
         }
         let accepted = runtime
@@ -340,7 +357,9 @@ impl State {
             })?;
         // Admission is durable. A failed draft cleanup must never report that
         // the send failed: the next read resolves this exact request again.
-        let _ = self.finish_text(&account, &request_id);
+        if matches!(origin, TextOrigin::Composer(_)) {
+            let _ = self.finish_text(&account, &request_id);
+        }
         if !accepted.duplicate {
             self.refresh_sent_contact(account);
         }

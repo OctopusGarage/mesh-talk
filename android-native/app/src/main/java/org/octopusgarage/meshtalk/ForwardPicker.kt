@@ -64,8 +64,9 @@ private fun RecipientLabel(person: ForwardRecipient, full: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecipientPicker(
-    controller: ForwardController, close: () -> Unit, select: (ForwardRecipient) -> Unit,
+internal fun RecipientPicker(
+    controller: ForwardController, close: () -> Unit, title: Int = R.string.forward_to,
+    select: (ForwardRecipient) -> Unit,
 ) {
     var cursor by remember { mutableStateOf(ForwardCursor()) }
     var page by remember(cursor) { mutableStateOf<ForwardPage?>(null) }
@@ -78,7 +79,7 @@ private fun RecipientPicker(
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(stringResource(R.string.forward_to)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column {
                 PrimaryTabRow(selectedTabIndex = cursor.list.ordinal) {

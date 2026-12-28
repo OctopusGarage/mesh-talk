@@ -24,6 +24,10 @@ internal fun AttachmentScreen(
     save: (String) -> Unit,
 ) {
     AccountScreen(stringResource(R.string.file_attach), files::close) {
+        page.sharingAs?.let {
+            IdentityText(stringResource(R.string.share_from, it), page.target.account)
+            Text(stringResource(R.string.share_file_only))
+        }
         IdentityText(page.target.label, page.target.conversation)
         page.name?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         page.bytes?.takeIf { it >= 0 }?.let { Text(stringResource(R.string.file_bytes, it)) }

@@ -96,6 +96,15 @@ fn temporary_group_discloses_the_rule_before_join_and_disappears_on_early_close(
             .save_group_draft(group.clone(), "Temporary".into(), None)
             .is_err()
     );
+    assert!(
+        owner
+            .share_text(
+                group.clone(),
+                "External".into(),
+                owner.group_operation_id().unwrap(),
+            )
+            .is_err()
+    );
     let send = owner.group_operation_id().unwrap();
     owner
         .group_text(group.clone(), send.clone(), "Temporary".into(), None)

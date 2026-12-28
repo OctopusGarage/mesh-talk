@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "An Android share cannot choose a recipient or alter an outstanding send or draft. Confirm the account and destination, recheck file grants and reject stale confirmations.",
+            "reference": "docs/architecture/android-client-design.md#receive-a-share-from-another-app"
+          },
+          {
             "name": "Require external signing inputs for optimized internal builds. Check the candidate against a trusted signer, the workspace version and every packaged ARM64 load segment before testing upgrades.",
             "reference": "docs/architecture/android-client-design.md#verify-an-internal-build"
           },

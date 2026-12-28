@@ -40,13 +40,16 @@ internal data class AttachmentView(
     val error: Int? = null,
     val preview: Bitmap? = null,
     val voiceText: String? = null,
+    val sharingAs: String? = null,
 ) {
     val receiving get() = target.message != null
     val oversized get() = bytes?.let { it < 0 || it > MAX_ATTACHMENT_BYTES } == true
     val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true)
 }
 
-private data class FilePickerRequest(val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null)
+private data class FilePickerRequest(
+    val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null, val sharingAs: String? = null,
+)
 
 // The picker can lock the phone. Retain only a transient provider grant and
 // its intended owner until the same account and device sign in again.
@@ -68,6 +71,7 @@ internal class AttachmentController(
     private var document: Uri? = null
     private var work: Job? = null
     private var transfer: MobileTransfer? = null
+    val availableForShare get() = view == null && pending == null
 
     init {
         scope.launch {
@@ -122,6 +126,14 @@ internal class AttachmentController(
         resumePicker()
     }
 
+    fun receiveShare(target: AttachmentTarget, input: ShareInput.Document): Boolean {
+        val me = identity() ?: return false
+        if (!availableForShare || session() == null || target.message != null || !target.matches(me)) return false
+        pending = FilePickerRequest(target, input.photo, input.uri, me.displayName)
+        resumePicker()
+        return true
+    }
+
     fun resumePicker() {
         val request = pending ?: return
         val uri = request.uri ?: return
@@ -130,7 +142,8 @@ internal class AttachmentController(
         if (!request.target.matches(me)) return
         val owner = session() ?: return
         document = uri
-        val waiting = AttachmentView(request.target, selected = true, media = request.media, busy = true)
+        val waiting = AttachmentView(request.target, selected = true, media = request.media,
+            busy = true, sharingAs = request.sharingAs)
         view = waiting
         work = scope.launch {
             try {
@@ -142,6 +155,7 @@ internal class AttachmentController(
                     waiting.copy(status = status)
                 } else {
                     val (name, size) = withContext(Dispatchers.IO) {
+                        if (request.sharingAs != null) check(hasReadGrant(app, uri))
                         val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
                         app.contentResolver.query(uri, fields, null, null, null)?.use { data ->
                             if (!data.moveToFirst()) return@use null
@@ -156,8 +170,9 @@ internal class AttachmentController(
                 if (session() === owner && view === waiting) view = page.copy(busy = false)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (view === waiting) view = waiting.copy(busy = false, selected = false,
-                    error = R.string.file_provider_error)
+                if (view === waiting) view = if (request.sharingAs != null) {
+                    waiting.copy(busy = false, selected = false, result = R.string.share_unavailable)
+                } else waiting.copy(busy = false, selected = false, error = R.string.file_provider_error)
             }
         }
     }
@@ -245,6 +260,7 @@ internal class AttachmentController(
                     }
                     position.toLong()
                 } else {
+                    if (page.sharingAs != null) check(hasReadGrant(app, checkNotNull(uri)))
                     copyDocument(app.contentResolver, checkNotNull(uri), handle, page.receiving) { bytes ->
                         withContext(Dispatchers.Main) { if (view?.target === page.target) copied = bytes }
                     }

@@ -256,4 +256,11 @@
     <string name="call_not_connected">接続できませんでした</string>
     <string name="call_interrupted">通話が中断されました</string>
     <string name="call_history_error">通話履歴を保存できませんでした。</string>
+    <string name="share_to">送信先</string>
+    <string name="share_from">送信元 %1$s</string>
+    <string name="share_sign_in">ログインして共有する相手を選んでください。</string>
+    <string name="share_file_only">ファイルのみ送信します。他のアプリが追加したテキストは含まれません。</string>
+    <string name="share_unavailable">共有内容を開けません。ファイルを 1 つ、または短いプレーンテキストを共有してください。</string>
+    <string name="share_rejected">メッセージは送信されませんでした。</string>
+    <string name="share_uncertain">送信を確認できませんでした。再び共有する前にチャットを確認してください。</string>
 </resources>

@@ -54,7 +54,7 @@ impl From<Status> for GroupStatus {
 }
 
 impl State {
-    fn local_operation(&self, request: &str) -> Result<OperationId> {
+    pub(crate) fn local_operation(&self, request: &str) -> Result<OperationId> {
         let id = OperationId::new(decode(request)?);
         if !self.node.is_local_account_group_operation(id) {
             return Err(MobileError::InvalidInput);
@@ -166,12 +166,29 @@ impl MobileSession {
         text: String,
         reply_to: Option<String>,
     ) -> Result<GroupStatus> {
+        self.submit_group_text(group, request, text, TextOrigin::Composer(reply_to))
+    }
+}
+
+impl MobileSession {
+    pub(crate) fn submit_group_text(
+        &self,
+        group: String,
+        request: String,
+        text: String,
+        origin: TextOrigin,
+    ) -> Result<GroupStatus> {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
         self.access(|s, _| {
             let channel = channel(&group)?;
             let id = s.local_operation(&request)?;
+            let shared = matches!(origin, TextOrigin::Share);
+            let reply_to = match origin {
+                TextOrigin::Composer(reply) => reply,
+                TextOrigin::Share => None,
+            };
             let parent = reply_to
                 .as_deref()
                 .map(decode)
@@ -202,7 +219,11 @@ impl MobileSession {
                 }
                 // A synchronized account draft outlives a temporary chat.
                 // Only ordinary groups stage the composer in that domain.
-                if s.temporary_window(channel)?.is_some() {
+                let temporary = s.temporary_window(channel)?.is_some();
+                if shared && temporary {
+                    return Err(MobileError::Unavailable);
+                }
+                if temporary || shared {
                     None
                 } else {
                     Some(s.stage_group_draft(&group, &text, reply_to, request)?)
@@ -235,7 +256,10 @@ impl MobileSession {
             Ok(status.into())
         })
     }
+}
 
+#[uniffi::export]
+impl MobileSession {
     pub fn group_react(
         &self,
         group: String,
