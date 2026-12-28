@@ -506,16 +506,20 @@ impl Node {
                 if sweep.upper.is_none() {
                     sweep.upper = work.retry_upper()?;
                 }
-                let page = match sweep.upper {
-                    Some(upper) => work.retry_page(sweep.after, upper)?,
-                    None => Vec::new(),
+                let Some(upper) = sweep.upper else {
+                    // Discovery is already committed. No candidate ran between
+                    // this empty observation and finishing the captured sweep.
+                    sweep.finished = true;
+                    sweep.resweep = false;
+                    return Ok(discovering);
                 };
+                let page = work.retry_page(sweep.after, upper)?;
                 let short = page.len() < 16;
                 for (ticket, candidate) in page {
                     self.process_profile_reception_candidate(&work, candidate)?;
                     sweep.after = ticket;
                 }
-                sweep.finished = short || sweep.upper.is_none_or(|upper| sweep.after >= upper);
+                sweep.finished = short || sweep.after >= upper;
             }
             if sweep.finished {
                 let latest = work.retry_upper()?;
@@ -678,6 +682,7 @@ impl Node {
     }
 
     /// Drain one deferred profile compaction without holding any async/network state.
+    #[cfg(test)]
     pub(in crate::node) fn drain_profile_compaction(
         &self,
     ) -> Result<Option<usize>, crate::eventlog::LogError> {
@@ -766,13 +771,9 @@ impl Node {
             .expect("log lock")
             .repository()?
             .observe_profile_work()?;
-        let dropped = self.drain_profile_compaction()?;
-        let cleanup_more = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .selection_cleanup_pending()?;
+        // Cleanup reports the remaining work under its own guard. Later
+        // retirements wake the subscribed maintenance owner independently.
+        let (dropped, cleanup_more) = self.drain_profile_storage()?;
         let attachment_work = {
             let log = self.log.lock().expect("log lock");
             let repo = log.repository()?;
@@ -1851,6 +1852,35 @@ mod compaction_lease_tests {
                 && stored_route,
             "cache facts need actual work, heartbeat preference must stay quiet: initial={initial} observed={observed} quiet={quiet} renamed_done={renamed_done} stored_name={stored_name} expanded_done={expanded_done} stored_route={stored_route}"
         );
+    }
+
+    #[tokio::test]
+    async fn quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once() {
+        use crate::eventlog::repository::selection::CLEANUP_PROBES;
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let node = owner_node(directory.path());
+        let mut sweep = ProfileRetrySweep::default();
+        let before = CLEANUP_PROBES.get();
+        node.profile_maintenance_turn(&mut sweep).unwrap();
+        assert_eq!(CLEANUP_PROBES.get() - before, 1);
+
+        // A fresh empty cut needs the same reads as checking an already
+        // finished sweep for newly discovered tickets.
+        let reads = |sweep: &mut ProfileRetrySweep| {
+            let before = READ_GUARDS.get();
+            assert!(
+                !node
+                    .drain_profile_receptions_turn(None, Some(sweep))
+                    .unwrap()
+            );
+            assert!(sweep.finished && sweep.upper.is_none() && !sweep.resweep);
+            READ_GUARDS.get() - before
+        };
+        let mut fresh = ProfileRetrySweep::default();
+        let initial = reads(&mut fresh);
+        assert_eq!(initial, reads(&mut fresh));
     }
 
     #[tokio::test(start_paused = true)]

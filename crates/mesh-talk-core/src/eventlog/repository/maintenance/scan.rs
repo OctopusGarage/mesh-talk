@@ -17,6 +17,14 @@ pub(super) const NEXT_PROFILE: &str =
       AND (author,lamport,id)>(CAST(?3 AS BLOB),CAST(?4 AS BLOB),CAST(?5 AS BLOB))
     ORDER BY author,lamport,id LIMIT ?6";
 
+// Keep SQLite's temporary keyset bounded even for explicit compaction with
+// a large caller budget. Each key is an exact seek within this job.
+pub(super) const DELETE_STALE_CANDIDATES: &str = "DELETE FROM event_profile_candidates
+     WHERE job=CAST(?1 AS BLOB) AND (conversation,id) IN (
+       SELECT conversation,id FROM event_profile_candidates
+       WHERE job=CAST(?1 AS BLOB) ORDER BY conversation,id LIMIT ?2
+     )";
+
 impl EventRepository {
     /// Queue only currently retained active Profile sources from one discovery
     /// page, including our own author. Presentation entitlement is independent.
@@ -198,13 +206,20 @@ impl EventRepository {
             };
             let job_id = token.job.as_slice();
             if job.revision != token.revision {
-                // One stale metadata row at a time keeps abandonment cleanup
-                // within the same row/byte budget as candidate collection.
-                let removed=c.execute("DELETE FROM event_profile_candidates WHERE job=?1 AND (conversation,id) IN (SELECT conversation,id FROM event_profile_candidates WHERE job=?1 ORDER BY conversation,id LIMIT 1)",[job_id])?;
-                if removed == 0 {
-                    clear_profile_leaves(c, job_id)?;
-                    c.execute("UPDATE event_profile_jobs SET source_revision=?2,conversation=NULL,after_author=NULL,after_clock=NULL,after_id=NULL,candidate_count=0,candidate_bytes=0,complete=0 WHERE job=?1",params![job_id,token.revision])?;
+                let limit = (budget.rows - progress.examined)
+                    .min((budget.bytes - progress.charged_bytes) / WORK_BYTES)
+                    .min(32);
+                let removed = c
+                    .prepare_cached(DELETE_STALE_CANDIDATES)?
+                    .execute(params![job_id, limit as i64])?;
+                if removed != 0 {
+                    progress.examined += removed;
+                    progress.charged_bytes += removed * WORK_BYTES;
+                    continue;
                 }
+                // Reset only after an empty seek. It consumes a separate unit.
+                clear_profile_leaves(c, job_id)?;
+                c.execute("UPDATE event_profile_jobs SET source_revision=?2,conversation=NULL,after_author=NULL,after_clock=NULL,after_id=NULL,candidate_count=0,candidate_bytes=0,complete=0 WHERE job=?1",params![job_id,token.revision])?;
             } else if job.complete {
                 progress.state = MaintenanceState::Ready;
                 progress.candidates = job.count as u64;

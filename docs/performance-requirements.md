@@ -521,8 +521,15 @@ physical I/O independently because several changes may share a page.
 Limit background indexed Profile selection to 32 charged units (16 KiB of
 logical work) per transaction. Let other users of the shared connection run
 between steps. Preserve the existing continuation and idle scheduling.
-This limits scan work, with no wall-time guarantee for a single statement,
-commit or atomic apply. Exercise
+Clear stale candidate keys in batches of at most 32 under the same row
+and byte limits. Charge one unit for each deletion and another for resetting
+the cursor after all old candidates are gone. Check the exact key seeks,
+rollback and reopen in `profile_scan_reopens_and_stale_work_is_cleaned_within_budget`.
+A quiet turn checks the selection cleanup queue once and reads an empty
+retry bound once per sweep. Verify with
+`quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
+These bounds cover scan work, with no wall-time guarantee for a single
+statement, commit or atomic apply. Exercise
 `background_profile_compaction_releases_the_database_and_resumes_after_reopen`.
 
 Use the relay ordering owner's recent route cost for mailbox observation,

@@ -461,7 +461,10 @@ and its row-count regression.
 Admission yields after any reclamation page, including the final page.
 Local maintenance continues only for unresolved work. The selection owner
 checks both scratch schemas inside the cleanup transaction and notifies
-after releasing the connection. A failed cleanup can roll back its own
+after releasing the connection. The profile maintenance owner uses that
+cleanup result directly. Its existing subscription retains later retirements
+even when the completed turn saw an empty queue.
+A failed cleanup can roll back its own
 retirement marker, so try marking the same owned view once without deleting
 rows. Reopening the runtime reconstructs scratch if the database is faulted.
 

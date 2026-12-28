@@ -242,6 +242,11 @@ impl Cleanup {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CLEANUP_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn cleanup_pending_on_connection(
     c: &Connection,
     domain: EventDomainId,
@@ -392,6 +397,8 @@ impl EventRepository {
         })
     }
     pub(crate) fn selection_cleanup_pending(&self) -> Result<bool, LogError> {
+        #[cfg(test)]
+        CLEANUP_PROBES.set(CLEANUP_PROBES.get() + 1);
         self.database
             .read(|c| cleanup_pending_on_connection(c, self.domain, self.selection_owner))
     }

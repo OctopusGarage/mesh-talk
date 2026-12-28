@@ -2553,7 +2553,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Indexed maintenance streams bounded profile runs through indexed keyset queries, saves protected leaves and progress once per run, rolls back failed cursor writes, preserves the newest pair and referenced ancestors, retains amortization and pending work, and atomically updates counters and ordering without unrelated body reads; semantic compaction captures per-request eligible commit cuts, fences old workers when fresh demand advances and excludes processed late replay from renewed deletion, while preserving charged scans, current parent references and bounded legacy initialization; semantic compaction preserves incoming coverage while retaining full outgoing destructive authority, retires both order bindings immediately and defers derived-row reclamation to budgeted maintenance; drop and recreate cannot revive stale cursors",
+            "name": "Indexed maintenance retires stale candidates by exact key in batches of at most 32 within both budgets, streams bounded profile runs through indexed keyset queries, saves protected leaves and progress once per run, rolls back failed cursor writes, preserves the newest pair and referenced ancestors, retains amortization and pending work, and atomically updates counters and ordering without unrelated body reads; semantic compaction captures per-request eligible commit cuts, fences old workers when fresh demand advances and excludes processed late replay from renewed deletion, while preserving charged scans, current parent references and bounded legacy initialization; semantic compaction preserves incoming coverage while retaining full outgoing destructive authority, retires both order bindings immediately and defers derived-row reclamation to budgeted maintenance; drop and recreate cannot revive stale cursors",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
@@ -3044,6 +3044,7 @@
             "known_profile_callback_progresses_behind_blocked_other_conversation",
             "global_profile_recovery_retries_unknown_work_after_verified_proof_arrives",
             "existing_conversation_profile_callbacks_preserve_completed_negative_maintenance",
+            "quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once",
             "discovered_profile_demand_precedes_cursor_ack_and_retries_after_reopen",
             "discovered_profile_batch_revalidates_retained_metadata_and_deduplicates",
             "node::runtime_work::tests::",

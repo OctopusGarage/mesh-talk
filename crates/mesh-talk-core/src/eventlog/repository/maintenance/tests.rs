@@ -556,6 +556,57 @@ fn profile_scan_reopens_and_stale_work_is_cleaned_within_budget() {
         .unwrap();
     assert_eq!(cleanup.state, MaintenanceState::Pending);
     assert_eq!(cleanup.examined, 1);
+    // Thirteen old candidates remain. The byte budget admits only seven.
+    let remaining = || {
+        db.read(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM event_profile_candidates WHERE job=?1",
+                [new.job.as_slice()],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap()
+    };
+    let batch = PageBudget {
+        rows: 32,
+        bytes: 7 * WORK_BYTES,
+    };
+    assert_eq!(remaining(), 13);
+    db.transaction(|c| {
+        c.execute_batch("CREATE TEMP TRIGGER fail_stale_batch BEFORE DELETE ON event_profile_candidates WHEN (SELECT count(*) FROM event_profile_candidates)=10 BEGIN SELECT RAISE(ABORT,'stale cleanup failure'); END;")?;
+        Ok(())
+    }).unwrap();
+    assert!(repo.step_profile_maintenance(new, batch).is_err());
+    assert_eq!(remaining(), 13);
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER fail_stale_batch")?;
+        Ok(())
+    })
+    .unwrap();
+    use rusqlite::StatementStatus;
+    db.read(|c| {
+        let stmt = c.prepare_cached(scan::DELETE_STALE_CANDIDATES)?;
+        stmt.reset_status(StatementStatus::Run);
+        stmt.reset_status(StatementStatus::FullscanStep);
+        stmt.reset_status(StatementStatus::Sort);
+        Ok(())
+    })
+    .unwrap();
+    let progress = repo.step_profile_maintenance(new, batch).unwrap();
+    assert_eq!(progress.state, MaintenanceState::Pending);
+    assert_eq!(
+        (progress.examined, progress.charged_bytes),
+        (7, 7 * WORK_BYTES)
+    );
+    assert_eq!(remaining(), 6);
+    db.read(|c| {
+        let stmt = c.prepare_cached(scan::DELETE_STALE_CANDIDATES)?;
+        assert_eq!(stmt.get_status(StatementStatus::Run), 1);
+        assert_eq!(stmt.get_status(StatementStatus::FullscanStep), 0);
+        assert_eq!(stmt.get_status(StatementStatus::Sort), 0);
+        Ok(())
+    })
+    .unwrap();
     drop(repo);
     let reopened = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
     let complete = finish(&reopened, new);
