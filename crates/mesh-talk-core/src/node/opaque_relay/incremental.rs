@@ -1529,6 +1529,20 @@ impl Node {
         Some(outer)
     }
 
+    /// The priority row may lie beyond this page. An in-page absence is
+    /// already a completed lookup, valid only for this dispatch.
+    fn priority_upload_wrapper(
+        &self,
+        mailbox: ConversationId,
+        target: EventId,
+        page: &VecDeque<(EventId, Option<EventId>)>,
+    ) -> Option<EventId> {
+        match page.iter().find(|(id, _)| *id == target) {
+            Some((_, known)) => *known,
+            None => self.known_upload_wrapper(mailbox, target),
+        }
+    }
+
     /// Snapshot each optional lookup once per selected page, including misses.
     /// Only authenticated hits enter the shared FIFO. A miss takes the normal
     /// selected-body path and never suppresses later pages or other operations.
@@ -3820,7 +3834,8 @@ impl Node {
                     store.history_upload_contains(view, target)?
                 };
                 if selected {
-                    let cached = self.known_upload_wrapper(p.mailbox.id(), target);
+                    let cached =
+                        self.priority_upload_wrapper(p.mailbox.id(), target, &state(p).history_ids);
                     let result = self
                         .dispatch_history_row(channel, p, target, cached, current)
                         .await?;

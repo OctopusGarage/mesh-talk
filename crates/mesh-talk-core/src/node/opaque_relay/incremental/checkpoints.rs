@@ -1113,7 +1113,20 @@ mod tests {
             Some(second_outer)
         );
         assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        assert_eq!(
+            node.priority_upload_wrapper(mailbox, second, &page),
+            Some(second_outer)
+        );
+        assert_eq!(node.priority_upload_wrapper(mailbox, missing, &page), None);
+        assert_eq!(READ_GUARDS.get(), before);
+        let outside = EventId::new([30; 32]);
+        assert_eq!(node.priority_upload_wrapper(mailbox, outside, &page), None);
+        assert_eq!(READ_GUARDS.get() - before, 1);
         node.remember_wrapper_id(mailbox, missing, outer);
+        // A miss is stable for this page only. New pages see a later mapping.
+        assert_eq!(node.priority_upload_wrapper(mailbox, missing, &page), None);
         assert_eq!(page[2], (missing, None));
         assert_eq!(
             node.history_wrapper_page(mailbox, &[missing])[0],

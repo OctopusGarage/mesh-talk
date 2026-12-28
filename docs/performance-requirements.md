@@ -1840,6 +1840,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    zero additional signing or write attempts, both lookup paths and barrier
    recovery in `repeated_single_upload_repairs_only_unrecorded_wrapper_hints`.
    Keep live authorization, existence probes and upload confirmation.
+   A priority target still requires current selection membership. Look up
+   its mapping once on the admitted page. Reuse both authenticated hits and
+   page-local misses, without changing the ordinary cursor. An off-page
+   target keeps the scalar fallback. Check the guard count in
+   `outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping`
+   and delivery order in
+   `federated_target_precedes_cold_history_without_advancing_the_prefix`.
    For two or more mapped IDs of unknown wrapper shape, use one indexed
    header query per selected page (at most 16 IDs) under one database guard.
    Check live conversation ownership before decoding each scope. Reuse only
