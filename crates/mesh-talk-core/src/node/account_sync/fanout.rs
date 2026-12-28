@@ -299,17 +299,54 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window() {
+        let mut queue = FanoutQueue::default();
+        let (first, other) = (group(1), group(2));
+        for group in [first, other] {
+            assert!(queue.observe(group, 1));
+            assert_eq!(queue.start_next(), Some(group));
+        }
+        let turn = queue.recovery_targets(first);
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        turn.start_relay();
+        turn.finish_relay(&peer);
+        // The second worker exhausts the window before the first can start
+        // its next recipient. No partially attempted recipient needs replay.
+        queue
+            .recovery_targets(other)
+            .history
+            .exhaust_selection_for_test();
+        assert!(turn.history.blocked());
+        assert_eq!(turn.next_account_relay(), Some(1));
+        assert!(queue.defer(first));
+        let at = queue.next_retry().unwrap();
+        tokio::time::advance(at - tokio::time::Instant::now()).await;
+        assert_eq!(queue.start_next(), Some(first));
+        let mut peers = vec![
+            peer.clone(),
+            crate::identity::device::DeviceIdentity::generate().public(),
+        ];
+        queue
+            .recovery_targets(first)
+            .order_relay_targets(&mut peers);
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[1], peer);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn account_recovery_resumes_partial_recipient_beyond_view_capacity() {
         // More recipients than the heavy and displaced view slots together.
         // Completing one suffix and refusing the next must keep that next
         // prefix hot even if the refusal expires before the owner wakes.
         let history = ControlHistoryBudget::default();
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
         let mut first = 0;
         for recipient in 0..69 {
             let turn = ControlReplayTargets::account_turn(&history, first);
             assert!(!turn.history.blocked());
             if recipient > 0 {
                 turn.start_relay();
+                turn.finish_relay(&peer);
             }
             turn.start_relay();
             turn.history.exhaust_selection_for_test();
@@ -343,7 +380,9 @@ mod tests {
         assert!(queue.defer(other));
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
         assert_eq!(queue.start_next(), Some(other));
-        assert!(queue.recovery_targets(other).history.blocked());
+        let blocked = queue.recovery_targets(other);
+        assert!(blocked.history.blocked());
+        assert_eq!(blocked.next_account_relay(), None);
         assert!(queue.defer(other));
         assert_eq!(queue.next_retry(), Some(at));
         assert_eq!(queue.start_next(), None);

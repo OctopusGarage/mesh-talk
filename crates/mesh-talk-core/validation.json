@@ -4819,6 +4819,7 @@
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
             "control_history_budget_",
             "account_recovery_shares_history_limits_and_rotates_only_attempted_relays",
+            "account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window",
             "account_recovery_resumes_partial_recipient_beyond_view_capacity",
             "file_dispatch_has_a_distinct_publication_priority_key",
             "file_dispatch_segment_probes_recheck_each_reply_before_progress",

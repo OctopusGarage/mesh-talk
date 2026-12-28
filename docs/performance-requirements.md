@@ -2577,9 +2577,13 @@ This window is independent of the channel control worker. Keep two bounded
 timestamp queues and one deadline for the account queue, one relay position
 per pending group and at most two active decisions. No periodic work runs
 for an empty queue. Grant live priority only to the original 15-second
-request. A long recovery can take more windows. Check this separately from
-interactive delivery. Exercise
+request. A long recovery can take more windows. On budget refusal, resume at
+the first unfinished recipient, including when the other worker exhausts the
+window between recipients. A failed route yields its place. Neither position
+grants authority or proves delivery. Check this separately from interactive
+delivery. Exercise
 `account_recovery_shares_history_limits_and_rotates_only_attempted_relays`
+and `account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window`
 and `account_recovery_resumes_partial_recipient_beyond_view_capacity`
 and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`
 alongside the interrupted publication and segmented repair fixtures.

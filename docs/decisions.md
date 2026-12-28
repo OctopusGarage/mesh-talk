@@ -48,7 +48,9 @@ and keeps the existing first-failure workflow as the only automated retry owner.
 
 A confirmation target survives the original interactive request. Give
 background account fanout its own shared rolling history budget, including
-targeted recovery. The profile publisher also needs its own window because
+targeted recovery. Resume at the first unfinished recipient on exhaustion
+because another worker may consume the last slot between recipients.
+The profile publisher also needs its own window because
 its relay fallback can visit DM history. Keep exact custody checks and
 direct sends independent.
 See [scheduled work](architecture/scheduled-work.md).

@@ -457,6 +457,7 @@ pub(in crate::node) struct ControlReplayTargets {
     relay: std::sync::atomic::AtomicU32,
     first_relay: usize,
     attempted: std::sync::atomic::AtomicUsize,
+    completed: std::sync::atomic::AtomicUsize,
 }
 
 impl ControlReplayTargets {
@@ -476,11 +477,17 @@ impl ControlReplayTargets {
     }
 
     pub(in crate::node) fn next_account_relay(&self) -> Option<usize> {
-        let attempted = self.attempted.load(std::sync::atomic::Ordering::Relaxed);
-        // Resume the interrupted recipient before a large rotation displaces
-        // its partial rank page. A failed route instead yields to its successor.
+        use std::sync::atomic::Ordering::Relaxed;
+        let attempted = self.attempted.load(Relaxed);
+        // A sibling can exhaust the shared window between recipients. Resume
+        // at the first unfinished one, even if it hasn't started yet. A route
+        // failure still yields to its successor.
         (attempted != 0).then(|| {
-            let advance = attempted - usize::from(self.history.refused_at().is_some());
+            let advance = if self.history.refused_at().is_some() {
+                self.completed.load(Relaxed)
+            } else {
+                attempted
+            };
             self.first_relay.wrapping_add(advance)
         })
     }
@@ -501,6 +508,7 @@ impl ControlReplayTargets {
             relay: Default::default(),
             first_relay: 0,
             attempted: Default::default(),
+            completed: Default::default(),
         }
     }
 
@@ -545,6 +553,8 @@ impl ControlReplayTargets {
     pub(in crate::node) fn finish_relay(&self, peer: &PublicIdentity) {
         self.relay
             .fetch_or(self.bit(peer), std::sync::atomic::Ordering::Relaxed);
+        self.completed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -613,6 +623,7 @@ impl ChannelControlReplay {
             .copied()
             .unwrap_or_default();
         *targets.attempted.get_mut() = 0;
+        *targets.completed.get_mut() = 0;
         if targets.history.refused_at().is_some() {
             targets.history = self.history.new_attempt();
         }

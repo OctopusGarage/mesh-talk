@@ -3436,8 +3436,10 @@ inside the write transaction. See the file book `group_custody_dispatch_` tests.
 A retry for one failed member should not reopen all successful routes.
 Apply the scheduler's bounds to every background caller, including replay
 of a persisted request with a target ID. Only a live request can grant
-interactive priority. Exercise concurrent workers, exhaustion, a new
-revision and resumption on the owning queue. See the account fanout tests
+interactive priority. Exercise shared budget exhaustion before the first
+item, during an item and between items. Only the unfinished item needs to
+resume. Check a new revision and resumption on the owning queue. See the
+account fanout tests
 and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`.
 The group control owner keeps bounded, expiring scheduling progress by
 device and by transport path. Validate the original target set, clear
