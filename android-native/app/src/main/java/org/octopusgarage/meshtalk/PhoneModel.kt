@@ -119,6 +119,14 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
         alias, reason -> finishSession(alias, reason)
     }
+    val contactDirectory = ContactDirectory(messageAccess, active = {
+        foregroundLan != null && !away.covered && !switching.busy && ui.me != null
+    }, selection = { id ->
+        val me = ui.me
+        if (me == null || ui.peer?.accountId != id || ui.loading || ui.sending || ui.pendingSend != null ||
+            groups.view != null) null
+        else ui.timeline.contactSelection(ui.lockGeneration, me.accountId, me.deviceId, id)
+    })
     val personalPermissions = PersonalPermissions(messageAccess) {
         foregroundLan != null && !away.covered && !switching.busy && ui.me != null
     }
@@ -201,7 +209,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                                 // Failure of a preference file cannot lock the user out of chat.
                             }
                         }
-                        val timeline = if (peer != null && page != null) {
+                        val timeline = if (peer != null && page != null && !inbox.selectedExcluded) {
                             page.load { owner.messageWindow(peer.accountId, it) }
                         } else null
                         Triple(inbox, timeline, owner.identity())
@@ -229,7 +237,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     if (switching.view?.sources?.isEmpty() == true && inbox.hasNearby) {
                         switching.scan()
                     }
-                    if (selection == screen && peer != null) {
+                    if (selection == screen && peer != null && inbox.selectedExcluded) {
+                        // A linked removal closes the same screen as a local
+                        // one. Preserve unsent drafts through the normal exit.
+                        back()
+                    } else if (selection == screen && peer != null) {
                         val current = rows?.takeIf { ui.timeline === page }
                         ui = ui.copy(
                             timeline = current ?: ui.timeline,

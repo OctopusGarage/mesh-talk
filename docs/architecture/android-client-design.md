@@ -725,6 +725,38 @@ across categories. The phone keeps only account labels for this session.
 An unchanged read skips cloning and decoding the records. Drop the
 projection on lock and reopen from the journal. No polling is needed.
 
+### Hide or delete a contact
+
+Use [personal conversation removal](../features/privacy-controls.md) from
+the open contact's details. **Hide on this phone** removes the account
+from Chats, Nearby, search and new message alerts here. It keeps received
+messages, calls, shared groups, drafts and history. Keep up to 4,096
+account IDs in an encrypted snapshot scoped to the local profile, account
+and device. Load it once on first directory use. Reopen and check the staged
+snapshot before publishing a change. Fail the directory read on an unreadable
+existing policy. Never replace it with an empty list.
+
+**Delete contact** uses Core's authenticated personal controls across
+linked devices. History cleanup is off by default. Show its irreversible
+effect separately. Each device applies the cleanup to its own history
+when processing the control. A disconnected sibling may still have its
+copy. The other account keeps its records. A device returning to Nearby
+cannot reopen the conversation. A new private message or explicit reopen
+can. Neither operation grants contact permissions or changes membership.
+
+Bind confirmation to the unlocked device, peer and current end of history,
+including an empty page. Refuse pending sends and outstanding transfers.
+Project completed removals from Core's personal index after a document
+change, without reloading transcripts or launching another listener.
+If the open account is excluded, exit through normal draft preservation.
+Losing presence alone leaves the chat open.
+
+**Hidden and deleted contacts** lists the two choices separately, 12
+identities per page. Removing one filter preserves the other. Check current
+ownership and removal state again before restoring. Reopening cannot
+recover erased history. Test a large personal index and idle cost after
+repeated restores on hardware.
+
 ### Browse conversations and follow replies
 
 [Chats and Nearby](../../crates/mesh-talk-mobile-ffi/src/chat/directory.rs)

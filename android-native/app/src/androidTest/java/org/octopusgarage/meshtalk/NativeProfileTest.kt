@@ -6,6 +6,7 @@ import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
 import uniffi.mesh_talk_mobile.AppearanceField
+import uniffi.mesh_talk_mobile.ContactChange
 import uniffi.mesh_talk_mobile.ForwardSelection
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
@@ -385,6 +386,11 @@ class NativeProfileTest {
             val original = MobileSession.open(path, first, "Original").use { phone ->
                 phone.saveDraft(peer, "Original draft", null)
                 val id = phone.identity()
+                val page = Timeline(phone.messageWindow(peer, null))
+                val review = requireNotNull(page.contactSelection(1, id.accountId, id.deviceId, peer)).review
+                phone.changeContact(review, ContactChange.HIDE)
+                assertTrue(phone.inboxPage(false, null, peer).selectedExcluded)
+                assertEquals(1u, phone.inbox().total)
                 assertThrows(MobileException.Busy::class.java) {
                     MobileSession.register(path, "second", second, "Second").close()
                 }
@@ -407,11 +413,23 @@ class NativeProfileTest {
             }
             MobileSession.open(path, first, null).use { phone ->
                 assertEquals(original, phone.identity())
+                val hidden = phone.managedContacts(false, 0u).rows.single()
+                assertEquals(peer, hidden.accountId)
+                phone.restoreContact(hidden)
                 assertEquals("Original draft", phone.draft(peer).text)
+                assertEquals(2u, phone.inbox().total)
+                val page = Timeline(phone.messageWindow(peer, null))
+                val review = requireNotNull(page.contactSelection(2, original.accountId, original.deviceId, peer)).review
+                phone.changeContact(review, ContactChange.DELETE)
+                assertTrue(phone.inboxPage(false, null, peer).selectedExcluded)
+                phone.restoreContact(phone.managedContacts(true, 0u).rows.single())
+                assertEquals(2u, phone.inbox().total)
                 phone.lock()
             }
             MobileSession.signIn(path, "second", second, null).use { phone ->
                 assertEquals(other, phone.identity())
+                assertTrue(phone.managedContacts(false, 0u).rows.isEmpty())
+                assertTrue(phone.managedContacts(true, 0u).rows.isEmpty())
                 assertTrue(phone.draft(peer).text.isEmpty())
                 phone.lock()
             }

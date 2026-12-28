@@ -8,6 +8,29 @@ import uniffi.mesh_talk_mobile.CallLine
 import uniffi.mesh_talk_mobile.CallResult
 
 class TimelineTest {
+    @Test fun aContactReviewAlsoWorksForAnEmptyConversationAndBindsTheDeviceAndTail() {
+        fun selection(timeline: Timeline, device: String = "a", peer: String = "alex", epoch: Long = 4) =
+            timeline.contactSelection(epoch, "me", device, peer)
+        // page() alone represents a missing jump target. A real empty
+        // conversation has a successful window and no latest message.
+        val empty = Timeline(page().copy(missing = false))
+        val initial = requireNotNull(selection(empty))
+        assertNull(initial.review.latestId)
+        assertNull(selection(empty, peer = "me"))
+        assertNull(selection(Timeline()))
+        assertNull(selection(empty.copy(busy = true)))
+        assertNull(selection(Timeline(page().copy(newer = true, missing = false))))
+        assertNull(selection(Timeline(page().copy(missing = true))))
+        assertNotEquals(initial, selection(empty, device = "b"))
+        assertNotEquals(initial, selection(empty, peer = "other"))
+        assertNotEquals(initial, selection(empty, epoch = 5))
+        val chat = Timeline(page("first", "last"))
+        val selected = requireNotNull(selection(chat))
+        assertEquals("last", selected.review.latestId)
+        assertNotEquals(selected, selection(Timeline(page("first", "new"))))
+        assertNotEquals(selected, selection(Timeline(page("first", "last").copy(historyRevision = 9uL))))
+    }
+
     @Test fun localRetentionHidesMessagesWithoutTurningThemIntoDisappearingMessages() {
         val initial = page("older", "newer", "both")
         val rows = initial.messages

@@ -310,7 +310,12 @@ impl MobileSession {
 
     pub fn find_messages(&self, account_id: String, query: String) -> Result<MessageMatches> {
         key(&account_id)?;
-        self.access(|s, _| s.matches_in(MessageDestination::Account(account_id), &query))
+        self.access(|s, _| {
+            if s.contact_excluded(&account_id)? {
+                return Err(MobileError::Unavailable);
+            }
+            s.matches_in(MessageDestination::Account(account_id), &query)
+        })
     }
 
     pub fn find_group_messages(&self, group: String, query: String) -> Result<MessageMatches> {
@@ -325,7 +330,12 @@ impl MobileSession {
         account_id: String,
         anchor: Option<String>,
     ) -> Result<MessageWindow> {
-        self.access(|state, _| state.window(account_id, anchor))
+        self.access(|state, _| {
+            if state.contact_excluded(&account_id)? {
+                return Err(MobileError::Unavailable);
+            }
+            state.window(account_id, anchor)
+        })
     }
 }
 

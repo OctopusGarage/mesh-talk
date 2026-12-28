@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">保存済みの承認を解除します。ブロックは有効なままです。それ以外は全体設定に従います。</string>
     <string name="privacy_offline">新たに許可するには近くの端末に接続してください。</string>
     <string name="privacy_error">権限を確認できません。近くの端末に接続してから開き直してください。</string>
+    <string name="contact_management">非表示・削除した連絡先</string>
+    <string name="contact_hide">この端末で非表示にする</string>
+    <string name="contact_hide_scope">この端末の一覧とチャット検索から非表示になります。メッセージや着信は引き続き届きます。履歴や共通のグループはそのままです。</string>
+    <string name="contact_delete">連絡先を削除</string>
+    <string name="contact_delete_scope">リンク済みの端末からもこのチャットを削除します。新しい個別メッセージが届くと再び表示される場合があります。着信や共通のグループ、相手の履歴には影響しません。</string>
+    <string name="contact_delete_history">この端末とリンク済み端末の履歴も消去</string>
+    <string name="contact_delete_warning">各端末が要求を処理したときにその端末の履歴を消去します。消去した履歴は復元できません。</string>
+    <string name="contact_deleted">削除した連絡先を表示</string>
+    <string name="contact_reopen">チャットを再開</string>
+    <string name="contact_reopen_scope">リンク済みの端末でも再開します。消去した履歴は復元されず、この端末の非表示設定は変わりません。履歴のない相手は近くにいるときだけ表示される場合があります。</string>
+    <string name="contact_unhide">この端末で再表示</string>
+    <string name="contact_none">この一覧に連絡先はありません</string>
 </resources>

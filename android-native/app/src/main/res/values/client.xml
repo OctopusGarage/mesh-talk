@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">Remove the saved approval. A block stays active. Otherwise your general settings apply.</string>
     <string name="privacy_offline">Connect to Nearby to grant a new permission.</string>
     <string name="privacy_error">Couldn’t confirm these permissions. Connect to Nearby and reopen this screen.</string>
+    <string name="contact_management">Hidden and deleted contacts</string>
+    <string name="contact_hide">Hide on this phone</string>
+    <string name="contact_hide_scope">Hidden contacts stay out of lists and chat search on this phone. You still receive messages and calls. History and shared groups stay intact.</string>
+    <string name="contact_delete">Delete contact</string>
+    <string name="contact_delete_scope">Removes this chat on linked devices too. A new private message can bring it back. Calls, shared groups and copies held by the other person are unaffected.</string>
+    <string name="contact_delete_history">Also clear history here and on linked devices</string>
+    <string name="contact_delete_warning">Each device clears its own copy when it processes this request. Cleared history cannot be recovered.</string>
+    <string name="contact_deleted">Show deleted contacts</string>
+    <string name="contact_reopen">Reopen chat</string>
+    <string name="contact_reopen_scope">Reopening applies to linked devices. It cannot recover cleared history or undo a separate hide on this phone. Empty chats may only appear when the contact is nearby.</string>
+    <string name="contact_unhide">Unhide on this phone</string>
+    <string name="contact_none">No contacts in this list</string>
 </resources>

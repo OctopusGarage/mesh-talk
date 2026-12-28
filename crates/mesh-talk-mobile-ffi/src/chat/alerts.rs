@@ -59,6 +59,9 @@ impl State {
         let mut groups = BTreeMap::new();
         alerts.hints.retain_mut(|hint| {
             let chat = &hint.chat;
+            if chat.len() == 32 && self.excluded_from_inbox(chat) {
+                return false;
+            }
             let Some(arrival) = self.unread(chat).and_then(|ids| ids.get(&hint.id)) else {
                 return false;
             };

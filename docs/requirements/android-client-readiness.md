@@ -71,6 +71,13 @@ applies only to the paired PWA. All Android release gates remain open.
   sender, direct and relayed traffic, stale edits, offline revocation,
   failed first initialization, unlock and the existing history. Verify
   an incoming call and file offer on both sides of the policy change.
+- Run `contact_visibility_` and `TimelineTest`. Hide a contact on one
+  phone, receive another message, check both lists, search and alerts,
+  then unhide. Verify a draft after lock, a corrupt local policy,
+  a stale history confirmation and the second page of hidden contacts.
+  Delete with and without cleanup across linked devices. Check discovery,
+  an incoming message, explicit reopening and the other account's history.
+  Repeat with a disconnected sibling and a pending send.
 - Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
   `contact_edits_follow_explicit_sibling_consent_without_history`.
   Pin a later-page contact, change its nickname offline and restart.

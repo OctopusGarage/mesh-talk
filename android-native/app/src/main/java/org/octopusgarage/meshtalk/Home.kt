@@ -270,6 +270,8 @@ internal fun Home(
         ) { choice = null }
         null -> Unit
     }
+    var managing by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (managing) ManagedContactsDialog(phone.contactDirectory) { managing = false }
     var permissions by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
     if (permissions) PermissionDialog(phone.personalPermissions, ui.network == NetworkState.Active) { permissions = false }
     var storage by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
@@ -322,6 +324,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.privacy_title)) }, onClick = {
                     menu = false
                     permissions = true
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.contact_management)) }, onClick = {
+                    menu = false
+                    managing = true
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.history_settings)) }, onClick = {
                     menu = false

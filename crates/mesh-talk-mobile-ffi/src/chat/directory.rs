@@ -4,12 +4,17 @@ use super::*;
 use crate::MobileSession;
 use std::collections::BTreeSet;
 
+pub(super) mod visibility;
+
 const PAGE: usize = 48;
 
 #[derive(uniffi::Record)]
 pub struct Inbox {
     pub people: Vec<Person>,
     pub selected: Option<Person>,
+    /// An ordinary offline peer may be absent too. Only an explicit
+    /// visibility choice invalidates the open conversation.
+    pub selected_excluded: bool,
     pub previous: Option<String>,
     pub next: Option<String>,
     pub start: u32,
@@ -27,6 +32,7 @@ pub struct Inbox {
 pub(crate) struct Contacts {
     calls: mesh_talk_core::node::CallActivity,
     labels: contacts::Labels,
+    visibility: visibility::Visibility,
     history: Option<(u64, BTreeMap<String, u64>)>,
     drafts: Option<([u8; 32], BTreeSet<String>)>,
     previews: BTreeMap<String, (DocumentVersion, Option<String>)>,
@@ -146,11 +152,20 @@ impl State {
     }
 
     pub(super) fn known_recipient(&mut self, id: &str) -> Result<bool> {
-        Ok(self.history_contacts()?.contains_key(id) || self.nearby()?.contains_key(id))
+        Ok(!self.contact_excluded(id)?
+            && (self.history_contacts()?.contains_key(id) || self.nearby()?.contains_key(id)))
     }
 
     pub(super) fn listed_contact(&mut self, id: &str) -> Result<bool> {
-        if self.known_recipient(id)? || self.pending_contacts()?.contains(id) {
+        if self.contact_excluded(id)? {
+            return Ok(false);
+        }
+        self.node.refresh_call_activity(&mut self.contacts.calls);
+        if self.contacts.calls.clocks().contains_key(id)
+            || self.history_contacts()?.contains_key(id)
+            || self.nearby()?.contains_key(id)
+            || self.pending_contacts()?.contains(id)
+        {
             return Ok(true);
         }
         self.index_drafts()?;
@@ -254,6 +269,8 @@ impl State {
     }
 
     fn search_targets(&mut self, first: Option<String>) -> Result<SearchTargets> {
+        self.load_visibility()?;
+        self.history_contacts()?;
         self.contacts.labels.refresh(&self.node);
         let own = self.node.account_id();
         let nearby = self.nearby()?;
@@ -270,9 +287,13 @@ impl State {
         }
         let take = PAGE + 1 - ids.len();
         ids.extend(
-            self.history_contacts()?
+            self.contacts
+                .history
+                .as_ref()
+                .expect("history loaded")
+                .1
                 .range(start..)
-                .filter(|(id, _)| **id != own)
+                .filter(|(id, _)| **id != own && !self.contacts.visibility.excludes(id))
                 .take(take)
                 .map(|(id, _)| id.clone()),
         );
@@ -285,6 +306,11 @@ impl State {
         Ok(SearchTargets { people, next })
     }
 
+    // Alert projection follows people() under the same session guard.
+    pub(super) fn excluded_from_inbox(&self, id: &str) -> bool {
+        self.contacts.visibility.excludes(id)
+    }
+
     pub(crate) fn people(
         &mut self,
         nearby_only: bool,
@@ -295,6 +321,7 @@ impl State {
             key(id)?;
         }
         let own = self.node.account_id();
+        self.load_visibility()?;
         let nearby = self.nearby()?;
         self.history_contacts()?;
         self.node.refresh_call_activity(&mut self.contacts.calls);
@@ -308,14 +335,17 @@ impl State {
         // Names and presence can change at any moment. Cursors use account
         // IDs, and chats always have the local account at the beginning.
         let ids: Vec<&String> = if nearby_only {
-            nearby.keys().collect()
+            nearby
+                .keys()
+                .filter(|id| !self.contacts.visibility.excludes(id))
+                .collect()
         } else {
             let mut chats: Vec<_> = history
                 .keys()
                 .chain(calls.keys())
                 .chain(drafts)
                 .chain(&pending)
-                .filter(|id| **id != own)
+                .filter(|id| **id != own && !self.contacts.visibility.excludes(id))
                 .collect();
             chats.sort_unstable_by_key(|id| {
                 (
@@ -339,7 +369,11 @@ impl State {
             .take(PAGE)
             .map(|id| person(id))
             .collect::<Result<Vec<_>>>()?;
+        let selected_excluded = selected
+            .as_ref()
+            .is_some_and(|id| self.contacts.visibility.excludes(id));
         let selected = selected
+            .filter(|_| !selected_excluded)
             .filter(|id| {
                 id == &own
                     || history.contains_key(id)
@@ -364,6 +398,7 @@ impl State {
         Ok(Inbox {
             people,
             selected,
+            selected_excluded,
             previous: (start > 0).then(|| ids[start.saturating_sub(PAGE)].clone()),
             next: ids.get(start + PAGE).map(|id| (*id).clone()),
             start: start as u32,

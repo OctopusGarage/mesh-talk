@@ -233,6 +233,9 @@ impl MobileSession {
     pub fn call_targets(&self, account: String) -> Result<Vec<String>> {
         key(&account)?;
         self.access(|s, _| {
+            if s.contact_excluded(&account)? {
+                return Err(MobileError::Unavailable);
+            }
             Ok(s.call_peers()?
                 .into_iter()
                 .filter_map(|(device, (id, _))| (id == account).then_some(device))

@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">Elimina la aprobación guardada. El bloqueo seguirá activo. En los demás casos se aplican los ajustes generales.</string>
     <string name="privacy_offline">Conéctate a dispositivos cercanos para dar un permiso nuevo.</string>
     <string name="privacy_error">No se pudieron confirmar los permisos. Conéctate a dispositivos cercanos y vuelve a abrir la pantalla.</string>
+    <string name="contact_management">Contactos ocultos y eliminados</string>
+    <string name="contact_hide">Ocultar en este teléfono</string>
+    <string name="contact_hide_scope">Los contactos ocultos no aparecen en las listas ni en las búsquedas de chats de este teléfono. Sigues recibiendo mensajes y llamadas. Se conservan el historial y los grupos en común.</string>
+    <string name="contact_delete">Eliminar contacto</string>
+    <string name="contact_delete_scope">El chat también se elimina en los dispositivos vinculados. Un mensaje privado nuevo puede hacer que reaparezca. No afecta a las llamadas, los grupos en común ni al historial de la otra persona.</string>
+    <string name="contact_delete_history">Borrar también el historial en este teléfono y los dispositivos vinculados</string>
+    <string name="contact_delete_warning">Cada dispositivo borra su copia al procesar la solicitud. El historial borrado no se puede recuperar.</string>
+    <string name="contact_deleted">Mostrar contactos eliminados</string>
+    <string name="contact_reopen">Volver a abrir el chat</string>
+    <string name="contact_reopen_scope">El chat se vuelve a abrir en los dispositivos vinculados. El historial borrado no se recupera y el contacto sigue oculto si lo ocultaste en este teléfono. Los chats vacíos pueden aparecer solo cuando el contacto esté cerca.</string>
+    <string name="contact_unhide">Dejar de ocultar en este teléfono</string>
+    <string name="contact_none">No hay contactos en esta lista</string>
 </resources>

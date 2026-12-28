@@ -34,6 +34,7 @@ pub use chat::groups::{
     MobileGroupCreation, OperationState, TemporaryRule, TemporaryWindow,
 };
 pub use chat::{ContactAccess, PermissionAction, PermissionReview, PersonalPolicy, ReplyAccess};
+pub use chat::{ContactChange, ContactReview, ManagedContact, ManagedContacts};
 pub use chat::{
     ContactLabel, ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord, SearchTargets,
 };

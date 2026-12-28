@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">Remove a aprovação salva. O bloqueio continuará ativo. Nos demais casos, valem as configurações gerais.</string>
     <string name="privacy_offline">Conecte-se a dispositivos próximos para conceder uma nova permissão.</string>
     <string name="privacy_error">Não foi possível confirmar as permissões. Conecte-se a dispositivos próximos e reabra esta tela.</string>
+    <string name="contact_management">Contatos ocultos e excluídos</string>
+    <string name="contact_hide">Ocultar neste celular</string>
+    <string name="contact_hide_scope">Os contatos ocultos não aparecem nas listas nem na busca de conversas deste celular. Você continua recebendo mensagens e chamadas. O histórico e os grupos em comum são mantidos.</string>
+    <string name="contact_delete">Excluir contato</string>
+    <string name="contact_delete_scope">A conversa também será removida nos dispositivos vinculados. Uma nova mensagem privada pode trazê-la de volta. As chamadas, os grupos em comum e o histórico da outra pessoa não mudam.</string>
+    <string name="contact_delete_history">Limpar também o histórico neste celular e nos dispositivos vinculados</string>
+    <string name="contact_delete_warning">Cada dispositivo apaga a própria cópia ao processar a solicitação. Não é possível recuperar o histórico apagado.</string>
+    <string name="contact_deleted">Mostrar contatos excluídos</string>
+    <string name="contact_reopen">Reabrir conversa</string>
+    <string name="contact_reopen_scope">A conversa é reaberta nos dispositivos vinculados. Isso não recupera o histórico apagado nem desfaz a ocultação neste celular. Conversas vazias podem aparecer apenas quando o contato estiver por perto.</string>
+    <string name="contact_unhide">Voltar a mostrar neste celular</string>
+    <string name="contact_none">Nenhum contato nesta lista</string>
 </resources>

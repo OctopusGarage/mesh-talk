@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">移除已儲存的核准。封鎖仍然有效，未封鎖時套用一般設定。</string>
     <string name="privacy_offline">連線至附近裝置後可新增回覆權限。</string>
     <string name="privacy_error">無法確認權限，請連線至附近裝置後重新開啟。</string>
+    <string name="contact_management">隱藏和刪除的聯絡人</string>
+    <string name="contact_hide">在此手機隱藏</string>
+    <string name="contact_hide_scope">隱藏後，此手機的清單與聊天搜尋將不再顯示該聯絡人。仍可收到訊息與來電，聊天記錄與共同群組不受影響。</string>
+    <string name="contact_delete">刪除聯絡人</string>
+    <string name="contact_delete_scope">已連結的裝置也會移除此對話。收到新私訊後，對話可能重新出現。來電、共同群組及對方的記錄不受影響。</string>
+    <string name="contact_delete_history">一併清除此手機與已連結裝置的記錄</string>
+    <string name="contact_delete_warning">各裝置會在處理要求時清除本機記錄。清除後無法復原。</string>
+    <string name="contact_deleted">顯示已刪除的聯絡人</string>
+    <string name="contact_reopen">重新開啟對話</string>
+    <string name="contact_reopen_scope">重新開啟會同步到已連結的裝置，無法復原已清除的記錄或取消此手機單獨設定的隱藏。沒有記錄的聯絡人可能只在附近上線時顯示。</string>
+    <string name="contact_unhide">在此手機取消隱藏</string>
+    <string name="contact_none">此清單沒有聯絡人</string>
 </resources>

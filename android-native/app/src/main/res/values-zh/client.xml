@@ -349,4 +349,16 @@
     <string name="privacy_revoke_detail">移除已保存的批准。屏蔽继续生效，未屏蔽时按通用设置处理。</string>
     <string name="privacy_offline">连接附近设备后可新增回复授权。</string>
     <string name="privacy_error">无法确认权限，请连接附近设备后重新打开。</string>
+    <string name="contact_management">隐藏和删除的联系人</string>
+    <string name="contact_hide">在本机隐藏</string>
+    <string name="contact_hide_scope">隐藏后，本机列表和聊天搜索不再显示该联系人。仍可收到消息和来电，聊天记录和共同群聊不受影响。</string>
+    <string name="contact_delete">删除联系人</string>
+    <string name="contact_delete_scope">关联设备也会移除此会话。收到新私信后，会话可能重新出现。来电、共同群聊和对方的记录不受影响。</string>
+    <string name="contact_delete_history">同时清空本机和关联设备上的记录</string>
+    <string name="contact_delete_warning">各设备会在处理请求时清空本地记录。清空后无法恢复。</string>
+    <string name="contact_deleted">显示已删除的联系人</string>
+    <string name="contact_reopen">重新打开会话</string>
+    <string name="contact_reopen_scope">重新打开会同步到关联设备，无法恢复已清空的记录或取消本机单独设置的隐藏。没有记录的联系人可能只在附近在线时显示。</string>
+    <string name="contact_unhide">在本机取消隐藏</string>
+    <string name="contact_none">此列表中没有联系人</string>
 </resources>

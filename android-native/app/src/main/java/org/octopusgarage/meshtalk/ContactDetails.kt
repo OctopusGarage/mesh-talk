@@ -42,6 +42,12 @@ internal fun ContactDetails(
         ClearHistoryDialog(phone.localHistory, request, selection, label, close)
         return
     }
+    val contact = if (self) null else phone.contactDirectory.review(peer.accountId)
+    var change by remember(peer.accountId) { mutableStateOf<ContactDecision?>(null) }
+    change?.let { decision ->
+        ChangeContactDialog(phone.contactDirectory, peer.name, decision, contact) { change = null }
+        return
+    }
     var permissions by remember(peer.accountId) { mutableStateOf(false) }
     if (!self && permissions) {
         PermissionDialog(phone.personalPermissions, connected, peer) { permissions = false }
@@ -85,6 +91,14 @@ internal fun ContactDetails(
                         failed = false
                     }
                     Text(stringResource(R.string.contact_privacy), style = MaterialTheme.typography.bodySmall)
+                }
+                if (!self) {
+                    OutlinedButton(enabled = !saving && contact != null, onClick = {
+                        contact?.let { change = ContactDecision(it, delete = false) }
+                    }) { Text(stringResource(R.string.contact_hide)) }
+                    TextButton(enabled = !saving && contact != null, onClick = {
+                        contact?.let { change = ContactDecision(it, delete = true) }
+                    }) { Text(stringResource(R.string.contact_delete), color = LocalMeshColors.current.destructive) }
                 }
                 if (failed || stale) Text(
                     stringResource(R.string.contact_unavailable), color = MaterialTheme.colorScheme.error,

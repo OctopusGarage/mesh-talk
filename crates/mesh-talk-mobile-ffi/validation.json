@@ -53,6 +53,10 @@
             "reference": "docs/architecture/android-client-design.md#control-personal-messages-and-calls"
           },
           {
+            "name": "Keep hidden contacts local and honor authenticated contact removal across linked devices. Discovery must never restore an excluded account.",
+            "reference": "docs/architecture/android-client-design.md#hide-or-delete-a-contact"
+          },
+          {
             "name": "An Android permission prompt may consume one leave hint. A background stop and a later Home press still lock.",
             "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
           },

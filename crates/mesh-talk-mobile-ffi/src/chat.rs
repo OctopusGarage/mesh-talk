@@ -19,6 +19,7 @@ mod forwarding;
 pub use forwarding::{ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord};
 pub(crate) mod groups;
 pub(crate) use directory::Contacts;
+pub use directory::visibility::{ContactChange, ContactReview, ManagedContact, ManagedContacts};
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
 mod permissions;
