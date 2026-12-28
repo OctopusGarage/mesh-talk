@@ -478,6 +478,14 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+## Reuse checked scope metadata within a committed source
+
+A repository may reuse a history binding during network validation or
+the last exact event-kind lookup for an unchanged conversation. Each
+lookup checks the leased connection and committed version. Keep live
+account, channel, policy and protocol checks with their respective owners.
+Neither observation survives reopening the profile.
+
 ## Share the committed mailbox repair revision
 
 Mailbox receipts and network authority use the same repair and source

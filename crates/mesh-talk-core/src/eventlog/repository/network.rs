@@ -122,19 +122,25 @@ impl EventRepository {
     }
 
     // The caller supplies the committed source from this same read guard.
+    fn committed_history_binding(
+        &self,
+        conversation: &ConversationId,
+        source: Option<CommittedSource>,
+    ) -> Option<HistorySyncBinding> {
+        let source = source?;
+        let last = self.history_binding.try_lock().ok()?;
+        let (recorded, binding) = last.as_ref()?;
+        (*recorded == source && binding.conversation == *conversation).then(|| binding.clone())
+    }
+
     pub(super) fn cached_history_binding_on(
         &self,
         c: &Connection,
         conversation: &ConversationId,
         source: Option<CommittedSource>,
     ) -> Result<HistorySyncBinding, LogError> {
-        if let Some(source) = source
-            && let Ok(last) = self.history_binding.try_lock()
-            && let Some((recorded, binding)) = last.as_ref()
-            && *recorded == source
-            && binding.conversation == *conversation
-        {
-            return Ok(binding.clone());
+        if let Some(binding) = self.committed_history_binding(conversation, source) {
+            return Ok(binding);
         }
         let binding = self.history_sync_binding_on(c, conversation)?;
         if let Some(source) = source
@@ -208,7 +214,7 @@ impl EventRepository {
         {
             return Ok(Some(source));
         }
-        self.validate_network_on(c, view)?;
+        self.validate_network_with_source_on(c, view, source)?;
         if let Some(job) = logical_job {
             self.require_selection_order_on(c, view, job)?;
         }
@@ -228,20 +234,38 @@ impl EventRepository {
         c: &Connection,
         view: &NetworkView,
     ) -> Result<(), LogError> {
+        self.validate_network_with_source_on(c, view, None)
+    }
+
+    fn validate_network_with_source_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        source: Option<CommittedSource>,
+    ) -> Result<(), LogError> {
         if view.binding.store_uuid != self.store_uuid || view.binding.domain != self.domain {
             return Err(LogError::StaleCursor);
         }
-        if self
-            .scope_with_expected_epoch_on(c, &view.binding.conversation, Some(view.binding.epoch))?
-            .is_some_and(|s| s.lifecycle == 1)
-        {
+        // A current history stamp already checked the scope and retirement job.
+        // A finite view tolerates appends but never retirement or a new epoch.
+        let conversation = &view.binding.conversation;
+        let active = match self.committed_history_binding(conversation, source) {
+            Some(binding) => match binding.scope {
+                Some((_, epoch, lifecycle)) => epoch == view.binding.epoch && lifecycle == 0,
+                None => view.binding.epoch == 0,
+            },
+            None => self
+                .scope_with_expected_epoch_on(c, conversation, Some(view.binding.epoch))?
+                .is_none_or(|s| s.lifecycle == 0),
+        };
+        if !active {
             return Err(LogError::StaleCursor);
         }
         // A source cutoff freezes membership, not the minimum supported wire
         // protocol. A newly required control invalidates an older capability
         // binding before even its cached fingerprint or Have can be handed off.
         // Read fixed metadata only; ordinary appends retain this finite view.
-        // Scope/retirement authority was checked above under this same guard.
+        // Scope/retirement authority was checked above for this same source.
         // Read metadata and the covering kind-index probe together without
         // re-entering helpers that each repeat the two scope queries. This
         // observation is local to this validation, never retained in the view.

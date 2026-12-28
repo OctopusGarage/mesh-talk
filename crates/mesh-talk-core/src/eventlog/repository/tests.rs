@@ -52,6 +52,79 @@ fn original_file_head_survives_reopen_and_retires_with_exact_event() {
 }
 
 #[test]
+fn kind_probe_reuses_only_committed_scope_and_kind() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let writer = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let root = event(&identity, 1, vec![], 1, EventKind::Message);
+    let scope = root.conversation_id;
+    let kind = EventKind::MembershipChange;
+    let change = event(&identity, 2, vec![root.id], 2, kind);
+    repo.append(&root).unwrap();
+    let steps = || {
+        db.read(|c| {
+            Ok(c.prepare_cached(metadata::HAS_KIND_SQL)?
+                .get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap()
+    };
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    let cold = steps();
+    assert!(cold > 0);
+    let checks = repo.scope_queries.load(Ordering::Relaxed);
+    for _ in 0..32 {
+        assert!(!repo.has_kind(&scope, kind).unwrap());
+    }
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), checks);
+    assert_eq!(steps(), cold);
+
+    let busy = repo.last_kind_probe.lock().unwrap();
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    drop(busy);
+    assert!(steps() > cold);
+    assert!(repo.has_kind(&scope, EventKind::Message).unwrap());
+    assert!(
+        !repo
+            .has_kind(&ConversationId::new([2; 32]), EventKind::Message)
+            .unwrap()
+    );
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+
+    // The writer's uncommitted insert must be visible only inside its own
+    // transaction. It must not replace the last committed negative result.
+    let result = db.transaction(|c| {
+        writer.append_on(c, &change)?;
+        assert!(repo.has_kind_on(c, &scope, kind)?);
+        assert!(
+            !repo
+                .last_kind_probe
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .present
+        );
+        Err::<(), _>(LogError::StaleCursor)
+    });
+    assert!(matches!(result, Err(LogError::StaleCursor)));
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    writer.append(&change).unwrap();
+    assert!(repo.has_kind(&scope, kind).unwrap());
+    let warm = steps();
+    assert!(repo.has_kind(&scope, kind).unwrap());
+    assert_eq!(steps(), warm);
+    writer.begin_retirement(&scope).unwrap();
+    assert!(matches!(
+        repo.has_kind(&scope, kind),
+        Err(LogError::ConversationRetiring)
+    ));
+}
+
+#[test]
 fn count_and_last_id_matches_clock_order_without_body_reads() {
     let dir = tempfile::tempdir().unwrap();
     let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();

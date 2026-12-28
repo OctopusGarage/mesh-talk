@@ -205,6 +205,12 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+An independent checkout may reuse a scope validated by the preceding
+history stamp under the same committed version, repository and conversation.
+Check the epoch, retirement status, wire capabilities and logical order.
+A busy hint or an uncommitted transaction takes the live path. After an
+unrelated append require one scope query across the stamp and validation in
+`network_validation_reuses_only_the_current_history_scope`.
 For a bound session checking out an unchanged, complete ordinary range,
 compute one exact history stamp after activation and validate the participant
 once. Share that stamp only within this synchronous checkout. A fallback
@@ -3169,6 +3175,14 @@ and the local channel checkpoint together. A foreign profile fails closed.
 16 guards with eight for eight direct offers and exercises a later membership
 change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
+
+Retain one indexed kind result per leased repository, including absence.
+Reuse requires the exact conversation, kind, committed MAIN version and
+source epoch. Keep the database guard and the direct offer's account and
+local checkpoint checks. An unchanged sequence of 32 probes after warmup
+must add zero scope queries and zero kind statement steps. Exercise busy
+hints, uncommitted appends, rollback and retirement in
+`kind_probe_reuses_only_committed_scope_and_kind`.
 
 The consent discovery cursor alone may wrap to the first eight offers.
 For a warm, complete first page of zero to seven offers with no cursor
