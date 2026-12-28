@@ -971,6 +971,18 @@ the real virtualizer in `useConversationViewport.test.ts`. Exercise replacement
 of the list, hidden and minimized updates, and resumption separately. Count
 observer callbacks and layout reads independently of process disk counters.
 
+With mounted attachment cards, simulate five hidden minutes and ten
+invalidation rounds in `fileAvailability.test.ts` and `mediaFileRead.test.ts`.
+Require zero display status and media reads while hidden, including between
+status pages and before fallback. Count download-only IDs separately.
+Resume once on activation. A timed-out watcher holds one native request
+until settlement, then admits one coalesced follow-up. Verify one empty
+reception page and acknowledgement per combined activation in `chat.test.ts`.
+Use `conversationHistory.test.ts` and `linkedAvatarOverrides.test.ts` to
+check hidden live updates, visibility changes while waiting and retirement
+of the active view. Keep explicit send reconciliation and downloads live.
+These mock IPC counts do not establish native disk usage.
+
 Compare warm and cold samples separately on each platform. Report sample counts,
 individual timings and failed attempts alongside each milestone median. For each
 milestone give the number reached out of the number attempted. Compute its median
@@ -1521,6 +1533,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    or consent binding after the wait and before upload. A superseded
    decision must produce no upload or completion hint. Exercise
    `duplex_control_miss_rechecks_a_replaced_consent_before_upload`.
+   In the incremental eight-offer loopback require eight live selections
+   on the first send and on repair with positive HAVE responses. Unchanged
+   confirmed offers require zero selections at 75 seconds. A missing HAVE
+   costs one additional exact check. Stop at the first sendable offer and
+   release all projections before waiting. A pending-only incremental page
+   can use up to eight individual parent guards to avoid inspecting a future
+   send. Full synchronous batches retain their single parent-page guard.
    Legacy file identity repair advances over at most 16 archive headers per turn.
    Read a manifest body only when its header matches the repair scope and its
    exact host and manifest still lack an identity. Preserve the page byte limit
@@ -2736,6 +2755,20 @@ Exercise shared ownership and byte refusal with
 `quiet_consent_shares_exact_scopes_and_reclaims_all_charges` and
 `quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal`.
 Keep five-minute expiry per offer and fresh send authorization.
+In `quiet_consent_pending_sweeps_keep_hits_without_displacing_confirmations`
+reserve all but 7, 8 or 512 slots for confirmations and rotate one more
+pending offer than each remaining capacity. Require at most four misses
+per warm sweep and preserve each original confirmation and expiry.
+
+Exercise a repeated private settlement in
+`relay_held_quiet_deadline_repairs_actual_silent_custody_loss`. Preserve
+five-minute recovery of a lost copy with no redundant progress notification.
+For group files check the final pending transition, competing demand and
+missing-offer handling in the authorization and file book tests.
+Measure dispatch and card lookup steps against unrelated recipients and
+files in the same account. Include absent events, NULL and changed demands.
+A repeated settlement needs one owner check. A changed settlement needs a
+second check inside its write transaction.
 
 For a page of at most eight consent controls, restore a repeated group's
 projection once per unchanged source. At most four groups can repeat.

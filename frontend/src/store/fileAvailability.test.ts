@@ -6,6 +6,8 @@ import {
   invalidateFileAvailability,
   useFileAvailability,
   markUnavailableFileError,
+  watchDownloadAvailability,
+  watchFileAvailability,
 } from "./fileAvailability";
 
 vi.mock("@/lib/api", () => ({ chat: { fileStatuses: vi.fn() } }));
@@ -44,6 +46,200 @@ it("keeps an incomplete transfer pending instead of permanently unavailable", ()
 beforeEach(() => {
   vi.resetAllMocks();
   resetFileAvailability();
+});
+
+it("parks mounted file cards through hidden invalidations and catches up once on restore", async () => {
+  vi.useFakeTimers();
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("window", new EventTarget());
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  vi.mocked(chat.fileStatuses).mockResolvedValue([
+    { file_conv: "card", ready: true, done: 1, total: 1 },
+  ]);
+  const stop = watchFileAvailability("card");
+  const retire = watchFileAvailability("retired");
+  try {
+    for (let i = 0; i < 10; i++) {
+      notifySyncInvalidation({ owner: "host", kind: "files" });
+      notifySyncInvalidation({
+        owner: "host",
+        kind: "state",
+        scope: "documents",
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    retire();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledExactlyOnceWith(["card"]);
+    expect(useFileAvailability.getState().statuses.card.ready).toBe(true);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps only download demand while hidden and restores cards behind the in-flight read", async () => {
+  vi.useFakeTimers();
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("window", new EventTarget());
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  vi.mocked(chat.fileStatuses).mockResolvedValue([]);
+  const stopCard = watchFileAvailability("card");
+  const stopShared = watchFileAvailability("shared");
+  const stopDownload = watchDownloadAvailability("shared");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledExactlyOnceWith(["shared"]);
+    await refreshFileAvailability(["explicit"]);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["explicit"]);
+    let finish!: (value: []) => void;
+    vi.mocked(chat.fileStatuses).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    notifySyncInvalidation({ owner: "host", kind: "files" });
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["shared"]);
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(3);
+    finish([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(4);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["card", "shared"]);
+    stopDownload();
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    notifySyncInvalidation({ owner: "host", kind: "files" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(4);
+  } finally {
+    stopShared();
+    stopCard();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("rechecks an interrupted background download once after saved path evictions", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), { visibilityState: "hidden" }),
+  );
+  vi.stubGlobal("window", new EventTarget());
+  let finish!: (value: []) => void;
+  vi.mocked(chat.fileStatuses)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue([
+      { file_conv: "active", ready: true, done: 1, total: 1 },
+    ]);
+  const stopCard = watchFileAvailability("hidden");
+  const stopDownload = watchDownloadAvailability("active");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    invalidateFileAvailability(["old-a"]);
+    invalidateFileAvailability(["old-b"]);
+    expect(chat.fileStatuses).toHaveBeenCalledOnce();
+    finish([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(2);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["active"]);
+    expect(useFileAvailability.getState().statuses.active.ready).toBe(true);
+  } finally {
+    stopCard();
+    stopDownload();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("retains one status read through a timeout and coalesces queued watches until native settlement", async () => {
+  vi.useFakeTimers();
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  let finish!: (value: []) => void;
+  vi.mocked(chat.fileStatuses)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const stopCard = watchFileAvailability("card");
+  const stopDownload = watchDownloadAvailability("automatic");
+  try {
+    await vi.advanceTimersByTimeAsync(10_001);
+    for (let n = 0; n < 10; n++)
+      notifySyncInvalidation({ owner: "host", kind: "files" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledOnce();
+    finish([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(2);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["card", "automatic"]);
+  } finally {
+    stopCard();
+    stopDownload();
+    vi.useRealTimers();
+  }
+});
+
+it("stops a visible status sweep between pages when the window hides", async () => {
+  vi.useFakeTimers();
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("window", new EventTarget());
+  let finish!: (value: []) => void;
+  vi.mocked(chat.fileStatuses)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const stop = Array.from({ length: 501 }, (_, i) =>
+    watchFileAvailability(String(i)),
+  );
+  try {
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.mocked(chat.fileStatuses).mock.calls[0][0]).toHaveLength(500);
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    finish([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledOnce();
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(3);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["500"]);
+  } finally {
+    for (const unwatch of stop) unwatch();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it("keeps received files unavailable until the node confirms complete bytes", async () => {
@@ -217,6 +413,49 @@ it("restarts watched reads after a generation reset during an active read", asyn
   } finally {
     stop();
     setPushStateSupport(null);
+    vi.useRealTimers();
+  }
+});
+
+it("does not let a previous runtime's stalled watcher block or release the current one", async () => {
+  vi.useFakeTimers();
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  let old!: (statuses: []) => void;
+  let current!: (statuses: []) => void;
+  vi.mocked(chat.fileStatuses)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          old = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          current = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const stopOld = watchFileAvailability("old");
+  stopOld();
+  await vi.advanceTimersByTimeAsync(10_001);
+  resetFileAvailability();
+  const stopCurrent = watchFileAvailability("current");
+  try {
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(2);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["current"]);
+    old([]);
+    await vi.advanceTimersByTimeAsync(0);
+    notifySyncInvalidation({ owner: "host", kind: "files" });
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(2);
+    current([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.fileStatuses).toHaveBeenCalledTimes(3);
+    expect(chat.fileStatuses).toHaveBeenLastCalledWith(["current"]);
+  } finally {
+    stopCurrent();
+    old([]);
+    current?.([]);
     vi.useRealTimers();
   }
 });

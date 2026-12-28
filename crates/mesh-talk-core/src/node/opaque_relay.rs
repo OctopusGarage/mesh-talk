@@ -1285,7 +1285,7 @@ impl Node {
                     .expect("projection lock not poisoned")
                     .authorized_event_ids(&conv)?;
             }
-            controls = self.opaque_controls(progress, authorize_upload, |event, _| event)?;
+            controls = self.legacy_opaque_controls(progress, authorize_upload, |event, _| event)?;
         }
         let requested: HashSet<_> = source_ids.iter().copied().collect();
         source_ids.extend(controls.keys().copied());
@@ -1371,7 +1371,7 @@ impl Node {
         }
         Ok(complete)
     }
-    fn opaque_controls<T>(
+    fn legacy_opaque_controls<T>(
         &self,
         progress: &mut OpaqueMailboxProgress,
         authorize_upload: &(impl Fn() -> bool + Sync),
@@ -1397,42 +1397,25 @@ impl Node {
                     }
                 }
             }
-            // Receive decisions are published by the shared duplex drain, not
-            // once again for every unrelated outgoing file. Keep identity
-            // supplements above so relay-only receivers can authenticate data.
-            if progress.intent == MailboxIntent::Duplex
-                || !matches!(progress.incremental, incremental::Mode::Active(_))
-            {
-                if progress.consent_offers.is_none() {
-                    progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
-                }
-                let offers = self.unsettled_consent_offers(progress);
-                let prepared =
-                    self.prepare_file_consent_controls(&progress.recipient, &offers, false)?;
-                #[cfg(test)]
-                self.trace_account_client(&progress.recipient, || {
-                    "consent_controls_prepared".into()
-                });
-                let mut no_control_due = Vec::new();
-                for outcome in prepared {
-                    match outcome {
-                        super::file_consent::ConsentControlOutcome::Prepared(event, offer) => {
-                            controls.insert(event.id, select(event, Some(offer)));
-                        }
-                        super::file_consent::ConsentControlOutcome::PendingNoPublishedControl(
-                            file,
-                            manifest,
-                        ) => {
-                            no_control_due.push((file, manifest));
-                        }
-                    }
-                }
-                // The per-offer owner has returned and released delivery,
-                // consent and publication guards before any scope recapture.
-                if matches!(progress.incremental, incremental::Mode::Active(_)) {
-                    self.remember_no_control_due(progress, &no_control_due)?;
+            // Legacy rounds rebuild outgoing bodies from a fixed discovery
+            // page. Incremental rounds queue only identifiers and resolve
+            // one signed decision immediately before its wire operation.
+            if progress.consent_offers.is_none() {
+                progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
+            }
+            let offers = progress.consent_offers.as_deref().unwrap_or_default();
+            crate::storage::work_summary::activity_count(
+                crate::storage::work_summary::Activity::ConsentUnscoped,
+                offers.len() as u64,
+            );
+            for outcome in self.prepare_file_consent_controls(&progress.recipient, offers, false)? {
+                if let super::file_consent::ConsentControlOutcome::Prepared(event, offer) = outcome
+                {
+                    controls.insert(event.id, select(event, Some(offer)));
                 }
             }
+            #[cfg(test)]
+            self.trace_account_client(&progress.recipient, || "consent_controls_prepared".into());
         }
         Ok(controls)
     }

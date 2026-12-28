@@ -617,9 +617,8 @@ async fn group_file_checkpoint_only_readiness_retains_a_wake_before_deferred_ins
 async fn group_file_full_queue_request_survives_older_discovery_eof() {
     let fixture = queued_fixture().await;
     let node = &fixture.node;
-    let (key, job) = node
-        .group_file_delivery
-        .jobs
+    let queue = &node.group_file_delivery.jobs;
+    let (key, job) = queue
         .lock()
         .unwrap()
         .iter()
@@ -627,16 +626,18 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
         .map(|(key, job)| (*key, job.clone()))
         .unwrap();
     assert!(settle_job(node, &job));
-    // Controlled precondition: this dispatch was already accepted. The actual
-    // HAVE and persistence-failure cuts are covered by the mailbox regression.
-    assert!(
-        node.files
-            .lock()
-            .unwrap()
-            .settle_attachment_custody(fixture.file, fixture.manifest, &job.recipient, None)
-            .unwrap()
-    );
-    node.group_file_delivery.jobs.lock().unwrap().remove(&key);
+    // Simulate a second completion that passed its preflight before the first
+    // committed. Both jobs retire, but only the first changes visible progress.
+    let progress = node.subscribe_file_changes();
+    let generation = || *progress.borrow();
+    let initial = generation();
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert_eq!(generation(), initial.wrapping_add(1));
+    assert!(queue.lock().unwrap().insert(key, job.clone()).is_none());
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert!(!queue.lock().unwrap().contains_key(&key));
+    assert!(node.group_custody_pending(fixture.manifest));
+    assert_eq!(generation(), initial.wrapping_add(1));
     let recipient = fixture
         .peers
         .iter()
@@ -706,11 +707,19 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
         );
     }
     *node.account_client_test_hook.lock().unwrap() = None;
-    {
-        let mut jobs = node.group_file_delivery.jobs.lock().unwrap();
-        let victim = *jobs.keys().find(|candidate| **candidate != key).unwrap();
-        jobs.remove(&victim);
-    }
+    // Use a synthetic full-queue entry with no durable offer. A late HAVE
+    // must leave it for revalidation and cannot publish success.
+    let (victim, missing) = queue
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, job)| job.manifest != fixture.manifest)
+        .map(|(key, job)| (*key, job.clone()))
+        .unwrap();
+    let before = generation();
+    assert!(!node.settle_group_file_dispatch(&victim, &missing).unwrap());
+    assert_eq!(generation(), before);
+    assert!(queue.lock().unwrap().remove(&victim).is_some());
     // The signed request changes the authorization source. Its bounded
     // preparation can require several turns for whichever recipient the
     // randomized identities placed first; one turn is not an admission promise.
@@ -729,13 +738,46 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
             break;
         }
     }
-    let jobs = node.group_file_delivery.jobs.lock().unwrap();
+    let mut jobs = queue.lock().unwrap();
     assert_eq!(
         jobs[&key].demand,
         Some(requested_id),
         "releasing one bounded slot must admit the retained current request"
     );
     assert!(jobs.len() <= MAX_GROUP_FILE_JOBS);
+    // Leave one pending recipient for this manifest alongside unrelated jobs.
+    jobs.retain(|candidate, _| candidate.0 != fixture.manifest || *candidate == key);
+    drop(jobs);
+    let before = generation();
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert_eq!(generation(), before);
+    let current = queue.lock().unwrap()[&key].clone();
+    assert_eq!(
+        current.demand,
+        Some(requested_id),
+        "a repeated completion cannot retire a newer signed request"
+    );
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert!(!node.group_custody_pending(fixture.manifest));
+    assert_eq!(
+        generation(),
+        before.wrapping_add(1),
+        "acceptance and final retirement share a wake"
+    );
+    queue.lock().unwrap().insert(key, current.clone());
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert!(!node.group_custody_pending(fixture.manifest));
+    assert_eq!(
+        generation(),
+        before.wrapping_add(2),
+        "retiring the last pending recipient changes the card"
+    );
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert_eq!(
+        generation(),
+        before.wrapping_add(2),
+        "already retired and unchanged"
+    );
 }
 
 #[tokio::test]
@@ -887,8 +929,10 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
             c.execute_batch("CREATE TEMP TRIGGER fail_custody_dispatch BEFORE INSERT ON file_book_custody_dispatch BEGIN SELECT RAISE(ABORT,'injected dispatch failure'); END")?;
             Ok(())
         }).unwrap();
+        let progress = node.subscribe_file_changes();
         RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
         node.retry_group_file_delivery().await;
+        assert!(!progress.has_changed().unwrap(), "failed settlement must not announce progress");
         assert!(office.durable_have(&mailbox.id(), &final_outer).unwrap(),
             "the failure cut is after actual durable relay acceptance");
         assert!(node.group_file_delivery.jobs.lock().unwrap().contains_key(&key),
@@ -901,6 +945,7 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
         }).unwrap();
         node.group_file_delivery.jobs.lock().unwrap().get_mut(&key).unwrap().retry_after = None;
         node.retry_group_file_delivery().await;
+        assert!(progress.has_changed().unwrap(), "successful retry must announce durable acceptance");
         let publisher_reads = RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get);
         let held_before_approval = office.durable_have(&mailbox.id(), &final_outer).unwrap();
         assert!(
@@ -1525,7 +1570,21 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
         }
         let progress = node.file_progress(fixture.file).unwrap().unwrap();
         assert_eq!(progress.done, progress.total);
-        node.group_file_delivery.jobs.lock().unwrap().clear();
+        let changes = node.subscribe_file_changes();
+        let initial = *changes.borrow();
+        assert!(node.group_custody_pending(fixture.manifest));
+        for _ in 0..fixture.peers.len() {
+            node.retry_group_file_delivery().await;
+            if !node.group_custody_pending(fixture.manifest) {
+                break;
+            }
+        }
+        assert!(!node.group_custody_pending(fixture.manifest));
+        assert_eq!(
+            *changes.borrow(),
+            initial.wrapping_add(1),
+            "only the final closed recipient clears the pending card"
+        );
         node.group_file_delivery
             .authorization
             .lock()

@@ -10292,10 +10292,24 @@ async fn retained_relay_file_worker(slow: bool, count: u8, repair: u8) {
     }
     if repair == 1 {
         let prior = confirmations.load(Ordering::SeqCst);
+        let mut progress = a.subscribe_file_changes();
         super::delivery_runtime::assert_relay_held_repair(
             &a,
             || {
                 assert!(confirmations.load(Ordering::SeqCst) > prior);
+                assert!(
+                    a.files
+                        .lock()
+                        .unwrap()
+                        .attachment_custody_settled(
+                            files[0].1,
+                            files[0].0,
+                            &recipients[0].0.identity.public(),
+                            None,
+                        )
+                        .unwrap()
+                );
+                progress.borrow_and_update();
                 // Replace the actual storage owner with empty durable storage under
                 // the same relay identity, endpoint and role: there is no roster event.
                 let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
@@ -10325,6 +10339,10 @@ async fn retained_relay_file_worker(slow: bool, count: u8, repair: u8) {
         .await;
         let file = files[0].1;
         assert!(confirmations.load(Ordering::SeqCst) >= prior + 2);
+        assert!(
+            !progress.has_changed().unwrap(),
+            "repairing remote bytes for the same dispatch must not wake file observers"
+        );
         assert!(!recipients[0].0.file_ready_to_save(file).unwrap());
         server.abort();
         rejecting.abort();

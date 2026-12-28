@@ -12,6 +12,33 @@ const MAX_SCOPE_BYTES: usize = 512;
 const QUIET_CONSENT_TTL: Duration = Duration::from_secs(300);
 type Offer = (ConversationId, EventId);
 
+/// Only identifiers survive a network wait. Consent decisions have no event
+/// ID until the corresponding offer reaches the front of the send queue.
+#[derive(Default)]
+pub(super) struct ControlQueue {
+    identities: VecDeque<SelectedOpaqueControl>,
+    offers: Vec<Offer>,
+    identity_due: bool,
+}
+
+impl ControlQueue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.identities.is_empty() && self.offers.is_empty()
+    }
+
+    // A slow series of identity HAVE requests can exhaust the entire drain
+    // budget. Start with a consent turn and alternate while both have work.
+    fn next_identity(&mut self) -> Option<SelectedOpaqueControl> {
+        if self.offers.is_empty() || self.identity_due {
+            self.identity_due = false;
+            self.identities.pop_front()
+        } else {
+            self.identity_due = !self.identities.is_empty();
+            None
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ControlScope {
     key: Vec<u8>,
@@ -68,9 +95,21 @@ pub(super) struct QuietConsentCache {
     entries: VecDeque<QuietConsent>,
     scope_bytes: usize,
     victim: usize,
+    pending_victim: usize,
 }
 
 impl QuietConsentCache {
+    // An ordered sweep one offer larger than the available slots must not
+    // evict exactly the next offer on every admission. The pending subset
+    // can have any size, so scale the reversed rank instead of masking it.
+    fn eviction_rank(cursor: &mut usize, slots: usize) -> usize {
+        const { assert!(MAX_QUIET_CONSENTS.is_power_of_two()) };
+        debug_assert!((1..=MAX_QUIET_CONSENTS).contains(&slots));
+        let rank = cursor.reverse_bits() >> (usize::BITS - MAX_QUIET_CONSENTS.ilog2());
+        *cursor = cursor.wrapping_add(1);
+        rank * slots / MAX_QUIET_CONSENTS
+    }
+
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -178,19 +217,17 @@ impl QuietConsentCache {
             }
             self.remove(index);
         } else if self.entries.len() == MAX_QUIET_CONSENTS || needed != 0 {
-            if let Some(index) = self
-                .entries
-                .iter()
-                .position(|hint| hint.kind == QuietConsentKind::NoControlDue && fits(hint))
-            {
+            let mut pending = self.entries.iter().enumerate().filter_map(|(index, hint)| {
+                (hint.kind == QuietConsentKind::NoControlDue && fits(hint)).then_some(index)
+            });
+            let slots = pending.clone().count();
+            if slots != 0 {
+                let rank = Self::eviction_rank(&mut self.pending_victim, slots);
+                let index = pending.nth(rank).expect("eligible pending entry");
                 self.remove(index);
             } else if kind == QuietConsentKind::Confirmed && needed == 0 {
-                // Spread evictions over an ordered scan instead of evicting
-                // the next offer at capacity + 1.
-                const { assert!(MAX_QUIET_CONSENTS.is_power_of_two()) };
-                let rank = self.victim.reverse_bits() >> (usize::BITS - MAX_QUIET_CONSENTS.ilog2());
+                let rank = Self::eviction_rank(&mut self.victim, MAX_QUIET_CONSENTS);
                 self.remove(rank);
-                self.victim = self.victim.wrapping_add(1);
             } else {
                 return false;
             }
@@ -294,22 +331,18 @@ impl Node {
             }))
     }
 
-    pub(in crate::node::opaque_relay) fn unsettled_consent_offers(
+    fn unsettled_consent_offers(
         &self,
-        p: &OpaqueMailboxProgress,
+        scope: Option<&ControlScope>,
+        offers: Vec<Offer>,
     ) -> Vec<Offer> {
         use crate::storage::work_summary::{self, Activity};
-        let offers = p.consent_offers.as_deref().unwrap_or(&[]);
         if offers.is_empty() {
-            return Vec::new();
+            return offers;
         }
-        let scope = match &p.incremental {
-            Mode::Active(active) => active.control_scope.as_ref(),
-            _ => None,
-        };
         let Some(scope) = scope else {
             work_summary::activity_count(Activity::ConsentUnscoped, offers.len() as u64);
-            return offers.to_vec();
+            return offers;
         };
         let observe = self.order_work_observation.is_some() || work_summary::is_installed();
         let cache = self.opaque_upload_cache.lock().expect("upload cache");
@@ -320,13 +353,12 @@ impl Node {
         use crate::node::filebook::indexed::CONSENT_OFFER_PAGE as PAGE;
         if observe && offers.len() <= PAGE {
             let mut reasons = [0; PAGE];
-            for (class, offer) in reasons.iter_mut().zip(offers) {
+            for (class, offer) in reasons.iter_mut().zip(&offers) {
                 *class = cache.quiet_consents.observed_reason(scope, offer, now);
             }
             drop(cache);
             return offers
-                .iter()
-                .copied()
+                .into_iter()
                 .zip(reasons)
                 .filter_map(|(offer, class)| {
                     self.observe_mailbox_work(class, None);
@@ -335,41 +367,9 @@ impl Node {
                 .collect();
         }
         offers
-            .iter()
+            .into_iter()
             .filter(|offer| !cache.quiet_consents.contains(scope, offer, now))
-            .copied()
             .collect()
-    }
-
-    pub(in crate::node::opaque_relay) fn remember_no_control_due(
-        &self,
-        p: &OpaqueMailboxProgress,
-        offers: &[(ConversationId, EventId)],
-    ) -> Result<(), LogError> {
-        if offers.is_empty() {
-            return Ok(());
-        }
-        let Some(before) = state(p).control_scope.as_ref() else {
-            return Ok(());
-        };
-        let after = self.consent_control_scope(p)?;
-        if !after
-            .as_ref()
-            .is_some_and(|after| before.permits_reuse(after))
-        {
-            return Ok(());
-        }
-        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
-        let now = Instant::now();
-        for offer in offers {
-            cache.quiet_consents.remember_outcome(
-                before,
-                *offer,
-                now,
-                QuietConsentKind::NoControlDue,
-            );
-        }
-        Ok(())
     }
 
     pub(super) async fn advance_incremental_control<IO, F>(
@@ -384,7 +384,15 @@ impl Node {
         F: Fn() -> bool + Sync,
     {
         let control_deadline = observe.start_preparation(DrainPhase::Control);
-        let Some((selected, event)) = self.next_incremental_control(p, current, observe)? else {
+        let mut pending = Vec::new();
+        let Some((selected, event)) =
+            self.next_incremental_control(p, current, observe, &mut pending)?
+        else {
+            #[cfg(test)]
+            if !pending.is_empty() {
+                self.trace_account_client(&p.recipient, || "pending_controls_checked".into());
+            }
+            self.remember_control_results(p, None, &pending)?;
             return Ok(());
         };
         if !self.upload_permitted(p, current) {
@@ -431,7 +439,11 @@ impl Node {
         };
         observe.phase(DrainPhase::Control);
         self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
-        self.remember_quiet_consent(p, &selected)?;
+        // No negative-hint bookkeeping between selecting a decision and
+        // sending it. A failed/revoked turn discards the whole prefix.
+        if let SelectedOpaqueControlKind::Consent(file, manifest) = selected.kind {
+            self.remember_control_results(p, Some((file, manifest)), &pending)?;
+        }
         self.opaque_receive_cache
             .lock()
             .expect("opaque cache")
@@ -444,6 +456,7 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         current: &F,
         observe: RoundObservation<'_>,
+        pending: &mut Vec<Offer>,
     ) -> Result<Option<(SelectedOpaqueControl, Event)>, LogError> {
         if state(p).controls.is_none() {
             if p.intent == MailboxIntent::FileDispatch {
@@ -467,7 +480,7 @@ impl Node {
                     ));
                 }
                 state_mut(p).controls_initially_empty = control.is_none();
-                state_mut(p).controls = Some(VecDeque::new());
+                state_mut(p).controls = Some(ControlQueue::default());
                 return Ok(control);
             }
             // Only duplex rounds process consent offers. Ordinary history
@@ -477,30 +490,78 @@ impl Node {
             {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }
-            let selected = self
-                .opaque_controls(p, current, SelectedOpaqueControl::from_prepared)?
-                .into_values()
-                .collect::<VecDeque<_>>();
-            state_mut(p).controls_initially_empty = selected.is_empty();
-            state_mut(p).controls = Some(selected);
+            let mut queue = ControlQueue::default();
+            if RelayMailbox::short_expiry(&p.mailbox.id()).is_none()
+                && self.upload_permitted(p, current)
+            {
+                // Discovery already resolves each bundle using the guarded
+                // store. The exact binding is rechecked when dequeued.
+                let mut seen = HashSet::new();
+                for event in self.file_message_identity_controls_for(&p.recipient, false)? {
+                    if seen.insert(event.id) {
+                        queue
+                            .identities
+                            .push_back(SelectedOpaqueControl::from_prepared(event, None));
+                    }
+                }
+                if p.intent == MailboxIntent::Duplex {
+                    let offers = self.file_consent_offers(&p.recipient)?;
+                    queue.offers =
+                        self.unsettled_consent_offers(state(p).control_scope.as_ref(), offers);
+                }
+            }
+            #[cfg(test)]
+            if p.intent == MailboxIntent::Duplex {
+                self.trace_account_client(&p.recipient, || "consent_controls_prepared".into());
+            }
+            state_mut(p).controls_initially_empty = queue.is_empty();
+            state_mut(p).controls = Some(queue);
         }
-        if let Some(selected) = state_mut(p).controls.as_mut().and_then(VecDeque::pop_front)
-            && self.upload_permitted(p, current)
-            && let Some(event) = self.selected_opaque_control(p, &selected, current)?
-        {
-            return Ok(Some((selected, event)));
+        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+        if let Some(selected) = queue.next_identity() {
+            return Ok(self
+                .selected_opaque_control(p, &selected, current)?
+                .map(|event| (selected, event)));
+        }
+        if queue.offers.is_empty() {
+            return Ok(None);
+        }
+        if !self.upload_permitted(p, current) {
+            // No selection can run on this stream. Leave discovery to the
+            // next operation rather than spinning on a revoked offer.
+            state_mut(p).controls = Some(ControlQueue::default());
+            return Ok(None);
+        }
+        let recipient = p.recipient.clone();
+        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+        let outcomes = self.next_file_consent_control(&recipient, &mut queue.offers)?;
+        for outcome in outcomes {
+            use crate::node::file_consent::ConsentControlOutcome;
+            match outcome {
+                ConsentControlOutcome::Prepared(event, (file, manifest)) => {
+                    let selected = SelectedOpaqueControl {
+                        id: event.id,
+                        kind: SelectedOpaqueControlKind::Consent(file, manifest),
+                    };
+                    return Ok(Some((selected, event)));
+                }
+                ConsentControlOutcome::PendingNoPublishedControl(file, manifest) => {
+                    pending.push((file, manifest));
+                }
+            }
         }
         Ok(None)
     }
 
-    fn remember_quiet_consent(
+    fn remember_control_results(
         &self,
         p: &OpaqueMailboxProgress,
-        selected: &SelectedOpaqueControl,
+        confirmed: Option<Offer>,
+        pending: &[Offer],
     ) -> Result<(), LogError> {
-        let SelectedOpaqueControlKind::Consent(file, manifest) = &selected.kind else {
+        if confirmed.is_none() && pending.is_empty() {
             return Ok(());
-        };
+        }
         let Some(before) = state(p).control_scope.as_ref() else {
             return Ok(());
         };
@@ -509,18 +570,23 @@ impl Node {
             .as_ref()
             .is_some_and(|after| before.permits_reuse(after))
         {
-            // The caller already obtained actual durable HAVE/upload success.
-            // No database work or authority callbacks run under this guard.
-            let remembered = self
-                .opaque_upload_cache
-                .lock()
-                .expect("upload cache")
-                .quiet_consents
-                .remember(before, (*file, *manifest), Instant::now());
+            let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+            let now = Instant::now();
+            let remembered =
+                confirmed.is_some_and(|offer| cache.quiet_consents.remember(before, offer, now));
+            for &offer in pending {
+                cache.quiet_consents.remember_outcome(
+                    before,
+                    offer,
+                    now,
+                    QuietConsentKind::NoControlDue,
+                );
+            }
+            drop(cache);
             if remembered {
                 self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
             }
-        } else {
+        } else if confirmed.is_some() {
             self.observe_mailbox_work(reason::CONSENT_PREPARE_MOVED, None);
             if let Some(after) = after.as_ref() {
                 let class = if !before.work_stamp.unchanged_since(&after.work_stamp) {
@@ -544,6 +610,26 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consent_turns_alternate_with_backlogged_identity_controls() {
+        let mut queue = ControlQueue::default();
+        for index in 1..=8 {
+            let id = EventId::new([index; 32]);
+            let file = ConversationId::new([index; 32]);
+            queue.identities.push_back(SelectedOpaqueControl {
+                id,
+                kind: SelectedOpaqueControlKind::Identity(vec![(file, id)]),
+            });
+            queue.offers.push((file, id));
+        }
+        for index in 1..=8 {
+            assert!(queue.next_identity().is_none());
+            queue.offers.remove(0);
+            assert_eq!(queue.next_identity().unwrap().id, EventId::new([index; 32]));
+        }
+        assert!(queue.is_empty());
+    }
 
     #[tokio::test]
     async fn duplex_control_miss_rechecks_a_replaced_consent_before_upload() {
@@ -632,6 +718,7 @@ mod tests {
         );
         let mut client = client.unwrap();
         let mut server = server.unwrap();
+        crate::node::file_consent::offered_observations::reset();
         let exchange = async {
             assert!(
                 !node
@@ -704,6 +791,11 @@ mod tests {
         .await
         .unwrap();
         assert!(!state(&progress).wrote);
+        assert_eq!(
+            crate::node::file_consent::offered_observations::count(),
+            2,
+            "one live selection and one fresh check after the missing HAVE"
+        );
         assert_eq!(
             node.opaque_upload_cache
                 .lock()
@@ -1068,6 +1160,49 @@ mod tests {
         assert_eq!(cache.scope_bytes, charged);
         assert!(cache.remember(&large(limit + 1), offer, now + QUIET_CONSENT_TTL));
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn quiet_consent_pending_sweeps_keep_hits_without_displacing_confirmations() {
+        let scope = scope();
+        let now = Instant::now();
+        let offer = |index: usize| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&(index as u64).to_le_bytes());
+            (ConversationId::new([8; 32]), EventId::new(id))
+        };
+        for slots in [7, 8, MAX_QUIET_CONSENTS] {
+            let mut cache = QuietConsentCache::default();
+            let confirmed = MAX_QUIET_CONSENTS - slots;
+            for index in 0..confirmed {
+                assert!(cache.remember(&scope, offer(index), now));
+            }
+            for pass in 0..4 {
+                let at = now + Duration::from_secs(pass);
+                let mut misses = 0;
+                for index in confirmed..=MAX_QUIET_CONSENTS {
+                    if !cache.contains(&scope, &offer(index), at) {
+                        misses += 1;
+                        assert!(cache.remember_outcome(
+                            &scope,
+                            offer(index),
+                            at,
+                            QuietConsentKind::NoControlDue
+                        ));
+                    }
+                }
+                assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+                assert!(
+                    pass == 0 || misses <= 4,
+                    "slots={slots} pass={pass} misses={misses}"
+                );
+                assert!((0..confirmed).all(|index| cache.contains(&scope, &offer(index), at)));
+                assert_eq!(cache.scope_bytes, QuietConsentCache::scope_cost(&scope));
+            }
+            for hint in &cache.entries {
+                assert!(!cache.contains(&scope, &hint.offer, hint.checked + QUIET_CONSENT_TTL));
+            }
+        }
     }
 
     #[test]

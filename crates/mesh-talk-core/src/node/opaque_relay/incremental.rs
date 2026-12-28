@@ -940,7 +940,7 @@ impl OpaqueMailboxProgress {
             && self.conversation.is_some()
             && matches!(&self.incremental, Mode::Active(active)
                 if active.remote_done
-                    && active.controls.as_ref().is_some_and(VecDeque::is_empty)
+                    && active.controls.as_ref().is_some_and(controls::ControlQueue::is_empty)
                     && active.history_checked
                     && !active.history_done)
     }
@@ -976,7 +976,7 @@ pub(super) struct State {
     dispatched: Option<DispatchedRanks>,
     history_after: i64,
     history_complete: bool,
-    controls: Option<VecDeque<SelectedOpaqueControl>>,
+    controls: Option<controls::ControlQueue>,
     control_scope: Option<controls::ControlScope>,
     wrote: bool,
     final_probe: bool,
@@ -1567,7 +1567,10 @@ impl Node {
             || !state.history_ids.is_empty()
             || !state.remote_done
             || !state.retry.as_ref().is_some_and(VecDeque::is_empty)
-            || !state.controls.as_ref().is_some_and(VecDeque::is_empty)
+            || !state
+                .controls
+                .as_ref()
+                .is_some_and(controls::ControlQueue::is_empty)
             || !p.uploaded.is_empty()
             || !self.upload_permitted(p, &|| true)
         {
@@ -3107,7 +3110,10 @@ impl Node {
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
             && state(p).history_done
-            && state(p).controls.as_ref().is_some_and(VecDeque::is_empty);
+            && state(p)
+                .controls
+                .as_ref()
+                .is_some_and(controls::ControlQueue::is_empty);
         if done && state(p).wrote && !state(p).final_probe {
             state_mut(p).final_probe = true;
             state_mut(p).remote_done = false;

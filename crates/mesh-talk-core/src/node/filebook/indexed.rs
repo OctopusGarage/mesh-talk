@@ -263,22 +263,26 @@ impl IndexedFileBook {
     ) -> Result<bool, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            self.has_manifest_event_on(c, file, event)
+            Ok(self.manifest_ordinal_on(c, file, event)?.is_some())
         })
     }
 
-    fn has_manifest_event_on(
+    pub(super) fn manifest_ordinal_on(
         &self,
         c: &Connection,
         file: ConversationId,
         event: EventId,
-    ) -> Result<bool, LogError> {
-        Ok(c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM file_book_offers WHERE account=?1 AND event=?2 AND file=?3)",
-        )?.query_row(
-            params![self.account.as_slice(), event.as_bytes().as_slice(), file.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+    ) -> Result<Option<i64>, LogError> {
+        Ok(c.prepare_cached(MANIFEST_ORDINAL_SQL)?
+            .query_row(
+                params![
+                    self.account.as_slice(),
+                    event.as_bytes().as_slice(),
+                    file.as_bytes().as_slice()
+                ],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     pub(crate) fn mark_processed(&self, event: EventId) -> Result<(), LogError> {
@@ -538,7 +542,7 @@ impl IndexedFileBook {
         let snapshot = self.profile.database().read(|c| {
             self.check(c)?;
             if let Some(event) = event
-                && !self.has_manifest_event_on(c, file, event)?
+                && self.manifest_ordinal_on(c, file, event)?.is_none()
             {
                 return Ok(None);
             }
@@ -587,6 +591,9 @@ impl IndexedFileBook {
         })
     }
 }
+const MANIFEST_ORDINAL_SQL: &str = "
+    SELECT ordinal FROM file_book_offers INDEXED BY file_book_event_offers
+    WHERE account=?1 AND event=?2 AND file=?3 ORDER BY ordinal LIMIT 1";
 const MANIFEST_BODY_SQL: &str = "SELECT plaintext FROM transcript_bodies WHERE ordinal=?1";
 
 #[cfg(test)]
@@ -843,6 +850,7 @@ mod tests {
         eventlog::EventKind,
         identity::{account::Account, device::DeviceIdentity},
         node::{
+            filebook::CustodySettlement,
             received_store::ReceivedStore,
             transcript_repository::{FILES, TranscriptRepository},
         },
@@ -970,21 +978,31 @@ mod tests {
                 .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
-        assert!(
+        let before = OWNER_CHECKS.get();
+        assert_eq!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, None)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::Changed
+        );
+        assert_eq!(
+            OWNER_CHECKS.get() - before,
+            2,
+            "one read and one write recheck"
         );
         assert!(
             !f.book
                 .attachment_custody_settled(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
-        assert!(
+        let before = OWNER_CHECKS.get();
+        assert_eq!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, demand)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::Changed
         );
+        assert_eq!(OWNER_CHECKS.get() - before, 2);
         assert!(
             !f.book
                 .attachment_custody_settled(file, entry.event_id, &recipient, None)
@@ -993,18 +1011,25 @@ mod tests {
         let database = f.book.profile.database();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let commits = database.successful_write_commits();
+        let before = OWNER_CHECKS.get();
         for _ in 0..16 {
             assert!(
                 f.book
                     .attachment_custody_settled(file, entry.event_id, &recipient, demand)
                     .unwrap()
             );
-            assert!(
+            assert_eq!(
                 f.book
                     .settle_attachment_custody(file, entry.event_id, &recipient, demand)
-                    .unwrap()
+                    .unwrap(),
+                CustodySettlement::Unchanged
             );
         }
+        assert_eq!(
+            OWNER_CHECKS.get() - before,
+            32,
+            "one read per observation or repeated acceptance"
+        );
         assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
         assert_eq!(database.successful_write_commits(), commits);
         let Fixture {
@@ -1021,6 +1046,88 @@ mod tests {
             book.attachment_custody_settled(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
+        assert_eq!(
+            book.settle_attachment_custody(file, entry.event_id, &recipient, demand)
+                .unwrap(),
+            CustodySettlement::Unchanged
+        );
+    }
+
+    #[test]
+    fn group_custody_dispatch_queries_seek_the_exact_offer_and_file() {
+        use super::super::custody_dispatch::{CARD_CUSTODY_SQL, DISPATCH_STATE_SQL};
+        use rusqlite::StatementStatus;
+
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        let recipient = DeviceIdentity::generate().public();
+        let rows: Vec<_> = (1..=64).map(|n| f.fixture(n)).collect();
+        db.transaction(|c| {
+            for (entry, original, _) in &rows {
+                Fixture::install(c, entry, original)?;
+            }
+            assert_eq!(
+                c.execute(
+                    "INSERT INTO file_book_custody_dispatch
+                 SELECT account,ordinal,?1,?2,NULL FROM file_book_offers WHERE account=?3",
+                    params![
+                        recipient.ed25519_pub.as_slice(),
+                        recipient.x25519_pub.as_slice(),
+                        f.book.account.as_slice()
+                    ],
+                )?,
+                rows.len()
+            );
+            Ok(())
+        })
+        .unwrap();
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+        let (entry, event, manifest) = rows.last().unwrap();
+        let file = manifest.file_conv();
+        let missing = ConversationId::new([99; 32]);
+        let unknown = EventId::new([100; 32]);
+        assert_eq!(
+            f.book.custody_dispatch_status(file, &event.author).unwrap(),
+            (true, Some(entry.event_id))
+        );
+        assert_eq!(
+            f.book
+                .custody_dispatch_status(missing, &event.author)
+                .unwrap(),
+            (false, None)
+        );
+        assert!(f.book.has_manifest_event(file, entry.event_id).unwrap());
+        assert!(!f.book.has_manifest_event(file, unknown).unwrap());
+        assert!(
+            f.book
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
+                .unwrap()
+        );
+        let before = OWNER_CHECKS.get();
+        let commits = db.successful_write_commits();
+        assert_eq!(
+            f.book
+                .settle_attachment_custody(file, unknown, &recipient, None)
+                .unwrap(),
+            CustodySettlement::MissingOffer
+        );
+        assert_eq!(OWNER_CHECKS.get() - before, 1);
+        assert_eq!(db.successful_write_commits(), commits);
+        db.read(|c| {
+            for sql in [CARD_CUSTODY_SQL, DISPATCH_STATE_SQL, MANIFEST_ORDINAL_SQL] {
+                let query = c.prepare_cached(sql)?;
+                assert_eq!(query.get_status(StatementStatus::Run), 2, "{sql}");
+                // An account-wide index walk can still report zero full scans.
+                let steps = query.get_status(StatementStatus::VmStep);
+                assert!(steps < 400, "{steps} steps for a hit and a miss: {sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
@@ -1034,10 +1141,11 @@ mod tests {
             .unwrap();
         let file = manifest.file_conv();
         let recipient = DeviceIdentity::generate().public();
-        assert!(
+        assert_eq!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, None)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::Changed
         );
         let mut other = recipient.clone();
         other.x25519_pub[0] ^= 1;
@@ -1084,10 +1192,11 @@ mod tests {
                 .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
-        assert!(
-            !f.book
+        assert_eq!(
+            f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, None)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::MissingOffer
         );
         assert_eq!(
             f.book
@@ -1136,10 +1245,11 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(
+        assert_eq!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, None)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::Changed
         );
         let demand = Some(EventId::new([99; 32]));
         f.book.profile.database().transaction(|c| {
@@ -1169,10 +1279,11 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(
+        assert_eq!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, demand)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::Changed
         );
     }
 
@@ -1215,10 +1326,11 @@ mod tests {
                 .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
-        assert!(
-            !other
+        assert_eq!(
+            other
                 .settle_attachment_custody(file, entry.event_id, &recipient, None)
-                .unwrap()
+                .unwrap(),
+            CustodySettlement::MissingOffer
         );
         participant::prepare_adoption(
             f.book.profile.database(),

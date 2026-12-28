@@ -3713,14 +3713,19 @@ Terminal export preparation rechecks selection and network authority without
 rewriting an unchanged export cursor. Direct framed export and incremental
 mailbox upload share this repository rule; consuming another ID page does not
 restart or republish completed preparation.
-Supplemental identity and consent controls retain their independent bounded selectors. Incremental
-control queues retain only selected IDs and consent offer references. Before
-sending, resolve the selected identity bundle or single consent offer through
-its current authorization owner and require the event ID to remain unchanged.
-A changed or revoked control is omitted from that queue; the next operation
-rediscovers its replacement. Revalidating one selected control must not rebuild
-every other control in the batch. This selection does not certify an unchanged
-control sweep or replace current send authorization.
+Supplemental identity and consent controls retain independent bounded selectors.
+The incremental queue holds identity bundle IDs and references to at most eight
+consent offers. Reopen the exact identity binding at dequeue. For consent,
+resolve current authority, completion and policy only as far as the first
+sendable offer. Start with consent and alternate while both queues have
+work so a slow backlog of identity checks cannot consume every turn.
+Create the signed selection at dequeue. The remaining
+references have no selected decision yet and must observe intervening changes.
+Storage errors leave the unselected suffix untouched. A revoked stream drops
+outstanding work and cannot certify it. A missing HAVE after a network wait
+requires a fresh check of the same event ID before upload. Omit a changed or
+revoked selection and rediscover the replacement through the next operation.
+Legacy rounds retain their fixed page and current binding checks.
 
 Individually confirmed consent offers may skip repeated preparation and HAVE
 queries. Fully checked Pending offers with no previously published control may
@@ -3737,6 +3742,9 @@ eligible entry cannot make space. Refusal preserves live entries and permits
 normal preparation. Direct include-pending requests remain fresh.
 At the offer limit a confirmed admission can replace a confirmation in
 bit-reversed rank order (0, 256, 128, 384, ...). Hits never extend lifetime.
+Use an independent rank sequence scaled to the number of eligible
+NoControlDue entries when reclaiming one. Keep expiry order even when a
+sweep has one more pending offer than there are replaceable entries.
 Eviction re-enables preparation only.
 Each hint matches the full relay/recipient/mailbox/intent scope, a conservative
 local producer fingerprint and the exact freshly observed remote binding and
@@ -3783,6 +3791,9 @@ cold/active cost requires native validation.
 Only actual HAVE/upload success under an unchanged captured producer scope
 creates a confirmed hint. NoControlDue requires the explicit Pending/no-published
 outcome and qualified fallible source/mailbox observations before and after preparation.
+For a mixed page, defer the pending prefix until the selected upload or
+durable HAVE succeeds. Recheck its scope together with the confirmation.
+Failed or revoked turns discard the prefix.
 The per-offer owner releases delivery, consent and publication guards before
 scope recapture or cache admission; no I/O runs under the cache guard.
 NoControlDue is neither consent nor custody evidence. Reads never renew either
@@ -3862,6 +3873,12 @@ it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded
 publication-hint class and cannot evict receive checkpoints. The owning durable
 file-demand settlement still controls whether this work can be scheduled.
+Only a committed change to a recipient's dispatch demand emits file progress.
+An unchanged confirmation can retire the exact queued job. Removing the last
+job for a group manifest also clears its pending indicator, with one combined
+notification if settlement changed. A superseding demand keeps its job.
+An absent offer or failed settlement does not establish custody. The private
+repair deadline and recipient completion checks remain independent.
 Group-file consent uses the same verified checkpoint state to establish event
 visibility and current membership. The active account, published order, pending
 recalls, acceptance root and event ancestry are checked under the connection

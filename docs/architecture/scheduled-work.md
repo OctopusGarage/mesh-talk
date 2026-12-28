@@ -298,7 +298,18 @@ The scheduler regression measures one deadline scan and one timer rearm for a
 focus transition with 10, 100 and 500 active registrations. Serial readers
 coalesce foreground hints in one turn and while serving an activation. A business
 invalidation during that read still requests a follow-up. Hidden attachment views
-defer file and document checks until presentation resumes.
+defer file and document checks until presentation resumes. Check visibility
+at mounting, invalidation, page boundaries and before media fallback reads.
+Only active automatic downloads retain background status demand for their
+own IDs. Explicit save checks are independent. Keep one watcher slot through
+native settlement, including after a UI deadline, then serve one pending wake.
+Focus and visibility share the existing foreground reception catch-up. A real
+incoming-message notification still wakes reception independently.
+When a live message only changes the displayed history, retain one refresh
+for the current account, runtime and conversation until activation. Check
+visibility again when a queued read reaches the front. Preserve outstanding
+send reconciliation, explicit navigation, inbox, unread and receipt work.
+Linked avatar hints can wait for the activation digest check.
 
 ## Mobile conversation replies
 

@@ -1,5 +1,6 @@
 //! File destination routing and transfer protocol operations.
 use super::*;
+use crate::node::filebook::CustodySettlement;
 
 impl Node {
     pub(super) fn file_card_manifest_matches(
@@ -875,7 +876,9 @@ impl Node {
         recipient: &PublicIdentity,
     ) -> Result<(), LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)? {
+        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)?
+            == CustodySettlement::Changed
+        {
             self.note_file_progress_change();
         }
         Ok(())

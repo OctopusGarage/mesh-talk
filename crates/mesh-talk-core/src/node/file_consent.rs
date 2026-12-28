@@ -162,6 +162,12 @@ pub(in crate::node) enum ConsentControlOutcome {
     PendingNoPublishedControl(ConversationId, EventId),
 }
 
+#[derive(Clone, Copy)]
+enum ConsentSelection {
+    Batch { include_pending: bool },
+    Next,
+}
+
 impl Node {
     /// One fixed batch per mailbox exchange. The current decisions are refreshed
     /// before each send; this cursor is discovery progress, never delivery truth.
@@ -245,6 +251,35 @@ impl Node {
         offers: &[(ConversationId, EventId)],
         include_pending: bool,
     ) -> Result<Vec<ConsentControlOutcome>, LogError> {
+        self.select_consent_controls(sender, offers, ConsentSelection::Batch { include_pending })
+    }
+
+    /// Consume up to the next send, leaving the untouched suffix as offer
+    /// references. No publication, authorization or group view crosses I/O.
+    pub(super) fn next_file_consent_control(
+        &self,
+        sender: &PublicIdentity,
+        offers: &mut Vec<(ConversationId, EventId)>,
+    ) -> Result<Vec<ConsentControlOutcome>, LogError> {
+        let outcomes = self.select_consent_controls(sender, offers, ConsentSelection::Next)?;
+        if let Some(ConsentControlOutcome::Prepared(_, selected)) = outcomes.last() {
+            let end = offers
+                .iter()
+                .position(|offer| offer == selected)
+                .expect("selected input");
+            offers.drain(..=end);
+        } else {
+            offers.clear();
+        }
+        Ok(outcomes)
+    }
+
+    fn select_consent_controls(
+        &self,
+        sender: &PublicIdentity,
+        offers: &[(ConversationId, EventId)],
+        selection: ConsentSelection,
+    ) -> Result<Vec<ConsentControlOutcome>, LogError> {
         if offers.is_empty() {
             return Ok(Vec::new());
         }
@@ -269,26 +304,29 @@ impl Node {
         // Select at most eight scopes under one log guard. Release it before
         // group and delivery work. The incoming offer still loads the live
         // event or rechecks its retention after group completion handling.
-        let single;
-        let page;
-        let parents = if let [(_, manifest)] = offers {
-            single = self
-                .log
-                .lock()
-                .expect("log lock")
-                .event_conversation(manifest)?;
-            std::slice::from_ref(&single)
-        } else {
+        // Incremental selection may stop at the first offer. Do not read
+        // the remaining parents again on every trip around the network.
+        let parents = if offers.len() > 1 && matches!(selection, ConsentSelection::Batch { .. }) {
             let ids: Vec<_> = offers.iter().map(|&(_, manifest)| manifest).collect();
-            page = self
-                .log
-                .lock()
-                .expect("log lock")
-                .event_conversation_page(&ids)?;
-            page.as_slice()
+            Some(
+                self.log
+                    .lock()
+                    .expect("log lock")
+                    .event_conversation_page(&ids)?,
+            )
+        } else {
+            None
         };
         let mut group_page = super::group_file_delivery::GroupOfferPage::default();
-        for (&(file, manifest), &parent) in offers.iter().zip(parents) {
+        for (index, &(file, manifest)) in offers.iter().enumerate() {
+            let parent = match &parents {
+                Some(page) => page[index],
+                None => self
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .event_conversation(&manifest)?,
+            };
             #[cfg(test)]
             offered_observations::check();
             let direct_only = if parent == Some(scope) && self.known_account_allowed(sender) {
@@ -305,11 +343,14 @@ impl Node {
                 Some(channel) if !direct_only => {
                     // At most four repeated scopes fit in eight offers. A single
                     // post-wait recheck always loads its own projection.
-                    let repeated = parents
-                        .iter()
-                        .filter(|&&candidate| candidate == parent)
-                        .nth(1)
-                        .is_some();
+                    let repeated = match &parents {
+                        Some(page) => page
+                            .iter()
+                            .filter(|&&candidate| candidate == parent)
+                            .nth(1)
+                            .is_some(),
+                        None => offers.len() > 1 && group_page.can_share(channel),
+                    };
                     self.group_file_offer_on_page(
                         channel,
                         file,
@@ -392,7 +433,15 @@ impl Node {
                     completion,
                 };
                 let previous = store.published_control_snapshot(manifest)?;
-                if decision == ReceiveDecision::Pending && previous.is_none() && !include_pending {
+                if decision == ReceiveDecision::Pending
+                    && previous.is_none()
+                    && !matches!(
+                        selection,
+                        ConsentSelection::Batch {
+                            include_pending: true
+                        }
+                    )
+                {
                     controls.push(ConsentControlOutcome::PendingNoPublishedControl(
                         file, manifest,
                     ));
@@ -413,6 +462,9 @@ impl Node {
                     event
                 };
                 controls.push(ConsentControlOutcome::Prepared(event, (file, manifest)));
+                if matches!(selection, ConsentSelection::Next) {
+                    break;
+                }
             }
         }
         Ok(controls)

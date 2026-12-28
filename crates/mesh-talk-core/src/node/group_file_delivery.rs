@@ -2,6 +2,7 @@
 use super::channel::{ChannelMembershipProjection, checkpoint::ChannelSource};
 use super::file_consent::Decision;
 use super::file_consent_store::{DecisionSnapshot, FileConsentStore};
+use super::filebook::CustodySettlement;
 use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
@@ -25,6 +26,12 @@ pub(super) struct GroupOfferPage {
 }
 
 impl GroupOfferPage {
+    /// Streaming discovery cannot look ahead past the next send. Keep the
+    /// same four-projection ceiling as an eight-offer synchronous batch.
+    pub(super) fn can_share(&self, channel: ConversationId) -> bool {
+        self.projections.len() < 4 || self.projections.contains_key(&channel)
+    }
+
     fn projection(
         &mut self,
         source: ChannelSource,
@@ -1492,32 +1499,69 @@ impl Node {
         self.group_file_notify.notify_one();
     }
 
-    fn retire_group_file_dispatch(&self, key: &UploadKey, job: &GroupFileUpload) -> bool {
+    /// Called after qualified HAVE. A missing offer leaves the retry owner in charge.
+    fn settle_group_file_dispatch(
+        &self,
+        key: &UploadKey,
+        job: &GroupFileUpload,
+    ) -> Result<bool, LogError> {
+        let settlement = self
+            .files
+            .lock()
+            .expect("files lock")
+            .settle_attachment_custody(job.file, job.manifest, &job.recipient, job.demand)?;
+        if settlement == CustodySettlement::MissingOffer {
+            return Ok(false);
+        }
+        self.retire_group_file_dispatch(key, job, settlement == CustodySettlement::Changed);
+        Ok(true)
+    }
+
+    fn retire_group_file_dispatch(
+        &self,
+        key: &UploadKey,
+        job: &GroupFileUpload,
+        custody_changed: bool,
+    ) {
         let mut jobs = self
             .group_file_delivery
             .jobs
             .lock()
             .expect("group file jobs lock");
-        if jobs.get(key).is_some_and(|current| {
+        let matches = jobs.get(key).is_some_and(|current| {
             current.file == job.file
                 && current.recipient == job.recipient
                 && current.demand == job.demand
-        }) {
+        });
+        if matches {
             jobs.remove(key);
-            true
-        } else {
-            false
+        }
+        // The last queued recipient clears the card's pending flag even when
+        // consent closed or a previous attempt already recorded acceptance.
+        let changed =
+            custody_changed || (matches && !Self::group_custody_pending_in(&jobs, job.manifest));
+        drop(jobs);
+        if changed {
+            self.note_file_progress_change();
         }
     }
 
-    pub(super) fn group_custody_pending(&self, manifest: EventId) -> bool {
-        self.group_file_delivery
-            .jobs
-            .lock()
-            .expect("group file jobs lock")
-            .range((manifest, [0; 32])..=(manifest, [u8::MAX; 32]))
+    fn group_custody_pending_in(
+        jobs: &BTreeMap<UploadKey, GroupFileUpload>,
+        manifest: EventId,
+    ) -> bool {
+        jobs.range((manifest, [0; 32])..=(manifest, [u8::MAX; 32]))
             .next()
             .is_some()
+    }
+
+    pub(super) fn group_custody_pending(&self, manifest: EventId) -> bool {
+        let jobs = self
+            .group_file_delivery
+            .jobs
+            .lock()
+            .expect("group file jobs lock");
+        Self::group_custody_pending_in(&jobs, manifest)
     }
 
     pub(super) fn group_file_work_pending(&self) -> bool {
@@ -2173,7 +2217,7 @@ impl Node {
                     Err(error) => { log::warn!("Group file demand observation deferred: {error}"); return; }
                 };
                 if consent == CustodyConsent::Closed {
-                    self.retire_group_file_dispatch(&key, &job);
+                    self.retire_group_file_dispatch(&key, &job, false);
                     return;
                 }
                 let demand = consent.demand();
@@ -2188,7 +2232,7 @@ impl Node {
                 let settled = self.files.lock().expect("files lock")
                     .attachment_custody_settled(job.file, job.manifest, &job.recipient, demand);
                 match settled {
-                    Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
+                    Ok(true) => { self.retire_group_file_dispatch(&key, &job, false); return; }
                     Ok(false) => {}
                     Err(error) => { log::warn!("Group file dispatch observation deferred: {error}"); return; }
                 }
@@ -2248,7 +2292,7 @@ impl Node {
                     }
                 }
                 if !allowed {
-                    self.retire_group_file_dispatch(&key, &job);
+                    self.retire_group_file_dispatch(&key, &job, false);
                     return;
                 }
                 let candidates = {
@@ -2469,14 +2513,8 @@ impl Node {
                 if held {
                     #[cfg(test)]
                     self.trace_account_client(&job.recipient, || "group_file_dispatch_before_settle".into());
-                    let settled = self.files.lock().expect("files lock")
-                        .settle_attachment_custody(job.file, job.manifest, &job.recipient, demand);
-                    match settled {
-                        Ok(true) => {
-                            self.retire_group_file_dispatch(&key, &job);
-                            self.note_file_progress_change();
-                            return;
-                        }
+                    match self.settle_group_file_dispatch(&key, &job) {
+                        Ok(true) => return,
                         Ok(false) => {}
                         Err(error) => log::warn!("Group file dispatch settlement deferred: {error}"),
                     }

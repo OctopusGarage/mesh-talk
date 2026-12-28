@@ -13,6 +13,18 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Select attachment work when the consumer needs it
+
+Discovery queues bounded offer references. The incremental sender resolves a
+signed decision when ready to use it and reopens the exact selection after a
+missing HAVE. Repeated custody confirmation only wakes observers if dispatch
+or the last pending group job changed. See the
+[mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+Keep renderer attachment demand separate from automatic downloads. A hidden
+card has no standing need for file status or media bytes. Restore it through
+the [shared recovery scheduler](architecture/scheduled-work.md).
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a

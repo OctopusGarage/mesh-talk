@@ -18,7 +18,7 @@ import {
 import { captureChatOwnership, useChat, type IncomingFile } from "@/store/chat";
 import {
   useFileAvailability,
-  watchFileAvailability,
+  watchDownloadAvailability,
   refreshFileAvailability,
   markUnavailableFileError,
 } from "@/store/fileAvailability";
@@ -179,7 +179,7 @@ export function startAutomaticDownloads() {
       if (!watches.has(key)) {
         // Register first: watching may synchronously publish availability.
         watches.set(key, () => {});
-        watches.set(key, watchFileAvailability(key));
+        watches.set(key, watchDownloadAvailability(key));
       }
     }
     if (busy || ownerOperations.has(lease.owner!)) return;

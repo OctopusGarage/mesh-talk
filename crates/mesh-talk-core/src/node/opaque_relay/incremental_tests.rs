@@ -180,7 +180,7 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         let changed = changed.clone();
         let weak = Arc::downgrade(&node);
         move |_, phase| {
-            if phase == "consent_controls_prepared"
+            if phase == "pending_controls_checked"
                 && !changed.swap(true, std::sync::atomic::Ordering::SeqCst)
             {
                 let node = weak.upgrade().unwrap();
@@ -264,6 +264,80 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         );
     }
 
+    // Mixed page with an unpublished pending prefix. The previous signed
+    // acceptance has never reached this relay. Reverse it between discovery
+    // and selection, before the first upload (no prior HAVE to force a recheck).
+    let (last_file, last_manifest) = offers[7];
+    node.decide_attachment(last_file, true).unwrap();
+    let old = node
+        .direct_file_consent_control(&sender.public(), last_file, last_manifest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        super::super::file_consent::Decision::open(&old)
+            .unwrap()
+            .decision,
+        crate::node::ReceiveDecision::Accepted
+    );
+    let reversed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let reversed = reversed.clone();
+        let weak = Arc::downgrade(&node);
+        move |_, phase| {
+            if phase == "consent_controls_prepared"
+                && !reversed.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                weak.upgrade()
+                    .unwrap()
+                    .decide_attachment(last_file, false)
+                    .unwrap();
+            }
+        }
+    }));
+    counted_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &sender.public(),
+        conversation,
+        true,
+        None,
+    )
+    .await;
+    *node.account_client_test_hook.lock().unwrap() = None;
+    assert!(reversed.load(std::sync::atomic::Ordering::SeqCst));
+    let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
+    let (fresh, decision) = node
+        .file_consent
+        .lock()
+        .unwrap()
+        .published_control_with_decision(last_manifest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.decision, crate::node::ReceiveDecision::Declined);
+    for (event, expected) in [(&old, false), (&fresh, true)] {
+        assert_eq!(
+            NetworkSyncStore::durable_have(
+                &office,
+                &mailbox.id(),
+                &mailbox.wrap(event).unwrap().id,
+            )
+            .unwrap(),
+            expected
+        );
+    }
+    // Restore a quiet hint for the direct-request check below.
+    counted_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &sender.public(),
+        conversation,
+        true,
+        None,
+    )
+    .await;
+
     // Direct requests explicitly include Pending and must bypass a quiet
     // background hint, performing the original current-offer checks.
     let (file, manifest) = offers[0];
@@ -289,7 +363,6 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         None,
     )
     .await;
-    let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
     assert!(NetworkSyncStore::durable_have(
         &office, &mailbox.id(), &mailbox.wrap(&pending).unwrap().id,
     ).unwrap(), "a newly published Pending control invalidates the no-control hint");
@@ -433,9 +506,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             "every current signed consent control must reach actual relay custody"
         );
     }
-    assert!(
-        (8..=16).contains(&checks),
-        "one discovery of eight offers plus one fresh singleton check per selected control must examine at most sixteen offers, actual={checks}"
+    assert_eq!(
+        checks,
+        expected.len(),
+        "admit each signed control once, without preparing the whole page before selection"
     );
     // The first completed exchange may publish its final receive checkpoint.
     // One unchanged round establishes stable local/remote control evidence.
@@ -560,9 +634,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             None,
         )
         .await;
-        assert!(
-            super::super::file_consent::offered_observations::count() >= expected.len(),
-            "301-second sparse repair must recheck the actual offers"
+        assert_eq!(
+            super::super::file_consent::offered_observations::count(),
+            expected.len(),
+            "301-second sparse repair must recheck each offer exactly once on a positive HAVE"
         );
         assert_eq!(
             super::super::file_consent::signature_observations::count(),
@@ -757,6 +832,44 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
     }
     node.set_attachment_global_auto(true).unwrap();
     expected = node.file_consent_events(&sender.public()).unwrap();
+    // Head admission must not read or freeze the next offer. A local read
+    // failure leaves that offer available, and a later policy change must
+    // be observed when it is finally selected.
+    {
+        use super::super::file_consent::{ConsentControlOutcome, Decision};
+        let mut queue = expected[..2]
+            .iter()
+            .map(|event| {
+                let decision = Decision::open(event).unwrap();
+                (decision.file, decision.manifest)
+            })
+            .collect::<Vec<_>>();
+        let later = queue[1];
+        node.log.lock().unwrap().fail_read_for(Some(later.1));
+        let head = node
+            .next_file_consent_control(&sender.public(), &mut queue)
+            .unwrap();
+        assert!(
+            matches!(head.as_slice(), [ConsentControlOutcome::Prepared(event, _)] if event.id == expected[0].id)
+        );
+        assert_eq!(queue, vec![later]);
+        assert!(
+            node.next_file_consent_control(&sender.public(), &mut queue)
+                .is_err()
+        );
+        assert_eq!(queue, vec![later]);
+        node.log.lock().unwrap().fail_read_for(None);
+        node.set_attachment_global_auto(false).unwrap();
+        let next = node
+            .next_file_consent_control(&sender.public(), &mut queue)
+            .unwrap();
+        assert!(
+            matches!(next.as_slice(), [ConsentControlOutcome::Prepared(event, offer)] if *offer == later && event.id != expected[1].id)
+        );
+        assert!(queue.is_empty());
+        node.set_attachment_global_auto(true).unwrap();
+        expected = node.file_consent_events(&sender.public()).unwrap();
+    }
     let mut progress = OpaqueMailboxProgress::new(
         &relay.public(),
         &sender.public(),
@@ -764,7 +877,7 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         mailbox,
     );
     let selected = node
-        .opaque_controls(
+        .legacy_opaque_controls(
             &mut progress,
             &|| true,
             SelectedOpaqueControl::from_prepared,

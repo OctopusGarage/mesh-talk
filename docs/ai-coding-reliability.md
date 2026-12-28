@@ -3161,6 +3161,13 @@ regressions hold unrelated owners to check lookup isolation, then verify target
 revocation, cached ordering and missing results.
 Progress in one mailbox must not invalidate every settled consent offer merely
 because both happen to share the same encrypted database.
+Queue references until the next wire turn can actually use a decision.
+Inject a failure on the second offer, admit the first, then change policy
+before retrying the second. In
+`incremental_mailbox_revalidates_only_the_selected_consent_offer`, count
+admissions, verify actual custody and separately check revocation after
+selection. Capacity tests must include mixed priorities and a pending sweep
+one item larger than its eligible victim set.
 A full cached page proves only its own range. Test an overlapping cursor
 and one at the last returned row before reusing a cached prefix. The
 [file book regression](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
@@ -3343,6 +3350,11 @@ statement can end a WAL read even when the connection mutex stays locked.
 For a fixed set of latest ranks, keep one bounded seek per kind in the same
 statement. Check missing kinds, independent replica activity and VM steps
 with skewed data as in `channel_rank_queries_bound_execution_and_keep_replica_separate`.
+For a card or event lookup that joins account-scoped tables, an indexed
+account prefix can still visit every unrelated dispatch. Measure virtual
+machine steps for misses and changed demands against a populated account.
+Seek the file or event before matching recipient rows and recheck the binding
+inside the write transaction. See the file book `group_custody_dispatch_` tests.
 
 A retry for one failed member should not reopen all successful routes.
 The group control owner keeps bounded, expiring scheduling progress by
@@ -3825,6 +3837,14 @@ For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
 also check the next scheduled wake.
+
+When parking display reads, exercise the same owner through invalidation,
+retry, a queued microtask and a second request after an await. A paused
+timer alone cannot cover those entry points. The
+[media tests](../frontend/src/features/chat/mediaFileRead.test.ts) hide the
+window before fallback. The [status tests](../frontend/src/store/fileAvailability.test.ts)
+also exercise concurrent download demand, native settlement and a hide between
+pages. On recovery, distinguish duplicate foreground hints from new input.
 
 Cross-app selection must preserve the original input owner across the switch
 to a helper panel. Revalidate the source and selection before dispatch, reject

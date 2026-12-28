@@ -119,6 +119,8 @@ import {
   emptyConversationHistory,
   reloadConversation,
   requestConversationReload,
+  requestLiveHistory,
+  resumeLiveHistory,
   revealConversationIdentity,
   scanConversationHistory,
 } from "./conversationHistory";
@@ -1607,6 +1609,9 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     };
     const stopReceptionObservation = useChat.subscribe((state, previous) => {
       synchronizeDelivery();
+      // A restore can precede readiness after reconnect.
+      if (state.ready && !previous.ready && lease.current())
+        resumeLiveHistory(rawSet, get);
       const changed = durableReceptionChanged(state, previous);
       if (receiptScope && lease.current() && changed) receiptDirty = true;
       if (
@@ -1837,7 +1842,8 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         document.visibilityState !== "hidden"
       ) {
         hintRecovery();
-        wakeReception();
+        // The shared roster recovery below already pulls once for a visible
+        // activation. A second wake would request another page after its ACK.
         if (lease.current() && get().ready)
           void refreshGroupOperationIntents(rawSet, get);
       }
@@ -1883,9 +1889,11 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           supportsPushState(lease.owner) ? RECOVERY_REFRESH_MS : 2000,
       },
     );
-    const stopChannelRecovery = startRecoveryRefresh(
+    const stopPresentationRecovery = startRecoveryRefresh(
       () => {
-        if (lease.current() && get().ready) void channelRefresh.ifDue();
+        if (!lease.current() || !get().ready) return;
+        resumeLiveHistory(rawSet, get);
+        void channelRefresh.ifDue();
       },
       { background: false, intervalMs: null },
     );
@@ -2097,7 +2105,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           return;
         // Outgoing delegated sends do not count as inbound notifications. Fetch
         // their content through the same guarded history path as ordinary sends.
-        void requestConversationReload(rawSet, get);
+        void requestLiveHistory(rawSet, get);
       },
 
       onDm: (e) => {
@@ -2166,7 +2174,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         document.removeEventListener?.("visibilitychange", flushReceipts);
       resetRosterHints();
       stopRosterRecovery();
-      stopChannelRecovery();
+      stopPresentationRecovery();
       stopControlObservation();
       stopControlDemand();
       if (controlTimer !== undefined) clearTimeout(controlTimer);
@@ -3154,7 +3162,7 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
     // Compatibility for event providers predating logical DM identities.
     bump(set, key, isActive && isConversationVisible());
   }
-  if (isActive) void requestConversationReload(set, get);
+  if (isActive) void requestLiveHistory(set, get);
 }
 
 function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
@@ -3208,7 +3216,7 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
       ),
     );
   } else if (!e.own_device) bump(set, key, isActive && isConversationVisible());
-  if (isActive) void requestConversationReload(set, get);
+  if (isActive) void requestLiveHistory(set, get);
 }
 
 function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
@@ -3282,7 +3290,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
   }
   const isActive = get().active !== null && convKey(get().active!) === key;
   if (!e.event_id && !own) bump(set, key, isActive && isConversationVisible());
-  if (isActive && !knownIdentity) void requestConversationReload(set, get);
+  if (isActive && !knownIdentity) void requestLiveHistory(set, get);
 }
 
 useChat.subscribe((state, previous) => {

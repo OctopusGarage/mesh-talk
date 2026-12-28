@@ -401,6 +401,7 @@
       "paths": [
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/fileAvailability.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
@@ -412,6 +413,7 @@
         "src/features/chat/ConversationHistoryDialog.test.ts",
         "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
         "src/store/outgoingIntent.test.ts",
+        "src/store/fileAvailability.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -420,6 +422,10 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Hidden and minimized cards defer shared status reads through activation, including between pages. Automatic downloads retain file-specific demand and explicit saves retain their own readiness checks.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
           {
             "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -3414,6 +3420,10 @@
         "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
+            "name": "Hidden and minimized inline media defer new reads, original-file fallback and retry deadlines. Restoration coalesces missed presentation work, preserving the single bounded preview attempt.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
+          {
             "name": "QR decoding starts only on explicit ordinary image preview demand. The result precedes external navigation or opening an existing account conversation.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
@@ -3905,7 +3915,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "A stalled renderer retains one pull and one dirty wake; exact runtime/account/device scope rejects replaced replies.",
+            "name": "A stalled renderer retains one pull and one dirty wake. A paired focus and visibility activation requests one page. Independent durable arrivals still wake hidden renderers, and exact runtime/account/device scope rejects replaced replies.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
