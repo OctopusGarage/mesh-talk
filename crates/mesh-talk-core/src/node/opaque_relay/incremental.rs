@@ -3352,15 +3352,7 @@ impl Node {
         if p.conversation.is_some() {
             observe.check_preparation(local_deadline.take())?;
         }
-        let contact = match observe {
-            RoundObservation::Publication(_, contact)
-                if p.intent == MailboxIntent::HistoryPublication =>
-            {
-                contact
-            }
-            _ => None,
-        };
-        self.incremental_history_step(channel, p, current, contact)
+        self.incremental_history_step(channel, p, current, observe)
             .await?;
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
@@ -3464,8 +3456,16 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         p: &mut OpaqueMailboxProgress,
         current: &F,
-        contact: Option<&crate::node::profile_io::ContactProfileIds>,
+        observe: RoundObservation<'_>,
     ) -> Result<(), session::SessionError> {
+        let contact = match observe {
+            RoundObservation::Publication(_, contact)
+                if p.intent == MailboxIntent::HistoryPublication =>
+            {
+                contact
+            }
+            _ => None,
+        };
         let Some(conv) = p.conversation else {
             state_mut(p).history_done = true;
             return Ok(());
@@ -3724,7 +3724,7 @@ impl Node {
                             following: g
                                 .count
                                 .saturating_sub(end.last as u64 + 1)
-                                .min(WRAPPER_PAGE_IDS as u64)
+                                .min((ControlHistoryBudget::LIMIT - WRAPPER_PAGE_IDS) as u64)
                                 as usize,
                         })
                     });
@@ -3782,7 +3782,21 @@ impl Node {
             if sampled.is_none()
                 && let Some(budget) = &p.control_history
             {
-                budget.admit(HistoryBatch::Selected(page.ids.len()))?;
+                let batch = match &dense_page {
+                    Some(dense)
+                        if matches!(observe, RoundObservation::ControlReplay(_))
+                            && page.ids.len() == WRAPPER_PAGE_IDS
+                            && !page.complete
+                            && state(p).sparse.is_none()
+                            && state(p).priority_target.is_none() =>
+                    {
+                        HistoryBatch::DensePage {
+                            following: dense.following,
+                        }
+                    }
+                    _ => HistoryBatch::Selected(page.ids.len()),
+                };
+                budget.admit(batch)?;
             }
             let active = state_mut(p);
             active.dense_page = dense_page.filter(|_| active.sparse.is_none());

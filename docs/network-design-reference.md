@@ -3604,6 +3604,11 @@ order and both remote floors. Another target can go first. Live sends retain
 their priority. The hint cannot answer a probe, advance progress or suppress
 ordinary dispatch, repair or final confirmation.
 
+A saturated background selection can [combine nearby releases](architecture/scheduled-work.md)
+when the interrupted page is dense. A rank bound estimates scheduling
+opportunity only. The next stream must validate its view, select rows and
+reserve actual probes again.
+
 For modern group control recovery, the worker admits at most 64 selected
 history IDs and 64 pre-upload wrapper checks per rolling 30 seconds in total.
 Reserve an entire batch before the first request, including both parts

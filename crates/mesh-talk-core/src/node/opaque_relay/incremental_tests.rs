@@ -3628,6 +3628,122 @@ async fn control_history_budget_waits_for_the_unfinished_selection_only_after_re
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_coalesces_only_whole_nearby_pages_at_saturation() {
+    use tokio::time::{Duration, Instant, advance};
+    let page = incremental::WRAPPER_PAGE_IDS;
+    for (gap_ms, following, paid, delay_ms) in [
+        (200, 3 * page, 64, 400), // No rolling extension to 600 ms.
+        (500, page, 64, 500),
+        (501, page, 64, 0),
+        (100, page - 1, 64, 0),
+        (100, 3 * page, 63, 0),
+    ] {
+        let budget = ControlHistoryBudget::default();
+        let first = Instant::now() + ControlHistoryBudget::WINDOW;
+        let gap = Duration::from_millis(gap_ms);
+        for rows in [page, page, page, paid - 3 * page] {
+            budget.admit(HistoryBatch::Selected(rows)).unwrap();
+            advance(gap).await;
+        }
+        let sibling = budget.new_attempt();
+        let attempt = budget.new_attempt();
+        assert!(
+            attempt
+                .admit(HistoryBatch::DensePage { following })
+                .is_err()
+        );
+        let due = first + Duration::from_millis(delay_ms);
+        assert_eq!(attempt.refused_at(), Some(due));
+        assert_eq!(budget.resume_at(), Some(due));
+        assert_eq!(budget.window.lock().unwrap().selected.len(), paid);
+        // An already admitted sibling still owns its actual reservation.
+        assert!(sibling.admit(HistoryBatch::Selected(page)).is_err());
+        assert_eq!(sibling.refused_at(), Some(first));
+        assert_eq!(attempt.refused_at(), Some(due));
+        advance(due - Instant::now()).await;
+        assert!(!budget.new_attempt().blocked());
+        assert!(attempt.blocked());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_resumes_nearby_dense_pages_on_one_stream() {
+    use crate::node::channels::ControlReplayTargets;
+    use tokio::time::{Duration, Instant, advance};
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let count = 4 * page;
+    let (_directory, node, remote, conversation, _) = cold_history(count as u64);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    let (_, _, pairs) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(pairs.len(), count);
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    let gap = Duration::from_millis(150);
+    for _ in 0..4 {
+        budget.admit(HistoryBatch::Selected(page)).unwrap();
+        budget.admit_probes(page, page).unwrap();
+        advance(gap).await;
+    }
+    let due = Instant::now() + ControlHistoryBudget::WINDOW - gap;
+    for turn in 0..2 {
+        let recovery = ControlReplayTargets::account_turn(&budget, 0);
+        assert!(!recovery.history.blocked());
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let scope = mailbox.id();
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&recovery),
+            )
+            .await;
+        drop(channel);
+        let (_, observed) = task.await.unwrap();
+        if turn == 0 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+            assert!(observed.is_empty());
+            assert_eq!(recovery.history.refused_at(), Some(due));
+            advance(due - Instant::now() - gap).await;
+            assert!(budget.new_attempt().blocked());
+            advance(gap).await;
+        } else {
+            result.unwrap();
+            let expected: Vec<_> = pairs
+                .iter()
+                .map(|&(_, outer)| (scope, outer, true))
+                .collect();
+            assert_eq!(observed, expected);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_waits_before_reconnecting_for_the_unfinished_page() {
     use crate::node::channels::ControlReplayTargets;
     use tokio::time::{Duration, advance};

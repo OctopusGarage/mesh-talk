@@ -542,6 +542,17 @@ durable acknowledgement per part. It uses the same opcode but confirms a
 write and does not spend a second existence probe. Verify the exact four
 responses for two missing parts in
 `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`.
+When all 64 slots are in use, a denied dense page of 16 on the account
+or control path can combine up to three further page releases. Require
+space in the order and an existing release no later than 500 ms after the
+first. Skip this adjustment on active priority targets, sparse pages,
+short tails, profiles, file dispatch and probe refusals.
+`control_history_budget_coalesces_only_whole_nearby_pages_at_saturation`
+covers the 500/501 ms boundary, competing workers and partial capacity.
+`control_history_budget_resumes_nearby_dense_pages_on_one_stream` staggers
+four pages by 150 ms under a paused clock. After refusal a single retry
+must check all 64 wrappers in order. This tests scheduling, not wall-clock
+network speed. Measure checkouts, progress and transport failures separately.
 Verify sliding expiry and interrupted
 continuation with `control_history_budget_` and
 `sparse_history_publication_reuses_only_acknowledged_selections`.

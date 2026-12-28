@@ -229,11 +229,14 @@ struct ControlHistoryWindow {
 
 enum HistoryBatch {
     Selected(usize),
+    // Only one page is charged. Later ranks bound a scheduling hint.
+    DensePage { following: usize },
     Probes { count: usize, reselect: usize },
 }
 
 impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
     // Admission is shared. A refusal belongs to the particular attempt even
@@ -292,6 +295,7 @@ impl ControlHistoryBudget {
     fn admit(&self, batch: HistoryBatch) -> Result<(), super::session::SessionError> {
         let (count, reselect) = match batch {
             HistoryBatch::Selected(count) => (count, None),
+            HistoryBatch::DensePage { .. } => (incremental::WRAPPER_PAGE_IDS, None),
             HistoryBatch::Probes { count, reselect } => (count, Some(reselect)),
         };
         if count == 0 {
@@ -318,6 +322,24 @@ impl ControlHistoryBudget {
                 && let Some(at) = Self::release_for(&window.selected, rows)
             {
                 release = release.max(at);
+            }
+            // A saturated long run can otherwise reopen a stream for every
+            // page in the preceding burst. Wait only for whole pages already
+            // due close to the first release. Never chain the grace period.
+            if let HistoryBatch::DensePage { following } = batch
+                && window.selected.len() == Self::LIMIT
+            {
+                let cutoff = release + Self::COALESCE;
+                let wanted = count + following.min(Self::LIMIT - count);
+                for rows in (2 * count..=wanted).step_by(count) {
+                    let Some(at) = Self::release_for(&window.selected, rows) else {
+                        break;
+                    };
+                    if at > cutoff {
+                        break;
+                    }
+                    release = at;
+                }
             }
             window.resume_at = Some(release);
             let _ = self.refusal.set(release);

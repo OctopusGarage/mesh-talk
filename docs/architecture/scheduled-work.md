@@ -105,6 +105,13 @@ pages. Count zero rows for confirmation after page completion.
 The deadline is shared within the worker, so smaller retries can wait for
 the interrupted batch. Recheck admission on retry because the selected
 set or available capacity can change. Keep already admitted work running.
+A full dense page rejected at a saturated selection window can wait for
+additional whole pages releasing within 500 ms of its first eligible time.
+Use only the remaining rank bound and existing admission times. Keep the
+original release when no additional page fits. No chained delay, future
+reservation or new wake is permitted. Apply this only to background
+account and group control recovery. An active sibling keeps its own
+refusal time. A new live revision retains its immediate admission.
 Resume the interrupted recipient after a budget refusal. Keep the end of
 the same traversal so a rotation cannot requeue its completed prefix. Bind
 the remaining count to the journal sequence, channel source, confirmation

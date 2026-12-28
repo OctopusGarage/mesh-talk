@@ -268,7 +268,10 @@ times. A refused history probe schedules its retry against both the probe
 batch and the rows still needed on the interrupted page. Preserve
 authenticated progress across a yield and keep foreground confirmation
 independent. Arbitrary message age cannot prove a control or
-parent is dispensable. See the [mailbox budget](performance-requirements.md#participant-mailbox-and-dm-recovery).
+parent is dispensable. When a dense run saturates the window,
+reconnecting at each staggered page release can repeat setup for every
+page. Combine nearby releases under the existing deadline only when the
+order has room for more whole pages. Keep tail and probe deadlines exact. See the [mailbox budget](performance-requirements.md#participant-mailbox-and-dm-recovery).
 
 For retries within one unchanged group, track clean direct turns and
 completed relay rounds separately. A failed device must not force every
