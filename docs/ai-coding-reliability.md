@@ -586,7 +586,9 @@ can go idle. Check exact budget boundaries and rollback of the retirement
 marker with `selection_retirement_wakes_local_cleanup_without_network_source_change`
 and `selection_retirement_recovers_when_cleanup_rolls_back`. Reuse the
 cleanup owner's continuation decision only when later arrivals have an
-independent wake. Count probes on an actual owner turn in
+independent wake. Read flags alongside their publication authority before
+cleanup. Recheck flags that the cleanup itself can change before going
+idle. Count probes on an actual owner turn in
 `quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
 When derived progress is isolated from source notifications, return an
 explicit continuation even for a cleanup page that leaves the cursor

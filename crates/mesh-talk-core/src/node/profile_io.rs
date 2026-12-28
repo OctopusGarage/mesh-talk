@@ -1926,6 +1926,42 @@ mod compaction_lease_tests {
         let mut fresh = ProfileRetrySweep::default();
         let initial = reads(&mut fresh);
         assert_eq!(initial, reads(&mut fresh));
+
+        // Validate the source and observe cleanup demand under one read
+        // guard. The owner still reads the actual post-cleanup state.
+        let storage = &node.storage;
+        let pending = || storage.participant_event_maintenance_pending().unwrap();
+        let before = READ_GUARDS.get();
+        storage.maintain_participant_events().unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(pending(), (false, false));
+
+        // An incomplete publication must leave staging intact for recovery.
+        let db = storage.database();
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE participant_event_publication SET phase=3,staging_pending=1 WHERE singleton=1",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(
+            storage.maintain_participant_events(),
+            Err(LogError::CorruptFile(message))
+                if message == "participant event publication is incomplete"
+        ));
+        assert_eq!(pending(), (true, false));
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE participant_event_publication SET phase=4 WHERE singleton=1",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        storage.maintain_participant_events().unwrap();
+        assert_eq!(pending(), (false, false));
     }
 
     #[tokio::test(start_paused = true)]

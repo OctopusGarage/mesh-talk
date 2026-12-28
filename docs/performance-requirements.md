@@ -579,7 +579,10 @@ and byte limits. Charge one unit for each deletion and another for resetting
 the cursor after all old candidates are gone. Check the exact key seeks,
 rollback and reopen in `profile_scan_reopens_and_stale_work_is_cleaned_within_budget`.
 A quiet turn checks the selection cleanup queue once and reads an empty
-retry bound once per sweep. Verify with
+retry bound once per sweep. Read participant publication authority, import
+coverage and cleanup flags in one row under one guard. Check committed
+flags again after maintenance, including recovery from a partial import.
+Verify with
 `quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
 For a completed current snapshot below either apply threshold, stop after
 one admission transaction. Count database calls, changed rows, pager writes

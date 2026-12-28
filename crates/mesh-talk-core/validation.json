@@ -1426,6 +1426,7 @@
             "multithreaded_peer_runtime_authenticates_while_one_worker_is_held",
             "current_thread_peer_runtime_cannot_authenticate_while_its_worker_is_held",
             "node::runtime_work::",
+            "quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once",
             "node::node::tests::participant_event_"
           ]
         }
