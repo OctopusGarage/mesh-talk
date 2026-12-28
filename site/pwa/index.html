@@ -21,12 +21,131 @@
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
-    <script src="./shell.js"></script>
-    <link rel="stylesheet" href="./chat.css" />
-    <link rel="stylesheet" href="./shell.css" />
+    <style>
+      /* First paint and repair must survive a stalled script or stylesheet. */
+      #launch:not([hidden]) {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        background: #f6f9f8;
+        color: #3c635c;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      @media (prefers-color-scheme: dark) {
+        #launch:not([hidden]) {
+          background: #172825;
+          color: #b2d6cd;
+        }
+      }
+      #launch:not([hidden]) ~ main,
+      body:has(#privacy-gate[open]) #launch,
+      html.private #launch {
+        visibility: hidden;
+      }
+      /* Fast returns never flash a second logo over the system transition.
+         Only the neutral background is eligible for a suspended snapshot. */
+      #launch .launch-brand {
+        animation: launch-brand 0s 320ms backwards;
+      }
+      @keyframes launch-brand {
+        from {
+          opacity: 0;
+        }
+      }
+      html[data-suspended] :is(main, dialog, #launch p, .launch-brand) {
+        visibility: hidden;
+      }
+      html[data-suspended] #launch[hidden] {
+        display: block !important;
+        position: fixed;
+        inset: 0;
+      }
+      html[data-suspended] #launch * {
+        animation: none;
+      }
+      #launch > svg {
+        display: block;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #launch p {
+        position: absolute;
+        top: min(calc(44% + 86px), 100% - 84px);
+        max-width: 94%;
+        margin: 0;
+        animation: launch-reveal 0s 1200ms backwards;
+      }
+      #launch a {
+        display: block;
+        padding: 12px;
+        color: inherit;
+        animation: launch-reveal 0s 4s backwards;
+      }
+      html:lang(zh) #launch [lang="en"],
+      html:lang(en) #launch [lang="zh-Hans"] {
+        display: none;
+      }
+      @keyframes launch-reveal {
+        from {
+          visibility: hidden;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #launch .launch-brand {
+          animation-duration: 120ms;
+        }
+        #launch .signals {
+          animation: launch-signal 1.5s ease-in-out 440ms;
+        }
+        @keyframes launch-signal {
+          to {
+            stroke-dashoffset: -460;
+          }
+        }
+        #launch .circuit circle {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: launch-pulse 280ms ease-out 440ms;
+        }
+        #launch .circuit circle:last-child {
+          animation-delay: 520ms;
+        }
+        #launch .circuit circle:nth-last-child(2) {
+          animation-delay: 600ms;
+        }
+        @keyframes launch-pulse {
+          50% {
+            transform: scale(1.28);
+            filter: brightness(1.35);
+          }
+        }
+      }
+    </style>
+    <!-- startup-images -->
+    <script defer src="./shell.js"></script>
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <div id="launch" role="status">
+      <!-- startup-mark -->
+      <p>
+        <span lang="en">Opening chats…</span>
+        <span lang="zh-Hans">正在打开聊天…</span>
+        <a href="./recover.html">
+          <span lang="en">Trouble opening? Repair online</span>
+          <span lang="zh-Hans">无法打开？联网修复</span>
+        </a>
+      </p>
+    </div>
+    <link rel="stylesheet" href="./chat.css" />
+    <link rel="stylesheet" href="./shell.css" />
     <dialog id="older-history" aria-labelledby="older-title">
       <header>
         <h2 id="older-title" data-zh="本机较早消息">Earlier on this device</h2>
@@ -161,14 +280,6 @@
         </button>
         <button id="skip-network" data-zh="稍后">Later</button>
       </aside>
-      <div id="launch" role="status">
-        <span lang="en">Opening chats…</span>
-        <span lang="zh-Hans">正在打开聊天…</span>
-        <a href="./recover.html">
-          <span lang="en">Trouble opening? Repair online</span>
-          <span lang="zh-Hans">无法打开？联网修复</span>
-        </a>
-      </div>
       <section class="setup" id="link" hidden>
         <div id="unsupported" hidden>
           <h1 data-zh="无法打开聊天">Can't open chats</h1>

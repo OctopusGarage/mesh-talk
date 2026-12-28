@@ -77,7 +77,7 @@ button:disabled {
   outline: 3px solid #2a9f8a;
   outline-offset: 2px;
 }
-svg:not(.art) {
+:where(main, dialog) svg:not(.art) {
   width: 23px;
   height: 23px;
   stroke: currentColor;
@@ -1290,7 +1290,6 @@ dialog textarea,
 #invitation {
   font-size: max(1rem, 16px);
 }
-#launch,
 #unsupported {
   text-align: center;
   margin: auto;
@@ -1731,22 +1730,6 @@ select,
   display: block;
   overflow-wrap: anywhere;
   margin-block: 0.5rem;
-}
-
-#launch a {
-  display: block;
-  min-height: 44px;
-  padding: 12px;
-  color: inherit;
-  animation: reveal-repair 0s 4s backwards;
-}
-@keyframes reveal-repair {
-  from {
-    visibility: hidden;
-  }
-  to {
-    visibility: visible;
-  }
 }
 
 /* Reserve the title width even when a call action becomes available. */

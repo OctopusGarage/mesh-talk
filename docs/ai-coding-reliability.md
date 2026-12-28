@@ -4254,6 +4254,16 @@ Hold a real startup dependency and check both sides of readiness. The
 creation, checks the disabled settings button, then opens the dialog with one
 click after releasing the key operation.
 
+Test first paint separately from app readiness. Hold blocking styles and
+scripts in the [phone shell fixture](../scripts/validation/pwa-shell.mjs).
+Then hold identity and directory reads separately in the enrollment fixture.
+Check that the launch view covers private content until local restoration,
+that verified cached rows are usable without a network reply and that an
+unchanged reply preserves row identity. Browser navigation timings exclude
+the OS launch screen. Verify that transition on an installed phone. Include
+sequences where the OS first shows a recognizable destination. A second logo
+or a translucent overlay can interrupt an otherwise fast restore.
+
 For asynchronous browser evidence, await each read and test its resolved
 value. A pending Promise can satisfy a synchronous polling predicate before
 a transaction commits. Keep alternate writers blocked until the expected

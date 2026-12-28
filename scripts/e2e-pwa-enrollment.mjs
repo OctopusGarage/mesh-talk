@@ -188,6 +188,8 @@ try {
 
   let staleStyle = true,
     nextBuild = false;
+  const changedStyle = (await readFile(join(dir, "site/pwa/chat.css"), "utf8")) + "\n/* new revision */";
+  const updateReads = [];
   async function serveInstallation(req, res) {
     const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
     if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
@@ -195,6 +197,7 @@ try {
       return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
     }
     const name = match[1] || "index.html";
+    if (nextBuild && name !== "sw.js") updateReads.push(name);
     const types = {
       js: "application/javascript",
       wasm: "application/wasm",
@@ -207,8 +210,8 @@ try {
     };
     try {
       const body =
-        staleStyle && name === "chat.css"
-          ? "/* previous deployment */"
+        name === "chat.css" && (nextBuild || staleStyle)
+          ? (nextBuild ? changedStyle : "/* previous deployment */")
           : await readFile(join(dir, "site", "pwa", name));
       res
         .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
@@ -216,6 +219,8 @@ try {
           nextBuild && name === "sw.js"
             ? body
                 .toString()
+                .replace(/"chat.css":"[a-f0-9]{64}"/, '"chat.css":"' +
+                  createHash("sha256").update(changedStyle).digest("hex") + '"')
                 .replace(
                   'const cacheName = prefix + "',
                   'const cacheName = prefix + "next-',
@@ -353,10 +358,19 @@ try {
     const sibling = await rollout.newPage();
     await sibling.goto(origin + "/mesh-talk/pwa/");
     await sibling.locator("#scan").waitFor();
+    await page.evaluate(async () => {
+      const old = await caches.open((await caches.keys())[0]);
+      await old.delete("./icon-512.png");
+      const icon = await old.match("./icon-192.png");
+      await old.put("./icon-192.png", new Response("invalid", { headers: icon.headers }));
+    });
     nextBuild = true;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.locator("#update-banner").waitFor();
     await page.locator("#apply-update").waitFor();
+    assert.deepEqual(updateReads.sort(), ["chat.css", "icon-192.png", "icon-512.png"]);
+    assert.notEqual(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
+    console.log("Incremental upgrade requests", updateReads);
     await page.locator("#apply-update").click();
     await page.getByText(/Close other Mesh Talk/).waitFor();
     await sibling.close();
@@ -373,6 +387,7 @@ try {
     await page.locator("#scan").waitFor();
     assert.equal(await page.locator("#device-id").textContent(), before);
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    assert.equal(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
     console.log("Passed guarded multi-window upgrade and retained device.");
     nextBuild = false;
     await rollout.setOffline(true);
@@ -462,8 +477,16 @@ try {
     });
     await page.goto(origin + "/mesh-talk/pwa/");
     await page.waitForFunction(() => !!window.resumeKeyCreation);
+    assert.ok(await page.locator("#launch > svg").isVisible());
+    // Icon rules arriving with the chat stylesheet must not outline the
+    // gradient ellipses or resize nested SVGs on the launch frame.
+    assert.equal(await page.locator("#launch ellipse").first().evaluate(
+      (el) => getComputedStyle(el).stroke,
+    ), "none");
+    assert.ok(await page.locator("main").isHidden());
     assert.equal(await page.locator("#settings").isDisabled(), true);
     await page.evaluate(() => window.resumeKeyCreation());
+    await page.locator("#launch").waitFor({ state: "hidden" });
     await page.locator("#settings").click();
     await page.getByText("Ready to open offline.", { exact: true }).waitFor();
     await page.evaluate(async () => {
@@ -502,7 +525,11 @@ try {
   let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
-  const gatewayServer = createServer(tls, (req, res) => {
+  let directoryGate;
+  const gatewayServer = createServer(tls, async (req, res) => {
+    if (directoryGate && req.method === "POST" && req.url === "/v1/contacts") {
+      await directoryGate.promise;
+    }
     if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
     if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
     if (
@@ -1309,8 +1336,28 @@ try {
   await waiting.locator("#contacts button").first().waitFor();
   await waiting.close();
   await page.bringToFront();
-  await page.reload();
-  await contact.waitFor();
+  directoryGate = Promise.withResolvers();
+  try {
+    const blocked = page.waitForRequest(
+      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+    );
+    await page.reload();
+    await blocked;
+    await contact.waitFor();
+    await page.locator("#launch").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#contact-hint").getAttribute("data-cached"), "true");
+    await contact.evaluate((row) => {
+      window.initialRow = row;
+      window.initialTop = row.getBoundingClientRect().top;
+    });
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
+  await page.locator("#reload-contacts:enabled").waitFor({ state: "attached" });
+  assert.equal(await contact.evaluate((row) =>
+    row === window.initialRow && row.getBoundingClientRect().top === window.initialTop
+  ), true);
   assert.equal(await page.locator("#device-id").textContent(), identity);
   assert.ok(await page.locator("#link").isHidden());
   if (endpoint) {

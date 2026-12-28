@@ -29,19 +29,33 @@ async function digest(response: Response) {
 }
 async function installShell() {
   if (typeof files === "string") throw Error("Build the PWA before installing");
+  const previous = (await caches.keys())
+    .filter((name) => name.startsWith(prefix) && name !== cacheName)
+    .at(-1);
   const cache = await caches.open(cacheName);
-  try {
-    await cache.addAll(
-      Array.from(urls.keys(), (url) => new Request(url, { cache: "reload" })),
-    );
-    // An edge may still serve the previous release with HTTP 200. Never
-    // activate a mixed shell or remove the last working cache in that case.
-    for (const [path, expected] of Object.entries(files)) {
-      const response = await cache.match(new URL(path, scope).href);
-      if (!response) throw Error("Missing PWA asset");
-      const actual = await digest(response);
-      if (actual !== expected) throw Error("Inconsistent PWA deployment");
+  const pending = urls.entries();
+  // Build a complete separate version. A URL alone never proves that an
+  // older response belongs to this release. Only inspect our own shell.
+  async function copyFiles() {
+    for (const [url, expected] of pending) {
+      const old = previous
+        ? await caches.match(url, { cacheName: previous })
+        : undefined;
+      const response =
+        old?.ok && old.url === url && (await digest(old.clone())) === expected
+          ? old
+          : await verifiedDownload(url);
+      if (!response) throw Error("Inconsistent PWA deployment");
+      await cache.put(url, response);
     }
+  }
+  try {
+    // Bound simultaneous bodies and finish all writers before cleanup.
+    const results = await Promise.allSettled(
+      Array.from({ length: 6 }, copyFiles),
+    );
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
   } catch (error) {
     await caches.delete(cacheName);
     throw error;

@@ -2063,6 +2063,24 @@ share the same work. Idle clients do no work.
 Version changes require explicit activation or the normal worker lifecycle.
 Do not replace an active editor or force a different window to reload.
 
+## Keep the first phone frame independent of network access
+
+Build the iOS launch images and the inline SVG from the same Classic mark
+and scene. Let iOS select by screen, scale, orientation and appearance.
+Keep optional device artwork outside the install transaction. The page can
+paint before the full styles and scripts arrive. A lock, recovery action or
+the restored local view must remain available without an online directory.
+Only reveal the in-page mark after 320 ms. Switch directly to the complete
+local view without blending text with the mark. Mask the installed surface
+when the browser signals suspension. Earlier OS snapshots are outside the
+page's control. Never impose a minimum duration or replay the mark on resume.
+
+Install each worker into its own scope and revision cache. Reuse a response
+from the previous shell only after checking its URL and new manifest digest.
+Download missing or changed files and verify them before activation. A
+failed candidate must leave the last working cache intact. Measure the
+core offline bytes, optional image bytes and actual update requests separately.
+
 ## Require an explicit decision before replacing conflicting desktop drafts
 
 A conflict advances the known linked version without authorizing a write.

@@ -930,8 +930,8 @@ try {
       ? "This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device."
       : "Device keys unavailable. Check browser storage and reload.";
 }
-$("launch").hidden = true;
 if (!deviceReady) {
+  $("launch").hidden = true;
   $("unsupported").hidden = false;
   $("retry-launch").onclick = () => location.reload();
   $("unsupported").append(message, $("retry-launch"));
@@ -2005,7 +2005,142 @@ async function applyDirectory(
   if (desktopsChanged && dialog.open && priorHints === shownHints)
     void showTrust();
 }
-async function loadContacts(background = false) {
+// An unchanged snapshot may move from offline to live without replacing rows.
+let cachedSelection = false;
+function renderDirectory(
+  contacts: Contact[],
+  cached: boolean,
+  fromOffice: boolean,
+  quiet: boolean,
+) {
+  const hint = $("contact-hint");
+  const current = contacts.find((p) => p.account === recipient?.account);
+  const recent = $("recent");
+  const listed = !!current && current.device === recipient?.device;
+  // A recent conversation can outlive its directory row. A different
+  // certified device for that account must keep its own keys and history.
+  const peers = contacts.filter((peer) => !listed || peer !== current);
+  function describeDirectory() {
+    cachedSelection = cached;
+    hint.dataset.cached = String(cached);
+    hint.dataset.office = String(fromOffice);
+    hint.dataset.state = contacts.length ? "ready" : "empty";
+    hint.classList.toggle("directory-label", !!peers.length);
+    hint.textContent = peers.length
+      ? t("Start a chat", "发起聊天")
+      : recipient && contacts.length
+        ? ""
+        : t(
+            "No contacts available. Keep your computer and a contact online, then refresh.",
+            "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
+          );
+  }
+  if (
+    quiet &&
+    recent.hasAttribute("data-listed") === listed &&
+    contactList.childElementCount === peers.length
+  ) {
+    const byAccount = new Map(contacts.map((peer) => [peer.account, peer]));
+    const same = (peer?: Contact) => {
+      const next = peer && byAccount.get(peer.account);
+      return (
+        !!peer &&
+        !!next &&
+        peer.device === next.device &&
+        peer.name === next.name &&
+        peer.remark === next.remark &&
+        peer.avatarRevision === next.avatarRevision &&
+        peer.avatar === next.avatar &&
+        hex(peer.public.x25519_pub) === hex(next.public.x25519_pub)
+      );
+    };
+    if (
+      (!listed || same(recipient)) &&
+      [...contactList.children].every((row) => same(contactPeers.get(row)))
+    ) {
+      if (
+        cachedSelection !== cached ||
+        hint.dataset.office !== String(fromOffice)
+      )
+        describeDirectory();
+      showOnline();
+      return;
+    }
+  }
+  describeDirectory();
+  recent.toggleAttribute("data-listed", listed);
+  if (recipient && current && current.remark !== recipient.remark) {
+    recipient.remark = current.remark;
+    labelContact(required(recent.querySelector("strong")), recipient);
+  }
+  if (recipient && listed && current && current.name !== recipient.name) {
+    recipient.name = current.name;
+    labelContact(required(recent.querySelector("strong")), current);
+    const icon = required(recent.querySelector<HTMLElement>(".avatar"));
+    icon.textContent = Array.from(current.name.trim())[0]?.toUpperCase() || "?";
+    drawAvatar(icon, recipient);
+  }
+  if (
+    recipient &&
+    current?.avatarRevision &&
+    BigInt(current.avatarRevision) >= BigInt(recipient.avatarRevision ?? -1)
+  ) {
+    Object.assign(recipient, {
+      avatar: current.avatar,
+      avatarRevision: current.avatarRevision,
+    });
+    const icon = required($("recent").querySelector<HTMLElement>(".avatar"));
+    icon.querySelector("img")?.remove();
+    drawAvatar(icon, recipient);
+  }
+  previewTime(recent, recipient);
+  const rows = document.createDocumentFragment();
+  const label = (name: string) =>
+    name.trim().normalize("NFC").toLocaleLowerCase(locale);
+  const counts = new Map<string, Set<string>>();
+  for (const peer of recipient ? [recipient, ...peers] : peers) {
+    const key = label(displayName(peer));
+    if (!counts.has(key)) counts.set(key, new Set());
+    counts.get(key)!.add(peer.account);
+  }
+  const ambiguous = (peer: Contact) =>
+    (counts.get(label(displayName(peer)))?.size ?? 0) > 1;
+  $("recent-suffix").textContent =
+    recipient && ambiguous(recipient) ? recipient.account.slice(-6) : "";
+  $("recent-suffix").hidden = !$("recent-suffix").textContent;
+  for (const peer of peers) {
+    const row = document.createElement("button");
+    const initial = document.createElement("span");
+    initial.className = "avatar";
+    initial.dataset.tone = avatarTone(peer);
+    initial.setAttribute("aria-hidden", "true");
+    initial.textContent = Array.from(peer.name.trim())[0]?.toUpperCase() || "?";
+    drawAvatar(initial, peer);
+    const name = document.createElement("strong");
+    name.dir = "auto";
+    labelContact(name, peer);
+    const summary = document.createElement("div");
+    summary.append(name);
+    row.append(initial, summary);
+    if (ambiguous(peer)) {
+      const suffix = document.createElement("small");
+      suffix.textContent = peer.account.slice(-6);
+      row.append(suffix);
+    }
+    updatePreview(row, peer);
+    contactPeers.set(row, peer);
+    row.onclick = () =>
+      cachedSelection
+        ? withRecipientSelection(() => openChat(peer))
+        : selectRecipient(peer.device, peer);
+    rows.append(row);
+  }
+  contactList.replaceChildren(rows);
+  clearCompatibilityNotice();
+  showOnline();
+  orderContacts();
+}
+async function loadContacts(background = false, initial?: Directory) {
   const view = ++contactView;
   const hint = $("contact-hint");
   const quiet =
@@ -2040,7 +2175,7 @@ async function loadContacts(background = false) {
       )
         throw new DOMException("Inactive", "AbortError");
     };
-    const local = await directoryForRefresh<Directory>(key);
+    const local = initial ?? (await directoryForRefresh<Directory>(key));
     const previous = local?.contacts ?? [];
     const nodes = directoryNodes();
     try {
@@ -2082,131 +2217,7 @@ async function loadContacts(background = false) {
     guard();
     await loadRecents();
     guard();
-    const current = contacts.find((p) => p.account === recipient?.account);
-    const recent = $("recent");
-    const listed = !!current && current.device === recipient?.device;
-    // A recent conversation can outlive its directory row. A different
-    // certified device for that account must keep its own keys and history.
-    const peers = contacts.filter((peer) => !listed || peer !== current);
-    if (
-      quiet &&
-      hint.dataset.cached === String(cached) &&
-      hint.dataset.office === String(fromOffice) &&
-      recent.hasAttribute("data-listed") === listed &&
-      contactList.childElementCount === peers.length
-    ) {
-      const byAccount = new Map(contacts.map((peer) => [peer.account, peer]));
-      const same = (peer?: Contact) => {
-        const next = peer && byAccount.get(peer.account);
-        return (
-          !!peer &&
-          !!next &&
-          peer.device === next.device &&
-          peer.name === next.name &&
-          peer.remark === next.remark &&
-          peer.avatarRevision === next.avatarRevision &&
-          peer.avatar === next.avatar &&
-          hex(peer.public.x25519_pub) === hex(next.public.x25519_pub)
-        );
-      };
-      if (
-        (!listed || same(recipient)) &&
-        [...contactList.children].every((row) => same(contactPeers.get(row)))
-      ) {
-        showOnline();
-        return;
-      }
-    }
-    recent.toggleAttribute("data-listed", listed);
-    if (recipient && current && current.remark !== recipient.remark) {
-      recipient.remark = current.remark;
-      labelContact(required(recent.querySelector("strong")), recipient);
-    }
-    if (recipient && listed && current && current.name !== recipient.name) {
-      recipient.name = current.name;
-      labelContact(required(recent.querySelector("strong")), current);
-      const icon = required(recent.querySelector<HTMLElement>(".avatar"));
-      icon.textContent =
-        Array.from(current.name.trim())[0]?.toUpperCase() || "?";
-      drawAvatar(icon, recipient);
-    }
-    if (
-      recipient &&
-      current?.avatarRevision &&
-      BigInt(current.avatarRevision) >= BigInt(recipient.avatarRevision ?? -1)
-    ) {
-      Object.assign(recipient, {
-        avatar: current.avatar,
-        avatarRevision: current.avatarRevision,
-      });
-      const icon = required($("recent").querySelector<HTMLElement>(".avatar"));
-      icon.querySelector("img")?.remove();
-      drawAvatar(icon, recipient);
-    }
-    previewTime(recent, recipient);
-    hint.dataset.cached = String(cached);
-    hint.dataset.office = String(fromOffice);
-    hint.dataset.state = contacts.length ? "ready" : "empty";
-    hint.classList.toggle("directory-label", !!peers.length && !cached);
-    hint.textContent = peers.length
-      ? t("Start a chat", "发起聊天")
-      : recipient && contacts.length
-        ? ""
-        : t(
-            "No contacts available. Keep your computer and a contact online, then refresh.",
-            "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
-          );
-
-    if (fromOffice && contacts.length)
-      hint.textContent = t("Saved contacts", "已保存的联系人");
-    else if (cached && contacts.length)
-      hint.textContent = t("Saved contacts", "已保存的联系人");
-    const rows = document.createDocumentFragment();
-    const label = (name: string) =>
-      name.trim().normalize("NFC").toLocaleLowerCase(locale);
-    const counts = new Map<string, Set<string>>();
-    for (const peer of recipient ? [recipient, ...peers] : peers) {
-      const key = label(displayName(peer));
-      if (!counts.has(key)) counts.set(key, new Set());
-      counts.get(key)!.add(peer.account);
-    }
-    const ambiguous = (peer: Contact) =>
-      (counts.get(label(displayName(peer)))?.size ?? 0) > 1;
-    $("recent-suffix").textContent =
-      recipient && ambiguous(recipient) ? recipient.account.slice(-6) : "";
-    $("recent-suffix").hidden = !$("recent-suffix").textContent;
-    for (const peer of peers) {
-      const row = document.createElement("button");
-      const initial = document.createElement("span");
-      initial.className = "avatar";
-      initial.dataset.tone = avatarTone(peer);
-      initial.setAttribute("aria-hidden", "true");
-      initial.textContent =
-        Array.from(peer.name.trim())[0]?.toUpperCase() || "?";
-      drawAvatar(initial, peer);
-      const name = document.createElement("strong");
-      name.dir = "auto";
-      labelContact(name, peer);
-      const summary = document.createElement("div");
-      summary.append(name);
-      row.append(initial, summary);
-      if (ambiguous(peer)) {
-        const suffix = document.createElement("small");
-        suffix.textContent = peer.account.slice(-6);
-        row.append(suffix);
-      }
-      updatePreview(row, peer);
-      contactPeers.set(row, peer);
-      row.onclick = () =>
-        cached
-          ? withRecipientSelection(() => openChat(peer))
-          : selectRecipient(peer.device, peer);
-      rows.append(row);
-    }
-    contactList.replaceChildren(rows);
-    clearCompatibilityNotice();
-    showOnline();
-    orderContacts();
+    renderDirectory(contacts, cached, fromOffice, quiet);
   } catch (error) {
     if (view !== contactView) return;
     if (error instanceof Error && error.name === "AbortError" && quiet) return;
@@ -2711,7 +2722,6 @@ async function openChat(peer: Contact, restore = false, home = false) {
   if (home) {
     show("choose");
     previewTime($("recent"), peer);
-    void loadContacts();
     return;
   }
   if (restore) directoryDue = true;
@@ -5243,10 +5253,11 @@ async function restore() {
         const peer = notification
           ? await localPreference<Contact>("push-target/" + notification)
           : await localPreference<Contact>("last-recipient");
+        const directory = await directoryForRefresh<Directory>(
+          "directory/" + hex(binding.certificate.signature),
+        ).catch(() => undefined);
+        const home = !peer || (!notification && !reloadChat);
         if (peer) {
-          const directory = await localPreference<Directory>(
-            "directory/" + hex(binding.certificate.signature),
-          ).catch(() => undefined);
           const current = directory?.contacts.find(
             (p) => p.account === peer.account,
           );
@@ -5256,8 +5267,17 @@ async function restore() {
               avatar: current.avatar,
               avatarRevision: current.avatarRevision,
             });
-          await openChat(peer, true, !notification && !reloadChat);
-        } else await loadContacts();
+          await openChat(peer, true, home);
+        } else await loadRecents();
+        if (home && screen === "choose" && linked === binding) {
+          // Commit the recent row and its verified neighbors together before
+          // revealing the list. Never wait for the network under the cover.
+          if (directory?.contacts.length) {
+            renderDirectory(directory.contacts, true, false, false);
+            tools.filter();
+          }
+          void loadContacts(!!directory?.contacts.length, directory);
+        }
       }
     }
   } catch (error) {
@@ -5266,6 +5286,9 @@ async function restore() {
       describe(error);
   } finally {
     restoring = false;
+    // The system already animates the app switch. Commit one opaque frame,
+    // never blend the wordmark into a readable conversation list.
+    $("launch").hidden = true;
   }
 }
 if (deviceReady) {
@@ -5311,12 +5334,7 @@ function changeLanguage() {
     if (rootIndex === 0) tools.filter();
     const hint = $("contact-hint");
     if (hint.dataset.state === "ready" && hint.textContent)
-      hint.textContent =
-        hint.dataset.office === "true"
-          ? t("Saved contacts", "已保存的联系人")
-          : hint.dataset.cached === "true"
-            ? t("Saved contacts", "已保存的联系人")
-            : t("Start a chat", "发起聊天");
+      hint.textContent = t("Start a chat", "发起聊天");
     if (hint.dataset.state === "empty")
       hint.textContent = t(
         "No contacts available. Keep your computer and a contact online, then refresh.",

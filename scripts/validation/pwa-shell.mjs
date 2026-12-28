@@ -30,9 +30,65 @@ async function pinch(page) {
   }
 }
 
+// Keep artificial network delay out of navigation and interaction metrics.
+async function verifyFirstFrame(browser, options, home) {
+  const page = await browser.newPage({
+    ...options,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+    serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(8000);
+  try {
+    const held = Promise.withResolvers();
+    const pattern = /\/(shell\.js|chat\.css|shell\.css)$/;
+    const pause = async (route) => {
+      await held.promise;
+      await route.continue();
+    };
+    await page.route(pattern, pause);
+    const loading = page.goto(home);
+    try {
+      const mark = page.locator("#launch > svg");
+      await mark.waitFor();
+      const logo = mark.locator(".launch-brand");
+      // Seek within the delay rather than requiring a fast test runner.
+      assert.equal(await logo.evaluate((el) => {
+        const motion = el.getAnimations()[0];
+        motion.pause();
+        motion.currentTime = 150;
+        const opacity = getComputedStyle(el).opacity;
+        motion.play();
+        return opacity;
+      }), "0");
+      await page.waitForFunction(() =>
+        getComputedStyle(document.querySelector("#launch .launch-brand")).opacity === "1"
+      );
+      assert.equal((await mark.boundingBox()).width, 390);
+      const background = () => page.locator("#launch").evaluate(
+        (el) => getComputedStyle(el).backgroundColor,
+      );
+      assert.equal(await background(), "rgb(246, 249, 248)");
+      await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+      assert.equal(await background(), "rgb(23, 40, 37)");
+      assert.equal(await mark.locator(".circuit circle").first().evaluate(
+        (el) => getComputedStyle(el).animationName,
+      ), "none");
+      await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+    } finally {
+      held.resolve();
+      await loading;
+      await page.unroute(pattern, pause);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 // An emulated display mode is not evidence of an OS installation.
 export async function verifyShell(browser, options, origin, useWebKit) {
   const home = origin + "/mesh-talk/pwa/";
+  await verifyFirstFrame(browser, options, home);
   for (const standalone of [true, false]) {
     const context = await browser.newContext({
       ...options,
@@ -104,7 +160,23 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       });
       await page.goto(home);
       await page.locator("#scan").waitFor();
+      await page.locator("#launch").waitFor({ state: "hidden" });
       assert.equal(await page.locator("#install-tip").isHidden(), standalone);
+      if (standalone) {
+        const snapshot = await page.evaluate(() => {
+          const surface = document.querySelector("main");
+          const cover = document.getElementById("launch");
+          Object.defineProperty(document, "hidden", { configurable: true, value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+          const masked = getComputedStyle(surface).visibility === "hidden" &&
+            getComputedStyle(cover.querySelector(".launch-brand")).visibility === "hidden";
+          delete document.hidden;
+          document.dispatchEvent(new Event("visibilitychange"));
+          return masked && getComputedStyle(surface).visibility === "visible" &&
+            getComputedStyle(cover).display === "none" && cover.hidden;
+        });
+        assert.equal(snapshot, true);
+      }
       const guards = await page.evaluate(() => {
         const el = document.querySelector("#link");
         const test = (event) => !el.dispatchEvent(event);

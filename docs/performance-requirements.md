@@ -1402,6 +1402,23 @@ monotonic timestamps on each bounded track. Test withdrawal during setup and
 verify that leaving stops sampling. Measure real uplink and power use separately
 on each target system before claiming improvements.
 
+## Phone launch and offline updates
+
+Keep the mandatory offline shell within its 1 MiB regression budget and
+measure uncontrolled and controlled navigation separately (under 2 s and
+500 ms in the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)).
+Report the OS-selected startup image separately. It must not be required
+for offline readiness. Recheck these budgets against measured startup and
+repair cost when adding capabilities. Do not count all screen variants as
+one installation or use an in-page mark to claim icon-to-frame latency.
+
+Bound updates to six simultaneous file checks or downloads. Reuse only
+verified same-scope responses. Keep the old version available until activation,
+discard failed candidates and retire old caches on activation. Test a changed
+file, a missing file and a damaged file in one update, counting actual network
+requests. Launch artwork is static at rest. Motion is finite, respects reduced
+motion and must never delay interaction or add an idle timer.
+
 ## Apply to every feature
 
 Before implementation, identify the owning producer, its meaningful trigger,

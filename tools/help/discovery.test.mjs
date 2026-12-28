@@ -445,7 +445,19 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
   const manifest = JSON.parse(await asset("manifest.webmanifest"));
   assert.equal(manifest.name, "Mesh Talk");
   assert.equal(manifest.short_name, manifest.name);
-  assert.match(await asset("index.html"), /<title>Mesh Talk<\/title>/);
+  const html = await asset("index.html");
+  assert.match(html, /<title>Mesh Talk<\/title>/);
+  const splash = [...html.matchAll(/rel="apple-touch-startup-image" media="([^"]+)" href="\.\/(launch-(\d+)x(\d+)-([a-f0-9]+)\.png)"/g)];
+  assert.ok(splash.length && new Set(splash.map(([, media]) => media)).size === splash.length);
+  for (const [, media, file, width, height, digest] of splash) {
+    assert.ok(!Object.hasOwn(precache, file), "Do not install other phones' startup images");
+    const png = await readFile(join(out, "pwa", file));
+    assert.equal(png.readUInt32BE(16), Number(width));
+    assert.equal(png.readUInt32BE(20), Number(height));
+    assert.equal(createHash("sha256").update(png).digest("hex").slice(0, 12), digest);
+    assert.ok(media.includes(Number(width) < Number(height) ? "orientation: portrait" : "orientation: landscape"));
+  }
+  assert.equal(splash.filter(([, , , w, h]) => w === "1179" && h === "2556").length, 2);
   const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/";
   const staged = join(out, "preview");
   await buildPublicSite({ out: staged, url: preview, bindings });

@@ -310,10 +310,6 @@ code {
   }
 }
 
-html:lang(zh) #launch [lang="en"],
-html:lang(en) #launch [lang="zh-Hans"] {
-  display: none;
-}
 html.private body {
   visibility: hidden;
 }
@@ -1156,19 +1152,6 @@ main header #avatar {
     64px 0;
   background-repeat: repeat-y;
 }
-#launch::before {
-  content: "";
-  display: block;
-  margin: 0 auto 16px;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--line);
-  background:
-    radial-gradient(circle, var(--accent) 5px, transparent 6px),
-    radial-gradient(circle at 50% 3px, var(--accent) 3px, transparent 3.5px),
-    radial-gradient(circle at 50% 45px, var(--accent) 2px, transparent 2.5px);
-}
 #pair[aria-busy="true"] ~ #pair-status::before {
   content: "";
   display: inline-block;
@@ -1189,9 +1172,6 @@ main header #avatar {
   margin-inline-end: 8px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #launch::before {
-    animation: launch-orbit 3s linear 4;
-  }
   #contacts[aria-busy="true"]:empty::before {
     animation:
       contact-reveal 160ms ease-out 200ms backwards,
@@ -1202,11 +1182,6 @@ main header #avatar {
   }
   #review-network strong::before {
     animation: link-confirm 300ms ease-out;
-  }
-  @keyframes launch-orbit {
-    to {
-      transform: rotate(1turn);
-    }
   }
   @keyframes contact-reveal {
     from {

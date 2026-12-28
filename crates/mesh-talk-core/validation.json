@@ -18,6 +18,8 @@
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",
+        "tools/help/pwa-startup.mjs",
+        "tools/help/pwa-startup.svg",
         "pwa/",
         "src-tauri/src/chat_commands/account/phone_certificate.rs",
         "src-tauri/src/runtime_bootstrap/phone_tls.rs",
@@ -55,6 +57,10 @@
         "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
+          {
+            "name": "Phone launch paints before external dependencies. A verified local directory can appear before the network responds. Updates fetch only changed, missing or invalid core assets and keep the active version intact until activation.",
+            "reference": "docs/performance-requirements.md#phone-launch-and-offline-updates"
+          },
           {
             "name": "Only authorized phones can read sealed private nicknames for verified contacts or edit the same desktop account preferences. Reject hidden targets, stale edits and retired runtimes. Keep the signed profile searchable and diagnostics outside the chat.",
             "reference": "docs/help/topics/link-devices.md#send-and-receive-text"

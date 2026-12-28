@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { startupPage } from "./pwa-startup.mjs";
 import { publishBlog } from "./blog.mjs";
 import { publishLanding } from "./landing.mjs";
 import { basename, resolve, join, sep } from "node:path";
@@ -114,7 +115,7 @@ export async function buildPublicSite({
     },
   );
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
-  await writeFile(entry, localized);
+  await writeFile(entry, await startupPage(root, pwa, localized));
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
   // Pages installs tools/help. The native E2E cohort installs frontend.
   // Both lockfiles pin the same decoder already used by desktop QR reading.

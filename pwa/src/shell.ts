@@ -1,4 +1,4 @@
-// Run before the first paint, independently of device key loading.
+// Run before the first interactive view, independently of device key loading.
 (() => {
   const root = document.documentElement;
   const viewport = document.querySelector<HTMLMetaElement>(
@@ -7,10 +7,17 @@
   const browserViewport = viewport.content;
   const mode = matchMedia("(display-mode: standalone)");
   let guards: AbortController | undefined;
+  function maskSnapshot() {
+    root.toggleAttribute(
+      "data-suspended",
+      document.hidden && root.hasAttribute("data-standalone"),
+    );
+  }
   function updateMode() {
     const installed = !!navigator.standalone || mode.matches;
     if (root.hasAttribute("data-standalone") === installed) return;
     root.toggleAttribute("data-standalone", installed);
+    maskSnapshot();
     viewport.content = installed
       ? browserViewport + ",minimum-scale=1,maximum-scale=1,user-scalable=no"
       : browserViewport;
@@ -54,7 +61,13 @@
   }
   updateMode();
   mode.addEventListener("change", updateMode);
-  window.addEventListener("pageshow", updateMode);
+  // This can mask a snapshot taken after visibilitychange. iOS owns the
+  // timing of earlier snapshots. A return must never replay the cover.
+  document.addEventListener("visibilitychange", maskSnapshot);
+  window.addEventListener("pageshow", () => {
+    updateMode();
+    maskSnapshot();
+  });
   // Resolve the launch screen before the application module can fail.
   let locale =
     navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
