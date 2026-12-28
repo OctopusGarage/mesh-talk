@@ -592,25 +592,17 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         512 * 1024,
     )
     .await;
-    let ordered_active = {
-        let source = store.lock().expect("store lock");
-        match source.range_checkpoint(&view) {
-            Ok(checkpoint) => {
-                checkpoint.is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some())
-            }
-            Err(crate::eventlog::LogError::StaleCursor) if matches!(&forward, Ok(Turn::More(report)) if report.applied > 0) =>
-            {
-                // Accepted controls can invalidate our own captured authority.
-                // Discard that derived view and requalify next turn; its
-                // accepted reception work must not become a socket failure.
-                drop(source);
-                drop(store.lock().expect("store lock").retain_range_view(view));
-                return forward;
-            }
-            Err(error) => return Err(error.into()),
+    let ordered_active = match store.lock().expect("store lock").finish_forward_range(view) {
+        Ok(ordered) => ordered,
+        Err(crate::eventlog::LogError::StaleCursor) if matches!(&forward, Ok(Turn::More(report)) if report.applied > 0) =>
+        {
+            // Accepted controls can invalidate our own captured authority.
+            // Discard that derived view and requalify next turn; its
+            // accepted reception work must not become a socket failure.
+            return forward;
         }
+        Err(error) => return Err(error.into()),
     };
-    drop(store.lock().expect("store lock").retain_range_view(view));
     let forward = forward?;
     let reverse_required = store.lock().expect("store lock").range_reverse_required();
     if !reverse_required || ordered_active {
@@ -988,17 +980,18 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         checkpoint.mark_unavailable(&unavailable);
         checkpoint.defer_missing(&deferred);
     }
+    let turn = if !checkpoint.has_pending() {
+        Turn::Complete(report)
+    } else if !checkpoint.has_unblocked_pending() {
+        Turn::Limited(report)
+    } else {
+        Turn::More(report)
+    };
     store
         .lock()
         .expect("store lock")
-        .retain_range_checkpoint(view, checkpoint.clone())?;
-    if !checkpoint.has_pending() {
-        Ok(Turn::Complete(report))
-    } else if !checkpoint.has_unblocked_pending() {
-        Ok(Turn::Limited(report))
-    } else {
-        Ok(Turn::More(report))
-    }
+        .retain_range_checkpoint(view, checkpoint)?;
+    Ok(turn)
 }
 
 /// An accepted batch can change principal controls. This is unfinished work,

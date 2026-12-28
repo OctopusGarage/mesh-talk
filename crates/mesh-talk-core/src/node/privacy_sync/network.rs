@@ -262,10 +262,19 @@ impl GuardedSyncStore<'_> {
     }
     fn park_sync_preparation(
         &mut self,
-        mut view: ParticipantView,
+        view: ParticipantView,
         purpose: Purpose,
     ) -> Result<Option<ParticipantView>, LogError> {
         self.validate_view(&view)?;
+        self.park_validated_sync_preparation(view, purpose)
+    }
+    // Only for an owned view checked in this synchronous call. Checkout
+    // revalidates both the parked selection and its current authority.
+    fn park_validated_sync_preparation(
+        &mut self,
+        mut view: ParticipantView,
+        purpose: Purpose,
+    ) -> Result<Option<ParticipantView>, LogError> {
         if !self.use_node_preparation
             || !view.pending.is_empty()
             || !self.pending_channels.is_empty()
@@ -2121,6 +2130,17 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     fn retain_range_view(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.park_sync_preparation(view, Purpose::Ordinary)
     }
+    fn finish_forward_range(&mut self, mut view: Self::View) -> Result<bool, LogError> {
+        self.validate_view(&view)?;
+        let ordered = view
+            .range_checkpoint
+            .get_mut()
+            .expect("owned checkpoint")
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
+        drop(self.park_validated_sync_preparation(view, Purpose::Ordinary));
+        Ok(ordered)
+    }
     fn retain_custody_view(
         &mut self,
         mut view: Self::View,
@@ -3390,7 +3410,9 @@ mod tests {
             };
             let result = store.range_prepare(&view).unwrap();
             HISTORY_STAMPS.set(0);
-            store.retain_range_view(view).unwrap();
+            let checks = VIEW_CHECKS.get();
+            assert!(!store.finish_forward_range(view).unwrap());
+            assert_eq!(VIEW_CHECKS.get() - checks, 1);
             assert_eq!(
                 HISTORY_STAMPS.get(),
                 0,
@@ -3413,11 +3435,27 @@ mod tests {
         let mut store = owner.lock().unwrap();
         store.bind_session_peer(&peer.public());
         let partial = open_partial_range(&store, &channel);
-        let checkpoint = Checkpoint::for_remote([1; 32], [2; 32], &RangeIndex::default(), 0);
+        let mut checkpoint = Checkpoint::for_remote([1; 32], [2; 32], &RangeIndex::default(), 0);
+        checkpoint.begin_ordered_repair();
         store.retain_range_checkpoint(&partial, checkpoint).unwrap();
-        assert!(store.retain_range_view(partial).unwrap().is_none());
+        let checks = VIEW_CHECKS.get();
+        assert!(store.finish_forward_range(partial).unwrap());
+        assert_eq!(VIEW_CHECKS.get() - checks, 1);
         let resumed = store.take_custody_view(&channel).unwrap().unwrap();
-        assert!(store.range_checkpoint(&resumed).unwrap().is_some());
+        assert_eq!(
+            store
+                .range_checkpoint(&resumed)
+                .unwrap()
+                .unwrap()
+                .ordered_cursor(),
+            Some(-1)
+        );
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.finish_forward_range(resumed),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(store.take_custody_view(&channel).unwrap().is_none());
     }
 
     #[tokio::test]

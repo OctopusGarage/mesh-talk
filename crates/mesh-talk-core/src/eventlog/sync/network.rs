@@ -403,6 +403,16 @@ pub trait NetworkSyncStore {
     fn retain_range_view(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.retain_custody_view(view)
     }
+    /// Finish the forward turn and report whether ordered repair is active.
+    /// Checkpoint errors must reach the caller. Parking is best effort and
+    /// grants no authority to a subsequent checkout.
+    fn finish_forward_range(&mut self, view: Self::View) -> Result<bool, LogError> {
+        let ordered = self
+            .range_checkpoint(&view)?
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
+        drop(self.retain_range_view(view));
+        Ok(ordered)
+    }
     fn retain_range_checkpoint(
         &self,
         _view: &Self::View,

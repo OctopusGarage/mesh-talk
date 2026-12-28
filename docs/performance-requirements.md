@@ -199,6 +199,13 @@ and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
 reading. Exercise `range_preparation_reuses_entry_check_and_revalidates_after_work`
 including retirement after a successful read.
+At the end of a forward range turn, check the owned participant view once
+to read the ordered cursor and offer the same view for retention. Move the
+checkpoint into the view without copying its pending IDs. A stale checkpoint
+must still fail the turn unless accepted records invalidated the view.
+Recheck authority on the next checkout, including before reverse transfer.
+Exercise `range_partial_preparation_survives_reconnection` with and without
+an ordered cursor, and with privacy revoked before and after parking.
 With a ready selection, constructing a three-page index over 96 IDs requires
 two live view checks for the source and three for the receiver (including its
 metadata read). Bound the synchronous turn with entry and exit checks. Keep
