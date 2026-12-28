@@ -45,7 +45,7 @@
             "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
           },
           {
-            "name": "Keep mixed-version unread cuts and counts intact. A muted group contributes only explicit mentions to attention on this phone.",
+            "name": "Resolve member suggestions only while editing a group draft. Keep mixed-version unread cuts and counts intact. A muted group contributes only explicit mentions to attention on this phone.",
             "reference": "docs/architecture/android-client-design.md#mute-a-group-on-this-phone"
           },
           {

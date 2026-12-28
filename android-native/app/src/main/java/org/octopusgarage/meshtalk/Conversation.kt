@@ -30,10 +30,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.mesh_talk_mobile.Message
+import uniffi.mesh_talk_mobile.GroupMember
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.text.DateFormat
@@ -253,6 +256,7 @@ internal fun ChatEditor(
     composer: Composer, messages: Map<String, Message>, editable: Boolean, offline: Boolean,
     paging: Boolean, sending: Boolean, canSend: Boolean, jump: (String) -> Unit,
     edit: (Composer) -> Unit, send: () -> Unit, attach: (() -> Unit)?,
+    members: (suspend () -> List<GroupMember>?)? = null,
 ) {
     val colors = LocalMeshColors.current
     val previous = composer.replyTo
@@ -273,24 +277,44 @@ internal fun ChatEditor(
                     }
                 }
             }
+            // Only the active group field needs a local caret. Never look up
+            // members just because a synchronized draft contains an @ sign.
+            var typed by remember { mutableStateOf<TextFieldValue?>(null) }
+            val current = typed?.takeIf { members != null && it.text == composer.text }
+            if (current == null && typed != null) SideEffect { typed = null }
+            fun update(value: TextFieldValue) {
+                if (!editable || value.text.encodeToByteArray().size > Composer.MAX_BYTES) return
+                typed = value
+                if (value.text != composer.text) edit(composer.edit(value.text))
+            }
+            if (current != null && members != null && editable && !paging && !sending) {
+                GroupMentionBar(current, members) { name ->
+                    if (typed == current) current.mention(name)?.let(::update)
+                }
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 if (attach != null) IconButton(onClick = attach, enabled = editable && !paging && !sending) {
                     Icon(Icons.Default.Add, stringResource(R.string.file_attach))
                 }
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = colors.muted) {
-                    BasicTextField(
-                        value = composer.text, onValueChange = { edit(composer.edit(it)) },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
-                        enabled = editable, maxLines = 5, cursorBrush = SolidColor(colors.primary),
-                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        decorationBox = { field ->
-                            Box {
-                                if (composer.text.isEmpty()) Text(placeholder, color = colors.muted_foreground)
-                                field()
-                            }
-                        },
-                    )
+                    val field = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground)
+                    val decoration: @Composable (@Composable () -> Unit) -> Unit = { content ->
+                        Box {
+                            if (composer.text.isEmpty()) Text(placeholder, color = colors.muted_foreground)
+                            content()
+                        }
+                    }
+                    if (members == null) {
+                        BasicTextField(composer.text, { edit(composer.edit(it)) }, modifier = field,
+                            textStyle = style, enabled = editable, maxLines = 5, cursorBrush = SolidColor(colors.primary),
+                            decorationBox = decoration)
+                    } else {
+                        val input = current ?: TextFieldValue(composer.text, TextRange(composer.text.length))
+                        BasicTextField(input, ::update, modifier = field, textStyle = style, enabled = editable,
+                            maxLines = 5, cursorBrush = SolidColor(colors.primary), decorationBox = decoration)
+                    }
                 }
                 if (editable && composer.text.isNotBlank()) {
                     val code = remember(composer.text) { chatCode(composer.text) != null }

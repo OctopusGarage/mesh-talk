@@ -1251,6 +1251,20 @@ Measure encrypted rewrite cost and catch-up on a full ledger before release.
 
 ### Mute a group on this phone
 
+In an active group, type `@` at a word boundary to suggest members by
+display name. Use the existing member read with its limit of 256 bound
+accounts. Fetch once for a trigger and filter locally as the prefix
+changes. Skip the current account, unnamed entries, duplicates, addresses,
+URLs and whole-message code. Never insert a raw account ID. A saved draft
+alone cannot trigger a lookup. Keep the caret and candidates only in the
+current editor and defer suggestions during IME composition.
+
+Choosing a name replaces the trigger and typed prefix with `@name ` at
+the caret, preserving subsequent text and the reply. Apply the existing
+8 KiB UTF-8 draft limit. This action edits the draft without sending.
+Names can coincide or change across devices. Each recipient still applies
+its own mention rule when the message arrives.
+
 An active member of a permanent group can change its alert policy from
 the group menu. Store up to 4,096 muted group IDs with this account's
 encrypted, device-local unread snapshot. The choice has no effect on

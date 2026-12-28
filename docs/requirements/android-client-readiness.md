@@ -250,6 +250,14 @@ for the radio, power and process-lifetime results.
 
 ### Group conversations
 
+Run `GroupMentionsTest` and, on a dedicated API 33+ emulator, pass
+`-e editorFixture isolated -e class org.octopusgarage.meshtalk.GroupMentionsDeviceTest`
+to the instrumentation runner. Verify a saved draft starts with no roster
+read, several characters after one trigger use one lookup and picking a
+name preserves the reply without sending. Test cursor movement and a
+composing IME on a phone. Check the recipient's attention separately
+using [the group notification rules](../architecture/android-client-design.md#mute-a-group-on-this-phone).
+
 | Exercise | Required evidence |
 | --- | --- |
 | Invite two devices signed into the same account, then accept on one. | Show one member account. A linked phone sees the same role and can submit through its authorized sibling. An unaccepted invitation reveals no messages. |
