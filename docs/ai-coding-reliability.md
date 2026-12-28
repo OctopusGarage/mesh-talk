@@ -4210,7 +4210,11 @@ virtualized predecessor can mount
 after scrolling stops; image load capture must restore the existing position and
 select the current first visible row before decode, even after an earlier stop
 capture. The late-predecessor regression rejects anchoring a later row while the
-first visible image grows. Decode readiness does not imply that deferred display
+first visible image grows. A stationary row must keep its original offset across
+repeated loads and scroll stops. Exercise fractional row changes with a truncating
+`scrollTop` setter in the viewport tests. Check each correction against the
+original position so small errors cannot accumulate across measurements.
+Decode readiness does not imply that deferred display
 geometry has committed: virtualized remounts during a gesture must retain the
 last displayed frame in the existing bounded decode owner, then settle to the
 actual ratio after scrolling. In MediaPreview tests, assert visibility and activation

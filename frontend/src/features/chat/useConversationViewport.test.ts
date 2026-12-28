@@ -1673,6 +1673,66 @@ it.each(["decode", "scroll stop"])(
   },
 );
 
+it("keeps fractional media measurements from accumulating at a stationary reading anchor", async () => {
+  await render("account:images");
+  const scroller = container.firstElementChild as HTMLElement;
+  let scrollTop = 100;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1500 },
+    clientHeight: { value: 300 },
+    // WebKit can truncate a fractional scroll request to a whole CSS pixel.
+    scrollTop: {
+      get: () => scrollTop,
+      set: (top: number) => (scrollTop = Math.trunc(top)),
+    },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  const row = document.createElement("div");
+  row.dataset.messageId = "reader";
+  let rowTop = 69;
+  row.getBoundingClientRect = () =>
+    ({ top: rowTop - scrollTop, bottom: rowTop + 80 - scrollTop }) as DOMRect;
+  const image = document.createElement("img");
+  row.append(image);
+  scroller.append(row);
+  await act(async () => {
+    viewport.stopRestoring();
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+    viewport.onScrollingChange(false);
+  });
+  const original = row.getBoundingClientRect().top;
+  // A decoded predecessor grows just under 80px. Other loads and scroll
+  // stops interleave with half-pixel changes as virtual rows are replaced.
+  rowTop += 79 + 63 / 64;
+  await act(async () => image.dispatchEvent(new Event("load")));
+  expect(scrollTop).toBe(180);
+  for (let step = 0; step < 4; step++) {
+    rowTop += 0.5;
+    await act(async () => {
+      if (step % 2) viewport.onScrollingChange(false);
+      else image.dispatchEvent(new Event("load"));
+    });
+    expect(
+      Math.abs(row.getBoundingClientRect().top - original),
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(scrollTop).toBe(182);
+
+  // A new gesture can move the same first visible message.
+  await act(async () => {
+    viewport.stopRestoring();
+    scroller.scrollTop -= 20;
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+    viewport.onScrollingChange(false);
+    image.dispatchEvent(new Event("load"));
+  });
+  expect(scrollTop).toBe(162);
+});
+
 it("anchors decode to a newly mounted earlier visible row after scrolling stops", async () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
   try {

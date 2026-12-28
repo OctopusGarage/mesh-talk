@@ -338,7 +338,10 @@ gesture ends, when the viewport restores the retained reader anchor before publi
 A delayed stop notification must not adopt an already shifted layout. Restore
 the retained position before selecting the current first visible row, including
 a predecessor mounted after scrolling stops. Each image load rechecks this before
-decode; a previous stop capture cannot suppress it. Layout-owned corrections end
+decode. Keep the original fractional offset while the same message stays first.
+Round only the scroll target so a WebView that truncates writes cannot accumulate
+position errors across loads. New reader movement can update the offset even
+within the same message. Layout-owned corrections end
 the previous gesture window so their scroll events cannot replace that anchor;
 pending new reader input retains priority. Input immediately defers legacy
 geometry before the virtualizer reports movement. One replaceable 250ms quiet

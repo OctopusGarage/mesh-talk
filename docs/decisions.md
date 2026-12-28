@@ -1295,7 +1295,9 @@ protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
 against reverse movement when the virtualizer mounts or remeasures rows
 between wheel steps. A late size update must preserve the settled reading
-position. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
+position. Round the scroll request and keep the same reader offset across
+fractional remeasurements until the first visible row or reader intent changes.
+See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 
