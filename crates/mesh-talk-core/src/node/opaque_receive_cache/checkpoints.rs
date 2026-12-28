@@ -1104,7 +1104,7 @@ mod tests {
         c.execute_batch("PRAGMA page_size=4096").unwrap();
         c.execute_batch(SCHEMA).unwrap();
         // Adjacent rowids, well-separated 64-byte keys in the unique index.
-        let keys = (0..4096u32)
+        let mut keys = (0..4096u32)
             .map(|n| {
                 let mut key = vec![0; 64];
                 key[..4].copy_from_slice(&((n * 251) % 4096).to_be_bytes());
@@ -1122,29 +1122,47 @@ mod tests {
         }
         tx.commit().unwrap();
         drop(c);
-        let page = &keys[128..128 + WRAPPER_PAGE_IDS];
-        let measure = |full| {
+        let measure = |page: &[Vec<u8>], full| {
             let c = Connection::open(&path).unwrap();
             c.execute_batch("PRAGMA mmap_size=0").unwrap();
-            let mut query = c.prepare(wrapper_page_sql(full)).unwrap();
+            let sql = wrapper_page_sql(full);
+            let keys = page.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            let query = c.prepare_cached(sql).unwrap();
             assert_eq!(query.parameter_count(), WRAPPER_PAGE_IDS);
+            drop(query);
             let misses = crate::storage::database::cache_misses_for_test(&c, || {
-                let mut rows = query.query(rusqlite::params_from_iter(page)).unwrap();
-                let mut found = vec![None; page.len()];
-                while let Some(row) = rows.next().unwrap() {
-                    let index = usize::from(row.get::<_, u8>(1).unwrap());
-                    found[index] = Some(WRAPPERS.checked_value(row).unwrap());
+                if full {
+                    let mut reads = WrapperReads::default();
+                    let values = reads.select(&c, &keys).unwrap();
+                    assert!(values.iter().map(Option::as_ref).eq(page.iter().map(Some)));
+                    assert_eq!(reads.queries, 1);
+                } else {
+                    let mut indexed = c.prepare_cached(sql).unwrap();
+                    let mut rows = indexed.query(rusqlite::params_from_iter(page)).unwrap();
+                    let mut count = 0;
+                    while let Some(row) = rows.next().unwrap() {
+                        let index = usize::from(row.get::<_, u8>(1).unwrap());
+                        assert_eq!(WRAPPERS.checked_value(row).unwrap(), page[index]);
+                        count += 1;
+                    }
+                    assert_eq!(count, page.len());
                 }
-                assert!(found.iter().map(Option::as_ref).eq(page.iter().map(Some)));
             });
+            let query = c.prepare_cached(sql).unwrap();
+            assert!(query.get_status(StatementStatus::VmStep) > 0);
             assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
             assert_eq!(query.get_status(StatementStatus::Sort), 0);
             assert_eq!(query.get_status(StatementStatus::AutoIndex), 0);
             misses
         };
-        let indexed = measure(false);
-        let dense = measure(true);
+        let page = &mut keys[128..128 + WRAPPER_PAGE_IDS];
+        let indexed = measure(page, false);
+        let dense = measure(page, true);
         assert!(dense * 2 <= indexed && indexed > 0, "{dense} vs {indexed}");
+        page.reverse();
+        let indexed = measure(page, false);
+        let reversed = measure(page, true);
+        assert!(reversed <= indexed + 2, "{reversed} vs {indexed}");
     }
 
     #[test]

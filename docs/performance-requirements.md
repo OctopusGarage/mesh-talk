@@ -1824,6 +1824,9 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    pager misses on the 4,096-row fixture, without scans, sorting or an
    automatic index. Check `dense_wrapper_page_avoids_scattered_index_leaves`
    and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
+   Exercise the production selector on a fresh connection and confirm
+   it executed the full-page statement. Reversing the same keys may add
+   at most two pager misses over that order's indexed baseline.
    Measure disordered pages separately. They still require exact seeks.
    For runtime session progress, keep at most 128 confirmed comparisons per
    open receive cache. After cleanup and the first exact confirmation, a
