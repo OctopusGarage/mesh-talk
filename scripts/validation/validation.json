@@ -600,7 +600,7 @@
         "scripts/diagnostics/verified-desktop-ui.test.mjs",
         ".github/workflows/ci.yml",
         ".github/workflows/foundation-consumer.yml",
-        "scripts/ci/check-zbus-backport.py",
+        "deny.toml",
         "scripts/ci/foundation-consumer.py",
         "scripts/ci/foundation-select.mjs",
         "scripts/ci/verified-desktop-ui.mjs",
