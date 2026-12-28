@@ -1090,11 +1090,18 @@ consumer. Linux uses Nextest `count` to alternate runnable cases within each
 binary. Seal the partition method with the schedule and use the same selector
 for both inventories and execution. Windows and macOS retain `hash`.
 
-Windows runs eight parallel shards with serial tests. Order the matrix by
+Keep the required Windows build check active when the upstream scope job
+fails or its runner is cancelled. Reject that result on Ubuntu before
+allocating any Windows runner. Report the upstream outcome even when the
+selection output is empty. Start the eight Windows checks only after the
+build check succeeds, including when it validates a reduced scope or a
+verified main receipt. A failed build still blocks the merge.
+
+Windows runs eight shards with serial tests. Order the matrix by
 descending mean case time summed per shard across comparable full runs.
 This is a scheduling hint. Runner start order is not guaranteed. Keep all
-eight eligible immediately and use the Node installation from scope validation.
-Only verified main receipts use four concurrent slots and rely on the
+eight eligible after the build and use the Node installation from scope validation.
+Verified main receipts use four concurrent slots and rely on the
 producer's explicit scope approval instead of repeating checkout eight times.
 Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.

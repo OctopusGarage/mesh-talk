@@ -641,6 +641,23 @@ test("CI runs release workflow diagnostics only through the shared glob", () => 
   assert.doesNotMatch(ci, /node --test scripts\/diagnostics\/release-workflow.test.mjs/);
 });
 
+test("Windows rejects a cancelled scope before requesting native runners or starting shards", () => {
+  const caller = workflowJob(read("ci.yml"), "windows");
+  const workflow = read("windows-workspace.yml");
+  const build = workflowJob(workflow, "build");
+  const tests = workflowJob(workflow, "tests");
+  assert.ok(caller.includes("upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}"));
+  assert.match(workflow, /upstream_result:\n        type: string\n        required: true/u);
+  assert.equal(build.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() }}");
+  assert.equal(tests.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() && needs.build.result == 'success' }}");
+  for (const job of [build, tests]) {
+    assert.equal(job.match(/^    runs-on: (.+)$/mu)?.[1],
+      "${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}");
+    assert.ok(job.includes("upstream_result: ${{ inputs.upstream_result || 'failure' }}"));
+    assert.doesNotMatch(job, /continue-on-error: true/u);
+  }
+});
+
 test("Windows builds once then requires eight complete serial archive partitions", () => {
   assert.match(workflowJob(read("ci.yml"), "checks-linux"), /name: checks \(ubuntu-latest\)/);
   assert.match(read("ci.yml"), /uses: \.\/\.github\/workflows\/windows-workspace\.yml/);

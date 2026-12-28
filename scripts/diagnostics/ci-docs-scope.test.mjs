@@ -304,7 +304,14 @@ test("caller hints cannot manufacture docs success", async (t) => {
   assert.equal((await resolve({ ...f, expectedFull: "true" })).full, true);
   for (const expectedFull of ["", "invalid"])
     await assert.rejects(resolve({ ...f, expectedFull }));
-  await assert.rejects(resolve({ ...f, upstreamResult: "failure" }));
+  for (const upstreamResult of ["failure", "cancelled", "skipped", ""]) {
+    for (const expectedFull of ["auto", "true", "false", ""]) {
+      await assert.rejects(
+        resolve({ ...f, expectedFull, upstreamResult }),
+        /Upstream scope did not succeed/,
+      );
+    }
+  }
   f.env.GITHUB_EVENT_NAME = "push";
   await assert.rejects(resolve({ ...f, expectedFull: "false" }));
 });
@@ -333,14 +340,20 @@ test("CLI publishes only after a valid decision", async (t) => {
     /N\/A.*product tests not executed/i,
   );
   await rm(output);
-  result = spawnSync(
-    process.execPath,
-    [modulePath, "--upstream-result", "failure"],
-    { cwd: f.root, env, encoding: "utf8" },
-  );
-  assert.notEqual(result.status, 0);
-  await assert.rejects(readFile(output));
-  assert.equal(result.stdout, "");
+  for (const args of [
+    ["--upstream-result", "failure"],
+    ["--expected-full", "", "--upstream-result", "cancelled"],
+  ]) {
+    result = spawnSync(process.execPath, [modulePath, ...args], {
+      cwd: f.root,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("Upstream scope did not succeed: " + args.at(-1)));
+    await assert.rejects(readFile(output));
+    assert.equal(result.stdout, "");
+  }
 });
 test("raw parser rejects truncation, malformed and rename records", async () => {
   const { parseRawDiff, isProseChange } = await import("../ci/docs-scope.mjs");
