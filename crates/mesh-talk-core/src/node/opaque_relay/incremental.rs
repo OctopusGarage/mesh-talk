@@ -927,6 +927,17 @@ pub(super) enum Mode {
     Active(Box<State>),
 }
 impl OpaqueMailboxProgress {
+    // The manifest travels in the pair's DM history. The separate file
+    // conversation and group dispatches must recover every requested chunk.
+    fn private_manifest_target(&self) -> Option<EventId> {
+        match (self.intent, self.conversation, self.dispatch_identity) {
+            (MailboxIntent::FileDispatch, Some(dm), Some((file, manifest))) if dm != file => {
+                Some(manifest)
+            }
+            _ => None,
+        }
+    }
+
     // Classify by the dispatch phase, even when a different task owns the turn.
     fn file_probe_activity(&self) -> crate::storage::work_summary::Activity {
         use crate::storage::work_summary::Activity;
@@ -1508,7 +1519,8 @@ impl Node {
             let changed = entry.last != Some((inner, outer));
             entry.last = Some((inner, outer));
             let active = state(p);
-            if let (Some(remote), Some(floor)) = (active.remote.as_ref(), active.remote_floor)
+            if p.intent == MailboxIntent::HistoryPublication
+                && let (Some(remote), Some(floor)) = (active.remote.as_ref(), active.remote_floor)
                 && (active.dense_page.is_some() || rank.is_some())
             {
                 // The first delta qualified any existing pending ranks against
@@ -2964,7 +2976,11 @@ impl Node {
                 if state(p).receipt.completed.is_some() {
                     self.observe_completion_work(p, reason::COMPLETION_REMOTE_CLEARED);
                 }
-                state_mut(p).receipt.completed = None;
+                let active = state_mut(p);
+                active.receipt.completed = None;
+                active.receipt.sparse = None;
+                active.sparse = None;
+                active.pending_ranks.clear();
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
                 entry.rank = -1;
                 if p.intent == MailboxIntent::FileDispatch {
@@ -3262,6 +3278,20 @@ impl Node {
                 state_mut(p).history_done = true;
                 return Ok(());
             }
+            // A changed local authority observation requires a fresh selection.
+            // Reuse only acknowledged positions from a completed DM dispatch
+            // on this same relay. No partial or cross-epoch publication hints.
+            if p.private_manifest_target().is_some() && stamp.is_some() {
+                let active = state_mut(p);
+                if let (Some(completed), Some(remote), Some(floor)) = (
+                    &active.receipt.completed,
+                    &active.remote,
+                    active.remote_floor,
+                ) && completed.accepts(remote, floor)
+                {
+                    active.sparse = active.receipt.sparse.clone();
+                }
+            }
             let mut e = state(p).lease.0.lock().expect("upload entry");
             if e.stamp.is_none() || e.stamp != stamp || e.view.is_none() {
                 e.pending_dispatch = None;
@@ -3419,7 +3449,10 @@ impl Node {
                     });
                 (page, dense_page, generation)
             };
-            if p.intent == MailboxIntent::HistoryPublication {
+            // A dense prefix could jump past the requested manifest. For DM
+            // dispatch, filter only actual ranks from the new authorized page.
+            let manifest = p.private_manifest_target();
+            if p.intent == MailboxIntent::HistoryPublication || manifest.is_some() {
                 let active = state_mut(p);
                 if let Some(order) = generation {
                     active.dispatched = active.dispatched.filter(|prefix| {
@@ -3443,9 +3476,9 @@ impl Node {
                         // Ranks and IDs originate in the same validated SQL rows.
                         // Never use the cursor end as a proxy for a selected rank.
                         let mut ranks = page.ranks.into_iter();
-                        page.ids.retain(|_| {
+                        page.ids.retain(|id| {
                             let rank = ranks.next().expect("selected rank");
-                            if sparse.contains(rank) {
+                            if Some(*id) != manifest && sparse.contains(rank) {
                                 return false;
                             }
                             active.pending_ranks.push_back(rank);
@@ -4193,6 +4226,12 @@ mod upload_admission_tests {
             private(chunks).file_probe_activity(),
             Activity::FileChunkProbe
         ));
+        assert_eq!(file.private_manifest_target(), None);
+        assert_eq!(private(chunks).private_manifest_target(), None);
+        assert_eq!(
+            private(conversation).private_manifest_target(),
+            Some(EventId::new([5; 32]))
+        );
     }
 
     #[test]

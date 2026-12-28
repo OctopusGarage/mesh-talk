@@ -1081,6 +1081,73 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
     );
     drop(channel);
     server.await.unwrap();
+    drop(progress);
+
+    // Both manifests are in this DM. Force a fresh local selection, leaving
+    // only the signed completion and the wrapper mappings between rounds.
+    let dm =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
+    let replacement_dir = tempfile::tempdir().unwrap();
+    let replacement = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(replacement_dir.path()).unwrap(),
+        &replacement_dir.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mut first = HashMap::new();
+    for (round, store) in [office.clone(), office, replacement]
+        .into_iter()
+        .enumerate()
+    {
+        if round != 0 {
+            node.opaque_upload_cache.lock().unwrap().clear();
+            node.privacy
+                .projection_revision
+                .fetch_add(1, Ordering::SeqCst);
+        }
+        let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
+        let mut progress = OpaqueMailboxProgress::new_file_dispatch(
+            &relay.public(),
+            &remote.public(),
+            dm,
+            mailbox,
+            Some((file, manifest)),
+        );
+        let (mut channel, server) = connect_recording_relay(&node, store, &relay).await;
+        while !node
+            .advance_opaque_mailbox(&mut channel, &mut progress)
+            .await
+            .unwrap()
+        {}
+        drop(channel);
+        let (_, probes) = server.await.unwrap();
+        let selected: HashMap<_, _> = progress.uploaded().iter().copied().collect();
+        if round == 0 {
+            assert!(selected.contains_key(&manifest));
+            assert!(selected.contains_key(&files[1].1));
+            first = selected;
+        } else if round == 1 {
+            assert_eq!(selected.get(&manifest), Some(&first[&manifest]));
+            assert!(!selected.contains_key(&files[1].1));
+            assert!(
+                probes
+                    .iter()
+                    .any(|&(_, id, held)| id == first[&manifest] && held)
+            );
+            assert!(!probes.iter().any(|&(_, id, _)| id == first[&files[1].1]));
+        } else {
+            // Same relay key, new storage incarnation. Repair both manifests.
+            for &(_, id, _) in &files {
+                assert_eq!(selected.get(&id), Some(&first[&id]));
+                assert!(
+                    probes
+                        .iter()
+                        .any(|&(_, outer, held)| outer == first[&id] && !held)
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]

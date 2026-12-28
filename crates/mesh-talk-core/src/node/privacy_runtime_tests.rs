@@ -2379,6 +2379,13 @@ fn sent_scope_repair_failure_installs_no_permission_and_retry_recovers() {
             Arc::new(DiscoveryVisibility::new(true)),
         )
         .unwrap();
+    let revisions = || {
+        (
+            alice.file_scope_revision().unwrap().1,
+            alice.privacy.projection_revision.load(Ordering::SeqCst),
+        )
+    };
+    let before = revisions();
     let path = dir.path().join("sent-manifest-scopes.log");
     let backup = dir.path().join("scopes-backup");
     std::fs::rename(&path, &backup).unwrap();
@@ -2392,15 +2399,23 @@ fn sent_scope_repair_failure_installs_no_permission_and_retry_recovers() {
             .remember_sent_manifest_scope(file, parent, author, event)
             .is_err()
     );
+    assert_eq!(revisions(), before);
     assert!(!alice.has_file_scope(file).unwrap());
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(&backup, &path).unwrap();
     alice
-        .remember_sent_manifest_scope(file, parent, author, event)
+        .remember_sent_manifest_scope(file, file, author, event)
         .unwrap();
+    assert_eq!(revisions(), before, "self-scopes are ignored");
     alice
         .remember_sent_manifest_scope(file, parent, author, event)
         .unwrap();
+    let repaired = revisions();
+    assert_eq!(repaired, (before.0 + 1, before.1 + 1));
+    alice
+        .remember_sent_manifest_scope(file, parent, author, event)
+        .unwrap();
+    assert_eq!(revisions(), repaired, "duplicate recovery must stay quiet");
     let count: i64 = alice
         .storage
         .database()

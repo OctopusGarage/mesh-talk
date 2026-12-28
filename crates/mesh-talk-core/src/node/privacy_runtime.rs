@@ -1076,17 +1076,20 @@ impl Node {
         author: crate::eventlog::Author,
         event: crate::eventlog::EventId,
     ) -> Result<(), LogError> {
-        self.manifest_scopes.insert(
+        // Journal recovery may replay an already committed scope. Invalidate
+        // network projections only when the durable scope revision advanced.
+        if self.manifest_scopes.insert(
             file,
             ManifestScope {
                 parent,
                 author,
                 event,
             },
-        )?;
-        self.privacy
-            .projection_revision
-            .fetch_add(1, Ordering::SeqCst);
+        )? {
+            self.privacy
+                .projection_revision
+                .fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
     pub(in crate::node) fn update_presence(&self, own: &Announce) -> io::Result<()> {

@@ -131,9 +131,9 @@ impl IndexedManifestScopes {
     pub(in crate::node) fn put_on(
         c: &Connection,
         scope: &StoredManifestScope,
-    ) -> Result<(), LogError> {
+    ) -> Result<bool, LogError> {
         if scope.file == scope.parent {
-            return Ok(());
+            return Ok(false);
         }
         let account = active(c)?;
         let changed = c.execute(
@@ -149,13 +149,13 @@ impl IndexedManifestScopes {
         if changed != 0 {
             c.execute("INSERT INTO sent_file_scope_revision VALUES(?1,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1",[account.as_slice()])?;
         }
-        Ok(())
+        Ok(changed != 0)
     }
     pub(in crate::node) fn insert(
         &self,
         file: ConversationId,
         scope: ManifestScope,
-    ) -> Result<(), LogError> {
+    ) -> Result<bool, LogError> {
         self.source.check_write()?;
         self.source.profile().database().transaction(|c| {
             self.check(c)?;

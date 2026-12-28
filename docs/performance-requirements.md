@@ -2949,6 +2949,18 @@ both parts missing require two, three and four HAVE requests respectively.
 Charge the second existence probe even if a tail miss prepared the pair.
 Check terminal custody independently.
 
+For a private manifest, retain at most 64 acknowledged rank ranges in
+the existing file dispatch receipt. Keep the selection page bounded even
+when every rank is skipped. With two manifests, a fresh authority observation
+on the same relay must cause zero probes for the previously acknowledged
+other manifest and still check the requested one. Replacing the store under
+the same key must recover both. Exercise this in
+`file_dispatch_sends_only_the_requested_manifest_identity`.
+Replaying an identical sent scope changes neither durable nor runtime
+revision in `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.
+These limits concern repeat probes and invalidations. A changed authorization
+can still require a new local selection.
+
 ### Account channel invalidations
 
 Before an existing retry or refresh deadline, notification handling may

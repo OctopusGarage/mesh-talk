@@ -75,6 +75,15 @@ eight candidates are reachable. Short or sparse lookups keep the scalar
 plan. Return results by input position so duplicate IDs, missing facts and
 query order cannot change the decision. No answers survive the step.
 
+## Separate private manifest recovery from chunk repair
+
+A private manifest shares its DM history with unrelated messages. Retain the
+current authorization and parent selection when local evidence changes. Reuse
+only explicitly acknowledged ranks from that file dispatch for other selected
+rows on the same relay. Chunk repair still covers every requested chunk.
+Replaying an unchanged sent scope leaves projection revisions intact.
+See the [dispatch limits](performance-requirements.md).
+
 ## Repair cached file segments in one pass
 
 For a known two-part file wrapper, continue at the missing part under

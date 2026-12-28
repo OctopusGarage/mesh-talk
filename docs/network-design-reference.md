@@ -3918,6 +3918,13 @@ it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded
 publication-hint class and cannot evict receive checkpoints. The owning durable
 file-demand settlement still controls whether this work can be scheduled.
+In the private manifest phase only, a changed local history stamp still
+requires current DM selection and parent checks. Filter previously acknowledged
+non-target ranks using the completed file dispatch's sparse runs only with a
+known local stamp, matching relay incarnation, nonregressing floors and the
+same logical order job. Always process a selected target on that page.
+Reset or rollback discards those runs. Neither archival progress nor a chunk
+receipt can qualify a DM manifest.
 Only a committed change to a recipient's dispatch demand emits file progress.
 An unchanged confirmation can retire the exact queued job. Removing the last
 job for a group manifest also clears its pending indicator, with one combined
