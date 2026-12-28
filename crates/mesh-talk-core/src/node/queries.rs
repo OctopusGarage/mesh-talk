@@ -9,6 +9,16 @@ use super::{DmEnvelope, HistoryEntry, MessageBody, Node};
 use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
+#[cfg(test)]
+thread_local! {
+    static CONTACT_HISTORY_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_contact_history_keys() -> usize {
+    CONTACT_HISTORY_KEYS.replace(0)
+}
+
 impl Node {
     /// Encoded message and file-card bytes retained in this local profile's
     /// transcript stores, including channel history and stored conversation aliases.
@@ -60,15 +70,37 @@ impl Node {
         &self,
         accounts: &[String],
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        let empty = std::collections::HashSet::new();
+        self.additional_contact_history_account_ids(
+            accounts.iter().map(String::as_str),
+            &empty,
+            &empty,
+        )
+    }
+
+    /// Return only additional history contacts for this roster observation.
+    /// The caller already has durable evidence for `known_history` and omits
+    /// `deleted` from its presentation. Neither set supplies evidence here.
+    /// Unlisted offline peers still need their verified legacy bindings checked.
+    pub fn additional_contact_history_account_ids<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+        known_history: &std::collections::HashSet<String>,
+        deleted: &std::collections::HashSet<String>,
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        let needed = |account: &str| !known_history.contains(account) && !deleted.contains(account);
         let own = self.account.account_id();
         let mut result = self.indexed_history_accounts(
             accounts
-                .iter()
-                .map(|account| (account.clone(), account_conversation_id(&own, account))),
+                .into_iter()
+                .filter(|account| needed(account))
+                .map(|account| (account.to_owned(), account_conversation_id(&own, account))),
         )?;
-        let legacy = self.indexed_history_accounts(
-            self.legacy_account_conversations(|account| !result.contains(account)),
-        )?;
+        // Filter each verified peer before expanding the local signing keys.
+        let legacy =
+            self.indexed_history_accounts(self.legacy_account_conversations(|account| {
+                needed(account) && !result.contains(account)
+            }))?;
         result.extend(legacy);
         result.extend(
             self.account_documents
@@ -76,6 +108,7 @@ impl Node {
                 .expect("documents mutex")
                 .call_accounts
                 .iter()
+                .filter(|account| needed(account))
                 .cloned(),
         );
         Ok(result)
@@ -142,6 +175,8 @@ impl Node {
             if batch.is_empty() {
                 return Ok(result);
             }
+            #[cfg(test)]
+            CONTACT_HISTORY_KEYS.set(CONTACT_HISTORY_KEYS.get() + batch.len());
             let conversations: Vec<_> = batch
                 .iter()
                 .map(|(_, conversation)| *conversation)

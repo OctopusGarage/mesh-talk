@@ -1937,7 +1937,9 @@ fn account_ever_history_preserves_verified_route_less_legacy_transcripts() {
 
 #[test]
 fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches() {
+    use super::super::queries::take_contact_history_keys;
     use crate::eventlog::{Author, event::EventId};
+    use std::collections::HashSet;
     let dir = tempfile::tempdir().unwrap();
     let origins: Vec<_> = (0..64).map(|_| DeviceIdentity::generate()).collect();
     let (mut origin_log, _) = crate::storage::record_log::EncryptedRecordLog::<[u8; 32]>::open(
@@ -2011,12 +2013,49 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         reopened.accounts_with_ever_history(&requested).unwrap(),
         std::collections::HashSet::from([positive.clone()])
     );
-    assert!(
-        reopened
-            .contact_history_account_ids(&[])
-            .unwrap()
-            .contains(&positive)
+    // One peer already has a durable account route, one is deleted, and the
+    // last is discoverable only through its cleared, offline legacy history.
+    let own = reopened.account_id();
+    let message = DmEnvelope::new(
+        own.clone(),
+        requested[0].clone(),
+        [8; 32],
+        MessageBody::new(b"account".to_vec(), None).encode(),
     );
+    reopened
+        .sentlog
+        .lock()
+        .unwrap()
+        .record(
+            account_conversation_id(&own, &requested[0]),
+            1,
+            1,
+            &message.encode(),
+        )
+        .unwrap();
+    let durable: HashSet<_> = reopened.known_account_ids().unwrap().into_iter().collect();
+    assert_eq!(durable, HashSet::from([requested[0].clone()]));
+    let mut deleted = HashSet::from([requested[1].clone()]);
+    take_contact_history_keys();
+    let legacy = reopened.contact_history_account_ids(&[]).unwrap();
+    assert_eq!(legacy, HashSet::from([positive.clone()]));
+    assert_eq!(take_contact_history_keys(), 3 * 65);
+    let additional = |deleted: &HashSet<String>| {
+        reopened
+            .additional_contact_history_account_ids(
+                requested[..2].iter().map(String::as_str),
+                &durable,
+                deleted,
+            )
+            .unwrap()
+    };
+    assert_eq!(additional(&deleted), legacy);
+    assert_eq!(take_contact_history_keys(), 65);
+    deleted.insert(positive.clone());
+    assert!(additional(&deleted).is_empty());
+    assert_eq!(take_contact_history_keys(), 0);
+    // The exclusions apply only to this observation, including for other hosts.
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
 }
 
 fn configure_ever_history_privacy(node: &Node, directory: &std::path::Path) {

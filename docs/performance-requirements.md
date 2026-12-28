@@ -927,8 +927,10 @@ Repeat with a reordered event and verify that it arrives.
 Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
 [24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
-repeat wake with unchanged content needs one page. Changed or incomplete
-domains still require traversal. Local publication retains one fully drained
+repeat recovery wake with unchanged content needs at most one metadata
+item. On a digest miss apply that item and resume at its cursor with the
+usual 64-item limit. Startup and live notifications retain full pages.
+Changed or incomplete domains still require traversal. Local publication retains one fully drained
 ledger identity per session. The same snapshot needs zero entry visits on
 repeat wakes. A replacement or an incomplete write pass remains eligible even
 on a remote digest hit. Each write turn still admits at most 64 marks.
@@ -946,6 +948,13 @@ For each supplied key, stop at the first matching transcript kind and avoid
 a temporary distinct index. Keep only statement text across connections.
 The transcript regression `ever_history_batches_reuse_plans_without_reusing_keys_or_answers`
 checks the composite index, all batch lengths and rebinding after a full page.
+For a desktop roster refresh, omit known and deleted accounts from the
+same observation before deriving legacy keys. Exercise three verified peers
+and 65 local signing identities in
+`account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches`.
+A known and a deleted peer leave 65 of 195 legacy keys. An offline contact
+with only cleared legacy history must still be found. Never reuse exclusions
+for another read or bypass absent-contact reclamation checks.
 
 Roster-triggered desktop history reconciliation runs while the document is visible
 and focused. Preserve queued conversations across blur and recheck focus between
@@ -1713,8 +1722,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    In the group operation journal, select local source turns and remote
    priorities from admitted nonterminal IDs. The pending budget is 128 across
    operations and reservations. Empty selection must visit zero retained
-   operations even after restart. Check
-   `source_selection_skips_terminal_history_after_failure_compaction_and_restart`.
+   operations even after restart. A pending status page may additionally
+   inspect lookup records and committed leaves. Keep at most one derived
+   ID per retained committed leave within the existing journal bounds.
+   Never copy unrelated terminal statuses for that page. Verify with
+   `source_selection_skips_terminal_history_after_failure_compaction_and_restart`
+   and `group_cleanup_waits_for_committed_leave_and_survives_reopen`.
    Retained terminal records do not justify fast observation. Use actionable
    demand and unfinished cursors, retain failed or capacity-deferred work and
    changes arriving during reads, then fall back to sparse discovery when quiet.

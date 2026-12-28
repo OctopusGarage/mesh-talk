@@ -920,28 +920,45 @@ impl Node {
                 .group_operations
                 .lock()
                 .expect("group operation journal mutex");
-            journal
-                .entries
-                .values()
-                .filter(|entry| !journal.legacy_children.contains_key(&entry.reference.id))
-                .map(|entry| entry.status.clone())
-                .chain(journal.lookups.values().map(|entry| entry.status.clone()))
-                .collect()
+            let visible = |status: &AccountGroupOperationStatus| {
+                query.group.is_none_or(|group| status.group == group)
+                    && query.after.is_none_or(|after| status.id > after)
+            };
+            let mut selected = Vec::new();
+            let collect = |entry: &journal::Entry| {
+                if !journal.legacy_children.contains_key(&entry.reference.id)
+                    && visible(&entry.status)
+                {
+                    selected.push(entry.status.clone());
+                }
+            };
+            if query.pending_only {
+                journal.pending_list_candidates().for_each(collect);
+            } else {
+                journal.entries.values().for_each(collect);
+            }
+            selected.extend(
+                journal
+                    .lookups
+                    .values()
+                    .map(|entry| &entry.status)
+                    .filter(|status| visible(status))
+                    .cloned(),
+            );
+            selected
         };
-        statuses.retain(|status| {
-            query.group.is_none_or(|group| status.group == group)
-                && query.after.is_none_or(|after| status.id > after)
-                && (!query.pending_only
-                    || (status.phase == AccountGroupOperationPhase::Committed
-                        && self.account_group_leave_cleanup(status.id) == Some(true)
-                        && self.account_group_leave_cleanup_complete(status.id) != Some(true))
-                    || !matches!(
-                        status.phase,
-                        AccountGroupOperationPhase::Committed
-                            | AccountGroupOperationPhase::Cancelled
-                            | AccountGroupOperationPhase::Rejected { .. }
-                    ))
-        });
+        // Consult live document state only after releasing the journal.
+        if query.pending_only {
+            statuses.retain(|status| match status.phase {
+                AccountGroupOperationPhase::Committed => {
+                    status.kind == AccountGroupOperationKind::LeaveAccount
+                        && self.account_group_leave_cleanup_complete(status.id) == Some(false)
+                }
+                AccountGroupOperationPhase::Cancelled
+                | AccountGroupOperationPhase::Rejected { .. } => false,
+                _ => true,
+            });
+        }
         statuses.sort_by_key(|status| status.id);
         statuses.truncate(query.limit.clamp(1, 64));
         Ok(statuses)

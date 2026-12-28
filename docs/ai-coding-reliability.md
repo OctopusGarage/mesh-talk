@@ -1946,6 +1946,12 @@ next page. Count actual work across a batch boundary and inject new input
 to verify recovery. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
 in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
 
+Check pending readers separately from execution queues. A terminal operation
+can still require local cleanup. Keep it visible until that evidence arrives
+without re-admitting execution. Count candidates before cloning and exercise
+commit, cleanup and reopen as in
+`group_cleanup_waits_for_committed_leave_and_survives_reopen`.
+
 When bounded retention evicts a body, distinguish it from unseen work while
 the same capacity boundary still excludes it. Exercise repeated inventory,
 then free a slot and prove eligibility returns. Apply visibility before
@@ -3293,7 +3299,9 @@ the opaque receive cache.
 
 When reusing a paginated observation, require one valid domain revision
 from the first through the terminal page. A resumed suffix alone cannot
-establish coverage. Test mixed revisions, incomplete markers, failed pages
+establish coverage. When a first page carries a domain digest, check how
+many items cross the boundary on a hit. On a miss, apply the probe item
+and resume from its cursor. Test mixed revisions, incomplete markers, failed pages
 and consent changes as in the
 [linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
 Track local publication separately. Test an unchanged ledger, a replaced

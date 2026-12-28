@@ -182,6 +182,9 @@ pub(in crate::node) struct OperationJournal {
     // Derived from installed entries, including replay. Lookups and file
     // preparations reserve capacity separately and cannot execute as intents.
     pending_ids: BTreeSet<AccountGroupOperationId>,
+    // A committed leave can still owe local history cleanup. It must never
+    // re-enter the executor queue or consume a pending admission slot.
+    committed_leave_ids: BTreeSet<AccountGroupOperationId>,
     pub(super) lookups: BTreeMap<AccountGroupOperationId, Lookup>,
     pub(super) legacy_plans: BTreeMap<AccountGroupOperationId, LegacyLeavePlan>,
     pub(super) legacy_children: BTreeMap<AccountGroupOperationId, OperationReference>,
@@ -265,6 +268,11 @@ impl OperationJournal {
             Some(entries) => entries.next(),
             None => ids.next().map(|id| &self.entries[id]),
         })
+    }
+
+    pub(super) fn pending_list_candidates(&self) -> impl Iterator<Item = &Entry> {
+        self.pending_entries()
+            .chain(self.committed_leave_ids.iter().map(|id| &self.entries[id]))
     }
 
     /// Select a bounded source execution turn without changing durable status.
@@ -585,6 +593,7 @@ impl OperationJournal {
             file,
             entries: BTreeMap::new(),
             pending_ids: BTreeSet::new(),
+            committed_leave_ids: BTreeSet::new(),
             lookups: BTreeMap::new(),
             legacy_plans: BTreeMap::new(),
             legacy_children: BTreeMap::new(),
@@ -868,6 +877,12 @@ impl OperationJournal {
         }
         if entry.terminal() {
             self.pending_ids.remove(&entry.reference.id);
+            // Terminal outcomes are immutable, including across compaction.
+            if entry.status.phase == AccountGroupOperationPhase::Committed
+                && entry.status.kind == AccountGroupOperationKind::LeaveAccount
+            {
+                self.committed_leave_ids.insert(entry.reference.id);
+            }
         } else {
             self.pending_ids.insert(entry.reference.id);
         }
@@ -1889,6 +1904,7 @@ mod tests {
             assert_eq!(node.pending_account_operation_source_requests(), expected);
             let mut journal = node.group_operations.lock().unwrap();
             assert_eq!(journal.pending_count(), 2);
+            assert_eq!(journal.pending_list_candidates().count(), 2);
             let ready = journal.take_source_ready(&node.identity.public(), 8);
             assert_eq!(ready.len(), 1);
             assert_eq!(ready[0].reference.id, local.reference.id);
@@ -1914,6 +1930,42 @@ mod tests {
         journal.complete(&local.reference, &[effect]).unwrap();
         TERMINAL_CHECKS.set(0);
         assert_eq!(journal.pending_count(), 0);
+        assert_eq!(journal.pending_list_candidates().count(), 0);
+        drop(journal);
+        let query = AccountGroupOperationQuery {
+            group: Some(group),
+            after: None,
+            pending_only: true,
+            limit: 64,
+        };
+        assert!(
+            node.list_account_group_operations(&account.account_id(), query.clone())
+                .unwrap()
+                .is_empty()
+        );
+        let all = node
+            .list_account_group_operations(
+                &account.account_id(),
+                AccountGroupOperationQuery {
+                    pending_only: false,
+                    ..query.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(all.len(), 10);
+        let page = node
+            .list_account_group_operations(
+                &account.account_id(),
+                AccountGroupOperationQuery {
+                    pending_only: false,
+                    after: Some(all[3].id),
+                    limit: 2,
+                    ..query
+                },
+            )
+            .unwrap();
+        assert_eq!(page, all[4..6]);
+        let mut journal = node.group_operations.lock().unwrap();
         assert!(
             journal
                 .take_source_ready(&node.identity.public(), 8)

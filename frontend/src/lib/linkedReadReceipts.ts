@@ -29,7 +29,10 @@ interface ReceiptPorts {
   apply: (key: string, ids: string[]) => void;
   subscribe: (changed: () => void) => () => void;
   policy: () => Promise<{ history: boolean }>;
-  list: (after: AccountDocumentKey | null) => Promise<AccountDocumentPage>;
+  list: (
+    after: AccountDocumentKey | null,
+    limit?: number,
+  ) => Promise<AccountDocumentPage>;
   mark: (conversation: DocumentConversation, id: string) => Promise<unknown>;
 }
 function conversation(key: string): DocumentConversation | null {
@@ -150,7 +153,10 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     drainedLedger = undefined;
     void flush();
   });
-  const poll = async (readPolicy = () => readWithDeadline(ports.policy)) => {
+  const poll = async (
+    readPolicy = () => readWithDeadline(ports.policy),
+    recovery = false,
+  ) => {
     if (!current()) return;
     if (polling) {
       pollDirty = true;
@@ -176,7 +182,12 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
       // another five minutes. Drain bounded batches and yield between them.
       for (let budget = 0; budget < 8; budget++) {
         const cursor = after;
-        const page = await readWithDeadline(() => ports.list(cursor));
+        // A single item carries the same domain digest. On a miss it is
+        // already the first result, so continue at its cursor with full pages.
+        const probe = recovery && cursor === null && completedDigest !== null;
+        const page = await readWithDeadline(() =>
+          probe ? ports.list(cursor, 1) : ports.list(cursor),
+        );
         if (!current() || !enabled) return;
         const digest = receiptDigest(page.digest);
         if (cursor === null) {
@@ -253,13 +264,16 @@ export function startLinkedReadReceipts(owner: string): () => void {
         useChat.getState().applyAccountReadReceipts(owner, accountId, key, ids);
     },
     policy: () => chat.getDeviceSyncPolicy(owner),
-    list: (after) =>
-      accountDocuments.list(owner, accountId, "read_receipt", after),
+    list: (after, limit) =>
+      accountDocuments.list(owner, accountId, "read_receipt", after, limit),
     mark: (conversation, id) =>
       accountDocuments.markSeen(owner, accountId, conversation, id),
   });
   const observe = (trigger: LinkedPolicyTrigger) =>
-    sync.poll(() => readLinkedSyncPolicy(owner, accountId!, trigger));
+    sync.poll(
+      () => readLinkedSyncPolicy(owner, accountId!, trigger),
+      trigger === "recovery",
+    );
   const stopRecovery = startRecoveryRefresh(() => void observe("recovery"));
   const unsubscribe = subscribeSyncInvalidation((change) => {
     if (

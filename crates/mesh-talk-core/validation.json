@@ -809,6 +809,7 @@
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
+            "group_cleanup_waits_for_committed_leave_and_survives_reopen",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",
             "node::account_documents::public_profile::tests::",
@@ -1002,7 +1003,7 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
-            "name": "Local source turns and remote executor selection skip terminal operation history. Failed appends preserve the pending set and replay rebuilds it, including legacy batches.",
+            "name": "Local source turns and remote executor selection skip terminal operation history. Pending pages retain unfinished leave cleanup without copying unrelated terminal statuses. Failed appends preserve the pending set and replay rebuilds it, including legacy batches.",
             "reference": "docs/decisions.md#select-pending-group-operations-from-the-installed-journal"
           },
           {

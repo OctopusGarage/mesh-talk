@@ -365,7 +365,9 @@ existing commit locks. Discard page observations after the turn.
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The
 [receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
-consent and probes the first page. It can skip further pages only after
+consent and requests one metadata item on recovery when a completed
+digest is available. A miss consumes that item and follows its cursor at
+normal page size. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
 session. Local publication independently remembers the immutable ledger
 snapshot it fully drained. Replacement, interrupted work and consent changes
@@ -385,6 +387,9 @@ Contact expiry needs only existence across the sent, received and file-card
 stores. Probe their composite key with a bounded set of [statement shapes](performance-requirements.md).
 Keep actual results local to each read so newly committed history protects
 a contact immediately and unavailable metadata still fails closed.
+Desktop roster classification excludes already established history and
+deleted accounts before deriving legacy device pairs. Those exclusions
+belong to this observation only. Keep unknown offline peers eligible.
 
 For hidden-contact snapshots, overlay the authenticated personal account index
 on the owner's saved policy. Only personal controls can override a local row.
@@ -459,7 +464,10 @@ published head. See [performance requirements](performance-requirements.md).
 
 Keep an ordered set of unfinished operation IDs beside the journal entries.
 Rebuild it during replay and update it on installation after successful append.
-Source selection and executor priority use the set. Publication evidence and
+Source selection and executor priority use the set. Pending list reads also
+include lookup records and committed leaves that may still owe local cleanup.
+Index those leaves separately and check their document state after releasing
+the journal. They consume no execution slots. Publication evidence and
 incomplete file copies can outlive an operation and keep their own selection.
 
 ## Coalesce account-channel invalidations before observing state
