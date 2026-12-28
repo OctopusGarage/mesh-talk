@@ -5189,8 +5189,10 @@ cover these dependencies.
 
 For CI measurements, distinguish the latest reported verdict from the execution
 that produced it. A partial rerun can give an old job a new ID. Check execution
-identity within the same workflow run before adding runner time, and keep
-unallocated waits separate. The [timing report](../scripts/diagnostics/ci-timing-report.test.mjs)
+identity within the same workflow run before adding runner time. A copied
+skip can carry a synthetic start later than its completion. A confirmed
+wait without a runner can extend elapsed time without adding execution.
+The [timing report](../scripts/diagnostics/ci-timing-report.test.mjs)
 and [latency report](../scripts/diagnostics/validation-latency.test.mjs)
 exercise overlapping pages, repeated executions and ambiguous intervals.
 

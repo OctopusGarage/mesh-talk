@@ -205,6 +205,37 @@ test("classify the operation and exclude jobs associated with another PR on the 
   assert.deepEqual(result.issues, []);
 });
 
+test("a copied skip keeps its original completion when GitHub replaces the start time", () => {
+  const skipped = job(1, 8, 8, 8, {
+    name: "verified-workspace", conclusion: "skipped", runner_id: null, runner_name: null,
+    labels: ["ubuntu-latest"], steps: [],
+  });
+  const copy = { ...skipped, id: 11, created_at: stamp(102), started_at: stamp(102) };
+  const earlier = run({ jobs: [skipped, job(2, 0, 10, 80)] });
+  const reportFor = item => buildReport({ checks: [], statuses: [], runs: [run({
+    run_attempt: 2, run_started_at: stamp(100), previousAttempts: [earlier],
+    jobs: [item, job(12, 100, 105, 115)],
+  })] });
+  const report = reportFor(copy);
+  assert.equal(report.complete, true);
+  assert.equal(report.attempts[1].copiedJobs, 1);
+  assert.equal(report.attempts[1].unknownJobs, 0);
+  assert.equal(report.runs[0].counts.skipped, 1);
+  assert.equal(report.knownRunnerMinutes, 80 / 60);
+  const fresh = reportFor({ ...copy, completed_at: stamp(102) });
+  assert.equal(fresh.attempts[1].copiedJobs, 0);
+  assert.equal(fresh.attempts[1].counts.skipped, 1);
+  for (const change of [
+    { name: "another" }, { labels: ["macos-latest"] }, { completed_at: stamp(9) },
+    { runner_id: 17 }, { runner_name: "runner" }, { steps: [{ name: "setup" }] },
+    { conclusion: "success" },
+  ]) {
+    const ambiguous = reportFor({ ...copy, ...change });
+    assert.equal(ambiguous.complete, false);
+    assert.equal(ambiguous.attempts[1].unknownJobs, 1);
+  }
+});
+
 test("partial reruns retain earlier verdicts but only charge each actual execution once", () => {
   const measured = { runner_id: 19, labels: ["macos-latest"], steps: [
     { name: "Run tests", started_at: stamp(15), completed_at: stamp(50), conclusion: "success" },

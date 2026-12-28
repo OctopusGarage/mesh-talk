@@ -29,6 +29,13 @@ export function cancelledBeforeAllocation(job) {
 // On a partial rerun GitHub can give untouched jobs new IDs. Compare only
 // within one run. Neither a repeated job name nor an old clock alone proves reuse.
 function executionKey(job) {
+  // A copied skip can get a new creation/start pair after its original
+  // completion. There is no execution interval if no runner or steps existed.
+  if (job.status === "completed" && job.conclusion === "skipped" &&
+      job.runner_id === null && job.runner_name === null &&
+      Array.isArray(job.steps) && !job.steps.length &&
+      job.started_at === job.created_at && timestamp(job.created_at) !== null)
+    return JSON.stringify(["skipped", job.name, job.labels, job.completed_at]);
   return JSON.stringify([job.name, job.runner_id, job.labels, job.started_at, job.completed_at,
     job.conclusion, job.steps?.map(step => [step.name, step.started_at, step.completed_at, step.conclusion])]);
 }

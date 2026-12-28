@@ -2272,6 +2272,9 @@ verdicts for triage. Earlier attempts are available under `previousAttempts`.
 The `attempts` breakdown counts actual executions, including failed attempts,
 and excludes jobs copied into later attempts. A copy must match an earlier
 execution of that run, including runner, interval, outcome and step history.
+For a skipped job with no runner and no steps, GitHub can replace both
+creation and start with a new timestamp. Match its name, labels and original
+completion within the same run. This exception applies only to timing reports.
 Ambiguous earlier jobs stay unknown. `rerunRunnerMinutes` measures additional
 execution. `unallocatedWaitSeconds` sums waits for jobs cancelled without a
 runner or steps. Overlapping waits can exceed elapsed wall time. These
@@ -2296,7 +2299,9 @@ make validation-report VALIDATION_ARGS="--input tmp/validation-latency.json"
 The JSON output retains its raw snapshot for replay. The sample limit counts
 workflow runs. Each attempt appears separately, using the same execution
 accounting as the hosted report. Retry elapsed time starts at the attempt's
-`run_started_at`. Reports separate queue and
+`run_started_at`. A confirmed cancellation before allocation contributes to
+elapsed time through its completion. Only jobs that ran contribute to the
+execution span and runner minutes. Reports separate queue and
 execution time, named jobs and OSes, setup/compilation/test steps, cancellations,
 unfinished work, reuse and measured runner-minutes. Quantiles use nearest rank;
 small samples are descriptive, not stable p95 estimates. Queue can include job

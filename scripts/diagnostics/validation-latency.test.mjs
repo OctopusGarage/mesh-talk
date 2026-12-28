@@ -47,6 +47,24 @@ test("pending placeholder timestamps, skipped and malformed intervals never infl
   assert.equal(result.runs[0].elapsedSeconds, null);
 });
 
+test("a confirmed allocation wait can outlast execution without adding runner time", () => {
+  const waiting = job({ id: 2, runner_id: 0, runner_name: "", steps: [], conclusion: "cancelled",
+    created_at: at(50), started_at: at(50), completed_at: at(950) });
+  const report = summarize({ runs: [run([job(), waiting])] });
+  assert.equal(report.runs[0].elapsedSeconds, 950);
+  assert.equal(report.runs[0].executionSpanSeconds, 30);
+  assert.equal(report.jobs.cancelled.queue.totalSeconds, 900);
+  assert.equal(report.jobs.cancelled.run.count, 0);
+  const onlyWait = summarize({ runs: [run([waiting])] });
+  assert.equal(onlyWait.runs[0].elapsedSeconds, 950);
+  assert.equal(onlyWait.runs[0].executionSpanSeconds, null);
+  for (const value of [null, at(40)]) {
+    const invalid = summarize({ runs: [run([job(), { ...waiting, completed_at: value }])] });
+    assert.equal(invalid.runs[0].elapsedSeconds, null);
+    assert.equal(invalid.runs[0].executionSpanSeconds, null);
+  }
+});
+
 test("nearest rank quantiles preserve small sample tails and handle empty samples", () => {
   assert.equal(quantile([], 0.95), null);
   assert.equal(quantile([30, 10, 20, 40], 0.5), 20);

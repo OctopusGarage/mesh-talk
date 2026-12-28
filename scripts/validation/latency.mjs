@@ -108,7 +108,7 @@ export function summarize(snapshot = {}, current = {}) {
       const timed = status === "completed" || status === "cancelled";
       // Queued GitHub jobs can have a synthetic started_at. Only finished jobs
       // with a real runner interval participate in duration distributions.
-      const unallocated = cancelledBeforeAllocation(job);
+      const unallocated = status === "cancelled" && cancelledBeforeAllocation(job);
       const runSeconds = timed && !unallocated ? interval(job.started_at, job.completed_at) : null;
       const item = { id: job.id, runId: run.id, name: job.name, state: status, os: os(job),
         queueSeconds: unallocated ? interval(job.created_at, job.completed_at) :
@@ -121,15 +121,18 @@ export function summarize(snapshot = {}, current = {}) {
           if (duration !== null && timestamp(step.started_at) >= timestamp(job.started_at) && timestamp(step.completed_at) <= timestamp(job.completed_at)) steps[category(step.name || "")].push(duration);
         }
       }
-      return { ...item, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
+      return { ...item, unallocated, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
     });
-    const allMeasured = run.status === "completed" && jobs.length > 0 && jobs.every(job => job.state === "skipped" || ((job.state === "completed" || job.state === "cancelled") && job.runSeconds !== null));
-    const executed = jobs.filter(job => job.runSeconds !== null);
+    // A known wait can be the last event even when no runner ever started.
+    const observed = jobs.filter(job => job.state !== "skipped");
+    const known = run.status === "completed" && !run.unknownJobs && observed.length > 0 &&
+      observed.every(job => job.unallocated ? job.queueSeconds !== null : job.runSeconds !== null);
+    const finished = known ? Math.max(...observed.map(job => job.finished)) : null;
+    const executed = observed.filter(job => job.runSeconds !== null);
     const first = executed.length ? Math.min(...executed.map(job => job.started)) : null;
     const last = executed.length ? Math.max(...executed.map(job => job.finished)) : null;
     const created = timestamp(run.run_attempt > 1 ? run.run_started_at : run.created_at);
-    const known = allMeasured && !run.unknownJobs;
-    const elapsedSeconds = known && created !== null && last !== null && last >= created ? (last - created) / 1000 : null;
+    const elapsedSeconds = created !== null && finished !== null ? seconds(finished - created) : null;
     return { id: run.id ?? null, sourceSha: run.head_sha ?? null, state: state(run), jobCount: jobs.length,
       attempt: run.run_attempt ?? 1, copiedJobs: run.copiedJobs, unknownJobs: run.unknownJobs,
       elapsedSeconds, executionSpanSeconds: known && first !== null ? (last - first) / 1000 : null };
@@ -138,7 +141,7 @@ export function summarize(snapshot = {}, current = {}) {
   const executed = local.filter(record => ["completed", "failed"].includes(record.state));
   return { schema: 1, source: snapshot.source || "offline snapshot", capturedAt: snapshot.capturedAt || null,
     sample: snapshot.sample || { runs: snapshot.runs?.length ?? 0 }, currentRevision: current.revision ?? null, worktreeDirty: current.dirty ?? null,
-    method: "Nearest-rank quantiles take the sorted value at ceil(p * n). Durations use seconds. Null means unknown. Queue includes dependency waits. Runner minutes sum measured executions across attempts, excluding copied jobs. Elapsed time starts at run creation for the first attempt and run_started_at for a retry. Execution span covers the first job start through the last completion, including gaps. Only fully observed job sets get envelopes. Steps use name categories for completed jobs. Local receipts describe historical executions. Missing records remain unmeasured.",
+    method: "Nearest-rank quantiles take the sorted value at ceil(p * n). Durations use seconds. Null means unknown. Queue includes dependency waits. Runner minutes sum measured executions across attempts, excluding copied jobs. Elapsed time starts at run creation for the first attempt and run_started_at for a retry. It includes confirmed waits ending before runner assignment. Execution span covers only the first to last runner execution, including gaps. Only fully observed job sets get envelopes. Steps use name categories for completed jobs. Local receipts describe historical executions. Missing records remain unmeasured.",
     feedback: feedbackSummary(snapshot.feedback ?? [], current),
     jobs: groupJobs(normalized), byOs: Object.fromEntries([...new Set(normalized.map(job => job.os))].sort().map(name => [name, groupJobs(normalized.filter(job => job.os === name))])),
     byJob: Object.fromEntries([...new Set(normalized.map(job => job.name || "unnamed"))].sort().map(name => [name, groupJobs(normalized.filter(job => (job.name || "unnamed") === name))])),
