@@ -14,6 +14,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Both hosts select the strongest observation for each private call. A failed sibling pickup cannot hide a completed connection.",
+            "reference": "docs/architecture/android-client-design.md#show-private-call-history"
+          },
+          {
             "name": "Both native hosts recognize the same complete display-name mentions and exclude whole-message code.",
             "reference": "docs/architecture/module-boundaries.md#group-notification-attention"
           },

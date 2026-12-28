@@ -134,7 +134,7 @@ impl DirectSignal {
 }
 
 impl State {
-    fn call_peers(&self) -> Result<BTreeMap<String, (String, String)>> {
+    pub(super) fn call_peers(&self) -> Result<BTreeMap<String, (String, String)>> {
         if self.lan.is_none() {
             return Err(MobileError::Network);
         }

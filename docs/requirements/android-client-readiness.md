@@ -436,6 +436,29 @@ Verify audible two-way audio, remote video, cleared privacy indicators,
 bounded recovery and return to idle. Check that no candidate, SDP, media
 or account secret appears in application logs or exports.
 
+### Private call history
+
+Run the Core `call_history_` tests, the desktop
+`account_history_projects_call_outcomes_in_time_order_and_respects_bounds`,
+the mobile `call_history_keeps_a_private_checkpoint_and_rejects_stale_completion`
+and `linked_call_history_waits_for_consent_and_restores_a_call_only_chat`
+tests, `TimelineTest`, `FavoriteEditTest` and `CallHistoryDeviceTest`.
+Require a call-only conversation with no unread
+messages, no document body reads for list ordering, one winning summary
+per call and an interrupted checkpoint after restart. Check history off
+while a different category is exchanging, then enable it and observe the
+same summary on the phone. Reject cross-profile completion, repeated
+completion and finalization after clearing and reopening the conversation.
+
+On an upgraded installation, fill the visible conversation and send twice.
+After each send, refresh the accessibility snapshot. Check for a new
+non-editable row and independently check the composer. Preserve a later
+draft through search, recall, Favorites and forwarding. Open an older
+message during refresh and verify it stays in view. Delete the selected
+search result and verify the adjacent message stays visible without
+inheriting its search highlight. With a full page, open the selection
+dialog at the newest message and check the previous eligible option.
+
 ## Packaging gate
 
 Use the [native build design](../architecture/android-client-design.md#build-the-rust-library-into-the-apk).
@@ -465,6 +488,10 @@ The direct-call build adds 12,683,718 bytes to that debug APK
 library. Total native libraries occupy 64,308,344 bytes. Readable installed
 code on the same emulator occupies 74,996 KiB. Check both ZIP placement
 and ELF load segment alignment for every packaged native library.
+With private call history and the updated chat list the APK measures
+76,965,599 bytes, including 64,457,080 bytes of native libraries. Readable
+installed code occupies 75,160 KiB. These development sizes do not estimate
+the distribution download or private ART output.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.

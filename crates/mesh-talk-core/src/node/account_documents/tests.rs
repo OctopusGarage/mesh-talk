@@ -4089,6 +4089,9 @@ async fn call_history_sync_uses_certified_sibling_history_exchange() {
     let account = Account::generate();
     let source = node(&dir.path().join("source"), &account);
     let sibling = node(&dir.path().join("sibling"), &account);
+    let mut activity = super::CallActivity::default();
+    sibling.refresh_call_activity(&mut activity);
+    assert!(activity.clocks().is_empty());
     let peer = Account::generate().account_id();
     let key = AccountDocumentKey::CallHistory {
         floor: None,
@@ -4101,6 +4104,12 @@ async fn call_history_sync_uses_certified_sibling_history_exchange() {
         .put_account_document_if(key, payload.to_vec(), None, |commit| commit())
         .unwrap();
     pull_document_cycle(&source, &sibling, &account).await;
+    let body_reads = || sibling.account_documents.lock().unwrap().body_read_count();
+    let before = body_reads();
+    sibling.refresh_call_activity(&mut activity);
+    assert_eq!(activity.clocks().get(&peer), Some(&42));
+    sibling.refresh_call_activity(&mut activity);
+    assert_eq!(body_reads(), before);
     assert!(
         sibling
             .contact_history_account_ids(&[])

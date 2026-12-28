@@ -793,6 +793,155 @@ fn contact_edits_follow_explicit_sibling_consent_without_history() {
 }
 
 #[test]
+fn linked_call_history_waits_for_consent_and_restores_a_call_only_chat() {
+    use crate::{CallDetails, CallResult};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let c = tempfile::tempdir().unwrap();
+    let owner = create(&a, "Alice");
+    let source = visible(&owner);
+    let code = owner
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), true)
+        .unwrap();
+    join(&attempt(&b, &source), &source, &code, false).unwrap();
+    let phone = sign_in(&b, "alice", PASSWORD).unwrap();
+    let peer = create(&c, "Bob");
+    visible(&peer);
+    observe(&owner, &peer);
+    let bob = peer.identity().unwrap();
+    let read = || phone.message_window(bob.account_id.clone(), None).unwrap();
+    let call = owner
+        .checkpoint_call(CallDetails {
+            account: bob.account_id.clone(),
+            device: bob.device_id.clone(),
+            call_id: "one-call".into(),
+            started_ms: 42,
+            outgoing: false,
+            video: false,
+        })
+        .unwrap();
+    owner.finish_call(call, 19, true).unwrap();
+    let account = owner.identity().unwrap().account_id;
+    owner
+        .set_appearance(account, AppearanceField::Language, Some("ja".into()))
+        .unwrap();
+    visible(&phone);
+    observe(&owner, &phone);
+    observe(&phone, &owner);
+    // Show a live document exchange under a different policy before
+    // checking the absence of history. A disconnected phone proves little.
+    wait_for(|| phone.appearance().unwrap().language.as_deref() == Some("ja"));
+    assert!(!phone.device_overview().unwrap().history_enabled);
+    assert!(read().calls.is_empty());
+    phone.set_history_sync(true).unwrap();
+    wait_for(|| !read().calls.is_empty());
+    let page = read();
+    assert!(page.messages.is_empty());
+    assert_eq!(page.calls.len(), 1);
+    assert!(matches!(page.calls[0].result, CallResult::Interrupted));
+    assert_eq!(page.calls[0].seconds, Some(19));
+    assert!(!page.calls[0].outgoing && !page.calls[0].video);
+    assert!(phone.inbox().unwrap().people.iter().any(|person| {
+        person.account_id == bob.account_id && person.has_history && person.unread == 0
+    }));
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+    peer.lock().unwrap();
+}
+
+#[test]
+fn call_history_keeps_a_private_checkpoint_and_rejects_stale_completion() {
+    use crate::{CallDetails, CallResult};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let phone = create(&a, "Alice");
+    let peer = create(&b, "Bob");
+    let me = phone.identity().unwrap();
+    let other = peer.identity().unwrap();
+    visible(&phone);
+    visible(&peer);
+    observe(&phone, &peer);
+    let details = |id: &str, started_ms| CallDetails {
+        account: other.account_id.clone(),
+        device: other.device_id.clone(),
+        call_id: id.into(),
+        started_ms,
+        outgoing: true,
+        video: true,
+    };
+    let page = || {
+        phone
+            .message_window(other.account_id.clone(), None)
+            .unwrap()
+    };
+    let mut forged = details("unknown", 7);
+    forged.device = me.device_id;
+    assert!(phone.checkpoint_call(forged).is_err());
+    let listed = || {
+        phone
+            .inbox()
+            .unwrap()
+            .people
+            .into_iter()
+            .any(|person| person.account_id == other.account_id && person.has_history)
+    };
+    assert!(!listed());
+    let call = phone.checkpoint_call(details("connected", 10)).unwrap();
+    assert!(listed());
+    let pending = page();
+    assert_eq!(pending.calls.len(), 1);
+    assert!(matches!(pending.calls[0].result, CallResult::Interrupted));
+    assert_eq!(pending.calls[0].seconds, None);
+    assert!(pending.messages.is_empty());
+    assert!(peer.finish_call(call.clone(), 7, false).is_err());
+    phone.finish_call(call.clone(), 13, false).unwrap();
+    assert!(phone.finish_call(call, 9, true).is_err());
+    phone.failed_call(details("connected", 11)).unwrap();
+    phone.failed_call(details("failed", 20)).unwrap();
+    let received = page();
+    assert_eq!(received.calls.len(), 2);
+    assert_eq!(received.calls[0].seconds, Some(13));
+    assert!(matches!(received.calls[0].result, CallResult::Completed));
+    assert!(matches!(received.calls[1].result, CallResult::Failed));
+    assert!(received.calls[0].outgoing && received.calls[0].video);
+    assert!(
+        peer.message_window(me.account_id.clone(), None)
+            .unwrap()
+            .calls
+            .is_empty()
+    );
+    let late = phone.checkpoint_call(details("cleared", 30)).unwrap();
+    phone
+        .access(|s, _| {
+            s.node
+                .delete_account_contact_if(&me.account_id, &other.account_id, true, |commit| {
+                    commit()
+                })
+                .unwrap();
+            s.node
+                .reopen_account_conversation_if(&me.account_id, &other.account_id, |commit| {
+                    commit()
+                })
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert!(phone.finish_call(late, 12, false).is_err());
+    assert!(page().calls.is_empty());
+    assert!(!listed());
+    let lost = phone.checkpoint_call(details("interrupted", 40)).unwrap();
+    phone.lock().unwrap();
+    let reopened = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    assert!(reopened.finish_call(lost, 10, false).is_err());
+    let after = reopened.message_window(other.account_id, None).unwrap();
+    assert_eq!(after.calls.len(), 1);
+    assert!(matches!(after.calls[0].result, CallResult::Interrupted));
+    assert_eq!(after.calls[0].seconds, None);
+    reopened.lock().unwrap();
+    peer.lock().unwrap();
+}
+
+#[test]
 fn live_calls_bind_each_signal_to_the_verified_device_without_chat_history() {
     use crate::DirectSignal;
     use std::sync::mpsc;

@@ -63,7 +63,7 @@ pub struct HistoryFileInfo {
     pub media: bool, // inline media (media button) vs attachment (attach button), by intent
 }
 
-use mesh_talk_core::node::{CallOutcome, CallSummary};
+use mesh_talk_core::node::CallSummary;
 
 pub(super) fn attachment_wire_mode(mode: mesh_talk_core::file::TransferMode) -> &'static str {
     match mode {
@@ -111,36 +111,9 @@ impl HistoryItem {
             .into_iter()
             .map(HistoryItem::from)
             .collect();
-        let mut calls = std::collections::BTreeMap::<String, (u8, u64, CallSummary)>::new();
-        for doc in node.recent_call_documents(account, limit, since_ms.unwrap_or(0))? {
-            let mesh_talk_core::node::AccountDocumentKey::CallHistory {
-                started_ms,
-                call_id,
-                ..
-            } = &doc.meta.key
-            else {
-                continue;
-            };
-            let Ok(mut call) = serde_json::from_slice::<CallSummary>(doc.payload()) else {
-                continue;
-            };
-            call.call_id.clone_from(call_id);
-            // A losing device can fail capture before another sibling answers.
-            // Prefer an observed connection over a setup failure for the same call.
-            let priority = match call.outcome {
-                CallOutcome::Completed => 3,
-                CallOutcome::Interrupted if call.seconds.is_some() => 2,
-                CallOutcome::Interrupted => 1,
-                CallOutcome::Failed => 0,
-            };
-            if calls
-                .get(call_id)
-                .is_none_or(|previous| priority > previous.0)
-            {
-                calls.insert(call_id.clone(), (priority, *started_ms, call));
-            }
-        }
-        for (_, started_ms, call) in calls.into_values() {
+        for (started_ms, call) in
+            mesh_talk_app::recent_direct_calls(node, account, limit, since_ms.unwrap_or(0))?
+        {
             let index = rows
                 .iter()
                 .position(|row| row.wall_clock > started_ms)

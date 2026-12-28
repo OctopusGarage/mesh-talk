@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Checkpoint an accepted connection in the participating account only. Keep call history out of message actions and reject stale completion after lock or history removal.",
+            "reference": "docs/architecture/android-client-design.md#show-private-call-history"
+          },
+          {
             "name": "Accept foreground call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },

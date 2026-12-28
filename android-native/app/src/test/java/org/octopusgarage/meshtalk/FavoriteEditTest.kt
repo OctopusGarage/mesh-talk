@@ -5,6 +5,13 @@ import org.junit.Test
 import uniffi.mesh_talk_mobile.FavoriteVersion
 
 class FavoriteEditTest {
+    @Test fun pickerStartsAtTheSelectedMessageAndItsPreviousEligibleNeighbor() {
+        val ids = List(40) { "id$it" } - "id38"
+        assertEquals(37, pickerStart(ids, "id39"))
+        assertEquals(0, pickerStart(ids, "id0"))
+        assertEquals(0, pickerStart(ids, "removed"))
+    }
+
     @Test fun noteChangesStayOnTheSelectedMessageAndUseTheOriginalVersion() {
         val version = FavoriteVersion("item", 7uL, "laptop")
         val original = FavoriteEdit(version, "Title", "Description", mapOf("a" to "Previous"), noteId = "b")

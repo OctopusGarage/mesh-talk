@@ -251,4 +251,9 @@
     <string name="call_stop_video">Desativar câmera</string>
     <string name="call_start_video">Ativar câmera</string>
     <string name="call_camera_unavailable">A câmera não está disponível. Tente uma chamada de voz.</string>
+    <string name="call_placed">Saída · %1$s</string>
+    <string name="call_received">Entrada · %1$s</string>
+    <string name="call_not_connected">Não conectada</string>
+    <string name="call_interrupted">Chamada interrompida</string>
+    <string name="call_history_error">Não foi possível salvar o registro da chamada.</string>
 </resources>

@@ -18,10 +18,16 @@ internal data class Timeline(
     val focus: String? = null,
     val missing: Boolean = false,
     val sampledAt: Long = sample(window),
+    private val followSend: Boolean = false,
 ) {
     val messages get() = window?.messages.orEmpty()
     val hasEarlier get() = window?.older == true
     val hasLater get() = window?.newer == true
+    val scrollTarget get() = focus ?: anchor?.takeIf { scrollRequest > 0 }
+
+    // Request the scroll only after the post-commit page has arrived.
+    // Never steal the viewport from a jump or an in-flight page turn.
+    fun afterSend() = if (busy || anchor != null) this else copy(followSend = true)
 
     fun afterRecall(id: String): Timeline {
         val changed = messages.map { row ->
@@ -35,7 +41,10 @@ internal data class Timeline(
         val index = messages.indexOfFirst { it.id == id }
         val remaining = messages.filterNot { it.id == id }
         val next = if (anchor == id) (remaining.getOrNull(index) ?: remaining.lastOrNull())?.id else anchor
+        // Reposition at a retained neighbor without highlighting it as the
+        // deleted search result. Unrelated deletions preserve the viewport.
         return copy(window = window?.copy(messages = remaining), anchor = next,
+            scrollRequest = if (anchor == id) scrollRequest + 1 else scrollRequest,
             focus = focus?.takeUnless { it == id }, busy = false)
     }
 
@@ -50,7 +59,7 @@ internal data class Timeline(
     }
 
     fun position(rows: List<Message> = messages): Int? {
-        val id = focus ?: return if (scrollRequest > 0) 0 else null
+        val id = scrollTarget ?: return if (scrollRequest > 0) 0 else null
         val index = rows.indexOfFirst { it.id == id }
         return if (index < 0) null else rows.lastIndex - index
     }
@@ -67,10 +76,12 @@ internal data class Timeline(
             if (anchor != target) return copy(busy = false, missing = true)
             return Timeline(window = read(null), scrollRequest = scrollRequest + 1, missing = true)
         }
+        val move = scroll || (followSend && target == null)
         return copy(
             window = page, sampledAt = sample(page), anchor = target, busy = false, missing = false,
-            scrollRequest = if (scroll) scrollRequest + 1 else scrollRequest,
-            focus = if (scroll) target else focus?.takeIf { it == target },
+            scrollRequest = if (move) scrollRequest + 1 else scrollRequest,
+            focus = if (move) target else focus?.takeIf { it == target },
+            followSend = false,
         )
     }
 }

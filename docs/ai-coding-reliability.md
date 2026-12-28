@@ -1682,6 +1682,13 @@ still mounted from the previous listing may disappear during revalidation.
 The prioritized network page regression removes that row across two bounded
 passes and checks the original offset on the same pane.
 
+For a reverse-ordered chat list, distinguish a committed send from its
+visibility. Schedule a single scroll on the first refreshed latest page
+after acceptance. Preserve explicit history anchors and active page turns.
+In Android UI checks, refresh the accessibility snapshot and require a
+non-editor row. The composer can expose exactly the same text before
+commit. See `TimelineTest` and the [phone checks](requirements/android-client-readiness.md#private-call-history).
+
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate

@@ -649,6 +649,17 @@ impl AccountDocumentStore {
         limit: usize,
         since: u64,
     ) -> Result<Vec<AccountDocument>, LogError> {
+        self.recent_call_keys(peer, since)
+            .take(limit)
+            .filter_map(|key| self.get(key).transpose())
+            .collect()
+    }
+
+    pub(super) fn recent_call_keys(
+        &self,
+        peer: &str,
+        since: u64,
+    ) -> impl Iterator<Item = &AccountDocumentKey> {
         let floor = self
             .personal_floors
             .get(&DocumentConversation::Account(peer.into()))
@@ -663,9 +674,7 @@ impl AccountDocumentStore {
             .range(bound(since)..bound(u64::MAX))
             .rev()
             .filter(|(_, meta)| !meta.tombstone)
-            .take(limit)
-            .filter_map(|(key, _)| self.get(key).transpose())
-            .collect()
+            .map(|(key, _)| key)
     }
     pub(super) fn list(
         &self,

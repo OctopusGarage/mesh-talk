@@ -3572,6 +3572,32 @@
       ]
     },
     {
+      "id": "direct-call-history",
+      "paths": [
+        "crates/mesh-talk-core/src/node/account_documents/mod.rs",
+        "crates/mesh-talk-core/src/node/account_documents/store.rs",
+        "crates/mesh-talk-core/src/node/account_documents/tests.rs",
+        "crates/mesh-talk-app/src/call_history.rs",
+        "crates/mesh-talk-mobile-ffi/src/chat/call_history.rs",
+        "src-tauri/src/chat_commands/models.rs"
+      ],
+      "rust": [
+        { "package": "mesh-talk-core", "filters": ["call_history_"] },
+        { "package": "mesh-talk", "filters": ["account_history_projects_call_outcomes_in_time_order_and_respects_bounds"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["call_history_keeps_", "linked_call_history_"] }
+      ],
+      "capability": {
+        "summary": "Project direct calls for one account across certified devices.",
+        "guide": "docs/architecture/android-client-design.md#show-private-call-history",
+        "invariants": [
+          {
+            "name": "Directory and transcript use the same personal deletion floor. Directory refresh reads only metadata and a disabled History policy withholds private summaries.",
+            "reference": "docs/requirements/android-client-readiness.md#private-call-history"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-private-device-hostnames",
       "paths": [
         "crates/mesh-talk-core/src/node/account_documents/device_hostname.rs",

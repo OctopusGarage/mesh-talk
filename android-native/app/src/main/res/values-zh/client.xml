@@ -251,4 +251,9 @@
     <string name="call_stop_video">关闭摄像头</string>
     <string name="call_start_video">开启摄像头</string>
     <string name="call_camera_unavailable">摄像头不可用，请尝试语音通话。</string>
+    <string name="call_placed">呼出 · %1$s</string>
+    <string name="call_received">接听 · %1$s</string>
+    <string name="call_not_connected">未接通</string>
+    <string name="call_interrupted">通话中断</string>
+    <string name="call_history_error">无法保存通话记录。</string>
 </resources>

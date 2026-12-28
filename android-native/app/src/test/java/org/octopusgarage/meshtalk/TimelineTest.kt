@@ -4,6 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import uniffi.mesh_talk_mobile.Message
 import uniffi.mesh_talk_mobile.MessageWindow
+import uniffi.mesh_talk_mobile.CallLine
+import uniffi.mesh_talk_mobile.CallResult
 
 class TimelineTest {
     @Test fun readVisibilityRequiresHalfOfTheRowOrHalfOfTheViewport() {
@@ -32,8 +34,22 @@ class TimelineTest {
 
     private fun page(vararg ids: String) = MessageWindow(
         ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false) },
-        false, false, ids.isEmpty(), 0uL,
+        emptyList(), false, false, ids.isEmpty(), 0uL,
     )
+
+    @Test fun callLinesDoNotBecomeMessagesOrMoveSearchTargets() {
+        val source = page("a", "b")
+        val messages = source.messages.mapIndexed { index, message ->
+            message.copy(sentAtMs = 10uL + index.toULong() * 10uL)
+        }
+        val call = CallLine("a", 10uL, true, false, CallResult.COMPLETED, 8uL)
+        val rows = personalRows(messages, listOf(call, call.copy(callId = "b", startedMs = 21uL)))
+        assertEquals(listOf("a", "call:a", "b", "call:b"), rows.map { it.key })
+        assertEquals(messages, rows.filterIsInstance<PersonalRow.Chat>().map { it.message })
+        assertEquals(listOf("call:a"), personalRows(emptyList(), listOf(call)).map { it.key })
+        assertEquals(0uL, elapsedCallSeconds(99L, 98L))
+        assertEquals(4uL, elapsedCallSeconds(501L, 5_500L))
+    }
 
     @Test fun recallKeepsTheExactAnchorWhileLocalErasureMovesToItsNeighbor() {
         val start = Timeline(
@@ -52,6 +68,10 @@ class TimelineTest {
         val local = start.afterErasing("chosen")
         assertEquals("right", local.anchor)
         assertNull(local.focus)
+        assertEquals(start.scrollRequest + 1, local.scrollRequest)
+        assertEquals(0, local.position())
+        assertEquals(start.scrollRequest, start.afterErasing("left").scrollRequest)
+        assertEquals(1, local.load { page("left", "right", "newer") }.position())
         assertEquals(89L, local.sampledAt)
         assertEquals(listOf("left", "right"), local.messages.map { it.id })
         assertEquals("hello", start.messages[1].text)
@@ -69,6 +89,20 @@ class TimelineTest {
         assertEquals(listOf("c"), view.visible(451).map { it.id })
         assertNull(view.nextExpiry(451))
         assertNull(Timeline(window = rows).nextExpiry(10))
+    }
+
+    @Test fun aSuccessfulSendFollowsTheNextLatestPageOnlyOnceAndLeavesAnchorsAlone() {
+        val latest = Timeline(window = page("before"))
+        val accepted = latest.afterSend()
+        assertNull(accepted.position())
+        val refreshed = accepted.load { page("before", "after") }
+        assertEquals(0, refreshed.position())
+        assertEquals(1L, refreshed.scrollRequest)
+        assertEquals(1L, refreshed.load { page("before", "after", "next") }.scrollRequest)
+        val jump = latest.load("before", true) { page("before", "after") }
+        assertSame(jump, jump.afterSend())
+        val turning = latest.copy(busy = true)
+        assertSame(turning, turning.afterSend())
     }
 
     @Test fun exactJumpUsesReverseListPositionAndRefreshKeepsTheViewport() {

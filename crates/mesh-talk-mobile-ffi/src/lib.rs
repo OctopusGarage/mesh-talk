@@ -4,7 +4,10 @@
 mod adoption;
 mod appearance;
 mod chat;
-pub use chat::{CallDispatch, DirectSignal, IncomingCallSignal};
+pub use chat::{
+    CallCheckpoint, CallDetails, CallDispatch, CallLine, CallResult, DirectSignal,
+    IncomingCallSignal,
+};
 mod device_activity;
 mod devices;
 mod edit_profile;

@@ -509,7 +509,49 @@ pub(in crate::node) fn content_hash(payload: &[u8]) -> [u8; 32] {
 fn invalid() -> NodeError {
     NodeError::InvalidInput("invalid account document".into())
 }
+/// Disposable directory projection. The revision covers both private call
+/// documents and conversation deletion floors. No decrypted bodies are kept.
+#[derive(Default)]
+pub struct CallActivity {
+    revision: Option<[[u8; 32]; 2]>,
+    clocks: std::collections::BTreeMap<String, u64>,
+}
+
+impl CallActivity {
+    pub fn clocks(&self) -> &std::collections::BTreeMap<String, u64> {
+        &self.clocks
+    }
+}
+
 impl Node {
+    /// Update only when call metadata or a personal history cut changed.
+    /// Snapshot all bounds under the document lock, without body reads.
+    pub fn refresh_call_activity(&self, activity: &mut CallActivity) {
+        let store = self.account_documents.lock().expect("documents mutex");
+        let digest = store.digest(AccountDocumentDomain::CallHistory);
+        let revision = [digest, store.personal_archive_digest];
+        if digest != [0; 32] && activity.revision == Some(revision) {
+            return;
+        }
+        let clocks = store
+            .call_accounts
+            .iter()
+            .filter_map(|peer| {
+                let AccountDocumentKey::CallHistory { started_ms, .. } =
+                    store.recent_call_keys(peer, 0).next()?
+                else {
+                    return None;
+                };
+                Some((peer.clone(), *started_ms))
+            })
+            .collect();
+        drop(store);
+        *activity = CallActivity {
+            revision: Some(revision),
+            clocks,
+        };
+    }
+
     pub fn recent_call_documents(
         &self,
         peer: &str,

@@ -2795,6 +2795,11 @@ protocol so a ringing sibling needs no camera or microphone grant. Stop
 capture on lock or a network session change. Direct calls use host ICE
 candidates and require a viable media route even when chat is reachable.
 
+Use the same [private call projection](architecture/android-client-design.md#show-private-call-history)
+on both native hosts. The directory includes call-only peers and orders
+them from metadata at the current deletion floor. Call records never
+contribute unread messages or become targets for message actions.
+
 ## Large attachment transfer and retention
 
 Ordinary file and folder transfers accept up to 118 GiB of encoded payload.

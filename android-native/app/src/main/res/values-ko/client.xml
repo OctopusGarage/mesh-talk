@@ -251,4 +251,9 @@
     <string name="call_stop_video">카메라 끄기</string>
     <string name="call_start_video">카메라 켜기</string>
     <string name="call_camera_unavailable">카메라를 사용할 수 없습니다. 음성 통화를 시도하세요.</string>
+    <string name="call_placed">발신 · %1$s</string>
+    <string name="call_received">수신 · %1$s</string>
+    <string name="call_not_connected">연결 실패</string>
+    <string name="call_interrupted">통화 중단</string>
+    <string name="call_history_error">통화 기록을 저장할 수 없습니다.</string>
 </resources>

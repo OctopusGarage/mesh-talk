@@ -25,6 +25,7 @@ pub struct Inbox {
 
 #[derive(Default)]
 pub(crate) struct Contacts {
+    calls: mesh_talk_core::node::CallActivity,
     labels: contacts::Labels,
     history: Option<(u64, BTreeMap<String, u64>)>,
     drafts: Option<([u8; 32], BTreeSet<String>)>,
@@ -234,11 +235,12 @@ impl State {
             original_name,
             label,
             nearby: nearby.contains_key(id),
-            has_history: self
-                .contacts
-                .history
-                .as_ref()
-                .is_some_and(|(_, rows)| rows.contains_key(id)),
+            has_history: self.contacts.calls.clocks().contains_key(id)
+                || self
+                    .contacts
+                    .history
+                    .as_ref()
+                    .is_some_and(|(_, rows)| rows.contains_key(id)),
             has_draft: !search
                 && self
                     .contacts
@@ -294,10 +296,12 @@ impl State {
         let own = self.node.account_id();
         let nearby = self.nearby()?;
         self.history_contacts()?;
+        self.node.refresh_call_activity(&mut self.contacts.calls);
         self.index_drafts()?;
         self.contacts.labels.refresh(&self.node);
         let pending = self.pending_contacts()?;
         let history = &self.contacts.history.as_ref().expect("history loaded").1;
+        let calls = self.contacts.calls.clocks();
         let drafts = &self.contacts.drafts.as_ref().expect("drafts loaded").1;
         let person = |id: &str| self.person(id, &own, &nearby, &pending, false);
         // Names and presence can change at any moment. Cursors use account
@@ -307,6 +311,7 @@ impl State {
         } else {
             let mut chats: Vec<_> = history
                 .keys()
+                .chain(calls.keys())
                 .chain(drafts)
                 .chain(&pending)
                 .filter(|id| **id != own)
@@ -314,7 +319,7 @@ impl State {
             chats.sort_unstable_by_key(|id| {
                 (
                     !self.contacts.labels.pinned(id),
-                    std::cmp::Reverse(history.get(*id).copied().unwrap_or(0)),
+                    std::cmp::Reverse(history.get(*id).max(calls.get(*id)).copied().unwrap_or(0)),
                     *id,
                 )
             });
@@ -337,6 +342,7 @@ impl State {
             .filter(|id| {
                 id == &own
                     || history.contains_key(id)
+                    || calls.contains_key(id)
                     || drafts.contains(id)
                     || pending.contains(id)
                     || nearby.contains_key(id)

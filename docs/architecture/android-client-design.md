@@ -698,7 +698,7 @@ boundary. Only a live human announcement supplies nearby status. Resolve a
 send from the full history index or live roster independently of the page.
 Core still selects authorized destination devices. A draft alone gives no
 permission to send. Put pinned contacts next, then the other chats.
-Within each section sort by the latest retained message or file-card
+Within each section sort by the latest retained message, file-card or call
 clock, then by account ID. Never infer read state from this
 clock. A moved anchor follows its account. A deleted anchor returns to
 the first page. Keep Nearby independent of activity order.
@@ -962,6 +962,38 @@ routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. There is no background ringing, group conference,
 screen sharing, whiteboard or TURN fallback in this direct path.
+
+### Show private call history
+
+Reuse [the direct call history contract](../help/topics/calls.md#direct-call-history).
+Start observing on local acceptance or receipt of an eligible answer.
+Leave unanswered rings and pickup on another device out of the log.
+On connection, checkpoint an interrupted observation with no duration.
+Capture the wall clock for placement and use elapsed time for duration.
+A hangup waits for that write on the existing serial I/O dispatcher.
+Finalize only the same node's document, key, history floor and version.
+Never turn a stale update into an insertion. An application exit can leave
+the checkpoint intact. An accepted setup failure has no duration.
+
+Core owns the encrypted document for the participating account. Only
+certified siblings with History enabled and the call history capability
+receive it. No summary becomes a chat event. Deletion floors apply to both
+the directory and the transcript. The directory compares the call digest
+and personal archive digest in one snapshot. On change, read the latest
+eligible metadata per account from the bounded call index (at most 4,096
+keys). An unchanged snapshot needs no index traversal or body read.
+
+The latest personal page reads up to 40 summaries alongside 40 messages.
+[Both native hosts](../../crates/mesh-talk-app/src/call_history.rs) prefer
+a completed connection to an interruption and an interruption to a failed
+sibling pickup for the same call ID. Show the direction, medium, local time,
+outcome and known duration. Older message windows and search retain exact
+message anchors. A call has no message ID, unread state, receipt, reaction,
+reply or forwarding action. A successful send on the latest page follows
+the new row once, after the next committed load. Leave a history jump or
+page turn in place. If the user removes a search result, scroll to its
+surviving neighbor without highlighting a new result. Initialize the
+Favorites and forwarding picker beside the chosen message on first layout.
 
 ### Use one group membership across devices
 

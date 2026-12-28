@@ -251,4 +251,9 @@
     <string name="call_stop_video">關閉相機</string>
     <string name="call_start_video">開啟相機</string>
     <string name="call_camera_unavailable">相機無法使用，請嘗試語音通話。</string>
+    <string name="call_placed">撥出 · %1$s</string>
+    <string name="call_received">接聽 · %1$s</string>
+    <string name="call_not_connected">未接通</string>
+    <string name="call_interrupted">通話中斷</string>
+    <string name="call_history_error">無法儲存通話記錄。</string>
 </resources>

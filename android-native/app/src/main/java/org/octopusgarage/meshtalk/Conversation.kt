@@ -58,14 +58,17 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     val online = peer.nearby && active
     val page = ui.timeline
     val visible = visibleRows(page, phone::refreshTimeline)
+    val calls = page.window?.calls.orEmpty()
+    val rows = remember(visible, calls) { personalRows(visible, calls).asReversed() }
     val messages = remember(visible) { visible.associateBy { it.id } }
     val targets = remember(visible) { visible.filterNot { it.unavailable }.map { it.id } }
     val reactions = rememberReactions(peer.accountId, targets, page.window?.historyRevision, phone.reactions)
     val sending = ui.sending
     val canSend = !sending && !ui.loading && ui.pendingSend == null && ui.composer.valid
     LaunchedEffect(page.scrollRequest) {
-        if (page.scrollRequest > 0 && visible.isNotEmpty()) {
-            page.position(visible)?.let { list.scrollToItem(it) }
+        if (page.scrollRequest > 0 && rows.isNotEmpty()) {
+            val index = page.scrollTarget?.let { id -> rows.indexOfFirst { it.key == id } } ?: 0
+            if (index >= 0) list.scrollToItem(index)
         }
     }
     if (!ui.loading && !page.busy && !detail && !searching && picking == null && forwarding == null &&
@@ -176,7 +179,14 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(visible.asReversed(), key = { it.id }) { row ->
+            items(rows, key = { it.key }) { item ->
+                val row = when (item) {
+                    is PersonalRow.Call -> {
+                        CallLineItem(item.line)
+                        return@items
+                    }
+                    is PersonalRow.Chat -> item.message
+                }
                 MessageBubble(row, row.replyTo?.let { messages[it] }, notes, page.focus == row.id,
                     phone::jumpTo, saving || page.busy, reactions.batch,
                     openRecord = { record = row.id },
@@ -191,7 +201,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             if (page.hasEarlier) {
                 item { TextButton(onClick = phone::earlier, enabled = !page.busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.older_messages)) } }
             }
-            if (visible.isEmpty() && !ui.loading) item {
+            if (rows.isEmpty() && !ui.loading) item {
                 Text(stringResource(R.string.encrypted), style = MaterialTheme.typography.bodySmall,
                     color = colors.muted_foreground, modifier = Modifier.padding(12.dp))
             }

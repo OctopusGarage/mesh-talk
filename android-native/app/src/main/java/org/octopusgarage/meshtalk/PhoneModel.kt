@@ -120,6 +120,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     val calls = DirectCalls(app, viewModelScope, io, {
         session?.takeIf { ui.network == NetworkState.Active && !switching.busy }
+    }, { owner, error ->
+        report(owner, error, R.string.call_history_error)
     }) {
         files.view == null && security.view == null && switching.view == null &&
             profile.view == null && linking.devicesView == null && linking.joinView == null
@@ -798,7 +800,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             }
             if (owner === session && selection == screen) {
                 // An independent draft may already contain the next message.
-                ui = ui.copy(sending = false, pendingSend = null)
+                ui = ui.copy(sending = false, pendingSend = null,
+                    timeline = if (discard) ui.timeline else ui.timeline.afterSend())
             }
         } catch (error: Exception) {
             if (owner === session && selection == screen) {

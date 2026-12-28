@@ -1,11 +1,13 @@
 //! Shared native sign-in and enrollment. Hosts retain session authority,
 //! storage layout, cancellation and the atomic publication of a verified stage.
+mod call_history;
 mod contact;
 mod mentions;
 mod profile;
 pub mod recovery;
 mod security;
 pub mod trust;
+pub use call_history::recent_direct_calls;
 pub use contact::ContactPreference;
 pub use mentions::mentions_display_name;
 pub use profile::{portable_appearance, valid_avatar_url};

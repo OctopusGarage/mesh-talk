@@ -15,6 +15,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uniffi.mesh_talk_mobile.Message
 
+internal fun pickerStart(ids: List<String>, initial: String) = (ids.indexOf(initial) - 1).coerceAtLeast(0)
+
 // Retain only the selection. The conversation owns body visibility and expiry.
 @Composable
 internal fun MessagePicker(
@@ -23,11 +25,12 @@ internal fun MessagePicker(
 ) {
     val options = rows.filterNot { it.unavailable }
     var selected by remember(initial) { mutableStateOf(setOf(initial)) }
-    val allowed = canSaveSelection(selected, options.map { it.id }.toSet())
-    val list = rememberLazyListState()
-    LaunchedEffect(initial) {
-        val index = options.indexOfFirst { it.id == initial }
-        if (index > 0) list.scrollToItem(index - 1)
+    val ids = options.map { it.id }
+    val allowed = canSaveSelection(selected, ids.toSet())
+    // Position the first dialog layout, before the IME and window insets
+    // can change the height of a partially visible list.
+    val list = key(initial) {
+        rememberLazyListState(initialFirstVisibleItemIndex = pickerStart(ids, initial))
     }
     AlertDialog(
         onDismissRequest = close,

@@ -19,6 +19,7 @@ pub struct MessageMatches {
 #[derive(Default, uniffi::Record)]
 pub struct MessageWindow {
     pub messages: Vec<Message>,
+    pub calls: Vec<CallLine>,
     pub older: bool,
     pub newer: bool,
     pub missing: bool,
@@ -174,6 +175,10 @@ impl State {
             }
             return Ok(MessageWindow {
                 messages: self.display_messages(&destination, entries),
+                calls: match &destination {
+                    MessageDestination::Account(account) => self.call_lines(account, RECENT)?,
+                    MessageDestination::Channel(_) => Vec::new(),
+                },
                 older,
                 newer: false,
                 missing: false,
@@ -211,6 +216,7 @@ impl State {
         }
         Ok(MessageWindow {
             messages: self.display_messages(&destination, rows),
+            calls: Vec::new(),
             older,
             newer,
             missing: false,

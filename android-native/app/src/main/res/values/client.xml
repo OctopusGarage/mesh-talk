@@ -251,4 +251,9 @@
     <string name="call_stop_video">Turn camera off</string>
     <string name="call_start_video">Turn camera on</string>
     <string name="call_camera_unavailable">No camera is available. Try a voice call.</string>
+    <string name="call_placed">Outgoing · %1$s</string>
+    <string name="call_received">Incoming · %1$s</string>
+    <string name="call_not_connected">Did not connect</string>
+    <string name="call_interrupted">Call interrupted</string>
+    <string name="call_history_error">Could not save the call record.</string>
 </resources>

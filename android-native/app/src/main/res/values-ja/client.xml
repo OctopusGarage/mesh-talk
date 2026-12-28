@@ -251,4 +251,9 @@
     <string name="call_stop_video">カメラをオフ</string>
     <string name="call_start_video">カメラをオン</string>
     <string name="call_camera_unavailable">カメラを使用できません。音声通話をお試しください。</string>
+    <string name="call_placed">発信 · %1$s</string>
+    <string name="call_received">着信 · %1$s</string>
+    <string name="call_not_connected">接続できませんでした</string>
+    <string name="call_interrupted">通話が中断されました</string>
+    <string name="call_history_error">通話履歴を保存できませんでした。</string>
 </resources>

@@ -8,6 +8,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import uniffi.mesh_talk_mobile.CallDispatch
+import uniffi.mesh_talk_mobile.CallDetails
 import uniffi.mesh_talk_mobile.DirectSignal
 import uniffi.mesh_talk_mobile.IncomingCallSignal
 import uniffi.mesh_talk_mobile.MobileSession
@@ -27,6 +28,7 @@ internal class DirectCalls(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val online: () -> MobileSession?,
+    private val report: (MobileSession, Exception) -> Unit,
     private val available: () -> Boolean,
 ) {
     private class Attempt(
@@ -35,6 +37,7 @@ internal class DirectCalls(
         val offer: DirectSignal.Offer? = null,
     ) {
         var media: CallMedia? = null
+        var history: CallHistory? = null
         var deadline: Job? = null
         var retry: Job? = null
         var answered = false
@@ -130,6 +133,7 @@ internal class DirectCalls(
                 (phase in outgoing || phase == CallPhase.Connecting)) {
                 if (phase in outgoing) select(attempt, device)
                 if (device != attempt.peers.winner) return
+                beginHistory(attempt, device)
                 attempt.answered = true
                 transition(attempt, CallPhase.Connecting, 20_000)
                 attempt.media?.answer(signal.sdp)
@@ -143,9 +147,17 @@ internal class DirectCalls(
                     DirectSignal.Elsewhere -> R.string.call_elsewhere
                     DirectSignal.Failed -> R.string.call_failed
                     else -> R.string.call_ended
-                })
+                }, remoteCancelled = signal == DirectSignal.Hangup || signal == DirectSignal.Elsewhere)
             }
         }
+    }
+
+    private fun beginHistory(attempt: Attempt, device: String) {
+        val call = view ?: return
+        attempt.history = CallHistory(attempt.owner, scope, io, report, CallDetails(
+            call.account, device, call.id, System.currentTimeMillis().toULong(),
+            outgoing = attempt.offer == null, video = call.video,
+        ))
     }
 
     private fun select(attempt: Attempt, device: String) {
@@ -163,6 +175,7 @@ internal class DirectCalls(
         val attempt = current ?: return
         if (view?.phase != CallPhase.Incoming) return
         val peer = attempt.peers.winner ?: return
+        beginHistory(attempt, peer)
         if (attempt.offer?.selectBeforeMedia != true) {
             transition(attempt, CallPhase.Permission, 30_000)
             return
@@ -192,7 +205,10 @@ internal class DirectCalls(
         val engine = CallMedia(app, request.video, onLocal = { sdp ->
             if (current === attempt) publish(attempt, sdp)
         }, onConnected = {
-            if (current === attempt && attempt.answered) transition(attempt, CallPhase.Live)
+            if (current === attempt && attempt.answered) {
+                attempt.history?.connected()
+                transition(attempt, CallPhase.Live)
+            }
         }, onFailure = { fault ->
             val reason = if (fault == CallFault.Camera) R.string.call_camera_unavailable else R.string.call_failed
             if (current === attempt) end(attempt, reason, DirectSignal.Failed)
@@ -292,12 +308,19 @@ internal class DirectCalls(
         }
     }
 
-    private fun end(attempt: Attempt, outcome: Int?, signal: DirectSignal? = null) {
+    private fun end(
+        attempt: Attempt, outcome: Int?, signal: DirectSignal? = null,
+        remoteCancelled: Boolean = false, reset: Boolean = false,
+    ) {
         if (current !== attempt) return
         current = null
         attempt.deadline?.cancel()
         attempt.retry?.cancel()
         attempt.media?.close()
+        attempt.history?.end(
+            interrupted = reset || outcome == R.string.call_failed || signal == DirectSignal.Failed,
+            remoteCancelled = reset || remoteCancelled,
+        )
         cancelSends(attempt)
         for (device in attempt.peers.targets) {
             retired.retire(device, attempt.peers.id, SystemClock.elapsedRealtime())
@@ -319,7 +342,7 @@ internal class DirectCalls(
     fun reset() {
         networkEpoch++
         generation++
-        current?.let { end(it, null) }
+        current?.let { end(it, null, reset = true) }
         retired.clear()
         view = null
     }
