@@ -48,6 +48,13 @@ applies only to the paired PWA. All Android release gates remain open.
   recall, then confirm. The other device must retain a redacted navigation
   target with the original body excluded from quotes and search. Repeat
   with Wi-Fi disabled, then reconnect and compare both views.
+- Run `clear_local_history`, `TimelineTest` and
+  `protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview`. Reopen
+  a cleared profile and verify search, attachments, drafts and favorites.
+  Keep a group open on a second device, cancel clearing once, then change
+  the tail during confirmation. Require another confirmation. Verify
+  that only the first device loses its history and both receive new text.
+  Test lock during cleanup and reopening after an interrupted write.
 - Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
   `contact_edits_follow_explicit_sibling_consent_without_history`.
   Pin a later-page contact, change its nickname offline and restart.

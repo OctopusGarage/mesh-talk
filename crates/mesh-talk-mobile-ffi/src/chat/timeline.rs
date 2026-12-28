@@ -159,6 +159,28 @@ impl State {
         self.read_window(MessageDestination::Account(account), anchor)
     }
 
+    fn history_revision(&self, destination: &MessageDestination) -> Result<u64> {
+        match destination {
+            MessageDestination::Account(_) => Ok(self.node.account_history_revision()),
+            MessageDestination::Channel(group) => self
+                .node
+                .channel_history_revision(*group)
+                .map_err(unavailable),
+        }
+    }
+
+    fn history_tail(
+        &self,
+        destination: &MessageDestination,
+        limit: usize,
+    ) -> Result<Vec<HistoryEntry>> {
+        match destination {
+            MessageDestination::Account(account) => self.node.account_history(account, limit),
+            MessageDestination::Channel(group) => self.node.channel_history(*group, limit),
+        }
+        .map_err(unavailable)
+    }
+
     pub(super) fn read_window(
         &self,
         destination: MessageDestination,
@@ -166,21 +188,9 @@ impl State {
     ) -> Result<MessageWindow> {
         // Sample the source before reading. Group changes have their own
         // broadcast and need not advance the host's general UI watch.
-        let history_revision = match &destination {
-            MessageDestination::Account(_) => self.node.account_history_revision(),
-            MessageDestination::Channel(group) => self
-                .node
-                .channel_history_revision(*group)
-                .map_err(unavailable)?,
-        };
+        let history_revision = self.history_revision(&destination)?;
         let Some(anchor) = anchor else {
-            let mut entries = match &destination {
-                MessageDestination::Account(account) => {
-                    self.node.account_history(account, RECENT + 1)
-                }
-                MessageDestination::Channel(group) => self.node.channel_history(*group, RECENT + 1),
-            }
-            .map_err(unavailable)?;
+            let mut entries = self.history_tail(&destination, RECENT + 1)?;
             let older = entries.len() > RECENT;
             if older {
                 entries.remove(0);
@@ -250,6 +260,49 @@ impl MobileSession {
             s.node
                 .delete_account_message(&account_id, id)
                 .map_err(unavailable)?;
+            Ok(())
+        })
+    }
+
+    /// Recheck the exact tail shown at confirmation. Core revisions are
+    /// invalidation hints and need not advance on a local send.
+    pub fn clear_local_history(
+        &self,
+        target: String,
+        expected_revision: u64,
+        latest_id: String,
+    ) -> Result<()> {
+        let latest = EventId::new(decode(&latest_id)?);
+        self.access(|s, _| {
+            let destination = if target.len() == 32 {
+                key(&target)?;
+                if s.recover_text(&target)?.is_some() {
+                    return Err(MobileError::Busy);
+                }
+                MessageDestination::Account(target)
+            } else {
+                let id = s.readable_group(&target)?;
+                if s.temporary_window(id)?.is_some() {
+                    return Err(MobileError::Unavailable);
+                }
+                if !s.pending_group_operations(id)?.is_empty() {
+                    return Err(MobileError::Busy);
+                }
+                MessageDestination::Channel(id)
+            };
+            if s.history_tail(&destination, 1)?.last().map(|m| m.id) != Some(latest)
+                || s.history_revision(&destination)? != expected_revision
+            {
+                return Err(MobileError::Conflict);
+            }
+            // As with single-message deletion, cleanup can fail after a
+            // durable suppression. Both projections must be reviewed.
+            s.invalidate_chat_history();
+            match destination {
+                MessageDestination::Account(peer) => s.node.clear_account_conversation(&peer),
+                MessageDestination::Channel(id) => s.node.clear_conversation(id),
+            }
+            .map_err(unavailable)?;
             Ok(())
         })
     }

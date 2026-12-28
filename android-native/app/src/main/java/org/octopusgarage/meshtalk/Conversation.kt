@@ -238,7 +238,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             attach = { phone.files.open(peer.accountId, title, imageProtection = ui.composer.protection) },
             timer = if (notes) null else TimerTarget(peer.accountId, phone.timers))
     }
-    if (detail) ContactDetails(peer, phone, notes) { detail = false }
+    if (detail) ContactDetails(peer, phone, notes, phone.localHistory.selection(peer.accountId)) { detail = false }
 }
 
 @Composable

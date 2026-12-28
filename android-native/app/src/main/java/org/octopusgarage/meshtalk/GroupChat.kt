@@ -58,7 +58,7 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
     files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
-    reveals: ProtectedMessages, online: Boolean,
+    reveals: ProtectedMessages, history: LocalHistory, online: Boolean,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -68,6 +68,11 @@ internal fun GroupChat(
     val byId = remember(visible) { visible.associateBy { it.id } }
     if (info?.role?.readable == true) ProtectedViewer(reveals, info.id, byId)
     val available = !ui.saving && !ui.loading
+    val selection = info?.let { history.selection(it.id) }
+    var clearing by remember(ui.id) { mutableStateOf<ClearRequest?>(null) }
+    clearing?.let { request ->
+        ClearHistoryDialog(history, request, selection, info?.name.orEmpty()) { clearing = null }
+    }
     val targets = remember(visible, info?.role) {
         if (info?.role?.active == true) visible.filterNot { it.unavailable }.map { it.id } else emptyList()
     }
@@ -151,25 +156,31 @@ internal fun GroupChat(
             if (info?.role?.readable == true) IconButton(onClick = { searching = true }, enabled = available) {
                 Icon(Icons.Default.Search, stringResource(R.string.search_chat))
             }
-            if (info?.role?.active == true) Box {
+            if (info != null && (info.role.active || selection != null)) Box {
                 IconButton(onClick = { menu = true }, enabled = available) {
                     Icon(Icons.Default.MoreVert, stringResource(R.string.group_manage))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
-                        onClick = { menu = false; members = true })
-                    if (info.temporary == null) {
-                        DropdownMenuItem(text = {
-                            Text(stringResource(if (info.muted) R.string.group_unmute else R.string.group_mute))
-                        }, onClick = { menu = false; groups.toggleMute() })
+                    if (info.role.active) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
+                            onClick = { menu = false; members = true })
+                        if (info.temporary == null) {
+                            DropdownMenuItem(text = {
+                                Text(stringResource(if (info.muted) R.string.group_unmute else R.string.group_mute))
+                            }, onClick = { menu = false; groups.toggleMute() })
+                        }
+                        val actions = if (info.role == GroupRole.OWNER)
+                            listOfNotNull(GroupAction.RENAME, GroupAction.INVITE.takeUnless { info.temporary?.fixedPair == true },
+                                GroupAction.DISSOLVE) else listOf(GroupAction.LEAVE)
+                        actions.forEach { action ->
+                            DropdownMenuItem(text = { Text(stringResource(action.label(info.temporary != null))) },
+                                onClick = { menu = false; confirm = Confirm(action) })
+                        }
                     }
-                    val actions = if (info.role == GroupRole.OWNER)
-                        listOfNotNull(GroupAction.RENAME, GroupAction.INVITE.takeUnless { info.temporary?.fixedPair == true },
-                            GroupAction.DISSOLVE) else listOf(GroupAction.LEAVE)
-                    actions.forEach { action ->
-                        DropdownMenuItem(text = { Text(stringResource(action.label(info.temporary != null))) },
-                            onClick = { menu = false; confirm = Confirm(action) })
-                    }
+                    if (selection != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.history_action), color = colors.destructive) },
+                        onClick = { menu = false; clearing = selection },
+                    )
                 }
             }
         }

@@ -62,6 +62,15 @@ class NativeProfileTest {
                 assertEquals(1, bitmap.height)
                 bitmap.recycle()
                 assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
+                val page = phone.messageWindow(own, null)
+                val end = page.messages.last().id
+                assertThrows(MobileException.Conflict::class.java) {
+                    phone.clearLocalHistory(own, page.historyRevision + 1uL, end)
+                }
+                assertEquals(2, phone.messageWindow(own, null).messages.size)
+                phone.clearLocalHistory(own, page.historyRevision, end)
+                assertTrue(phone.messageWindow(own, null).messages.isEmpty())
+                assertThrows(MobileException.Unavailable::class.java) { phone.revealMessage(own, photo.id, null) }
                 phone.lock()
             }
         } finally {

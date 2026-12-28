@@ -54,6 +54,25 @@ impl From<Status> for GroupStatus {
 }
 
 impl State {
+    pub(in crate::chat) fn pending_group_operations(
+        &self,
+        group: ConversationId,
+    ) -> Result<Vec<GroupStatus>> {
+        let query = AccountGroupOperationQuery {
+            group: Some(group),
+            pending_only: true,
+            after: None,
+            limit: 32,
+        };
+        Ok(self
+            .node
+            .list_account_group_operations(&self.node.account_id(), query)
+            .map_err(unavailable)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
     pub(crate) fn local_operation(&self, request: &str) -> Result<OperationId> {
         let id = OperationId::new(decode(request)?);
         if !self.node.is_local_account_group_operation(id) {
@@ -149,18 +168,7 @@ impl MobileSession {
         let group = channel(&group)?;
         self.access(|s, _| {
             s.group_role(group)?;
-            let query = AccountGroupOperationQuery {
-                group: Some(group),
-                pending_only: true,
-                after: None,
-                limit: 32,
-            };
-            Ok(s.node
-                .list_account_group_operations(&s.node.account_id(), query)
-                .map_err(unavailable)?
-                .into_iter()
-                .map(Into::into)
-                .collect())
+            s.pending_group_operations(group)
         })
     }
 

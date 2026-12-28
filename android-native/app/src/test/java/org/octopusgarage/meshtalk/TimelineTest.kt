@@ -8,6 +8,22 @@ import uniffi.mesh_talk_mobile.CallLine
 import uniffi.mesh_talk_mobile.CallResult
 
 class TimelineTest {
+    @Test fun clearHistoryRequiresTheSameUnlockedProfileConversationAndLatestPage() {
+        val end = page("first", "last")
+        val shown = Timeline(end)
+        val selected = requireNotNull(shown.clearRequest(8, "alice"))
+        assertEquals("last", selected.latestId)
+        assertEquals(selected, shown.copy(scrollRequest = 7).clearRequest(8, "alice"))
+        assertNotEquals(selected, shown.clearRequest(9, "alice"))
+        assertNotEquals(selected, shown.clearRequest(8, "other"))
+        assertNotEquals(selected, Timeline(end.copy(historyRevision = 2uL)).clearRequest(8, "alice"))
+        assertNotEquals(selected, Timeline(page("new")).clearRequest(8, "alice"))
+        assertNull(shown.copy(busy = true).clearRequest(8, "alice"))
+        assertNull(Timeline(end.copy(newer = true)).clearRequest(8, "alice"))
+        assertNull(Timeline(page()).clearRequest(8, "alice"))
+        assertNull(Timeline().clearRequest(8, "alice"))
+    }
+
     @Test fun readVisibilityRequiresHalfOfTheRowOrHalfOfTheViewport() {
         assertFalse(readable(-100, 100, 0, 500))
         assertFalse(readable(-51, 100, 0, 500))

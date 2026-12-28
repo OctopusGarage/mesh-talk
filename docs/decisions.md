@@ -87,6 +87,9 @@ Keep [message notifications](architecture/android-client-design.md#private-messa
 local to the current phone connection. Use the existing reception cut and
 committed unread evidence. Require fresh consent after disconnect and
 keep identity and message data out of the system notification and intent.
+[Clearing a chat](architecture/android-client-design.md#clear-one-chat-on-this-phone)
+affects this profile on this phone. Recheck the last message and the
+history revision together because local sends can leave the revision unchanged.
 Commit [reactions and recalls](architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text)
 under the same authority as desktop. The current participant owns the
 immediate network attempt. Never hold the phone session through a network

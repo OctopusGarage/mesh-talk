@@ -308,4 +308,9 @@
     <string name="image_mode">Photo protection · %1$s</string>
     <string name="image_limit">Choose one supported photo up to 16 MiB. Protected photos have no preview in chat until opened. This choice only changes this photo.</string>
     <string name="protected_photo">Attach a protected photo</string>
+    <string name="history_action">Clear chat on this phone</string>
+    <string name="history_title">Clear this chat on this phone?</string>
+    <string name="history_detail">This permanently removes all messages and attachments in this chat from this phone, including any that arrive before clearing starts. Drafts, favorites, call history and copies on other devices stay intact.</string>
+    <string name="history_changed">The chat changed. Review the latest messages and try again.</string>
+    <string name="history_confirm">Clear chat</string>
 </resources>

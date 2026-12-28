@@ -41,6 +41,10 @@
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },
           {
+            "name": "Recheck the current history tail before clearing a local chat. Preserve drafts, favorites, membership and other devices. Invalidate the old page even after partial cleanup.",
+            "reference": "docs/architecture/android-client-design.md#clear-one-chat-on-this-phone"
+          },
+          {
             "name": "An Android permission prompt may consume one leave hint. A background stop and a later Home press still lock.",
             "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
           },

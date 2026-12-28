@@ -22,6 +22,7 @@ internal fun ContactDetails(
     peer: Person,
     phone: PhoneModel,
     self: Boolean,
+    selection: ClearRequest?,
     close: () -> Unit,
 ) {
     // Keep the version that opened the sheet even if a sibling changes
@@ -34,6 +35,12 @@ internal fun ContactDetails(
     var failed by remember { mutableStateOf(false) }
     val stale = original == null || original != peer.label
     var verifying by remember(peer.accountId) { mutableStateOf(false) }
+    var clearing by remember(peer.accountId) { mutableStateOf<ClearRequest?>(null) }
+    clearing?.let { request ->
+        val label = if (self) stringResource(R.string.message_self) else peer.name
+        ClearHistoryDialog(phone.localHistory, request, selection, label, close)
+        return
+    }
     if (verifying) {
         VerifyContact(peer.accountId, phone) { verifying = false }
         return
@@ -47,6 +54,9 @@ internal fun ContactDetails(
                 SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) }
                 if (!self) OutlinedButton(enabled = !saving, onClick = { verifying = true }) {
                     Text(stringResource(R.string.verify_contact))
+                }
+                if (selection != null) TextButton(enabled = !saving, onClick = { clearing = selection }) {
+                    Text(stringResource(R.string.history_action), color = LocalMeshColors.current.destructive)
                 }
                 if (original != null) {
                     OutlinedTextField(

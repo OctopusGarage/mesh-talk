@@ -643,6 +643,66 @@ fn protected_group_image_uses_the_same_reveal_gate_as_private_media() {
 }
 
 #[test]
+fn clear_local_history_only_removes_this_members_rows_and_still_accepts_new_messages() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let send = |text: &str| {
+        owner
+            .group_text(
+                group.clone(),
+                owner.group_operation_id().unwrap(),
+                text.into(),
+                None,
+            )
+            .unwrap();
+        wait_for(|| {
+            phone
+                .group_history(group.clone(), None)
+                .is_ok_and(|p| p.messages.iter().any(|m| m.text == text))
+        });
+    };
+    send("before");
+    let page = || phone.group_history(group.clone(), None).unwrap();
+    let old = page();
+    send("before confirmation");
+    assert_eq!(
+        phone.clear_local_history(
+            group.clone(),
+            old.history_revision,
+            old.messages[0].id.clone()
+        ),
+        Err(MobileError::Conflict)
+    );
+    let current = page();
+    assert_eq!(current.messages.len(), 2);
+    phone
+        .clear_local_history(
+            group.clone(),
+            current.history_revision,
+            current.messages.last().unwrap().id.clone(),
+        )
+        .unwrap();
+    assert!(page().messages.is_empty());
+    assert_eq!(
+        phone.group_info(group.clone()).unwrap().role,
+        GroupRole::Member
+    );
+    assert_eq!(
+        owner
+            .group_history(group.clone(), None)
+            .unwrap()
+            .messages
+            .len(),
+        2
+    );
+    send("after");
+    assert_eq!(page().messages.len(), 1);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn group_image_can_be_previewed_and_forwarded_once_to_self() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

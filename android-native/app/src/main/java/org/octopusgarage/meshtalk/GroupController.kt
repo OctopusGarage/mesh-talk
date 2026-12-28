@@ -204,6 +204,14 @@ internal class GroupController(
         else retry()
     }
 
+    fun invalidateHistory(target: String) {
+        val here = view?.takeIf { it.id == target } ?: return
+        // Invalidate a refresh that read the old page. Keep the editor and
+        // its draft save intact. The write queues a fresh group projection.
+        revision++
+        view = here.copy(timeline = Timeline())
+    }
+
     fun page(target: String?) {
         val owner = session() ?: return
         val here = view ?: return

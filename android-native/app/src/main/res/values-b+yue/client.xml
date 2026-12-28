@@ -308,4 +308,9 @@
     <string name="image_mode">相片保護 · %1$s</string>
     <string name="image_limit">請揀一張支援嘅相，最多 16 MiB。受保護嘅相打開之前冇預覽。呢個選擇只適用於呢張相。</string>
     <string name="protected_photo">加入受保護相片</string>
+    <string name="history_action">清空呢部手機嘅聊天記錄</string>
+    <string name="history_title">清空呢部手機上呢段聊天嘅記錄？</string>
+    <string name="history_detail">會永久刪除呢部手機上呢段聊天嘅所有訊息同附件，包括清空前啱啱收到嘅訊息。草稿、收藏、通話記錄同其他裝置上嘅副本都會保留。</string>
+    <string name="history_changed">聊天記錄有變，請睇完最新訊息再試。</string>
+    <string name="history_confirm">清空記錄</string>
 </resources>

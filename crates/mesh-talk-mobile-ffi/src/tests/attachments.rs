@@ -46,6 +46,22 @@ fn protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media
         .unwrap();
     assert!(hidden.image);
     assert_eq!(hidden.body, bytes);
+    let viewed = phone.message_window(own.clone(), None).unwrap();
+    let id = viewed.messages[0].id.clone();
+    phone
+        .clear_local_history(own.clone(), viewed.history_revision, id.clone())
+        .unwrap();
+    assert!(
+        phone
+            .message_window(own.clone(), None)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    assert!(matches!(
+        phone.reveal_message(own.clone(), id, Some(PASSWORD.into())),
+        Err(MobileError::Unavailable)
+    ));
     assert_eq!(phone.draft(own).unwrap().text, "unsent");
     phone.lock().unwrap();
 }

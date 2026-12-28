@@ -308,4 +308,9 @@
     <string name="image_mode">사진 보호 · %1$s</string>
     <string name="image_limit">지원되는 사진 한 장을 선택하세요(최대 16 MiB). 보호된 사진은 열기 전까지 미리보기가 없습니다. 이 설정은 이 사진에만 적용됩니다.</string>
     <string name="protected_photo">보호된 사진 첨부</string>
+    <string name="history_action">이 휴대전화의 대화 지우기</string>
+    <string name="history_title">이 휴대전화에서 이 대화를 지울까요?</string>
+    <string name="history_detail">삭제를 시작하기 직전에 받은 내용을 포함해 이 휴대전화에서 대화의 메시지와 첨부 파일을 모두 영구 삭제합니다. 임시 저장 글, 즐겨찾기, 통화 기록과 다른 기기의 사본은 유지됩니다.</string>
+    <string name="history_changed">대화가 변경되었습니다. 최신 메시지를 확인한 후 다시 시도하세요.</string>
+    <string name="history_confirm">대화 지우기</string>
 </resources>

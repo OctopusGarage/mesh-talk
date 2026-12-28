@@ -119,6 +119,25 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
         alias, reason -> finishSession(alias, reason)
     }
+    val localHistory = LocalHistory(messageAccess, selection = { target ->
+        val group = groups.view
+        val page = when {
+            foregroundLan == null || away.covered || switching.busy || ui.me == null -> null
+            group != null -> group.timeline.takeIf {
+                group.id == target && group.info?.role?.readable == true && group.info.temporary == null &&
+                    !group.loading && !group.saving && group.pending.isEmpty()
+            }
+            ui.peer?.accountId == target && !ui.loading && !ui.sending && ui.pendingSend == null -> ui.timeline
+            else -> null
+        }
+        page?.clearRequest(ui.lockGeneration, target)
+    }) { target ->
+        if (groups.view != null) groups.invalidateHistory(target)
+        else {
+            deferredPage = null
+            ui = ui.copy(timeline = Timeline(), openingMatch = null)
+        }
+    }
     val clipboard = MessageClipboard(app, messageAccess) { source ->
         val group = groups.view
         when {

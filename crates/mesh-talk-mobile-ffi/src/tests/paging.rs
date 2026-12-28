@@ -2,6 +2,101 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn clear_local_history_rechecks_the_page_and_keeps_other_documents_after_unlock() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Alice");
+    let me = phone.identity().unwrap().account_id;
+    let note = phone
+        .send(me.clone(), "one".into(), None, "91".repeat(32))
+        .unwrap();
+    phone.favorite_text(me.clone(), note).unwrap();
+    let page = || phone.message_window(me.clone(), None).unwrap();
+    let viewed = page();
+    phone
+        .send(me.clone(), "two".into(), None, "92".repeat(32))
+        .unwrap();
+    phone.save_draft(me.clone(), "unsent".into(), None).unwrap();
+    assert_eq!(phone.draft(me.clone()).unwrap().text, "unsent");
+    assert_eq!(
+        phone.clear_local_history(
+            me.clone(),
+            viewed.history_revision,
+            viewed.messages[0].id.clone()
+        ),
+        Err(MobileError::Conflict)
+    );
+    let current = page();
+    assert_eq!(current.messages.len(), 2);
+    let last = current.messages.last().unwrap().id.clone();
+    assert!(
+        phone
+            .clear_local_history("bad".into(), current.history_revision, last.clone())
+            .is_err()
+    );
+    assert_eq!(
+        phone.clear_local_history(me.clone(), current.history_revision, "ee".repeat(32)),
+        Err(MobileError::Conflict)
+    );
+    phone
+        .clear_local_history(me.clone(), current.history_revision, last)
+        .unwrap();
+    assert!(page().messages.is_empty());
+    assert!(
+        phone
+            .find_messages(me.clone(), "one".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    phone.lock().unwrap();
+    let reopened =
+        MobileSession::open(dir.path().to_str().unwrap().into(), PASSWORD.into(), None).unwrap();
+    assert!(
+        reopened
+            .message_window(me.clone(), None)
+            .unwrap()
+            .messages
+            .is_empty()
+    );
+    assert_eq!(reopened.draft(me.clone()).unwrap().text, "unsent");
+    assert_eq!(reopened.favorites(String::new(), 0).unwrap().items.len(), 1);
+    reopened
+        .send(me.clone(), "new".into(), None, "93".repeat(32))
+        .unwrap();
+    assert_eq!(reopened.message_window(me, None).unwrap().messages.len(), 1);
+    reopened.lock().unwrap();
+}
+
+#[test]
+fn clear_local_history_preserves_unresolved_text_until_it_is_reviewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Alice");
+    let me = phone.identity().unwrap().account_id;
+    phone
+        .send(me.clone(), "kept".into(), None, "93".repeat(32))
+        .unwrap();
+    let viewed = phone.message_window(me.clone(), None).unwrap();
+    let request = "94".repeat(32);
+    phone
+        .access(|s, _| s.prepare_text(&me, "first", None, &request, None))
+        .unwrap();
+    assert_eq!(
+        phone.clear_local_history(
+            me.clone(),
+            viewed.history_revision,
+            viewed.messages[0].id.clone()
+        ),
+        Err(MobileError::Busy)
+    );
+    assert_eq!(
+        phone.pending_send(me.clone()).unwrap().unwrap().request_id,
+        request
+    );
+    assert_eq!(phone.message_window(me, None).unwrap().messages.len(), 1);
+    phone.lock().unwrap();
+}
+
+#[test]
 fn copy_rechecks_the_entire_window_in_history_order_without_saving_a_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Alice");

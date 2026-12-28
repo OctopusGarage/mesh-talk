@@ -308,4 +308,9 @@
     <string name="image_mode">Protección de foto · %1$s</string>
     <string name="image_limit">Elige una foto compatible de hasta 16 MiB. No habrá vista previa hasta abrirla. Solo se aplica a esta foto.</string>
     <string name="protected_photo">Adjuntar foto protegida</string>
+    <string name="history_action">Borrar el chat de este teléfono</string>
+    <string name="history_title">¿Borrar este chat de este teléfono?</string>
+    <string name="history_detail">Se eliminarán de este teléfono todos los mensajes y adjuntos del chat, incluidos los que lleguen antes de iniciar el borrado. Se conservarán los borradores, los favoritos, el historial de llamadas y las copias en otros dispositivos.</string>
+    <string name="history_changed">El chat cambió. Revisa los últimos mensajes y vuelve a intentarlo.</string>
+    <string name="history_confirm">Borrar chat</string>
 </resources>

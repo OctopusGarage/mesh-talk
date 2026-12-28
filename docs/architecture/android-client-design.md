@@ -763,6 +763,33 @@ in view. Recheck chat activity and unread retention on the next refresh.
 The existing deletion owner scans the conversation in bounded metadata
 pages. The total time depends on the size of that conversation.
 
+### Clear one chat on this phone
+
+Open account details (including Message Yourself) or the group menu
+from the latest page of a permanent chat. Offer **Clear chat on this
+phone** when the page contains messages and there is no pending send
+or group operation. Show the conversation name, ID and scope. Keep
+the confirmation in memory only. Bind it to this unlock, target,
+history revision and last message ID. A local send need not advance the
+incoming history revision. Check both on the session dispatcher before
+calling Core. If either changed, review the latest chat and confirm again.
+
+Clear all locally retained messages and attachments in the conversation
+when Core processes the request, including arrivals before the cut.
+Other devices retain their history. Drafts, favorites, independent call
+records, exported files and membership survive. Use the same suppression
+and delivery cancellation as desktop. Do not send a recall. Temporary
+groups keep their existing lifetime rules.
+
+Drop the old page before writing. Invalidate the directory and unread
+review even if cleanup fails after suppression. Use the existing session
+wake to reload the current page. There is one tail lookup and a single
+user-initiated cleanup on the serial dispatcher. Core scans metadata in
+pages and can visit other conversations during cleanup. Total time and
+suppression storage depend on retained history. Measure large histories
+and lock latency on hardware. There is no startup work or idle scan for
+this action.
+
 ### React to a message and recall a sent text
 
 Use the [same account controls](communication-channels.md) as desktop.

@@ -308,4 +308,9 @@
     <string name="image_mode">Proteção da foto · %1$s</string>
     <string name="image_limit">Escolha uma foto compatível de até 16 MiB. Fotos protegidas ficam sem prévia até serem abertas. A opção vale só para esta foto.</string>
     <string name="protected_photo">Anexar foto protegida</string>
+    <string name="history_action">Limpar conversa neste celular</string>
+    <string name="history_title">Limpar esta conversa neste celular?</string>
+    <string name="history_detail">Todas as mensagens e anexos desta conversa serão apagados do celular para sempre, inclusive os recebidos antes do início da limpeza. Rascunhos, favoritos, histórico de chamadas e cópias em outros dispositivos serão mantidos.</string>
+    <string name="history_changed">A conversa mudou. Confira as últimas mensagens e tente novamente.</string>
+    <string name="history_confirm">Limpar conversa</string>
 </resources>
