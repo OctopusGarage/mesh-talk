@@ -958,21 +958,23 @@ impl ChannelControlInputs {
         }
         #[cfg(not(test))]
         let _ = cause;
-        // A concurrent route edge needs the broad turn even if metadata won
-        // select. A scoped wake must never consume deferred roster credit.
         self.input = input;
-        if let Some(channel) = group
-            && !route_changed
-            && (self.changed_groups.len() < CONTROL_WAKE_GROUPS
-                || self.changed_groups.contains(channel.as_bytes()))
-        {
+        // Metadata stays immediately eligible even when it observes a direct
+        // route change first. Only the route scope belongs to roster cooldown.
+        let scoped_metadata = group.filter(|channel| {
+            !global
+                && (self.changed_groups.len() < CONTROL_WAKE_GROUPS
+                    || self.changed_groups.contains(channel.as_bytes()))
+        });
+        if let Some(channel) = scoped_metadata {
             self.changed_groups.insert(*channel.as_bytes());
-            return Some(false);
+            if direct_changes.is_empty() {
+                return Some(false);
+            }
         }
-        // Maintenance and availability can win select before the roster
-        // receiver. All three consume the same route snapshot. Scope a direct
-        // change by that snapshot, regardless of which receiver woke us.
-        let direct_only = !force && !global && !direct_changes.is_empty();
+        // Network changes, lag and metadata overflow still force a full turn.
+        let direct_only =
+            (!force || scoped_metadata.is_some()) && !global && !direct_changes.is_empty();
         // A shared cache invalidation is consumed here even if the roster
         // woke first. Its follow-up maintenance signal sees an empty suffix.
         let roster_only = counter == reason::REPLAY_ROSTER_INPUT && !shared_cache_changed;
@@ -8635,6 +8637,117 @@ mod fanout_tests {
                 .unwrap(),
             Some(true)
         );
+    }
+
+    #[tokio::test]
+    async fn direct_control_routes_keep_metadata_independent_of_roster_cooldown() {
+        use crate::identity::account::Account;
+
+        async fn changed(inputs: &mut ChannelControlInputs, node: &Node) -> bool {
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(node, true))
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        node.configure_privacy(
+            dir.path(),
+            "pw",
+            &node.signed_announce("owner", 1),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        let member = DeviceIdentity::generate();
+        let group = node
+            .create_channel("member", vec![member.public()])
+            .await
+            .unwrap();
+        let metadata = ConversationId::new([1; 32]);
+        let retained = [2; 32];
+        let member = Announce::new_with_account(&member, &Account::generate(), "member", 9);
+        let stranger = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "other",
+            9,
+        );
+        let publish = |proof: &Announce, ip: &str| {
+            node.roster
+                .lock()
+                .unwrap()
+                .update(proof, ip.parse().unwrap(), &node.user_id());
+            node.cached_peer_snapshot().unwrap();
+        };
+        let notify_metadata = |inputs: &mut ChannelControlInputs| {
+            // Select metadata deterministically without advancing the observer's
+            // roster, proof or route snapshots.
+            inputs.roster.mark_unchanged();
+            inputs.maintenance.mark_unchanged();
+            node.channel_changes.send(metadata).unwrap();
+        };
+        let mut inputs = ChannelControlInputs::new(&node);
+        publish(&stranger, "127.0.0.2");
+        notify_metadata(&mut inputs);
+        assert!(!changed(&mut inputs, &node).await);
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([[1; 32]])
+        );
+        assert!(inputs.roster_wake.next.is_none());
+
+        // Two independent observers see the same change in opposite orders.
+        let mut roster_first = ChannelControlInputs::new(&node);
+        publish(&member, "127.0.0.3");
+        roster_first.maintenance.mark_unchanged();
+        assert!(!changed(&mut roster_first, &node).await);
+        notify_metadata(&mut inputs);
+        assert!(!changed(&mut inputs, &node).await);
+        assert!(!changed(&mut roster_first, &node).await);
+        assert_eq!(inputs.changed_groups, roster_first.changed_groups);
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([[1; 32], *group.as_bytes()])
+        );
+        let deadline = inputs.roster_wake.next.unwrap();
+        inputs
+            .roster_wake
+            .queue(ControlRouteScope::Groups(BTreeSet::from([retained])));
+        for (peer, ip) in [(&stranger, "127.0.0.4"), (&member, "127.0.0.5")] {
+            publish(peer, ip);
+            notify_metadata(&mut inputs);
+            assert!(!changed(&mut inputs, &node).await);
+            assert_eq!(
+                std::mem::take(&mut inputs.changed_groups),
+                BTreeSet::from([[1; 32]])
+            );
+            assert_eq!(inputs.roster_wake.deadline(), Some(deadline));
+        }
+        assert!(
+            !inputs
+                .roster_wake
+                .release(true, deadline, &mut inputs.changed_groups)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([retained, *group.as_bytes()])
+        );
+
+        // A shared destination still requires an immediate full pass.
+        inputs
+            .roster_wake
+            .queue(ControlRouteScope::Groups(BTreeSet::from([retained])));
+        let office = Announce::new_post_office_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "office",
+            9,
+        );
+        publish(&office, "127.0.0.6");
+        notify_metadata(&mut inputs);
+        assert!(changed(&mut inputs, &node).await);
+        assert!(inputs.roster_wake.pending.is_none());
     }
 
     #[tokio::test]

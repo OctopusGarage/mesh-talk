@@ -35,6 +35,12 @@ An early wake may reuse its fresh scheduling input for admission. Completion
 still checks current state independently. Event-only drivers keep their own
 progress behavior.
 
+Raw address changes wake candidate selection. Keep successful inventory
+deadlines and settled groups tied to admitted capabilities and their routes.
+After qualifying candidates, a fresh matching observation can preserve
+the original deadline. Due work, missing evidence and candidate overflow still
+run through the normal maintenance turn.
+
 For an incomplete local rotation, retain only the ordered IDs and scheduling
 input for at most one pass or 30 seconds, whichever comes first. Skip retention
 above 4,096 IDs (128 KiB of ID data). A matching input can select the next
@@ -71,7 +77,9 @@ A channel metadata notification identifies one group. Collect changed IDs
 separately from failed controls, service them after the active cursor retires
 and revalidate each group at dispatch. Keep the existing quiet deadline and
 any earlier retry for other groups. When the metadata receiver lags, a
-page overflows or the observed route also changes, admit a broad replay.
+page overflows or a shared route changes, admit a broad replay.
+When an ordinary device update coincides with metadata, queue its affected
+groups under roster cooldown and admit the metadata independently.
 A narrow pass cannot acknowledge deferred roster work.
 
 On ordinary retries of an unfinished group, skip only completed legs of

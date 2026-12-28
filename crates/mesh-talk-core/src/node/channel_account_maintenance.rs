@@ -142,6 +142,14 @@ struct LocalRotation {
     ids: Vec<ConversationId>,
 }
 
+// Raw endpoints wake candidate selection. Only the routes of admitted
+// capabilities participate in successful inventory and group comparisons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MaintenanceInput {
+    candidates: [u8; 32],
+    inventory: [u8; 32],
+}
+
 #[derive(Default)]
 pub(super) struct ChannelAccountMaintenance {
     #[cfg(test)]
@@ -152,8 +160,8 @@ pub(super) struct ChannelAccountMaintenance {
     local_list_reads: usize,
     #[cfg(test)]
     distribution_reads: usize,
-    input: Option<[u8; 32]>,
-    observed_input: Option<[u8; 32]>,
+    input: Option<MaintenanceInput>,
+    observed_input: Option<MaintenanceInput>,
     run_at: Option<Instant>,
     settled: BTreeMap<[u8; 32], ([u8; 32], Option<Instant>)>,
     peers: BTreeMap<String, Capability>,
@@ -177,11 +185,15 @@ impl ChannelAccountMaintenance {
     // authority, privacy and source fences. Capture before work, so mutations
     // during a turn cannot be acknowledged by that turn's completion.
     // Watch generations and last-seen timestamps are deliberately excluded.
-    async fn input(&self, node: &Arc<Node>) -> Result<[u8; 32], LogError> {
+    async fn input(&self, node: &Arc<Node>) -> Result<MaintenanceInput, LogError> {
         self.input_from_revision(node, node.observe_account_channel_revision().await?)
     }
 
-    fn input_from_revision(&self, node: &Node, revision: [u8; 32]) -> Result<[u8; 32], LogError> {
+    fn input_from_revision(
+        &self,
+        node: &Node,
+        revision: [u8; 32],
+    ) -> Result<MaintenanceInput, LogError> {
         use sha2::{Digest, Sha256};
         let consent = node
             .channel_migration
@@ -223,6 +235,8 @@ impl ChannelAccountMaintenance {
             .as_ref()
             .map(|state| state.routes.scheduling_digest())
             .unwrap_or_default();
+        let candidates = bincode::serialize(&(routes, cached))
+            .map_err(|error| LogError::Serialization(error.to_string()))?;
         let capabilities: Vec<_> = self
             .peers
             .iter()
@@ -230,6 +244,7 @@ impl ChannelAccountMaintenance {
                 (
                     id,
                     &value.public,
+                    &value.routes,
                     value.generation,
                     value.supported,
                     value.supported && Instant::now() < value.probe_at,
@@ -241,13 +256,14 @@ impl ChannelAccountMaintenance {
         let bytes = bincode::serialize(&(
             revision,
             consent,
-            routes,
-            cached,
             capabilities,
             node.sibling_availability_revision(),
         ))
         .map_err(|error| LogError::Serialization(error.to_string()))?;
-        Ok(Sha256::digest(bytes).into())
+        Ok(MaintenanceInput {
+            candidates: Sha256::digest(candidates).into(),
+            inventory: Sha256::digest(bytes).into(),
+        })
     }
 
     fn next_deadline(&self, own_account: &str) -> Instant {
@@ -457,7 +473,7 @@ impl Node {
     async fn maintain_selected_account_channels(
         self: &Arc<Self>,
         work: &mut ChannelAccountMaintenance,
-        selected_input: Option<[u8; 32]>,
+        selected_input: Option<MaintenanceInput>,
     ) {
         if selected_input.is_some()
             && work.input == selected_input
@@ -467,9 +483,8 @@ impl Node {
         }
         // New semantic inputs invalidate successful inventory comparisons, but
         // ordinary notifications and independent changes never erase failures.
-        if selected_input.is_some()
-            && work.observed_input.is_some()
-            && work.observed_input != selected_input
+        if let (Some(previous), Some(selected)) = (work.observed_input, selected_input)
+            && previous.inventory != selected.inventory
         {
             let now = Instant::now();
             for value in work.peers.values_mut().filter(|value| value.supported) {
@@ -485,7 +500,6 @@ impl Node {
             work.observed_input = selected_input;
         }
         // Capture before work. Mutations during this turn remain dirty.
-        let mut cycle_complete = false;
         let result: Result<(), NodeError> = async {
             #[cfg(test)]
             {
@@ -523,6 +537,19 @@ impl Node {
             let generation = self.privacy.generation.load(Ordering::Acquire);
             for peer in &peers {
                 work.capability(peer, generation);
+            }
+            // Verify both observations after eligibility, including peer
+            // removal and endpoint replacement. A route-only wake may keep
+            // the original deadline, but must never postpone a due turn.
+            if let (Some(settled), Some(selected)) = (work.input, selected_input)
+                && settled.inventory == selected.inventory
+                && peers.len() <= MAX_PEERS
+                && Instant::now() < work.deadline()
+                && work.input(self).await.ok() == Some(selected)
+                && Instant::now() < work.deadline()
+            {
+                work.input = Some(selected);
+                return Ok(());
             }
             if !peers.is_empty() {
                 let peer = &peers[work.peer_cursor % peers.len()];
@@ -625,8 +652,9 @@ impl Node {
                     }
                 }
             }
+            let selected_inventory = selected_input.map(|input| input.inventory);
             let rotation = work.local_rotation.take().filter(|hint| {
-                if Some(hint.input) != selected_input || Instant::now() >= hint.expires {
+                if Some(hint.input) != selected_inventory || Instant::now() >= hint.expires {
                     return false;
                 }
                 // Imported and temporary groups need their live visibility check.
@@ -648,12 +676,12 @@ impl Node {
                     (ids, remaining, Instant::now() + Duration::from_secs(30))
                 }
             };
-            cycle_complete = ids.is_empty();
+            let mut cycle_complete = ids.is_empty();
             if !ids.is_empty() {
                 let channel = ids[work.channel_cursor % ids.len()];
                 work.channel_cursor = work.channel_cursor.wrapping_add(1);
                 let ready = self.maintain_one_account_channel(channel, work).await;
-                let completed_input = work.input(self).await.ok();
+                let completed_input = work.input(self).await.ok().map(|input| input.inventory);
                 let now = Instant::now();
                 cycle_complete = ready
                     && completed_input.is_some()
@@ -671,7 +699,7 @@ impl Node {
                 } else if !cycle_complete
                     && remaining > 0
                     && ids.len() <= MAX_MIGRATIONS
-                    && let Some(input) = selected_input
+                    && let Some(input) = selected_inventory
                     && completed_input == Some(input)
                     && now < expires
                 {
@@ -684,29 +712,30 @@ impl Node {
                 }
             }
 
+            work.run_at = Some(
+                if cycle_complete
+                    && selected_input.is_some()
+                    && work.input(self).await.ok() == selected_input
+                    && !work.peers.values().any(|peer| {
+                        peer.supported
+                            && (!peer.pending.is_empty()
+                                || peer.after.is_some()
+                                || peer.binding_after.is_some())
+                    })
+                {
+                    work.input = selected_input;
+                    work.next_deadline(&self.account_id())
+                } else {
+                    work.input = None;
+                    Instant::now() + Duration::from_secs(3)
+                },
+            );
             Ok(())
         }
         .await;
-        work.run_at = Some(
-            if result.is_ok()
-                && cycle_complete
-                && selected_input.is_some()
-                && work.input(self).await.ok() == selected_input
-                && !work.peers.values().any(|peer| {
-                    peer.supported
-                        && (!peer.pending.is_empty()
-                            || peer.after.is_some()
-                            || peer.binding_after.is_some())
-                })
-            {
-                work.input = selected_input;
-                work.next_deadline(&self.account_id())
-            } else {
-                work.input = None;
-                Instant::now() + Duration::from_secs(3)
-            },
-        );
         if let Err(error) = result {
+            work.input = None;
+            work.run_at = Some(Instant::now() + Duration::from_secs(3));
             log::warn!("maintain_account_channels deferred after storage failure: {error}");
         }
     }
@@ -827,7 +856,7 @@ impl Node {
                 return false;
             }
         }
-        let selected_input = work.input(self).await.ok();
+        let selected_input = work.input(self).await.ok().map(|input| input.inventory);
         if let Some(input) = selected_input
             && work
                 .settled
@@ -2780,6 +2809,73 @@ mod tests {
         assert_quiet(node, channel, &mut work);
     }
 
+    fn add_route(node: &Node, peer: &Node) {
+        let mut roster = node.roster.lock().unwrap();
+        let proof = roster
+            .announcement(&peer.identity.public())
+            .unwrap()
+            .clone();
+        roster.update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+            &node.user_id(),
+        );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_unrelated_route_preserves_successful_inventory_deadlines() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let sibling = &group.nodes[2];
+        let peer = node.routing_peer(&sibling.user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let generation = node.privacy.generation.load(Ordering::Acquire);
+        let deadline = Instant::now() + REFRESH;
+        let value = work.capability(&peer, generation);
+        value.supported = true;
+        value.probe_at = deadline;
+        value.poll_at = deadline;
+        value.binding_poll_at = deadline;
+        let before = work.input(node).await.unwrap();
+        work.observed_input = Some(before);
+        work.input = Some(before);
+        work.run_at = Some(deadline);
+
+        add_route(node, &group.nodes[3]);
+        let changed = work.input(node).await.unwrap();
+        assert_ne!(before.candidates, changed.candidates);
+        assert_eq!(before.inventory, changed.inventory);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(
+            work.eligibility_reads, 1,
+            "new addresses still need qualification"
+        );
+        assert_eq!(work.local_list_reads, 0);
+        assert_eq!(work.input, Some(changed));
+        assert_eq!(work.run_at, Some(deadline));
+        let retained = &work.peers[&sibling.user_id()];
+        assert_eq!(
+            (retained.poll_at, retained.binding_poll_at),
+            (deadline, deadline)
+        );
+        assert!(retained.binding_turn);
+
+        // The same change on an admitted sibling must reset its capability.
+        add_route(node, sibling);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(work.eligibility_reads, 2);
+        assert!(work.local_list_reads > 0);
+        assert!(
+            work.peers[&sibling.user_id()]
+                .routes
+                .iter()
+                .any(|route| { route.ip() == IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) })
+        );
+        assert_ne!(work.input(node).await.unwrap().inventory, changed.inventory);
+    }
+
     #[tokio::test]
     async fn unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions() {
         let group = Group::new().await;
@@ -2832,6 +2928,17 @@ mod tests {
             hydrations,
             "measure all published projection hydration, not only commit calls"
         );
+        let lists = work.local_list_reads;
+        add_route(node, &group.nodes[3]);
+        node.maintain_account_channels(&mut work).await;
+        assert_eq!(work.local_list_reads, lists);
+        work.run_at = Some(Instant::now());
+        node.maintain_account_channels(&mut work).await;
+        assert!(
+            work.local_list_reads > lists,
+            "due repair must still inspect the roster"
+        );
+        assert_eq!((work.projection_reads, work.distribution_reads), before);
         node.append_event(channel, EventKind::Message, vec![0; 64])
             .unwrap();
         assert!(node.maintain_one_account_channel(channel, &mut work).await);

@@ -364,6 +364,10 @@ Otherwise control replay can block a transport worker on the channel book.
 When several wake sources consume one snapshot, classify the changes before
 advancing it. Exercise both wake orders with unrelated and relevant inputs,
 including a shared change during cooldown. See `direct_control_routes_`.
+Keep an immediately eligible metadata notification independent of the
+concurrent route's retry clock. For candidate discovery, test an unrelated
+address through qualification before expiring successful comparisons.
+Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`.
 Include the actual persistence path in these tests. A directory-wide
 revision can otherwise defeat per-device selection after a snapshot save.
 Check a proof-only change and an endpoint-only change separately. A failed

@@ -2366,6 +2366,9 @@ Use the existing repository revision pair for scheduling before a pending
 deadline when the leased writer confirms the same source epoch. Even a
 cached SQL result previously required a connection callback. Keep the live
 in-memory inputs, scheduled observation and completion checks independent.
+Raw address churn can wake qualification without reopening successful
+comparisons. Keep the admitted peer routes in the inventory observation
+and preserve the original deadline after an unrelated address change.
 See [account channel invalidations](performance-requirements.md#account-channel-invalidations).
 
 ## Check network deadlines before resuming a suspended turn
@@ -2413,7 +2416,8 @@ independently of pending retries and preserve the original repair deadline.
 Broaden on lost scope or concurrent routing changes.
 For a roster-only change, control recipients use the same exact device keys
 as direct distribution. Determine scope from observed changes even when a
-maintenance notification wins the race. Post offices remain shared destinations. Control
+maintenance or metadata notification wins the race. Metadata keeps its own
+immediate scope. Post offices remain shared destinations. Control
 membership includes invitation and departure routes, so the joined-group
 history filter cannot decide which controls need replay.
 

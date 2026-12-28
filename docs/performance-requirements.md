@@ -2663,6 +2663,10 @@ A single metadata wake after settling must dispatch only the named group.
 checks dispatch counts through the original five-minute deadline.
 `control_metadata_keeps_unrelated_retry_and_broadens_on_lag` covers the
 pending cursor and missed inputs. The owner adds no timer or database state.
+Exercise both wake orders in
+`direct_control_routes_keep_metadata_independent_of_roster_cooldown`.
+An ordinary route change cannot consume the immediate metadata scope or
+turn a retained group into a full replay.
 
 Exercise `control_retry_targets_` for mixed healthy and failed members
 and for 33 unfinished groups with 33 members across hint expiry. Keep
@@ -2986,6 +2990,14 @@ drivers and completion still check MAIN. No additional cache, wake or timer
 is needed. `account_maintenance_wakes_skip_storage_but_observe_live_changes`
 requires zero database read callbacks for 64 unchanged warm notifications
 and one for the next full observation.
+
+Keep one additional 32-byte candidate digest per retained input. Before
+the existing deadline, a new IP for an unrelated unchanged announcement may run
+eligibility once but must cause zero local list reads, projection rebuilds
+or earlier inventory polls if both observations agree after qualification.
+Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`
+and `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`.
+The same endpoint change on a sibling must invalidate its capability.
 
 Use one initial scheduling observation for a burst of already queued
 invalidations. Keep the retry deadline for incomplete work. No per-channel
