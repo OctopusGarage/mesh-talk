@@ -32,6 +32,7 @@ const CHANNEL_RECOVERY_PEER_TIMEOUT: Duration = Duration::from_secs(15);
 // Each child retains the existing whole-attempt deadline, protocol turn limits
 // and 500ms fair cadence; a finite batch hands unfinished work back to its owner.
 const CHANNEL_FANOUT_PEER_TURNS: usize = 4;
+const CHANNEL_REMOTE_PREPARATION_DELAY: Duration = Duration::from_millis(500);
 const CHANNEL_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
 const CHANNEL_RECOVERY_WAKE_BATCH: usize = 8;
 const CHANNEL_RECOVERY_QUEUE_LIMIT: usize = 4096;
@@ -165,7 +166,7 @@ const CHANNEL_RECOVERY_QUIET_INTERVAL: Duration = Duration::from_secs(300);
 /// again on every attempt; periodic repair selects its own rotating peer batch.
 enum ChannelRetry {
     Group,
-    // Only cooling members remain when there is a deadline.
+    // A delayed batch contains only cooling routes or remote preparation.
     Members(Vec<PublicIdentity>, Option<Instant>),
 }
 
@@ -311,6 +312,15 @@ pub(super) struct PendingRecovery {
 
 impl PendingRecovery {
     fn enqueue(&mut self, channel: ConversationId, member: Option<PublicIdentity>) {
+        self.enqueue_at(channel, member, None);
+    }
+
+    fn enqueue_at(
+        &mut self,
+        channel: ConversationId,
+        member: Option<PublicIdentity>,
+        due: Option<Instant>,
+    ) {
         if self.groups.len() >= CHANNEL_RECOVERY_QUEUE_LIMIT && !self.groups.contains(&channel) {
             return;
         }
@@ -319,7 +329,7 @@ impl PendingRecovery {
             self.continuations.remove(&channel);
             return;
         };
-        let next = ChannelRetry::Members(vec![member], None);
+        let next = ChannelRetry::Members(vec![member], due);
         if let Some(existing) = self.continuations.get_mut(&channel) {
             existing.merge(next);
             if matches!(existing, ChannelRetry::Group) {
@@ -337,11 +347,39 @@ impl PendingRecovery {
         }
     }
 
+    // A fresh group or route wake wins over a remote preparation delay.
+    // Only bounded member continuations can have a future deadline.
+    fn next_wake(
+        &self,
+        more: bool,
+        retry: Option<Instant>,
+        now: Instant,
+    ) -> (Option<Instant>, bool) {
+        let continuation = if more || self.groups.len() > self.continuations.len() {
+            Some(now)
+        } else {
+            self.continuations
+                .values()
+                .map(|scope| match scope {
+                    ChannelRetry::Members(_, Some(at)) => (*at).max(now),
+                    _ => now,
+                })
+                .min()
+        };
+        match continuation {
+            Some(at) if retry.is_none_or(|due| at < due) => (Some(at), true),
+            _ => (retry, false),
+        }
+    }
+
     fn take(
         &mut self,
         last: &mut Option<(ConversationId, usize)>,
     ) -> Vec<(ConversationId, usize, ChannelRetry, bool)> {
-        take_channel_recovery_targets(&mut self.groups, last)
+        let now = tokio::time::Instant::now().into_std();
+        take_channel_recovery_targets(&mut self.groups, last, |id| {
+            !matches!(self.continuations.get(id), Some(ChannelRetry::Members(_, Some(at))) if *at > now)
+        })
             .into_iter()
             .map(|(group, cycle)| {
                 let scope = self
@@ -353,6 +391,7 @@ impl PendingRecovery {
             .collect()
     }
 
+    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
@@ -380,8 +419,9 @@ impl PendingRecovery {
 fn take_channel_recovery_targets(
     pending: &mut HashSet<ConversationId>,
     last_served: &mut Option<(ConversationId, usize)>,
+    ready: impl Fn(&ConversationId) -> bool,
 ) -> Vec<(ConversationId, usize)> {
-    let mut targets: Vec<_> = pending.iter().copied().collect();
+    let mut targets: Vec<_> = pending.iter().copied().filter(ready).collect();
     targets.sort_unstable_by_key(|id| *id.as_bytes());
     if let Some((last, _)) = last_served {
         let next = targets
@@ -2011,10 +2051,6 @@ impl Node {
         if consumed_notification {
             self.channel_recovery_notify.notify_one();
         }
-        // All peer children have retired. Drain the next bounded batch through
-        // the existing continuation deadline, without invalidating plaintext,
-        // metadata, join history and membership on each comparison page.
-        work.more |= !self.channel_recovery_pending.lock().unwrap().is_empty();
         work
     }
 
@@ -2592,9 +2628,11 @@ impl Node {
         let mut full_repair_at = fallback_at;
         let mut local_at = Some(fallback_at);
         let mut local_continuation = false;
+        let mut local_retry_at: Option<Instant> = None;
         let mut membership_needed = true;
         let mut history_retry_at = None;
         let mut metadata_retry_at = None;
+        let mut metadata_refresh_pending = false;
         let mut membership_retry_at = None;
         loop {
             let mut discovered = false;
@@ -2694,7 +2732,7 @@ impl Node {
             if input {
                 membership_needed = true;
                 history_retry_at = None;
-                metadata_retry_at = metadata_retry_at.map(|_| tokio::time::Instant::now());
+                metadata_retry_at = None;
                 membership_retry_at = None;
             }
             let mut work = self.prepare_local_channel_recovery_owned(input).await;
@@ -2728,7 +2766,7 @@ impl Node {
                     "channel_recovery_join_history_done".into()
                 });
                 if metadata_retry_at.is_none_or(|at| tokio::time::Instant::now() >= at) {
-                    let recovering = metadata_retry_at.take().is_some();
+                    metadata_retry_at = None;
                     match self
                         .run_channel_repair_turn(|node| Ok(node.retry_group_metadata_turn()))
                         .await
@@ -2736,14 +2774,11 @@ impl Node {
                         .and_then(|result| result)
                     {
                         Ok((channels, more)) => {
-                            if recovering {
-                                if more {
-                                    // An EOF/tail-only continuation has not yet
-                                    // reexamined the failed row in its next cut.
-                                    metadata_retry_at = Some(tokio::time::Instant::now());
-                                } else {
-                                    self.note_ui_change();
-                                }
+                            // A partial recovery still owes the consumer a
+                            // refresh. It must not fabricate a due retry that
+                            // invalidates the scan on every subsequent page.
+                            if !more && std::mem::take(&mut metadata_refresh_pending) {
+                                self.note_ui_change();
                             }
                             result.more |= more;
                             for channel in channels {
@@ -2757,6 +2792,7 @@ impl Node {
                             self.trace_account_client(&self.identity.public(), || {
                                 "channel_recovery_metadata_failed".into()
                             });
+                            metadata_refresh_pending = true;
                             metadata_retry_at =
                                 Some(tokio::time::Instant::now() + CHANNEL_RECOVERY_INTERVAL);
                         }
@@ -3006,13 +3042,23 @@ impl Node {
             };
             tokio::pin!(remote);
             work.merge(self.complete_channel_recovery_turn(remote.as_mut()).await);
-            local_continuation = work.more;
-            local_at = if work.more {
-                Some(tokio::time::Instant::now())
-            } else {
-                work.retry_after
-                    .map(|delay| tokio::time::Instant::now() + delay)
-            };
+            // Keep earlier local retries across comparison-only turns. They
+            // require input processing, while queue continuations do not.
+            let now = tokio::time::Instant::now().into_std();
+            if input {
+                local_retry_at = None;
+            }
+            if let Some(delay) = work.retry_after {
+                let at = now + delay;
+                local_retry_at = Some(local_retry_at.map_or(at, |old| old.min(at)));
+            }
+            let (next, continuation) = self.channel_recovery_pending.lock().unwrap().next_wake(
+                work.more,
+                local_retry_at,
+                now,
+            );
+            local_at = next.map(tokio::time::Instant::from_std);
+            local_continuation = continuation;
             // Notify can remain immediately ready after bounded local work.
             // Yield so the other owned recovery futures can always be polled.
             tokio::task::yield_now().await;
@@ -5988,6 +6034,7 @@ impl Node {
         self: &Arc<Self>,
         channel: ConversationId,
         peer: &PeerRecord,
+        continuing: bool,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
         if !self.sessions.group_repair_ready().await {
             return Err(RecoveryFailure::LocalPressure);
@@ -5996,6 +6043,7 @@ impl Node {
         // A fresh connection consumes the remaining turns of the same peer budget.
         let mut turns = 0..CHANNEL_FANOUT_PEER_TURNS;
         let mut had_reception = false;
+        let mut preparation_replies = 0;
         'connect: loop {
             let (mut conn, origin) = match exchange.dial(self, peer).await {
                 Ok(conn) => conn,
@@ -6058,6 +6106,9 @@ impl Node {
                 .await;
                 let received = reception.dispatch();
                 had_reception |= received;
+                if phase == super::session::range_sync::RequestPhase::RemotePreparation {
+                    preparation_replies += 1;
+                }
                 let reason = match &round {
                     Ok(report) if report.applied > 0 => {
                         super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
@@ -6160,7 +6211,17 @@ impl Node {
                 let clean = report.complete && report.rejected.is_empty();
                 let pure_more =
                     more && report.applied == 0 && report.rejected.is_empty() && !had_reception;
-                if more {
+                if pure_more && continuing && preparation_replies == CHANNEL_FANOUT_PEER_TURNS {
+                    // Allow the initial batch and its first continuation to run
+                    // promptly. Pace repeated preparation replies only, never
+                    // local comparison, reverse progress or a new group input.
+                    let due = tokio::time::Instant::now() + CHANNEL_REMOTE_PREPARATION_DELAY;
+                    self.channel_recovery_pending.lock().unwrap().enqueue_at(
+                        channel,
+                        Some(peer.public.clone()),
+                        Some(due.into_std()),
+                    );
+                } else if more {
                     // Only this peer exhausted its comparison turns. Applied
                     // data, reception or rejection still merits group repair.
                     self.enqueue_channel_recovery(channel, pure_more.then(|| peer.public.clone()));
@@ -6208,7 +6269,8 @@ impl Node {
         // reconciliation. Its preceding pass already serviced local work.
         // Fresh wakes broaden the queue entry and failed-member sweeps still
         // run local repair even when all peers have gone offline.
-        let local_failed = if !reconcile_controls && retry_members.is_some() {
+        let continuing = !reconcile_controls && retry_members.is_some();
+        let local_failed = if continuing {
             false
         } else {
             #[cfg(test)]
@@ -6309,7 +6371,7 @@ impl Node {
                     });
                     let result = tokio::time::timeout(
                         CHANNEL_RECOVERY_PEER_TIMEOUT,
-                        node.pull_channel_peer(channel, &peer),
+                        node.pull_channel_peer(channel, &peer, continuing),
                     )
                     .await;
                     let now = Instant::now();
@@ -9958,6 +10020,13 @@ mod fanout_tests {
             .create_channel("field recovery", Vec::new())
             .await
             .unwrap();
+        // Cross the metadata page boundary. While recovering, a page
+        // continuation must not mark the active scan dirty again.
+        for _ in 0..32 {
+            node.create_channel("another group", Vec::new())
+                .await
+                .unwrap();
+        }
         node.set_channel_announcement_if(channel, Some("visible after recovery"), None, |commit| {
             commit()
         })
@@ -11180,17 +11249,17 @@ mod fanout_tests {
         let groups: Vec<_> = (0..17).map(|id| ConversationId::new([id; 32])).collect();
         let mut pending: HashSet<_> = groups.iter().copied().collect();
         let mut last = None;
-        let first = take_channel_recovery_targets(&mut pending, &mut last);
+        let first = take_channel_recovery_targets(&mut pending, &mut last, |_| true);
         assert_eq!(
             first,
             groups[..8].iter().map(|id| (*id, 0)).collect::<Vec<_>>()
         );
         pending.extend(first.into_iter().map(|(id, _)| id));
         assert_eq!(
-            take_channel_recovery_targets(&mut pending, &mut last),
+            take_channel_recovery_targets(&mut pending, &mut last, |_| true),
             groups[8..16].iter().map(|id| (*id, 0)).collect::<Vec<_>>()
         );
-        let third = take_channel_recovery_targets(&mut pending, &mut last);
+        let third = take_channel_recovery_targets(&mut pending, &mut last, |_| true);
         let expected: Vec<_> = std::iter::once((groups[16], 0))
             .chain(groups[..7].iter().map(|id| (*id, 1)))
             .collect();
@@ -11202,11 +11271,11 @@ mod fanout_tests {
         pending = HashSet::from([groups[2], groups[9]]);
         assert_eq!(last, Some((groups[6], 1)));
         assert_eq!(
-            take_channel_recovery_targets(&mut pending, &mut last),
+            take_channel_recovery_targets(&mut pending, &mut last, |_| true),
             vec![(groups[9], 1), (groups[2], 2)]
         );
         assert!(pending.is_empty());
-        assert!(take_channel_recovery_targets(&mut pending, &mut last).is_empty());
+        assert!(take_channel_recovery_targets(&mut pending, &mut last, |_| true).is_empty());
         assert_eq!(
             last,
             Some((groups[2], 2)),
@@ -11222,7 +11291,7 @@ mod fanout_tests {
         let mut cycles: HashMap<_, Vec<usize>> = HashMap::new();
         let mut peers: HashMap<_, HashSet<usize>> = HashMap::new();
         for _ in 0..16 {
-            let batch = take_channel_recovery_targets(&mut pending, &mut last);
+            let batch = take_channel_recovery_targets(&mut pending, &mut last, |_| true);
             assert_eq!(batch.len(), CHANNEL_RECOVERY_WAKE_BATCH);
             for &(group, cycle) in &batch {
                 cycles.entry(group).or_default().push(cycle);
@@ -12162,6 +12231,63 @@ mod fanout_tests {
         assert_eq!(queue.continuations.len(), 255);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn group_recovery_continuation_paces_only_remote_preparation() {
+        let now = tokio::time::Instant::now().into_std();
+        let due = now + CHANNEL_REMOTE_PREPARATION_DELAY;
+        let peer = DeviceIdentity::generate().public();
+        let mut queue = PendingRecovery::default();
+        let mut last = None;
+        for i in 0..CHANNEL_RECOVERY_WAKE_BATCH {
+            queue.enqueue_at(
+                ConversationId::new([i as u8; 32]),
+                Some(peer.clone()),
+                Some(due),
+            );
+        }
+        assert_eq!(queue.next_wake(false, None, now), (Some(due), true));
+        let retry = now + Duration::from_millis(40);
+        assert_eq!(
+            queue.next_wake(false, Some(retry), now),
+            (Some(retry), false)
+        );
+        assert_eq!(queue.next_wake(false, Some(due), now), (Some(due), false));
+        assert_eq!(queue.next_wake(true, None, now), (Some(now), true));
+
+        // Delayed low IDs cannot fill a batch or consume a rotation.
+        let other = ConversationId::new([99; 32]);
+        queue.enqueue(other, None);
+        assert_eq!(queue.next_wake(false, None, now), (Some(now), true));
+        let batch = queue.take(&mut last);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].0, other);
+        tokio::time::advance(Duration::from_millis(499)).await;
+        assert!(queue.take(&mut last).is_empty());
+        assert_eq!(last, Some((other, 0)));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(queue.take(&mut last).len(), CHANNEL_RECOVERY_WAKE_BATCH);
+        assert_eq!(queue.next_wake(false, None, due), (None, false));
+
+        for delayed_first in [true, false] {
+            if delayed_first {
+                queue.enqueue_at(
+                    other,
+                    Some(peer.clone()),
+                    Some(due + Duration::from_secs(1)),
+                );
+            }
+            queue.enqueue_route(other, peer.clone());
+            if !delayed_first {
+                queue.enqueue_at(
+                    other,
+                    Some(peer.clone()),
+                    Some(due + Duration::from_secs(1)),
+                );
+            }
+            assert!(queue.take(&mut last)[0].3);
+        }
+    }
+
     #[tokio::test]
     async fn group_recovery_continuation_drains_batches_without_local_invalidation() {
         use futures_util::FutureExt;
@@ -12189,7 +12315,15 @@ mod fanout_tests {
         };
         tokio::pin!(remote);
         let work = node.complete_channel_recovery_turn(remote.as_mut()).await;
-        assert!(work.more);
+        let next = |work: LocalRecoveryWork| {
+            let now = Instant::now();
+            node.channel_recovery_pending
+                .lock()
+                .unwrap()
+                .next_wake(work.more, None, now)
+                == (Some(now), true)
+        };
+        assert!(next(work));
         assert!(
             node.channel_recovery_notify
                 .notified()
@@ -12211,9 +12345,7 @@ mod fanout_tests {
             let remote = std::future::ready(LocalRecoveryWork::default());
             tokio::pin!(remote);
             assert_eq!(
-                node.complete_channel_recovery_turn(remote.as_mut())
-                    .await
-                    .more,
+                next(node.complete_channel_recovery_turn(remote.as_mut()).await),
                 more
             );
             assert!(
@@ -12301,11 +12433,22 @@ mod fanout_tests {
                 .pop()
                 .unwrap();
             assert_eq!(scope.members(), Some([remote.identity.public()].as_slice()));
+            let before = tokio::time::Instant::now().into_std();
             assert!(
                 node.pull_channel_from_members(group, cycle, false, scope.members())
                     .await
                     .is_none()
             );
+            // Eight real preparation replies have now used two full batches.
+            // Subsequent polling waits on the owner, and a fresh group wake
+            // below must still bypass the delay.
+            let (next, continuation) = node
+                .channel_recovery_pending
+                .lock()
+                .unwrap()
+                .next_wake(false, None, before);
+            assert!(continuation);
+            assert!(next.unwrap() >= before + CHANNEL_REMOTE_PREPARATION_DELAY);
             assert_eq!(scans.load(Ordering::Relaxed), 1);
         };
         tokio::time::timeout(Duration::from_secs(5), async {

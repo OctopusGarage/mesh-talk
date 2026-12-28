@@ -35,6 +35,12 @@ An early wake may reuse its fresh scheduling input for admission. Completion
 still checks current state independently. Event-only drivers keep their own
 progress behavior.
 
+Group recovery schedules repeated remote preparation replies through its
+pending member queue. A waiting group keeps its earliest deadline without
+holding a connection slot or marking a failed route. A fresh group or route
+observation releases that delay immediately. Keep this deadline separate
+from local retries so a comparison wake cannot invalidate local state.
+
 Raw address changes wake candidate selection. Keep successful inventory
 deadlines and settled groups tied to admitted capabilities and their routes.
 After qualifying candidates, a fresh matching observation can preserve

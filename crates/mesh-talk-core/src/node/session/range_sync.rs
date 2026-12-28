@@ -470,6 +470,7 @@ async fn receive_file_page<IO: AsyncRead + AsyncWrite + Unpin>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum RequestPhase {
     Probe,
+    RemotePreparation,
     Forward,
     Finish,
     Reverse,
@@ -544,6 +545,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         return Ok(Turn::Limited(ApplyReport::default()));
     }
     if reply.len() == 36 && reply.starts_with(b"MRP1") && scope(&reply) == Some(conversation) {
+        *phase = RequestPhase::RemotePreparation;
         return Ok(Turn::More(ApplyReport::default()));
     }
     if reply.len() != 116 || !reply.starts_with(b"MRR1") || scope(&reply) != Some(conversation) {

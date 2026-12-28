@@ -2470,6 +2470,14 @@ and the start of its queued continuation. Neither may rescan retained
 messages or files solely for comparison progress. The two-batch loopback
 regression requires one local pass across eight empty More replies and
 a second pass on fresh input even after the peer disappears.
+The initial batch and its first continuation may run immediately. When
+all four replies in a targeted continuation say the remote range is still
+being prepared and there was no reception, defer that group's next narrow
+turn for 500 ms on the existing scheduler. Skip delayed groups before
+selecting the eight ready groups. Fresh input, route repair and ordinary
+comparison progress can advance the deadline. A local retry at the same
+time still runs local work. Exercise
+`group_recovery_continuation_paces_only_remote_preparation`.
 A fresh notification still
 advances local work while a remote exchange is held. Recheck membership,
 sharing, live presence and current routes before dialing. Preserve independent
