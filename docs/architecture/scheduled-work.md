@@ -35,6 +35,12 @@ An early wake may reuse its fresh scheduling input for admission. Completion
 still checks current state independently. Event-only drivers keep their own
 progress behavior.
 
+The desktop browser gateway coalesces roster events within each existing
+phone event stream. Only an observed change can arm a wait. A later
+heartbeat cannot postpone its deadline. Keep the pending indication when
+another socket event wins, and release it on disconnect. This preserves
+presence renewal without changing other subscribers to discovery.
+
 Group recovery schedules repeated remote preparation replies through its
 pending member queue. A waiting group keeps its earliest deadline without
 holding a connection slot or marking a failed route. A fresh group or route

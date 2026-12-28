@@ -1156,6 +1156,15 @@ Sealed reads recheck eligibility without network work. No idle timer,
 broadcast extension or persistent desktop cache. Exercise a routed-only
 peer, cache reuse and policy withdrawal in the LAN contacts loopback test.
 
+Per connected phone, deliver the first roster change immediately and at
+most one roster hint every four seconds under continuous observation. Keep
+one pending change across competing events. This leaves room for the phone's
+1.2-second directory coalescing delay within a ten-second presence lease.
+No roster changes means no timer or directory request from this path.
+Message and private remark changes keep independent admission. Always
+recheck phone authorization before publishing. Exercise
+`phone_roster_hints_keep_the_last_change_across_other_events`.
+
 After an offline transition or offline startup, coalesce desktop readiness
 through the existing directory timer. In chat, refresh the signed roster
 once without rebuilding contact rows. Discard late results after suspension,

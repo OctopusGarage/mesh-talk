@@ -423,6 +423,44 @@ pub async fn serve_session<F, R>(
     }
 }
 
+// Direct roster heartbeats also refresh the phone's ten-second presence
+// hints. Coalesce only these directory notifications, per connected phone.
+// Keep an observed change across cancellation by another select branch.
+struct PhoneRosterHints {
+    changes: tokio::sync::watch::Receiver<u64>,
+    pending: bool,
+    next: tokio::time::Instant,
+}
+
+impl PhoneRosterHints {
+    fn new(changes: tokio::sync::watch::Receiver<u64>) -> Self {
+        Self {
+            changes,
+            pending: false,
+            next: tokio::time::Instant::now(),
+        }
+    }
+
+    async fn changed(&mut self) -> bool {
+        if !self.pending {
+            if self.changes.changed().await.is_err() {
+                return false;
+            }
+            self.pending = true;
+        }
+        if self.next > tokio::time::Instant::now() {
+            tokio::time::sleep_until(self.next).await;
+        }
+        if self.changes.has_changed().is_err() {
+            return false;
+        }
+        self.changes.borrow_and_update();
+        self.pending = false;
+        self.next = tokio::time::Instant::now() + Duration::from_secs(4);
+        true
+    }
+}
+
 async fn desktop_events(
     State(access): State<Arc<BrowserAccess>>,
     origin: Option<Extension<HeaderValue>>,
@@ -434,10 +472,11 @@ async fn desktop_events(
     let proof: ContactLookup = event_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0)?;
     let mut signature = [0; 64];
     hex::decode_to_slice(proof.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let (mut changes, mut roster) = access
+    let (mut changes, roster) = access
         .subscribe_phone(&proof.device, proof.nonce, signature)
         .await
         .map_err(|_| StatusCode::FORBIDDEN)?;
+    let mut roster = PhoneRosterHints::new(roster);
     let permit = SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
@@ -474,7 +513,7 @@ async fn desktop_events(
                                 None => std::future::pending().await,
                             }
                         } => { if r.is_err() { break } "directory" },
-                        r = roster.changed() => { if r.is_err() { break } "directory" },
+                        open = roster.changed() => { if !open { break } "directory" },
                         _ = tokio::time::sleep(Duration::from_secs(30)) => ""
                     };
                     let Some(access) = weak.upgrade() else { break };
@@ -719,6 +758,39 @@ impl NodeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn phone_roster_hints_keep_the_last_change_across_other_events() {
+        use futures_util::FutureExt;
+        let (tx, rx) = tokio::sync::watch::channel(0);
+        let mut hints = PhoneRosterHints::new(rx);
+        assert!(hints.changed().now_or_never().is_none());
+        tx.send(1).unwrap();
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        tx.send(2).unwrap();
+        // A message or remark can win the select after observing the roster.
+        assert!(hints.changed().now_or_never().is_none());
+        tokio::time::advance(Duration::from_millis(3999)).await;
+        assert!(hints.changed().now_or_never().is_none());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+
+        for update in 3..=102 {
+            tx.send(update).unwrap();
+            assert!(hints.changed().now_or_never().is_none());
+            tokio::time::advance(Duration::from_millis(40)).await;
+        }
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        assert_eq!(*hints.changes.borrow(), 102);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(hints.changed().now_or_never().is_none());
+        tx.send(103).unwrap();
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        tx.send(104).unwrap();
+        assert!(hints.changed().now_or_never().is_none());
+        drop(tx);
+        assert!(!hints.changed().await);
+    }
 
     #[test]
     fn exact_pwa_origins_select_one_header_and_reject_ambiguous_configuration() {
