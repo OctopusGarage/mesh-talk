@@ -1037,6 +1037,10 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
+            "name": "Document recovery seeks within contiguous metadata variants and preserves cursor order, incomplete digests and negotiated scope across disjoint variants.",
+            "reference": "docs/decisions.md#bound-account-document-recovery-by-key-order"
+          },
+          {
             "name": "Local source turns and remote executor selection skip terminal operation history. Pending pages retain unfinished leave cleanup without copying unrelated terminal statuses. Failed appends preserve the pending set and replay rebuilds it, including legacy batches.",
             "reference": "docs/decisions.md#select-pending-group-operations-from-the-installed-journal"
           },

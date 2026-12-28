@@ -954,6 +954,16 @@ and count exact custody requests on the wire. Previously dispatched contiguous
 ranks should add zero requests while the new message reaches each mailbox.
 Repeat with a reordered event and verify that it arrives.
 
+Document recovery must bound metadata visits before applying the page limit.
+Seek within the requested variant for drafts, receipts, customization packs,
+avatar overrides and public profiles. The same bounds apply to incomplete
+keys when deciding whether a digest is usable. No extra index or timer is
+needed. In `ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows`,
+an empty pack or avatar range contains zero candidates alongside 4,096 drafts
+and 65,536 receipts. Check page tails, foreign cursors, tombstones and
+disjoint domains in `recovery_ranges_preserve_cursors_gaps_and_incomplete_digests`.
+These are in-memory candidate budgets. Measure process I/O separately.
+
 Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
 [24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a

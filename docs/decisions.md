@@ -421,6 +421,15 @@ Within each repair page, compare accepted revisions and signed heads with
 the exact scoped receipts in batches. Recheck pending heads under their
 existing commit locks. Discard page observations after the turn.
 
+## Bound account document recovery by key order
+
+Use the existing ordered metadata and incomplete-key indexes for draft,
+receipt, customization, avatar and public profile pages. Each occupies one
+key variant. Its exclusive upper bound is the first key of the following
+variant. Recheck these bounds when changing key order. Directory and group
+control each span disjoint variants and retain scope filtering across gaps.
+See [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
 ## Reuse complete linked receipt scans
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The

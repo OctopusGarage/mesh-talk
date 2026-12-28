@@ -3343,6 +3343,12 @@ preflight calls and distinct keys when alternating owners exceed capacity
 by one page, as in `retained_hint_rotation_keeps_alternating_mailboxes_warm` in
 the opaque receive cache.
 
+When a page filters an ordered index, bound the candidate range before
+limiting the result. Count visits for empty domains beside a full unrelated
+domain. Compare cursor results with an independent full filter, including
+domains split across key variants, as in
+`recovery_ranges_preserve_cursors_gaps_and_incomplete_digests`.
+
 When reusing a paginated observation, require one valid domain revision
 from the first through the terminal page. A resumed suffix alone cannot
 establish coverage. When a first page carries a domain digest, check how

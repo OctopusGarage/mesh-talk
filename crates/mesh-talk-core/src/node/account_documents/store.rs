@@ -7,6 +7,7 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
+    ops::Bound,
     path::Path,
 };
 #[derive(Deserialize)]
@@ -246,6 +247,68 @@ fn metadata_hash(meta: &AccountDocumentMeta) -> [u8; 32] {
 fn corrupt() -> LogError {
     LogError::CorruptFile("invalid account document storage".into())
 }
+/// Narrow common recovery reads to one contiguous key variant. These empty
+/// fields are ordering sentinels only. Never persist or transmit them.
+/// GroupControl and DeviceHostname each span disjoint variants and still need
+/// the full suffix, as does a caller resuming from a foreign key.
+fn exchange_bounds(
+    domain: AccountDocumentDomain,
+    after: Option<&AccountDocumentKey>,
+) -> (Bound<AccountDocumentKey>, Bound<AccountDocumentKey>) {
+    use AccountDocumentDomain as Domain;
+    use AccountDocumentKey as Key;
+    use std::ops::Bound::{Excluded, Included, Unbounded};
+    let suffix = || (after.cloned().map_or(Unbounded, Excluded), Unbounded);
+    if after.is_some_and(|key| key.domain() != domain) {
+        return suffix();
+    }
+    let conversation = || DocumentConversation::Account(String::new());
+    let receipts = || Key::ReadReceipt {
+        conversation: conversation(),
+        message_id: String::new(),
+    };
+    let packs = || Key::CustomizationPack {
+        pack_id: String::new(),
+    };
+    let avatars = || Key::AvatarOverride {
+        target: conversation(),
+    };
+    let (first, next) = match domain {
+        Domain::Draft => (
+            Key::Draft {
+                conversation: conversation(),
+            },
+            receipts(),
+        ),
+        Domain::ReadReceipt => (receipts(), packs()),
+        Domain::CustomizationPack => (packs(), avatars()),
+        Domain::AvatarOverride => (
+            avatars(),
+            Key::DmReaction {
+                peer_account: String::new(),
+                target: String::new(),
+                actor_account: String::new(),
+                emoji: String::new(),
+            },
+        ),
+        Domain::PublicProfile => (
+            Key::PublicProfile {
+                account: String::new(),
+                source_device: String::new(),
+            },
+            Key::GroupActivity {
+                channel: String::new(),
+                source_device: String::new(),
+            },
+        ),
+        _ => return suffix(),
+    };
+    (
+        after.cloned().map_or(Included(first), Excluded),
+        Excluded(next),
+    )
+}
+
 fn scope_contains(
     key: &AccountDocumentKey,
     domain: AccountDocumentDomain,
@@ -740,23 +803,9 @@ impl AccountDocumentStore {
         include_legacy: bool,
         include_personal: bool,
     ) -> impl Iterator<Item = &'a AccountDocumentMeta> {
-        use std::ops::Bound::{Excluded, Included, Unbounded};
-        // Public profiles occupy one contiguous key variant. Other domains
-        // can span several variants and must keep filtering across gaps.
-        let profiles = domain == AccountDocumentDomain::PublicProfile
-            && after.is_none_or(|key| key.domain() == domain);
-        let start = match after {
-            Some(key) => Excluded(key.clone()),
-            None if profiles => Included(AccountDocumentKey::PublicProfile {
-                account: String::new(),
-                source_device: String::new(),
-            }),
-            None => Unbounded,
-        };
         self.current
-            .range((start, Unbounded))
+            .range(exchange_bounds(domain, after))
             .map(|(_, meta)| meta)
-            .take_while(move |meta| !profiles || meta.key.domain() == domain)
             .filter(move |meta| {
                 scope_contains(
                     &meta.key,
@@ -799,7 +848,12 @@ impl AccountDocumentStore {
         self.counts[AccountDocumentDomain::RecallAgreement as usize] != 0
     }
     pub(super) fn digest(&self, domain: AccountDocumentDomain) -> [u8; 32] {
-        if self.incomplete.iter().any(|key| key.domain() == domain) {
+        if !self.incomplete.is_empty()
+            && self
+                .incomplete
+                .range(exchange_bounds(domain, None))
+                .any(|key| key.domain() == domain)
+        {
             return [0; 32];
         }
         let index = domain as usize;
@@ -2951,6 +3005,108 @@ mod tests {
     }
 
     #[test]
+    fn recovery_ranges_preserve_cursors_gaps_and_incomplete_digests() {
+        use AccountDocumentDomain as Domain;
+        use AccountDocumentKey as Key;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let mut store =
+            AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+        let peer = "a".repeat(32);
+        let group = "c".repeat(64);
+        let keys = [
+            Key::Draft {
+                conversation: DocumentConversation::Channel(group.clone()),
+            },
+            Key::ReadReceipt {
+                conversation: DocumentConversation::Account(peer.clone()),
+                message_id: "m1".into(),
+            },
+            Key::ReadReceipt {
+                conversation: DocumentConversation::Channel(group.clone()),
+                message_id: "m2".into(),
+            },
+            Key::CustomizationPack {
+                pack_id: "pack-1".into(),
+            },
+            Key::AvatarOverride {
+                target: DocumentConversation::Channel(group.clone()),
+            },
+            Key::DmReaction {
+                peer_account: peer.clone(),
+                target: "d".repeat(64),
+                actor_account: peer.clone(),
+                emoji: "x".into(),
+            },
+            Key::DeviceHostname {
+                device_id: peer.clone(),
+            },
+            Key::GroupControl {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::PublicProfile {
+                account: peer.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupActivity {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupLegacyOperation {
+                channel: group,
+                source_device: peer.clone(),
+            },
+            Key::PhoneGrant { device_id: peer },
+        ];
+        for key in &keys {
+            store.install(AccountDocumentMeta::new(
+                &account,
+                "a".repeat(32),
+                key.clone(),
+                1,
+                &[],
+                key.domain() == Domain::CustomizationPack,
+            ));
+        }
+        for domain in [
+            Domain::Draft,
+            Domain::ReadReceipt,
+            Domain::CustomizationPack,
+            Domain::AvatarOverride,
+            Domain::PublicProfile,
+            Domain::DeviceHostname,
+            Domain::GroupControl,
+        ] {
+            for after in std::iter::once(None).chain(keys.iter().map(Some)) {
+                let expected: Vec<_> = store
+                    .current
+                    .values()
+                    .filter(|m| m.key.domain() == domain && after.is_none_or(|key| &m.key > key))
+                    .cloned()
+                    .collect();
+                assert_eq!(store.list(domain, after, 64), expected);
+            }
+        }
+        let first = store.list(Domain::ReadReceipt, None, 1);
+        assert_eq!(first[0].key, keys[1]);
+        let last = store.list(Domain::ReadReceipt, Some(&first[0].key), 1);
+        assert_eq!(last[0].key, keys[2]);
+        assert!(
+            store
+                .list(Domain::ReadReceipt, Some(&last[0].key), 1)
+                .is_empty()
+        );
+        let digest = store.digest(Domain::ReadReceipt);
+        assert_ne!(digest, [0; 32]);
+        store.incomplete.insert(keys[3].clone());
+        assert_eq!(store.digest(Domain::ReadReceipt), digest);
+        assert_eq!(store.digest(Domain::CustomizationPack), [0; 32]);
+        store.incomplete.insert(keys[2].clone());
+        assert_eq!(store.digest(Domain::ReadReceipt), [0; 32]);
+    }
+
+    #[test]
     fn ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows() {
         let dir = tempfile::tempdir().unwrap();
         let account = Account::generate();
@@ -3001,6 +3157,15 @@ mod tests {
                 .is_err()
         );
         assert_eq!(store.current.len(), 4096 + 65536);
+        // Count candidates before scope filtering, including empty domains.
+        let range = |domain| store.current.range(exchange_bounds(domain, None));
+        assert_eq!(range(AccountDocumentDomain::Draft).count(), 4096);
+        assert_eq!(range(AccountDocumentDomain::ReadReceipt).count(), 65536);
+        assert_eq!(range(AccountDocumentDomain::CustomizationPack).count(), 0);
+        assert_eq!(range(AccountDocumentDomain::AvatarOverride).count(), 0);
+        let first = store.list(AccountDocumentDomain::ReadReceipt, None, 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].key.domain(), AccountDocumentDomain::ReadReceipt);
     }
     #[test]
     fn payload_and_aggregate_live_asset_budget_reject_without_overwriting() {
