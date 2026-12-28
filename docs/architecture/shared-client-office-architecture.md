@@ -180,10 +180,10 @@ the operations exercised by its endpoints.
 This is a design for [interchangeable access nodes](../roadmap.md#interchangeable-phone-access-nodes).
 The [current phone replica](../network/post-office-federation.md#phone-directory-replicas)
 belongs to one installation. Its encryption key lives in that installation.
-The current public [Worker](../../services/public-post-office/office-core.mjs)
-and [native service](../../crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/public_presence.rs)
-hold a mailbox lease and return a bridge result for one peer. A working
-mailbox cannot establish directory coverage.
+The [foreground availability pilot](../network/post-office-federation.md#authorized-foreground-availability)
+supports reciprocal phone interests on Worker and native hosts. Desktop
+introductions still use the bridge. A working mailbox cannot establish
+directory coverage.
 
 After enrollment and initial replication, two authorized phones must be able
 to see one another through a common public office with every desktop and LAN

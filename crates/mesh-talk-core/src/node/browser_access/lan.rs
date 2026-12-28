@@ -724,6 +724,41 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["online"], false);
 
+        // Only the authorized phone can open the scoped presence grant.
+        let cipher = hex::decode(page["availability"].as_str().unwrap()).unwrap();
+        let source = desktop.identity.public().x25519_pub;
+        let payload = crate::dm::open(&phone, &source, &cipher).unwrap();
+        assert!(crate::dm::open(&DeviceIdentity::generate(), &source, &cipher).is_err());
+        let data: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        let through = data[2].as_u64().unwrap();
+        let publisher = hex::encode(owner.public().ed25519_pub);
+        use mesh_talk_protocol::mailbox::browser::availability::{
+            availability_reference, grant_text, verify_availability_grant,
+        };
+        let tag = availability_reference(
+            &publisher,
+            &hex::encode(history.public().ed25519_pub),
+            through,
+        );
+        assert_eq!(data[3][0][0], tag);
+        let signed = grant_text(
+            &publisher,
+            &hex::encode(phone.public().ed25519_pub),
+            data[1].as_str().unwrap(),
+            through,
+            &tag,
+            "ps",
+        );
+        assert!(verify_availability_grant(
+            through - 1,
+            &signed,
+            data[3][0][1].as_str().unwrap()
+        ));
+        assert!(!verify_availability_grant(
+            through,
+            &signed,
+            data[3][0][1].as_str().unwrap()
+        ));
         // A signed cursor past both accounts must do no history work.
         let after = ids.iter().max().unwrap().as_str();
         let (nonce, _) = access.challenge(&[9; 32]).unwrap();

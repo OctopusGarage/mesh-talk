@@ -47,3 +47,8 @@ export interface RatchetProfile {
   counters(header: Bytes): Uint32Array | undefined;
 }
 export function ratchetProfile(): Promise<RatchetProfile>;
+export function availabilityChecks(): Promise<{
+  grant(now: bigint, message: string, proof: string): boolean;
+  lease(now: bigint, message: string, proof: string): boolean;
+  reference(owner: string, viewer: string, through: bigint): string;
+}>;

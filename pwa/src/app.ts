@@ -714,9 +714,10 @@ let presenceTimer: number | undefined;
 function connection(presence?: boolean | number) {
   clearTimeout(presenceTimer);
   panel.refresh();
-  const remaining = typeof presence === "number" ? presence - Date.now() : 0;
+  const live = recipient && active() ? onlineUntil.get(recipient.account) : 0;
+  const remaining = Math.max(typeof presence === "number" ? presence : 0, live ?? 0) - Date.now();
   const label =
-    navigator.onLine && presence === false
+    remaining <= 0 && navigator.onLine && presence === false
       ? t("Offline", "离线")
       : presence === true || remaining > 0
         ? t("Online", "在线")
@@ -1014,6 +1015,7 @@ async function bind(binding: Binding, fresh = false) {
   welcomePending = fresh;
   $("network-welcome").hidden = true;
   onlineUntil.clear();
+  setPermissions([]);
   linked = binding;
   clearTrust();
   nearby.clear();
@@ -1137,8 +1139,9 @@ function networkSummary(hints: Suggestion[]) {
   if (!linked) return;
   const computers = [linked, ...desktops];
   const counts = t(
-    `${computers.length} ${computers.length === 1 ? "computer" : "computers"} · ${hints.length} suggested ${hints.length === 1 ? "office" : "offices"}`,
-    `${computers.length} 台电脑 · ${hints.length} 个推荐邮局`,
+    computers.length + (computers.length === 1 ? " computer" : " computers") +
+      " · " + hints.length + (hints.length === 1 ? " suggested office" : " suggested offices"),
+    computers.length + " 台电脑 · " + hints.length + " 个推荐邮局",
   );
   $("welcome-counts").textContent = counts;
   if (!dialog.open) return;
@@ -1702,6 +1705,36 @@ reloadContacts.onclick = () => loadContacts();
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new Map<string, number>();
+type Permission = NonNullable<Contact["availability"]>;
+let permissions = new Map<string,Permission>();
+const visibleAccounts = new Set<string>();
+const visibility = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const peer = contactPeers.get(entry.target);
+    if (!peer || !entry.target.isConnected) continue;
+    if (entry.isIntersecting) visibleAccounts.add(peer.account);
+    else visibleAccounts.delete(peer.account);
+  }
+},{rootMargin:"120px"});
+function setPermissions(contacts: Contact[]) {
+  permissions = new Map();
+  for (const peer of contacts)
+    if (peer.availability) permissions.set(peer.account, peer.availability);
+}
+function presenceInterests() {
+  const selected = new Map<string,Permission>();
+  const add = (id:string) => {
+    const permission = permissions.get(id);
+    if (permission && selected.size < 64) selected.set(id,permission);
+  };
+  if (recipient) add(recipient.account);
+  for (const id of visibleAccounts) add(id);
+  for (const id of permissions.keys()) {
+    if (selected.size === 64) break;
+    add(id);
+  }
+  return selected;
+}
 let expiry: number | undefined;
 function showOnline() {
   clearTimeout(expiry);
@@ -1782,6 +1815,7 @@ function scheduleLease() {
     const started = performance.now();
     const nodes = directoryNodes();
     if (nodes.length) {
+      const grants = permissions;
       await renewPhone(
         nodes,
         peer,
@@ -1793,7 +1827,14 @@ function scheduleLease() {
           showOnline();
           if (active() && officeRoute) connection(until);
         },
+        presenceInterests(),
+        (account,until) => {
+          if (grants !== permissions) return;
+          observe(account,until);
+          if (active() && recipient?.account === account) connection(until);
+        },
       ).catch(() => {});
+      if (ready() && grants.size) showOnline();
     }
     if (ready() && directoryNodes().length)
       leaseTimer = setTimeout(tick, leaseDelay(performance.now() - started));
@@ -1921,6 +1962,8 @@ async function syncDirectory(
   ).catch(async (error) => {
     guard();
     if ([401, 403].includes(Number(httpStatus(error))) && !local?.denied) {
+      setPermissions([]);
+      onlineUntil.clear();
       // Keep the encrypted snapshot for repair, but prevent offline or office
       // restore until a current desktop authorizes a complete refresh.
       await localPreference(key, {
@@ -1946,6 +1989,7 @@ async function syncDirectory(
     refreshInbox(previous, contacts);
   }
   guard();
+  if (onChatRefresh) setPermissions(contacts);
   onChatRefresh?.(contacts);
   if (!onChatRefresh || local.contacts === contacts) {
     const replication = directoryExchange(
@@ -2026,6 +2070,7 @@ function renderDirectory(
   fromOffice: boolean,
   quiet: boolean,
 ) {
+  setPermissions(contacts);
   const hint = $("contact-hint");
   const current = contacts.find((p) => p.account === recipient?.account);
   const recent = $("recent");
@@ -2107,6 +2152,8 @@ function renderDirectory(
     drawAvatar(icon, recipient);
   }
   previewTime(recent, recipient);
+  visibility.disconnect();
+  visibleAccounts.clear();
   const rows = document.createDocumentFragment();
   const label = (name: string) =>
     name.trim().normalize("NFC").toLocaleLowerCase(locale);
@@ -2142,6 +2189,7 @@ function renderDirectory(
     }
     updatePreview(row, peer);
     contactPeers.set(row, peer);
+    visibility.observe(row);
     row.onclick = () =>
       cachedSelection
         ? withRecipientSelection(() => openChat(peer))
@@ -5296,6 +5344,7 @@ async function restore() {
         ).catch(() => undefined);
         const directory = stored?.denied ? undefined : stored;
         const home = !peer || (!notification && !reloadChat);
+        if (directory) setPermissions(directory.contacts);
         if (peer) {
           const current = directory?.contacts.find(
             (p) => p.account === peer.account,

@@ -1,3 +1,4 @@
+import { availabilityTurn, type Permission } from "./availability.js";
 import {
   loadDevice,
   borrowDatabase,
@@ -174,7 +175,7 @@ export async function announceAtOffice(
     result.expires > now + 16
   )
     return;
-  if (!result.peer) return false;
+  if (!result.peer) return;
   const checked = await verifyRecipient(
     result.peer.announce,
     result.peer.announce.user_id,
@@ -517,12 +518,17 @@ export async function renewPhone(
   peer: Target,
   guard: Guard,
   onPresence: (until: number) => void,
+  interests?: Map<string, Permission>,
+  receive?: (account:string, until:number) => void,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const box = await federatedMailbox(device, peer);
-  await observeOfficeLeases(
+  const availability = interests?.size && receive
+    ? availabilityTurn(offices,binding,device,hex(box.id),interests,guard,receive).catch(() => {})
+    : undefined;
+  await Promise.all([availability, observeOfficeLeases(
     offices.map(async (office) =>
       navigator.locks.request(
         "phone-lease/" + office.key,
@@ -546,7 +552,7 @@ export async function renewPhone(
     ),
     guard,
     onPresence,
-  );
+  )]);
 }
 
 // Resolve opaque account hints locally. No contact identifiers go to the relay.

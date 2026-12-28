@@ -1,6 +1,7 @@
 //! A browser proves possession of its enrolled signing key for each lookup.
 //! Outstanding challenges belong to the lifetime of this gateway listener.
 mod account;
+mod availability;
 mod lan;
 pub(super) use account::OfficeHint;
 pub use lan::LanOfficeDirectory;
@@ -553,6 +554,7 @@ impl BrowserAccess {
         } else {
             None
         };
+        let availability = self.availability_grants(device, &proofs);
         // Seal private remarks only for this phone, in verified page order.
         // Never mix them into public peer announcements, office hints or logs.
         let sealed_remarks = if let Some(remarks) = remarks {
@@ -638,7 +640,7 @@ impl BrowserAccess {
         ]);
         let page_proof = self.node.identity.sign(page.to_string().as_bytes());
         Ok(
-            serde_json::json!({"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"availability":availability,"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 

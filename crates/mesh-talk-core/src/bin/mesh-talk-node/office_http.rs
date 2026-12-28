@@ -1,4 +1,6 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
+#[path = "office_http/availability.rs"]
+mod availability;
 #[path = "office_http/live.rs"]
 mod live;
 #[path = "office_http/mobile.rs"]
@@ -152,6 +154,7 @@ pub(super) struct Office {
     pub(super) turn: std::sync::OnceLock<Arc<mesh_talk_core::postoffice::TurnIssuer>>,
     live: live::Rendezvous,
     sessions: public_wake::Sessions,
+    availability: Mutex<HashMap<(String, String), availability::Entry>>,
     leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<Challenges>,
@@ -549,6 +552,7 @@ pub(super) fn router(
         turn: Default::default(),
         live: Default::default(),
         sessions: Default::default(),
+        availability: Mutex::default(),
         leases: Mutex::default(),
         snapshots: Mutex::default(),
         challenges: Mutex::default(),
@@ -900,7 +904,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -1031,6 +1035,19 @@ async fn handle(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if packet["availability"] == 1 {
+            if !account_access
+                || !valid_certificate(&scope, certificate)
+                || field(&body, "packet")?.len() > 20 * 1024
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            return tokio::task::spawn_blocking(move || {
+                office.exchange_availability(scope, packet)
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
         if let Some(challenge) = packet.get("gateways") {
             let challenge = challenge.as_str().ok_or(StatusCode::BAD_REQUEST)?;
             decode::<32>(challenge)?;

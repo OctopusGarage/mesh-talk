@@ -1036,10 +1036,42 @@ subsequent mail, including after restarts. This is a one-time activation.
 Hiding the phone app stops renewals and leaves the bridge active. Stop the bridge and revoke its grants to end forwarding.
 Without this option the operator requests the entire retained backlog.
 
+### Authorized foreground availability
+
+An account office can advertise `availability: 1` on a phone challenge.
+Use the signed directory transport with an explicit availability packet.
+A legacy mailbox grant is insufficient. The paired desktop seals a separate
+account-signed permit to the phone for each eligible contact. Only verified
+history or explicit permission qualifies. Exclusions, personal restrictions
+and invisible mode take precedence at issuance. The grant binds the device,
+phone grant revision, rotating audience reference, expiry and rights
+(`p` to publish and `s` to subscribe). References rotate in twelve-hour
+buckets. Permissions end after 12 to 24 hours. A fresh desktop projection
+is needed to extend that interval. The office can correlate references with
+admitted accounts. Never include names, remarks, avatars or LAN endpoints.
+
+The phone signs one session and sequence per turn with a deadline at most
+15 seconds away. Both hosts check the current account and device admission.
+Only return a proof with a reciprocal publishing permit for the authenticated
+viewer. Return at most one live device per account with the original expiry.
+Neither this exchange nor its fallback may change the selected chat or a
+delivery route. Stop renewals on suspension. A missing result leaves
+coverage unknown. Drop the in-memory registrations on restart and reclaim
+expired entries on the next read or publication. A device revocation
+invalidates that publisher independently of its siblings.
+
+The current pilot sends up to 64 interests with the active chat and visible
+rows first. Both peers must include one another. The Worker can contact at
+most 64 admitted account owners per turn, four at a time. The native host
+bounds retained registrations to 64 per account and 4,096 per process.
+Existing bridge introductions remain available for native desktops. Verify
+both paths with the [three-device fixture](../../scripts/validation/pwa-availability.mjs)
+and the [office integration](../../scripts/validation/pwa-native-office-fixture.mjs).
+
 ### Phone directory replicas
 
 An unlocked phone may renew a signed 15-second lease while viewing contacts,
-settings or the inbox. Renew approved routes together seven seconds after the preceding cycle completes. A foreground read reuses a recent introduction. Stop on hide. Keep the device proof separate from the
+settings or the inbox. Count network time toward the seven-second renewal interval and keep at least one second between turns. A foreground read reuses a recent introduction. Stop on hide. Keep the device proof separate from the
 optional account lookup hint and verify the returned device certificate.
 A relay may return a sibling of the contact for presence only.
 

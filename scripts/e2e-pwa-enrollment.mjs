@@ -765,6 +765,10 @@ try {
   });
   const capture = (name) => capturePhone(page, name);
   await page.locator("#pair button:enabled").waitFor({ state: "attached" });
+  if (process.env.PWA_TEST_OFFICE === "1") {
+    const { verifyIndependentAvailability } = await import("./validation/pwa-availability.mjs");
+    await verifyIndependentAvailability(page, dir);
+  }
   await capture("link");
   await page.locator("#install-tip summary").click();
   await capture("install");

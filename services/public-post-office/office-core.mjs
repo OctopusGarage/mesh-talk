@@ -1,3 +1,4 @@
+import { Availability } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
@@ -263,6 +264,7 @@ export function accountClass(Base, checks) {
       this.config = env;
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
+      this.availability = new Availability(checks.availability);
       this.busy = new WeakSet();
       // A receive permit belongs to this socket generation, never to storage.
       this.live = new WeakMap();
@@ -622,12 +624,20 @@ export function accountClass(Base, checks) {
         }
       }
     }
+    readAvailability(owner, viewer) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT ||
+          !validId(owner) || !validId(viewer) || owner === viewer ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(owner))))
+        return;
+      return this.availability.read(owner, viewer, device =>
+        this.writer({device,mailbox:control}) === "AccountPhone");
+    }
     async handle(action, b, inventorySocket = false, requestOrigin = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
-          this.leases.clear();
+          this.leases.clear(); this.availability.clear();
           clear(sql);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
@@ -662,7 +672,7 @@ export function accountClass(Base, checks) {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
             sql.exec("DELETE FROM challenge");
-            this.leases.clear();
+            this.leases.clear(); this.availability.clear();
             pruneAlerts(sql);
           });
           for (const socket of this.ctx.getWebSockets("phone"))
@@ -706,6 +716,7 @@ export function accountClass(Base, checks) {
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
           pruneAlerts(sql);
           this.leases.clear();
+          this.availability.revoke(b.device);
           sql.exec("DELETE FROM account_bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
@@ -831,6 +842,7 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
+            ...(writer === "AccountPhone" ? { availability: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
@@ -1006,6 +1018,11 @@ export function accountClass(Base, checks) {
             } catch {
               return [400, {}];
             }
+            if (item?.availability === 1) {
+              if (writer !== "AccountPhone" || b.packet.length > 20 * 1024)
+                return [403, {}];
+              return [202, item];
+            }
             if (!checks.directoryEntryAllowed(item?.revision, item?.data)) return [400, {}];
             if (item.data !== undefined) {
               if (
@@ -1172,6 +1189,11 @@ export function accountClass(Base, checks) {
           discovered ? "changed" : action === "presence" ? "presence" : "mail",
           b.device,
         );
+      if (action === "directory" && answer[0] === 202) {
+        if (!(await certified(b))) return [403, {}];
+        return this.availability.exchange(this.config,b,answer[1],
+          () => allowed() && this.writer(b) === "AccountPhone");
+      }
       if (action === "mobile" && answer[0] === 202) {
         let data;
         try {

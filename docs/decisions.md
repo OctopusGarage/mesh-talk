@@ -2212,6 +2212,10 @@ foreground workflows within their grants. Keep account authority on linked
 devices and push registration independent of chat routing. Count a verified
 foreground phone lease toward account presence even with no open conversation.
 
+Negotiate [foreground availability](network/post-office-federation.md#authorized-foreground-availability)
+independently of message delivery. Require reciprocal account consent and
+short-lived device evidence. A missing observation must never imply offline.
+
 Require a public-only acceptance case with all desktops and LAN bridges
 stopped. Two phones on one account must exchange authorized contact changes.
 A third phone on another account must see and share permitted presence with

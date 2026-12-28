@@ -22,6 +22,7 @@ export function activeDesktop(binding: Binding): Binding {
     : binding;
 }
 interface ContactReply {
+  availability?: unknown;
   remarks?: unknown;
   next?: string | null;
   pageProof?: string;
@@ -43,6 +44,7 @@ export interface Announcement extends PublicDevice {
   avatar?: unknown;
 }
 export interface Contact extends Peer {
+  availability?: import("./availability.js").Permission;
   // Private to the linked account. Undefined is a legacy host, null a clear.
   remark?: string | null;
   name: string;
@@ -51,6 +53,7 @@ export interface Contact extends Peer {
   avatar?: string | null;
 }
 interface Directory {
+  availability?: Contact["availability"][];
   complete: boolean;
   remarks?: (string | null)[];
   next?: string | null;
@@ -376,7 +379,7 @@ export async function listContacts(
         .filter((p) => p.avatarRevision)
         .map((p) => [p.account, p.avatarRevision]),
     );
-    const { records, nonce, gateway, desktops, offices, next, remarks, complete } =
+    const { records, nonce, gateway, desktops, offices, next, remarks, complete, availability } =
       await lookup(
         undefined,
         Object.keys(avatars).length ? avatars : undefined,
@@ -416,6 +419,7 @@ export async function listContacts(
       )
         throw Error("Recipient signature verification failed");
       if (record.online === true) online.add(peer.account);
+      if (availability?.[index]) peer.availability = availability[index];
       const saved = known.get(peer.account);
       if (remarks) peer.remark = remarks[index];
       else if (saved?.remark !== undefined) peer.remark = saved.remark;
@@ -611,7 +615,7 @@ async function lookup(
   };
   read?.guard();
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
-  const { records, gateways, offices, gatewayProof, next, pageProof, remarks } =
+  const { records, gateways, offices, gatewayProof, next, pageProof, remarks, availability } =
     await post(binding.gateway, "/v1/contacts", request).catch((error) => {
       read?.guard();
       // Older gateways reject a large revision map before consuming the nonce.
@@ -670,6 +674,20 @@ async function lookup(
       throw Error("Invalid desktop directory");
   }
   const desktops = parseDesktops(binding, gateways);
+  let permissions: Contact["availability"][] | undefined;
+  try {
+    if (typeof availability === "string" && availability.length <= 32768 && pageProof) {
+      const payload = await openCommand(device, binding.source, unhex(availability, availability.length / 2));
+      const [tag,generation,through,rows] = JSON.parse(new TextDecoder().decode(payload));
+      if (tag === "mesh-talk-availability-v1" && typeof generation === "string" &&
+          Number.isSafeInteger(through) && Array.isArray(rows) && rows.length === records.length) {
+        permissions = rows.map(row => Array.isArray(row) && /^[0-9a-f]{64}$/.test(row[0]) &&
+          /^[0-9a-f]{128}$/.test(row[1]) ? {generation,through,tag:row[0],proof:row[1]} : undefined);
+      }
+    }
+  } catch {
+    // An unavailable optional permission never invalidates a signed directory.
+  }
   let names: (string | null)[] | undefined;
   if (remarks != null) {
     try {
@@ -711,6 +729,7 @@ async function lookup(
   return {
     desktops,
     offices,
+    availability: permissions,
     complete: pageProof !== undefined,
     remarks: names,
     records,

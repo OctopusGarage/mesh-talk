@@ -2,6 +2,7 @@
 export * from "./event.js";
 import { bytes } from "./event.js";
 import init, {
+  verify_availability_grant, verify_availability_lease, availability_reference,
   ratchet_header,
   ratchet_counters,
   ratchet_max_gap,
@@ -139,4 +140,13 @@ export async function mailPageFits(items) {
     bytes += size;
   }
   return true;
+}
+
+export async function availabilityChecks() {
+  await initialized();
+  return {
+    grant: verify_availability_grant,
+    lease: verify_availability_lease,
+    reference: availability_reference,
+  };
 }

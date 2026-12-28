@@ -73,6 +73,11 @@ export function officeVerifier(binding, module) {
     },
     retentionMs: binding.public_retention_ms(),
     alertRetryMs: binding.alert_retry_ms,
+    availability: {
+      reference: binding.availability_reference,
+      lease: binding.verify_availability_lease,
+      grant: binding.verify_availability_grant,
+    },
     presenceUpdate(now, expiry, current, active) {
       if (!Number.isSafeInteger(expiry) || expiry < 0 || !uint32(active)) return "Reject";
       const update = binding.presence_update(
