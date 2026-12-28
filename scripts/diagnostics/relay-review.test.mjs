@@ -229,6 +229,19 @@ test("client counts skipped account relay targets across sparse mixed windows", 
   assert.equal(totals.drain_failed, 3);
 });
 
+test("client keeps custody misses separate from pager activity and probe admissions", () => {
+  const { totals } = client([
+    "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 probes=18 misses=15 miss_account=1 miss_control=2 miss_delivery=3 miss_profile=4 miss_private=12 pager_misses=700",
+  ]);
+  assert.equal(totals.probes, 18);
+  assert.equal(totals.misses, 15);
+  assert.equal(totals.miss_account, 1);
+  assert.equal(totals.miss_control, 2);
+  assert.equal(totals.miss_delivery, 3);
+  assert.equal(totals.miss_profile, 4);
+  assert.equal(totals.miss_private, undefined);
+});
+
 test("client separates account and replay progress from cursor admissions", () => {
   const { totals } = client([
     "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 budget_cursor_empty=7 budget_cursor_kept=10 budget_cursor_reset=4 budget_account_empty=2 budget_account_kept=8 budget_account_reset=3 budget_account_advanced=9 budget_account_finished=1 budget_replay_advanced=11 budget_replay_finished=2 budget_replay_private=13 budget_account_private=12",

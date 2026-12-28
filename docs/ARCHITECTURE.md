@@ -3232,6 +3232,15 @@ allowance and observer contention can lose samples. Older logs cannot
 distinguish these paths. No extra event, identifier or database read is
 needed for this classification.
 
+The host's `misses` counts negative remote custody answers observed during
+history recovery. The sparse `miss_account`, `miss_control`, `miss_delivery`
+and `miss_profile` fields partition part of that total by the task processing
+the reply. Other owners contribute only to the total. A response can arrive
+in a different window than admission. These counts are independent of
+SQLite pager misses. Older summaries lack the owner breakdown. Reuse one
+activity observation per negative reply with four additional fixed counters
+and no stored identifiers, queries or new log records.
+
 The sparse `probe_profile` counts publications from the profile task,
 with or without a recovery budget. In an unsaturated window on a build
 that emits it, subtract `probe_account`, `probe_replay` and `probe_profile`

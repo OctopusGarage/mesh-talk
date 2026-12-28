@@ -484,7 +484,7 @@ impl Node {
             reason::COMPLETION_REMOTE_CLEARED => activity(Activity::HistoryCleared),
             reason::VIEW_SKIP => activity(Activity::HistorySkipped),
             reason::HISTORY_AUTHORITY_CHECK => activity(Activity::Authority),
-            reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
+            reason::HISTORY_CUSTODY_MISS => activity(Activity::custody_miss()),
             reason::REPLAY_METADATA_INPUT => activity(Activity::ReplayMetadata),
             reason::REPLAY_NETWORK_INPUT => activity(Activity::ReplayNetwork),
             reason::REPLAY_ROSTER_INPUT => activity(Activity::ReplayRoster),

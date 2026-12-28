@@ -396,7 +396,7 @@ impl fmt::Display for Summary {
             topology,
             authority,
             duplex_probes,
-            misses,
+            other_misses,
             retries,
             rejected,
             more_zero,
@@ -426,6 +426,11 @@ impl fmt::Display for Summary {
         let history = |other: Activity, file: Activity| {
             w.work[other as usize].saturating_add(w.work[file as usize])
         };
+        let misses = other_misses
+            .saturating_add(w.work[Activity::AccountMiss as usize])
+            .saturating_add(w.work[Activity::ControlMiss as usize])
+            .saturating_add(w.work[Activity::DeliveryMiss as usize])
+            .saturating_add(w.work[Activity::ProfileMiss as usize]);
         let probes = duplex_probes
             .saturating_add(publication_probes)
             .saturating_add(file_probes);
@@ -763,6 +768,10 @@ impl fmt::Display for Summary {
             ("replay_quiet", w.work[Activity::ReplayQuiet as usize]),
             ("replay_retry", w.work[Activity::ReplayRetry as usize]),
             ("replay_scoped", w.work[Activity::ReplayScoped as usize]),
+            ("miss_account", w.work[Activity::AccountMiss as usize]),
+            ("miss_control", w.work[Activity::ControlMiss as usize]),
+            ("miss_delivery", w.work[Activity::DeliveryMiss as usize]),
+            ("miss_profile", w.work[Activity::ProfileMiss as usize]),
             ("probe_replay", w.work[Activity::ReplayProbe as usize]),
             ("probe_account", account_probes),
             (
@@ -1185,6 +1194,10 @@ pub(crate) enum Activity {
     BudgetAccountFinished,
     BudgetReplayAdvanced,
     BudgetReplayFinished,
+    AccountMiss,
+    ControlMiss,
+    DeliveryMiss,
+    ProfileMiss,
     RangeSourceIds,
     RangeReceiverIds,
     RangeStarts,
@@ -1305,6 +1318,16 @@ impl Activity {
 
     // One bucket per admission. Reconstruct the parent counts at formatting
     // time so contention or window rollover cannot split an observation.
+    pub(crate) fn custody_miss() -> Self {
+        match DbOwner::current() {
+            DbOwner::Account => Self::AccountMiss,
+            DbOwner::Control => Self::ControlMiss,
+            DbOwner::Delivery => Self::DeliveryMiss,
+            DbOwner::Profile => Self::ProfileMiss,
+            _ => Self::Miss,
+        }
+    }
+
     pub(crate) fn publication_probe(budgeted: bool) -> Self {
         match (DbOwner::current(), budgeted) {
             (DbOwner::Account, true) => Self::BudgetedAccountProbe,
@@ -1751,6 +1774,33 @@ mod tests {
         assert!(saturated.contains(&format!(" probe_account={} ", u64::MAX)));
         assert_eq!(saturated.len(), quiet.len() + 1068 + extra.len());
         assert!(saturated.len() < 1536);
+    }
+
+    #[test]
+    fn custody_misses_keep_one_total_across_owners_and_window_rollover() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for (owner, count) in [
+            (DbOwner::Account, 1),
+            (DbOwner::Control, 2),
+            (DbOwner::Delivery, 3),
+            (DbOwner::Profile, 4),
+            (DbOwner::Mailbox, 5),
+        ] {
+            owner.run(|| w.record_activity(Activity::custody_miss(), count));
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" probes=0 misses=15 "));
+        assert!(text.contains("miss_account=1 miss_control=2 miss_delivery=3 miss_profile=4"));
+        w.record_activity(Activity::Miss, u64::MAX);
+        DbOwner::Control.run(|| w.record_activity(Activity::custody_miss(), 1));
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains(&format!(" misses={} ", u64::MAX)));
+        assert!(
+            text.split_ascii_whitespace()
+                .any(|field| field == "miss_control=1")
+                && !text.contains(" miss_account=")
+        );
     }
 
     #[test]
