@@ -10,10 +10,17 @@ const mocks = vi.hoisted(() => ({
   closeVideoReader: vi.fn(async () => {}),
   earlyThumbnail: vi.fn(),
   current: vi.fn(() => true),
+  epoch: 0,
 }));
 vi.mock("@/lib/api", () => ({ chat: mocks }));
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ owner: "alice", current: mocks.current }),
+}));
+vi.mock("@/store/ownership", () => ({
+  captureRuntimeOwner: () => {
+    const epoch = mocks.epoch;
+    return { current: () => epoch === mocks.epoch };
+  },
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (s: string) => "meshvideo://localhost/" + s,
@@ -55,6 +62,62 @@ it("releases video readers and restores download on codec failure", async () => 
   expect(mocks.closeVideoReader).toHaveBeenCalledWith("token");
   expect(mocks.closeVideoReader).toHaveBeenCalledWith("second");
 });
+it("restores a playing video's last position on retry without autoplay or reusing its reader", async () => {
+  mocks.openVideoReader
+    .mockResolvedValueOnce("first")
+    .mockResolvedValueOnce("retry");
+  const { host, close } = await mount(true);
+  const first = host.querySelector("video")!;
+  await act(async () => first.dispatchEvent(new Event("play")));
+  first.currentTime = 72.25;
+  await act(async () => first.dispatchEvent(new Event("timeupdate")));
+  // A failed decoder can drop its position before reporting the error.
+  first.currentTime = 0;
+  await act(async () => first.dispatchEvent(new Event("error")));
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("first");
+  await act(async () => host.querySelector("button")!.click());
+  const retry = host.querySelector("video")!;
+  expect(retry.src).toContain("retry");
+  Object.defineProperty(retry, "duration", { value: 180 });
+  await act(async () => retry.dispatchEvent(new Event("loadedmetadata")));
+  expect(retry.currentTime).toBe(72.25);
+  expect(retry.paused).toBe(true);
+  expect(mocks.activateVideoReader).toHaveBeenCalledExactlyOnceWith("first");
+  await close();
+  expect(mocks.closeVideoReader).toHaveBeenLastCalledWith("retry");
+});
+
+it.each(["ended", "rewound", "shorter", "new session"])(
+  "discards an invalid resume point on retry (%s)",
+  async (scenario) => {
+    mocks.openVideoReader
+      .mockResolvedValueOnce("old")
+      .mockResolvedValueOnce("fresh");
+    const { host, close } = await mount(true);
+    const first = host.querySelector("video")!;
+    await act(async () => first.dispatchEvent(new Event("play")));
+    first.currentTime = 25;
+    await act(async () => first.dispatchEvent(new Event("timeupdate")));
+    if (scenario === "ended") {
+      await act(async () => first.dispatchEvent(new Event("ended")));
+    }
+    if (scenario === "rewound") {
+      first.currentTime = 0;
+      await act(async () => first.dispatchEvent(new Event("seeked")));
+    }
+    await act(async () => first.dispatchEvent(new Event("error")));
+    if (scenario === "new session") mocks.epoch++;
+    await act(async () => host.querySelector("button")!.click());
+    const retry = host.querySelector("video")!;
+    Object.defineProperty(retry, "duration", {
+      value: scenario === "shorter" ? 20 : 100,
+    });
+    await act(async () => retry.dispatchEvent(new Event("loadedmetadata")));
+    expect(retry.currentTime).toBe(0.04);
+    await close();
+  },
+);
+
 it("retires a late capability after withdrawal", async () => {
   let finish!: (value: string) => void;
   mocks.openVideoReader.mockReturnValue(
@@ -132,6 +195,13 @@ it("opens only visible clips, keeps playing offscreen and releases after pause",
   expect(playing).toHaveBeenLastCalledWith(false);
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("visible");
   expect(host.textContent).toContain("download");
+  mocks.openVideoReader.mockResolvedValueOnce("back");
+  await act(async () => notify(true));
+  const back = host.querySelector("video")!;
+  Object.defineProperty(back, "duration", { value: 0.04 });
+  await act(async () => back.dispatchEvent(new Event("loadedmetadata")));
+  expect(back.currentTime).toBe(0.03);
+  expect(mocks.activateVideoReader).toHaveBeenCalledTimes(1);
   await close();
   expect(disconnect).toHaveBeenCalledOnce();
 });

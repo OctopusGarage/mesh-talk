@@ -306,12 +306,44 @@ test("accepted incomplete video decodes a frame from ranges without a full read"
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
     .toBeGreaterThanOrEqual(2);
   await expect(video).toHaveJSProperty("paused", true);
+  await expect(video).toHaveJSProperty("videoWidth", clips[0].width);
+  // Simulate losing the reader after a real seek. Retry must reopen the
+  // range-backed source at the same position, without autoplay or a full read.
+  const position = await video.evaluate(async (el: HTMLVideoElement) => {
+    el.muted = true;
+    await el.play();
+    el.pause();
+    const seeked = new Promise<void>((resolve) =>
+      el.addEventListener("seeked", () => resolve(), { once: true }),
+    );
+    el.currentTime = el.duration / 2;
+    await seeked;
+    const at = el.currentTime;
+    el.dispatchEvent(new Event("error"));
+    return at;
+  });
+  expect(position).toBeGreaterThan(0.1);
+  expect(ranges).toBeGreaterThan(1);
+  const beforeRetry = ranges;
+  await page
+    .locator("[data-video-reader] button")
+    .filter({ hasText: /Retry/i })
+    .click();
+  await expect(video).toBeVisible();
+  await expect
+    .poll(() =>
+      video.evaluate((el: HTMLVideoElement) =>
+        el.readyState >= 2 && !el.seeking ? el.currentTime : -1,
+      ),
+    )
+    .toBeCloseTo(position, 2);
+  await expect(video).toHaveJSProperty("paused", true);
+  expect(ranges).toBeGreaterThan(beforeRetry);
   await video.evaluate(async (el: HTMLVideoElement) => {
     el.muted = true;
     await el.play();
   });
-  await expect(video).toHaveJSProperty("videoWidth", clips[0].width);
-  expect(ranges).toBeGreaterThan(1);
+  await expect(video).toHaveJSProperty("ended", true);
   expect(
     await page.evaluate(
       () => (window as unknown as { fullReads: number }).fullReads,

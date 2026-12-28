@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { requestEarlyThumbnail } from "./earlyThumbnail";
 import { chat } from "@/lib/api";
 import { captureChatOwnership } from "@/store/chat";
+import { captureRuntimeOwner } from "@/store/ownership";
 
 /** Mount with a file key. Never cache partial bytes or a reader across owners. */
 export function ProgressiveMedia({
@@ -28,6 +29,25 @@ export function ProgressiveMedia({
     null,
   );
   const reader = useRef<string | undefined>(undefined);
+  // A paused row can outlive its reader. Keep just the playhead for this
+  // mounted offer, never a URL, media bytes or an old reader capability.
+  const resume = useRef<{
+    fileConv: string;
+    current: () => boolean;
+    seconds: number;
+  } | null>(null);
+  function rememberPosition(clip: HTMLVideoElement, sought = false) {
+    const point = resume.current;
+    if (!point || clip.seeking) return;
+    if (clip.ended) {
+      resume.current = null;
+      return;
+    }
+    // Errors can reset currentTime to zero before the error event arrives.
+    const seconds = clip.currentTime;
+    if (Number.isFinite(seconds) && (seconds > 0 || sought))
+      point.seconds = seconds;
+  }
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(
     typeof IntersectionObserver === "undefined",
@@ -114,17 +134,34 @@ export function ProgressiveMedia({
             playsInline
             preload="metadata"
             onLoadedMetadata={({ currentTarget: clip }) => {
-              // Decode a poster from the first seekable frame without playing audio.
+              // Seek once within the fresh reader's speculative budget. A
+              // decoder reset must not overwrite a user's existing seek.
               if (
                 clip.paused &&
                 clip.currentTime === 0 &&
                 Number.isFinite(clip.duration) &&
                 clip.duration > 0
               ) {
-                clip.currentTime = Math.min(0.04, clip.duration / 2);
+                const point = resume.current;
+                if (
+                  point?.fileConv === fileConv &&
+                  point.current() &&
+                  point.seconds > 0 &&
+                  point.seconds < clip.duration
+                ) {
+                  clip.currentTime = point.seconds;
+                } else {
+                  resume.current = null;
+                  clip.currentTime = Math.min(0.04, clip.duration / 2);
+                }
               }
             }}
-            onPlay={() => {
+            onPlay={({ currentTarget: clip }) => {
+              resume.current = {
+                fileConv,
+                current: captureRuntimeOwner().current,
+                seconds: clip.currentTime,
+              };
               setPlaying(true);
               onPlaying?.(true);
               const token = reader.current;
@@ -136,11 +173,18 @@ export function ProgressiveMedia({
                   onPlaying?.(false);
                 });
             }}
-            onPause={() => {
+            onTimeUpdate={({ currentTarget: clip }) => rememberPosition(clip)}
+            onSeeked={({ currentTarget: clip }) => rememberPosition(clip, true)}
+            onEnded={() => {
+              resume.current = null;
+            }}
+            onPause={({ currentTarget: clip }) => {
+              rememberPosition(clip);
               setPlaying(false);
               onPlaying?.(false);
             }}
-            onError={() => {
+            onError={({ currentTarget: clip }) => {
+              rememberPosition(clip);
               setPlaying(false);
               setFailed(true);
               onPlaying?.(false);

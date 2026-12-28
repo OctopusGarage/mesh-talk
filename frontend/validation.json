@@ -3425,6 +3425,10 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions.",
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
+          },
+          {
             "name": "Poster failure preserves video playback and only an actual player failure offers retry and external playback. PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
