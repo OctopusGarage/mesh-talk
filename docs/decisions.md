@@ -491,6 +491,9 @@ a contact immediately and unavailable metadata still fails closed.
 Desktop roster classification excludes already established history and
 deleted accounts before deriving legacy device pairs. Those exclusions
 belong to this observation only. Keep unknown offline peers eligible.
+Apply the same rule to committed call history before deriving either
+account or legacy transcript keys. Attribute each batch to its host call
+site using the existing [diagnostic labels](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
 A signed phone directory page already has its candidate devices. Query
 history only for their distinct accounts beyond the cursor, excluding

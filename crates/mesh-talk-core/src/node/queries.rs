@@ -30,6 +30,7 @@ impl Node {
     /// cleared/pruned account and verified legacy device-pair transcripts.
     /// Binding alone is not history. Each read selects at most 128 indexed keys;
     /// errors preserve uncertainty instead of becoming false absence.
+    #[track_caller]
     pub fn accounts_with_ever_history(
         &self,
         accounts: &[String],
@@ -66,6 +67,7 @@ impl Node {
     /// accounts and return positive offline legacy account candidates as well.
     /// This remains separate from generic known-account enumeration so hosts
     /// can retain baseline rows if this extra classification is unavailable.
+    #[track_caller]
     pub fn contact_history_account_ids(
         &self,
         accounts: &[String],
@@ -82,6 +84,7 @@ impl Node {
     /// The caller already has durable evidence for `known_history` and omits
     /// `deleted` from its presentation. Neither set supplies evidence here.
     /// Unlisted offline peers still need their verified legacy bindings checked.
+    #[track_caller]
     pub fn additional_contact_history_account_ids<'a>(
         &self,
         accounts: impl IntoIterator<Item = &'a str>,
@@ -89,28 +92,31 @@ impl Node {
         deleted: &std::collections::HashSet<String>,
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let needed = |account: &str| !known_history.contains(account) && !deleted.contains(account);
+        // Call history already establishes eligibility, including for offline
+        // peers. Release the document guard before touching storage or roster.
+        let mut result: std::collections::HashSet<_> = self
+            .account_documents
+            .lock()
+            .expect("documents mutex")
+            .call_accounts
+            .iter()
+            .filter(|account| needed(account))
+            .cloned()
+            .collect();
         let own = self.account.account_id();
-        let mut result = self.indexed_history_accounts(
+        let canonical = self.indexed_history_accounts(
             accounts
                 .into_iter()
-                .filter(|account| needed(account))
+                .filter(|account| needed(account) && !result.contains(*account))
                 .map(|account| (account.to_owned(), account_conversation_id(&own, account))),
         )?;
+        result.extend(canonical);
         // Filter each verified peer before expanding the local signing keys.
         let legacy =
             self.indexed_history_accounts(self.legacy_account_conversations(|account| {
                 needed(account) && !result.contains(account)
             }))?;
         result.extend(legacy);
-        result.extend(
-            self.account_documents
-                .lock()
-                .expect("documents mutex")
-                .call_accounts
-                .iter()
-                .filter(|account| needed(account))
-                .cloned(),
-        );
         Ok(result)
     }
 
@@ -164,6 +170,7 @@ impl Node {
             })
     }
 
+    #[track_caller]
     fn indexed_history_accounts(
         &self,
         associations: impl IntoIterator<Item = (String, ConversationId)>,

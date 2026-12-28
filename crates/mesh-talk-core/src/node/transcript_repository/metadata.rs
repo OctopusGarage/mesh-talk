@@ -258,6 +258,7 @@ pub(super) fn history_lookup_sql(count: usize) -> &'static str {
 
 /// Sticky fact: clearing rows updates these summaries but never removes their
 /// existence. Bounded indexed metadata only; no plaintext bodies are hydrated.
+#[track_caller]
 pub(in crate::node) fn ever_history_conversations(
     profile: &crate::storage::profile::context::ProfileStorage,
     conversations: &[ConversationId],

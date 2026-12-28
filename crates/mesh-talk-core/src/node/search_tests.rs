@@ -1939,6 +1939,7 @@ fn account_ever_history_preserves_verified_route_less_legacy_transcripts() {
 fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches() {
     use super::super::queries::take_contact_history_keys;
     use crate::eventlog::{Author, event::EventId};
+    use crate::storage::work_summary::LAST_SITE;
     use std::collections::HashSet;
     let dir = tempfile::tempdir().unwrap();
     let origins: Vec<_> = (0..64).map(|_| DeviceIdentity::generate()).collect();
@@ -1994,6 +1995,8 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         requested.push(format!("{index:032x}"));
     }
     let result = node.accounts_with_ever_history(&requested).unwrap();
+    let explicit = LAST_SITE.take().expect("explicit account history lookup");
+    assert_eq!(explicit.file(), file!());
     assert_eq!(result, std::collections::HashSet::from([positive.clone()]));
     node.cached_peer_snapshot().unwrap();
     node.received
@@ -2038,6 +2041,9 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
     let mut deleted = HashSet::from([requested[1].clone()]);
     take_contact_history_keys();
     let legacy = reopened.contact_history_account_ids(&[]).unwrap();
+    let roster = LAST_SITE.take().expect("roster history lookup");
+    assert_eq!(roster.file(), file!());
+    assert_ne!(roster.line(), explicit.line());
     assert_eq!(legacy, HashSet::from([positive.clone()]));
     assert_eq!(take_contact_history_keys(), 3 * 65);
     let additional = |deleted: &HashSet<String>| {
@@ -2056,6 +2062,41 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
     assert_eq!(take_contact_history_keys(), 0);
     // The exclusions apply only to this observation, including for other hosts.
     assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    take_contact_history_keys();
+    reopened
+        .account_documents
+        .lock()
+        .unwrap()
+        .call_accounts
+        .extend(requested[..3].iter().cloned());
+    // Known and deleted accounts stay excluded even with call history.
+    assert!(additional(&deleted).is_empty());
+    deleted.remove(&positive);
+    let calls = reopened
+        .additional_contact_history_account_ids(
+            requested[..3].iter().map(String::as_str),
+            &durable,
+            &deleted,
+        )
+        .unwrap();
+    assert_eq!(calls, legacy);
+    assert_eq!(
+        take_contact_history_keys(),
+        0,
+        "no canonical or legacy probes for calls"
+    );
+    reopened
+        .account_documents
+        .lock()
+        .unwrap()
+        .call_accounts
+        .clear();
+    assert_eq!(additional(&deleted), legacy);
+    assert_eq!(
+        take_contact_history_keys(),
+        65,
+        "call evidence is observation-local"
+    );
 }
 
 fn configure_ever_history_privacy(node: &Node, directory: &std::path::Path) {

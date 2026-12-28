@@ -3280,7 +3280,10 @@ Private file consent reads propagate their caller through the dispatch
 checks to distinguish retry scheduling from live authorization. Exact media
 lookups propagate through path and presence helpers to their callers.
 Sent and received transcript point lookups propagate the calling operation
-through both the store and the shared repository. No conversation, message
+through both the store and the shared repository. Contact history batches
+also propagate their static caller to distinguish phone directory pages,
+desktop roster refresh and absent-contact expiry checks. They use the same
+bounded source labels and existing counters. No conversation, message
 or device identifiers are collected.
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.

@@ -3289,6 +3289,9 @@ full and partial batches and checks that a prior miss changes after a write. Com
 settled across wall-clock rollback and restart; `expiry_remains_consumed_after_clock_rollback_and_restart`
 qualifies its durable marker independently of the original deadline. A failed index or clock
 read must preserve presentation rather than authorizing expiry.
+For desktop eligibility, apply current positive call evidence before
+expanding transcript keys. Exercise removal and caller attribution in
+`account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches`.
 When paging an authenticated device directory, deduplicate only the keys
 for account history. Preserve per-device alternatives until a live proof
 passes. Use the signed cursor before deriving keys and again before emitting

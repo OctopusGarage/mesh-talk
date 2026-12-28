@@ -1002,6 +1002,10 @@ and 65 local signing identities in
 A known and a deleted peer leave 65 of 195 legacy keys. An offline contact
 with only cleared legacy history must still be found. Never reuse exclusions
 for another read or bypass absent-contact reclamation checks.
+When the remaining peer has call history, the desktop refresh must derive
+zero transcript keys for these three peers. Removing that evidence restores
+all 65 legacy checks on the next refresh. Keep call history in the existing
+account document owner and release its lock before querying storage.
 
 A phone directory page classifies only distinct accounts that can still
 supply an offline row. Skip the signed cursor prefix, host exclusions and
