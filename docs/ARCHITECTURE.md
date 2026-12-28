@@ -3198,8 +3198,9 @@ Count started sweeps separately. `replay_scoped` selects changed groups,
 after settling and `replay_full` covers startup and broad invalidations.
 Continuation pages do not start a sweep. `probe_replay` is the subset of
 `probe_publication` admitted for modern group control recovery.
-`probe_account` is the disjoint subset for other history publications in
-an account task. Both are already included in the publication total.
+`probe_account` is the disjoint subset for account-task history publications,
+including journal recovery with a confirmation target. Both are already
+included in the publication total.
 These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
@@ -3359,6 +3360,12 @@ The separate `publication_missing` counter concerns relay checkpoints.
 `probe_file`. Count each history wrapper HAVE attempt once by mailbox intent
 before awaiting the relay. Omit zero components. A segmented wrapper can
 require two attempts. These counters do not identify repeated messages.
+The file total sums `probe_file_dm` (the private manifest's DM history),
+`probe_file_chunks` (private file history) and `probe_file_group` (group
+file history). The `file_history_` counters are subsets of the corresponding
+`history_` completion checks. A remote reset can clear a receipt and the
+next check can then find it missing. Neither count measures distinct files.
+No file names, event IDs, recipient keys or message ages are collected here.
 `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
 dial deferrals without a remote timeout or I/O failure. Both are separate

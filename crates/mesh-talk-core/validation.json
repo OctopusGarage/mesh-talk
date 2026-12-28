@@ -872,6 +872,7 @@
             "node::delivery_store::tests::group_control_rejects_valid_payload_bound_to_another_kind_or_digest",
             "node::delivery_store::tests::group_control_requires_exact_original_request_wrappers",
             "node::account_sync::fanout::tests::",
+            "control_history_budget_limits_account_recovery_even_with_a_confirmation_target",
             "node::channels::fanout_tests::replay_progress_keeps_",
             "node::channels::fanout_tests::control_retry_targets_",
             "node::delivery_store::group_message::tests::",
@@ -2142,7 +2143,7 @@
             "reference": "docs/features/favorites.md#collection-and-metadata"
           },
           {
-            "name": "Certified-sibling policy intersections, bounded records and deterministic revisions/tombstones prevent cross-account disclosure and stale resurrection",
+            "name": "Certified-sibling policy intersections, bounded records and deterministic revisions/tombstones prevent cross-account disclosure and stale resurrection. A failed protection lookup aborts the page without certifying its digest.",
             "reference": "docs/features/favorites.md#synchronization"
           },
           {
@@ -3982,6 +3983,7 @@
             "file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
             "private_file_history_continuation_rechecks_consent_after_yield_before_io",
+            "file_dispatch_segment_probes_recheck_each_reply_before_progress",
             "relay_file_worker_preserves_progress_across_slow_mailbox_exchanges",
             "relay_custody_releases_slots_for_more_than_eight_pending_files",
             "blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling",
@@ -4401,6 +4403,7 @@
             "rank_header_run_charges_one_guard_and_stops_before_control_work",
             "rank_header_and_first_parent_page_share_one_guard_with_live_selection",
             "participant_network_future_run_obeys_bytes_rows_and_membership_boundary",
+            "participant_network_modern_page_keeps_parent_and_authority_fences",
             "participant_network_chained_preparation_amortizes_commits_across_reloaded_turns",
             "parent_pages_reuse_view_checks_but_observe_membership_and_retirement",
             "selection_lookup_plans_reuse_indexed_statements",
@@ -4811,6 +4814,10 @@
             "completed_publication_survives_view_and_checkpoint_eviction",
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
             "control_history_budget_",
+            "account_recovery_shares_history_limits_and_rotates_only_attempted_relays",
+            "account_recovery_resumes_partial_recipient_beyond_view_capacity",
+            "file_dispatch_has_a_distinct_publication_priority_key",
+            "file_dispatch_segment_probes_recheck_each_reply_before_progress",
             "control_retry_targets_",
             "host_consent_hints_exclude_incoming_control_processing",
             "host_replay_inputs_and_results_exclude_account_fanout",
@@ -4835,6 +4842,8 @@
             "delivery_pull_local_socket_pressure_keeps_relay_eligible_until_remote_failure",
             "node::serving::post_office_drain_schedule_tests::",
             "profile_publisher_",
+            "profile_publication_unchanged_relay_round_uses_quiet_deadline",
+            "profile_publication_quiet_retains_recovery_and_rejects_stale_owner",
             "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
             "healthy_relay_receive_",
             "receive_worker_",

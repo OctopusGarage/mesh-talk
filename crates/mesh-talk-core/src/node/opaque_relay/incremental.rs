@@ -927,6 +927,16 @@ pub(super) enum Mode {
     Active(Box<State>),
 }
 impl OpaqueMailboxProgress {
+    // Classify by the dispatch phase, even when a different task owns the turn.
+    fn file_probe_activity(&self) -> crate::storage::work_summary::Activity {
+        use crate::storage::work_summary::Activity;
+        match self.dispatch_identity {
+            None => Activity::FileGroupProbe,
+            Some((file, _)) if self.conversation == Some(file) => Activity::FileChunkProbe,
+            Some(_) => Activity::FileDmProbe,
+        }
+    }
+
     pub(in crate::node) fn acknowledged_new_upload(&self) -> bool {
         matches!(&self.incremental, Mode::Active(state) if state.wrote)
     }
@@ -2952,7 +2962,7 @@ impl Node {
                 && (changed || file_history_changed || (page.reset && !own_creation))
             {
                 if state(p).receipt.completed.is_some() {
-                    self.observe_mailbox_work(reason::COMPLETION_REMOTE_CLEARED, None);
+                    self.observe_completion_work(p, reason::COMPLETION_REMOTE_CLEARED);
                 }
                 state_mut(p).receipt.completed = None;
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
@@ -3170,6 +3180,26 @@ impl Node {
         }
         Ok(Some(done))
     }
+
+    fn observe_completion_work(&self, p: &OpaqueMailboxProgress, class: usize) {
+        use crate::storage::work_summary::{Activity, activity};
+        if p.intent != MailboxIntent::FileDispatch {
+            return self.observe_mailbox_work(class, None);
+        }
+        // Preserve the optional trace and submit just one desktop observation.
+        // A remote clear can precede a missing receipt on the next evaluation.
+        activity(match class {
+            reason::COMPLETION_MISSING => Activity::FileHistoryMissing,
+            reason::COMPLETION_STAMP_UNKNOWN => Activity::FileHistoryUnknown,
+            reason::COMPLETION_LOCAL_CHANGED => Activity::FileHistoryLocalChanged,
+            reason::COMPLETION_REMOTE_CHANGED => Activity::FileHistoryRemoteChanged,
+            reason::COMPLETION_REMOTE_CLEARED => Activity::FileHistoryCleared,
+            reason::VIEW_SKIP => Activity::FileHistorySkipped,
+            _ => return self.observe_mailbox_work(class, None),
+        });
+        self.record_work_trace(class, None);
+    }
+
     async fn incremental_history_step<
         IO: AsyncRead + AsyncWrite + Unpin,
         F: Fn() -> bool + Sync,
@@ -3213,7 +3243,7 @@ impl Node {
                 (Some(_), Some(_)) => None,
             };
             if let Some(reason) = completion_miss {
-                self.observe_mailbox_work(reason, None);
+                self.observe_completion_work(p, reason);
             }
             if stamp.as_ref().is_some_and(|stamp| {
                 state(p)
@@ -3227,7 +3257,7 @@ impl Node {
                     })
             }) {
                 state_mut(p).history_skipped = p.intent == MailboxIntent::HistoryPublication;
-                self.observe_mailbox_work(reason::VIEW_SKIP, None);
+                self.observe_completion_work(p, reason::VIEW_SKIP);
                 state_mut(p).history_checked = true;
                 state_mut(p).history_done = true;
                 return Ok(());
@@ -3606,14 +3636,17 @@ impl Node {
         current: &F,
     ) -> Result<(), session::SessionError> {
         self.validate_history_probe(p, current)?;
-        use crate::storage::work_summary::{Activity, activity};
+        use crate::storage::work_summary::{Activity, DbOwner, activity};
         activity(match p.intent {
             MailboxIntent::Duplex => Activity::DuplexProbe,
-            MailboxIntent::HistoryPublication if p.control_history.is_some() => {
+            MailboxIntent::HistoryPublication
+                if p.control_history.is_some()
+                    && !matches!(DbOwner::current(), DbOwner::Account | DbOwner::Profile) =>
+            {
                 Activity::ReplayProbe
             }
             MailboxIntent::HistoryPublication => Activity::PublicationProbe,
-            MailboxIntent::FileDispatch => Activity::FileProbe,
+            MailboxIntent::FileDispatch => p.file_probe_activity(),
         });
         self.observe_history_custody_probe(
             p.relay.ed25519_pub,
@@ -3686,15 +3719,18 @@ impl Node {
         if let Some(budget) = &p.control_history {
             budget.admit(1 + usize::from(tail.is_some()), |w| &mut w.probes)?;
         }
+        // A positive tail has no effect before the head's admission,
+        // which revalidates the view and permission after this reply.
         for part in tail.into_iter().chain(std::iter::once(outer)) {
             self.admit_history_probe(p, part, current)?;
             let held = session::request_durable_have(channel, mailbox, part).await?;
-            self.validate_history_probe(p, current)?;
             if !held {
+                self.validate_history_probe(p, current)?;
                 self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
                 return Ok(false);
             }
         }
+        self.validate_history_probe(p, current)?;
         Ok(true)
     }
     fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
@@ -4103,6 +4139,7 @@ mod upload_admission_tests {
 
     #[test]
     fn file_dispatch_has_a_distinct_publication_priority_key() {
+        use crate::storage::work_summary::Activity;
         let source = DeviceIdentity::generate();
         let recipient = DeviceIdentity::generate().public();
         let relay = DeviceIdentity::generate().public();
@@ -4129,6 +4166,28 @@ mod upload_admission_tests {
         assert_ne!(file_key, cache_key(&archive).unwrap());
         assert!(file_key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX));
         assert!(file_key.len() <= MAX_UNSELECTED_SCOPE_BYTES);
+        assert!(matches!(
+            file.file_probe_activity(),
+            Activity::FileGroupProbe
+        ));
+        let chunks = ConversationId::new([4; 32]);
+        let private = |scope| {
+            OpaqueMailboxProgress::new_file_dispatch(
+                &relay,
+                &recipient,
+                scope,
+                mailbox(),
+                Some((chunks, EventId::new([5; 32]))),
+            )
+        };
+        assert!(matches!(
+            private(conversation).file_probe_activity(),
+            Activity::FileDmProbe
+        ));
+        assert!(matches!(
+            private(chunks).file_probe_activity(),
+            Activity::FileChunkProbe
+        ));
     }
 
     #[test]

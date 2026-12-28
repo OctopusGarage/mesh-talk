@@ -55,6 +55,15 @@ clears it on a newer journal revision. The retained channel-control worker
 coalesces roster changes across its existing sweep. New control metadata,
 network changes and explicit availability wakes keep their own admission.
 
+Both account fanout workers share one [history budget](../performance-requirements.md).
+Only a matching live request takes the immediate send path. A recovered
+confirmation target can be old. After a local refusal, schedule the pending
+revision at the rolling window's release without advancing failure backoff.
+Resume the interrupted recipient after a budget refusal. Rotate to the
+next recipient after a failed route. Carry no
+completed-member mask into a new account attempt. A newer journal revision
+resets the starting position and the delay while retaining the shared limit.
+
 A channel metadata notification identifies one group. Collect changed IDs
 separately from failed controls, service them after the active cursor retires
 and revalidate each group at dispatch. Keep the existing quiet deadline and
@@ -92,7 +101,12 @@ and permission checks still run at dispatch. Custody observes all peers.
 
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
-database commits supply no profile wake. A broad local mailbox source hint can
+database commits supply no profile wake. Background profile relay attempts
+share one history window across contacts. On local exhaustion, use the
+existing retry deadline. A direct success can still finish the attempt.
+Preserve the owner check and revalidate any quiet proof after the last wait.
+
+A broad local mailbox source hint can
 unblock an unresolved parent, so the mailbox owner coalesces it for one second
 without extending the first deadline. An arriving relay change and explicit
 network or permission invalidation still use their existing immediate paths.

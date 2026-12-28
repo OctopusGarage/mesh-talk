@@ -1012,6 +1012,11 @@ impl Node {
                 current() && (!federated || self.bridge_directory_allowed())
             })
             .await?;
+        // A pure continuation already rechecked each network reply. It hands
+        // no authority to the next step, which must check again after yielding.
+        if history_first && !complete && opaque.private_file_history_continuation() {
+            return Ok(false);
+        }
         // Final chunk resolution starts with this same live check plus channel
         // and bridge generation validation, before looking up the certificate.
         if !(complete && chunks) && (!current() || (federated && !self.bridge_directory_allowed()))
@@ -1552,8 +1557,15 @@ impl Node {
 #[cfg(test)]
 #[tokio::test]
 async fn private_file_history_continuation_rechecks_consent_after_yield_before_io() {
+    assert_private_file_history_continuation(false).await;
+    assert_private_file_history_continuation(true).await;
+}
+
+#[cfg(test)]
+async fn assert_private_file_history_continuation(cached: bool) {
     use crate::discovery::Announce;
     use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::node::opaque_relay::OpaqueMailboxProgress;
     use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
     use crate::storage::profile::ProfileStorageLease;
 
@@ -1617,11 +1629,36 @@ async fn private_file_history_continuation_rechecks_consent_after_yield_before_i
             .await
             .unwrap();
     });
-    transfer.channel = Some(
-        node.privacy_sync_dial(relay.addr, &relay.public)
-            .await
+    let mut channel = node
+        .privacy_sync_dial(relay.addr, &relay.public)
+        .await
+        .unwrap();
+    if cached {
+        // Publish through a different intent so only the wrapper identities
+        // and remote bytes, never the dispatch cursor, can be reused.
+        let mut seed = OpaqueMailboxProgress::new_history_publication(
+            &relay.public,
+            &peer.public(),
+            super::conversation::dm_conversation_id(&node.identity.public(), &peer.public()),
+            crate::postoffice::opaque::RelayMailbox::new(
+                &node.identity,
+                &peer.public(),
+                &relay.public,
+            )
             .unwrap(),
-    );
+        );
+        for _ in 0..128 {
+            if node
+                .advance_opaque_mailbox(&mut channel, &mut seed)
+                .await
+                .unwrap()
+            {
+                break;
+            }
+        }
+        assert!(seed.uploaded().len() >= 4);
+    }
+    transfer.channel = Some(channel);
     transfer.route = Some((true, relay));
     transfer.phase = FilePhase::RelayManifestLegacy;
     for _ in 0..128 {
@@ -1651,12 +1688,41 @@ async fn private_file_history_continuation_rechecks_consent_after_yield_before_i
         .await
         .unwrap();
     assert_eq!(transfer.opaque.as_ref().unwrap().uploaded().len(), 2);
-    // History admission, before and after wrapping, after upload, then exit.
-    assert_eq!(reads() - before, 5);
+    // Admission and both sides of HAVE. A new upload also checks before wrapping.
+    assert_eq!(reads() - before, if cached { 3 } else { 4 });
     let held = || office.mailbox_delta_page(&mailbox, None, 64).unwrap().ids;
     let previous = held();
     let before = reads();
-    {
+    if cached {
+        let source = node.clone();
+        transfer
+            .channel
+            .as_mut()
+            .unwrap()
+            .set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                if !sent
+                    && let Some((_, _, true)) =
+                        crate::node::session::durable_have_response_for_test(bytes)
+                {
+                    source
+                        .record_outgoing_file_consent(
+                            card,
+                            manifest,
+                            crate::eventlog::sync::FileConsentStatus::Declined,
+                        )
+                        .unwrap();
+                }
+            }));
+        assert!(matches!(
+            node.advance_relay_file_transfer(&mut transfer).await,
+            Err(SessionError::UnexpectedMessage)
+        ));
+        assert_eq!(
+            reads() - before,
+            3,
+            "refusal at the reply must abort before progress"
+        );
+    } else {
         let turn = node.advance_relay_file_transfer(&mut transfer);
         tokio::pin!(turn);
         assert!(futures_util::poll!(&mut turn).is_pending());
@@ -1668,8 +1734,9 @@ async fn private_file_history_continuation_rechecks_consent_after_yield_before_i
         )
         .unwrap();
         assert!(matches!(turn.await, Err(SessionError::UnexpectedMessage)));
+        assert_eq!(reads() - before, 1, "a failed check must abort immediately");
     }
-    assert_eq!(reads() - before, 1, "a failed check must abort immediately");
+    assert_eq!(transfer.opaque.as_ref().unwrap().uploaded().len(), 2);
     assert!(
         transfer
             .opaque

@@ -584,6 +584,7 @@ impl Node {
         &self,
         recipient: &crate::identity::device::PublicIdentity,
         conv: ConversationId,
+        history: &super::opaque_relay::ControlHistoryBudget,
     ) -> Result<
         (
             super::opaque_relay::PublicationObservation,
@@ -593,7 +594,7 @@ impl Node {
     > {
         let targets = self.published_office_targets(recipient, conv);
         let (_, observation, proofs) = self
-            .replicate_profile_observing(conv, targets, None, None, true)
+            .replicate_profile_observing(conv, targets, history)
             .await?;
         Ok((observation, proofs))
     }
@@ -626,9 +627,8 @@ impl Node {
         replay: Option<&super::channels::ControlReplayTargets>,
     ) -> Result<bool, SessionError> {
         use super::opaque_relay::RoundObservation;
-        let mode = replay
-            .filter(|_| confirm.is_none())
-            .map_or(RoundObservation::None, RoundObservation::ControlReplay);
+        // Recovery can also carry a previous message's confirmation target.
+        let mode = replay.map_or(RoundObservation::None, RoundObservation::ControlReplay);
         Ok(self
             .replicate_publication(conv, targets, confirm, failure, mode)
             .await?
@@ -639,9 +639,7 @@ impl Node {
         &self,
         conv: ConversationId,
         targets: Vec<crate::identity::device::PublicIdentity>,
-        confirm: Option<EventId>,
-        failure: Option<&std::sync::atomic::AtomicBool>,
-        observe: bool,
+        history: &super::opaque_relay::ControlHistoryBudget,
     ) -> Result<
         (
             bool,
@@ -651,13 +649,14 @@ impl Node {
         SessionError,
     > {
         use super::opaque_relay::RoundObservation;
-        let mode = if observe {
-            RoundObservation::Publication
-        } else {
-            RoundObservation::None
-        };
-        self.replicate_publication(conv, targets, confirm, failure, mode)
-            .await
+        self.replicate_publication(
+            conv,
+            targets,
+            None,
+            None,
+            RoundObservation::Publication(history),
+        )
+        .await
     }
 
     async fn replicate_publication(
@@ -683,7 +682,12 @@ impl Node {
             }
             _ => None,
         };
-        let throttled = || replay.is_some_and(|r| r.history.resume_at().is_some());
+        let history = match mode {
+            RoundObservation::ControlReplay(r) => Some(&r.history),
+            RoundObservation::Publication(history) => Some(history),
+            _ => None,
+        };
+        let throttled = || history.is_some_and(|budget| budget.blocked());
         if targets.is_empty() {
             return Ok((
                 false,
@@ -695,10 +699,10 @@ impl Node {
         let mut quiet = true;
         let mut proofs = Vec::new();
         for recipient in &targets {
+            if throttled() {
+                return Err(SessionError::ResourceUnavailable);
+            }
             if let Some(progress) = replay {
-                if throttled() {
-                    return Err(SessionError::ResourceUnavailable);
-                }
                 progress.start_relay();
             }
             let candidates = {
@@ -735,8 +739,8 @@ impl Node {
                     quiet = false;
                     continue;
                 }
-                let result = if matches!(mode, RoundObservation::Publication) {
-                    self.observe_history_publication(&mut channel, recipient, conv)
+                let result = if let RoundObservation::Publication(budget) = mode {
+                    self.observe_history_publication(&mut channel, recipient, conv, budget)
                         .await
                         .map(|(events, observation, proofs)| (events, observation, proofs, false))
                 } else {
@@ -752,7 +756,7 @@ impl Node {
                         })
                 };
                 let Ok((events, observation, round_proofs, held)) = result else {
-                    if throttled() {
+                    if history.is_some_and(|budget| budget.refused_at().is_some()) {
                         return Err(SessionError::ResourceUnavailable);
                     }
                     quiet = false;

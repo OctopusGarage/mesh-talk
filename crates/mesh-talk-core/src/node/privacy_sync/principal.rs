@@ -1174,6 +1174,32 @@ impl Preparation {
                 }
             };
             if let Some(batch) = batch {
+                // Read immutable facts under one source guard, after releasing
+                // the log. Exclude broken chains up front, but a possible
+                // parent must still be accepted in rank order below. Closing
+                // views keep their individual ancestry checks.
+                let mut authorized = None;
+                if let Some(Principal::Modern {
+                    projection,
+                    closing: false,
+                    ..
+                }) = &self.principal
+                {
+                    let mut candidates = [None; MAX_MESSAGE_RUN];
+                    for (index, (header, parents)) in batch.iter().enumerate() {
+                        let parents = parents.as_ref().ok_or(LogError::StaleCursor)?;
+                        if parents.closed
+                            || parents
+                                .after
+                                .is_some_and(|id| candidates[..index].contains(&Some(id)))
+                        {
+                            candidates[index] = Some(header.id);
+                        }
+                    }
+                    if candidates.iter().any(Option::is_some) {
+                        authorized = Some(projection.authorized_page(candidates)?);
+                    }
+                }
                 let mut work = PreparationStep::default();
                 for (header, parents) in batch {
                     let parents = parents.ok_or(LogError::StaleCursor)?;
@@ -1185,7 +1211,7 @@ impl Preparation {
                             .is_some_and(|id| pending.iter().any(|row| row.header.id == id));
                     let step = if accepted_parent {
                         self.active = Some(Active::new(header));
-                        self.finish_row(store, pending, false)?
+                        self.finish_row(store, pending, false, authorized.as_ref())?
                     } else {
                         self.advance()
                     };
@@ -1205,7 +1231,7 @@ impl Preparation {
                 debug_assert_eq!(public_rows.len(), skipped);
                 for row in public_rows {
                     self.active = Some(Active::new(row));
-                    self.finish_row(store, pending, false)?;
+                    self.finish_row(store, pending, false, None)?;
                 }
             }
             self.active = header.map(Active::new);
@@ -1428,7 +1454,7 @@ impl Preparation {
                 ..Default::default()
             });
         }
-        self.finish_row(store, pending, future)
+        self.finish_row(store, pending, future, None)
     }
 
     fn finish_row(
@@ -1436,6 +1462,7 @@ impl Preparation {
         store: &GuardedSyncStore<'_>,
         pending: &mut Vec<SelectionRow>,
         future: bool,
+        authorized: Option<&[Option<EventId>; MAX_MESSAGE_RUN]>,
     ) -> Result<PreparationStep, LogError> {
         let active = self.active.as_mut().expect("active header");
         let header = active.header;
@@ -1501,7 +1528,11 @@ impl Preparation {
                 closing,
                 ..
             } => {
-                projection.is_authorized(header.id)?
+                let allowed = match authorized {
+                    Some(page) => page.contains(&Some(header.id)),
+                    None => projection.is_authorized(header.id)?,
+                };
+                allowed
                     && (!*closing
                         || store
                             .node
@@ -1582,6 +1613,129 @@ mod parking_tests {
         eventlog::sync::range::RangeProgress,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[tokio::test]
+    async fn participant_network_modern_page_keeps_parent_and_authority_fences() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let channel = node
+            .create_account_channel_invited_if("Page", vec![], |commit| commit())
+            .await
+            .unwrap();
+        let controls = node.log.lock().unwrap().events(&channel).unwrap().len();
+        for _ in 0..8 {
+            node.append_event(channel, EventKind::Message, vec![1])
+                .unwrap();
+        }
+        // The nonmember's row and its dependent child cannot enter the selection.
+        let denied = {
+            let mut log = node.log.lock().unwrap();
+            let (parents, clock) = log.prepare(&channel).unwrap();
+            let event = Event::new(
+                &peer,
+                channel,
+                1,
+                parents,
+                clock,
+                1,
+                EventKind::Message,
+                vec![2],
+            );
+            let id = event.id;
+            log.append_durable(event).unwrap();
+            id
+        };
+        node.append_event(channel, EventKind::Message, vec![3])
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = store.open_view(&channel).unwrap();
+        let mut prep = Preparation::default();
+        let mut pending = Vec::new();
+        for _ in 0..128 {
+            if prep.phase == Phase::Classify {
+                break;
+            }
+            prep.step_inner(&store, &view, Default::default(), &mut pending)
+                .unwrap();
+        }
+        assert!(prep.phase == Phase::Classify);
+        prep.principal = Some(
+            store
+                .channel_principal(channel, true, false, None, None)
+                .unwrap(),
+        );
+        assert!(matches!(
+            prep.principal,
+            Some(Principal::Modern { closing: false, .. })
+        ));
+        prep.phase = Phase::Rows;
+        for _ in 0..128 {
+            if prep.rank == controls as i64 {
+                break;
+            }
+            prep.row_step(&store, &view, Default::default(), &mut pending)
+                .unwrap();
+        }
+        assert_eq!(prep.rank, controls as i64);
+        let staged = pending.len();
+        let unit = std::mem::size_of::<SelectionRow>();
+        let budget = PreparationBudget {
+            rows: 8,
+            edges: 8,
+            bytes: 8 * (unit + 64),
+        };
+        let before = READ_GUARDS.get();
+        let page = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            2,
+            "one rank guard and one projection guard"
+        );
+        assert_eq!((page.rows, page.edges, page.bytes), (8, 8, budget.bytes));
+        assert_eq!(pending.len(), staged + 8);
+        let accepted = pending.last().unwrap().header.id;
+        let before = READ_GUARDS.get();
+        let rejected = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 2);
+        assert_eq!(
+            (rejected.rows, rejected.edges, pending.len()),
+            (2, 2, staged + 8)
+        );
+        // Revisit the same eight ranks without the staged control parent.
+        // No descendant can become reachable, so no projection read is needed.
+        prep.rank = controls as i64;
+        pending.clear();
+        let before = READ_GUARDS.get();
+        let rejected = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!((rejected.rows, rejected.edges, pending.len()), (8, 8, 0));
+        let Some(Principal::Modern { projection, .. }) = prep.principal else {
+            unreachable!()
+        };
+        let ids = [Some(denied), None, Some(accepted)];
+        assert_eq!(
+            projection.authorized_page(ids).unwrap(),
+            [None, None, Some(accepted)]
+        );
+        node.append_event(channel, EventKind::Message, vec![4])
+            .unwrap();
+        assert!(matches!(
+            projection.authorized_page(ids),
+            Err(LogError::StaleCursor)
+        ));
+    }
 
     #[tokio::test]
     async fn participant_network_future_run_obeys_bytes_rows_and_membership_boundary() {

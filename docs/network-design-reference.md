@@ -2397,6 +2397,9 @@ history work while retaining the favorites error. Without pending history work,
 that error waits for the next normal wake or repair tick instead of creating a
 busy retry loop. Saved Messages participates in the same bounded UI history
 reconciliation even when the own account is absent from the contact roster.
+An unreadable Favorites protection source aborts the page before either
+peer can claim a complete comparison. Retain the current exclusion of known
+protected sources. See [Favorites synchronization](features/favorites.md#synchronization).
 
 Every account-target enqueue persists verified recipient and sibling fanout
 bindings before constructing immutable delivery destinations. Acceptance cannot
@@ -3541,6 +3544,20 @@ nonregressing floors. Preserve holes in the selection. No budget state
 survives worker retirement. Direct synchronization, explicit confirmation,
 profile publication, inbox drains and file dispatch have separate owners.
 
+The account operation queue has an independent window of the same size
+shared by both workers. Apply it to background publication on both mailbox
+generations, including when the latest committed message still needs a
+custody check. Only the matching, unexpired live request bypasses this
+history window. Preserve the final exact confirmation and the original
+fanout revision across local refusals. The account queue retains a starting
+recipient index only while pending. It never infers custody from that index.
+
+The runtime profile publisher uses the peer's device DM for relay fallback.
+Its concurrent attempts share a third independent window of the same size
+for modern history work. Preserve the order, receipt and quiet-proof rules
+of both mailbox generations. Return a local refusal to the profile owner
+with its release time. Direct profile delivery retains its own admission.
+
 When the runtime history cache is full, first find an eligible inactive
 owner. If admission would block, leave both hint queues untouched.
 Otherwise claim the incoming scope's completion or continuation before
@@ -3612,6 +3629,10 @@ parent membership and the unresolved parent identity. The participant checks
 earlier accepted rows in the same turn before deciding each child. Release
 storage before evaluating live authority. No run crosses a preparation step,
 a receipt classification or a membership change.
+In a non-closing Modern run, use one source check for the bounded set of
+historical event permissions. Match the exact event ID and retain live device
+checks for each row. Discard all answers on return. Closing views retain
+individual ancestry checks.
 Requested exports and receiver range preparation validate the view on entry
 before checking readiness. A nested preparation step in that same synchronous
 turn compares the validated observation with the resulting state and checks

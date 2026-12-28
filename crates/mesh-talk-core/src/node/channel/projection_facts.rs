@@ -225,8 +225,33 @@ impl ProjectionFacts {
             value.map(|value|value.try_into().map(EventId::new).map_err(|_|invalid("invalid authority event identity"))).transpose()
         })
     }
-    pub(super) fn is_authorized(&self, event: EventId) -> Result<bool, LogError> {
-        self.profile.database().read(|c| { self.guard_on(c)?; c.query_row("SELECT EXISTS(SELECT 1 FROM channel_event_authority WHERE job=?1 AND channel=?2 AND event=?3 AND allowed=1)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),event.as_bytes().as_slice()],|r|r.get(0)).map_err(Into::into) })
+    pub(super) fn authorized_page<const N: usize>(
+        &self,
+        mut events: [Option<EventId>; N],
+    ) -> Result<[Option<EventId>; N], LogError> {
+        self.profile.database().read(|c| {
+            self.guard_on(c)?;
+            let mut lookup = c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM channel_event_authority
+                 WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)
+                 AND event=CAST(?3 AS BLOB) AND allowed=1)",
+            )?;
+            for slot in &mut events {
+                let Some(event) = *slot else { continue };
+                let allowed: bool = lookup.query_row(
+                    params![
+                        self.job.as_slice(),
+                        self.channel.as_bytes().as_slice(),
+                        event.as_bytes().as_slice()
+                    ],
+                    |r| r.get(0),
+                )?;
+                if !allowed {
+                    *slot = None;
+                }
+            }
+            Ok(events)
+        })
     }
     pub(super) fn parents_authorized(
         &self,

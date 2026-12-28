@@ -51,10 +51,16 @@ impl Node {
                 for (_, record) in store
                     .current
                     .range::<String, _>((after.as_ref().map_or(Unbounded, Excluded), Unbounded))
-                    .filter(|(_, record)| !node.favorite_has_protected_content(&record.favorite))
-                    .take(PAGE + 1)
                 {
+                    // The digest covers the entire store. A failed eligibility
+                    // read must not certify a page with a missing record.
+                    if node.favorite_protection(&record.favorite)? {
+                        continue;
+                    }
                     records.push(record.clone());
+                    if records.len() > PAGE {
+                        break;
+                    }
                 }
                 Ok((records, digest))
             })
@@ -215,13 +221,17 @@ impl Node {
                                 "favorites sync policy changed".into(),
                             ));
                         }
-                        let records: Vec<_> = records
-                            .into_iter()
-                            .filter(|record| !node.favorite_has_protected_content(&record.favorite))
-                            .collect();
+                        // Finish all fallible source checks before the first
+                        // durable merge, including for the last row of a page.
+                        let mut eligible = Vec::with_capacity(records.len());
+                        for record in records {
+                            if !node.favorite_protection(&record.favorite)? {
+                                eligible.push(record);
+                            }
+                        }
                         let mut store = node.favorites.lock().expect("favorites mutex");
                         let mut changed = false;
-                        for record in records {
+                        for record in eligible {
                             changed |= store.merge(record).map_err(NodeError::Log)?;
                         }
                         node.favorite_media
@@ -245,6 +255,119 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::super::selection_tests::{sibling_nodes, sibling_peer};
+
+    #[tokio::test]
+    async fn stale_favorite_source_on_either_sibling_cannot_complete_or_partially_import_a_page() {
+        use crate::node::{FavoriteMessage, FavoriteSource, MessageFavorite};
+
+        for stale_sender in [true, false] {
+            let (_dir, source, receiver) = sibling_nodes();
+            for node in [&source, &receiver] {
+                node.set_device_sync_category(super::SyncCategory::History, true)
+                    .unwrap();
+            }
+            let (stale, ready) = if stale_sender {
+                (&source, &receiver)
+            } else {
+                (&receiver, &source)
+            };
+            let group = ready
+                .create_account_channel_invited_if("pending checkpoint", vec![], |commit| commit())
+                .await
+                .unwrap();
+            // A retained membership event without its checkpoint fences history.
+            for event in ready.log.lock().unwrap().events(&group).unwrap() {
+                stale.log.lock().unwrap().append(event).unwrap();
+            }
+            // Independent snapshots may outlive the original bodies. The second
+            // sorts after an eligible row so an incremental merge would leak it.
+            for (index, target) in [
+                (1u8, hex::encode([7; 32])),
+                (2, hex::encode(group.as_bytes())),
+            ] {
+                let id = hex::encode([index; 32]);
+                let favorite = MessageFavorite {
+                    id: id.clone(),
+                    source: FavoriteSource {
+                        kind: "channel".into(),
+                        target,
+                        message_ids: vec![id.clone()],
+                    },
+                    source_label: String::new(),
+                    metadata: Default::default(),
+                    messages: vec![FavoriteMessage {
+                        id,
+                        who: source.user_id(),
+                        sender_name: String::new(),
+                        text: "snapshot".into(),
+                        wall_clock: 1,
+                        expires_at_ms: None,
+                        sticker: None,
+                        file: None,
+                    }],
+                    saved_at_ms: 1,
+                    revision: 1,
+                    device_id: source.user_id(),
+                };
+                assert!(!ready.favorite_protection(&favorite).unwrap());
+                if index == 2 {
+                    assert!(matches!(
+                        stale.favorite_protection(&favorite),
+                        Err(super::NodeError::Log(
+                            crate::eventlog::LogError::StaleCursor
+                        ))
+                    ));
+                }
+                source
+                    .favorites
+                    .lock()
+                    .unwrap()
+                    .merge(super::FavoriteRecord {
+                        generation: 1,
+                        favorite,
+                        removed: false,
+                    })
+                    .unwrap();
+            }
+            let digest = source.favorites.lock().unwrap().digest();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let peer = sibling_peer(&receiver, &source, listener.local_addr().unwrap());
+            let pull = || async {
+                let serve = async {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let channel = source.privacy_accept(stream).await.unwrap();
+                    source.serve_connection(channel).await;
+                };
+                let mut supported = false;
+                let (_, result) = tokio::join!(
+                    serve,
+                    receiver.pull_message_favorites_page_at_digest(
+                        &peer,
+                        None,
+                        [0; 32],
+                        &mut supported
+                    )
+                );
+                result
+            };
+            assert!(pull().await.is_err());
+            assert!(receiver.favorites.lock().unwrap().current.is_empty());
+            for _ in 0..256 {
+                let log = stale.log.lock().unwrap();
+                if stale
+                    .channel_checkpoints
+                    .project_step(log.repository().unwrap(), &stale.identity, group)
+                    .unwrap()
+                {
+                    break;
+                }
+            }
+            assert!(stale.channel_checkpoints.history_read_ready(group).unwrap());
+            assert_eq!(pull().await.unwrap(), (None, digest));
+            assert_eq!(receiver.favorites.lock().unwrap().digest(), digest);
+        }
+    }
+
     #[tokio::test]
     async fn favorites_sync_excludes_known_protected_sources_on_send_and_receive() {
         for protect_sender in [true, false] {

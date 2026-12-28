@@ -247,6 +247,13 @@ every run. Release the guard before applying policy in rank order. A child may
 depend only on a persisted or already accepted parent. Discard the run before
 returning. Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`
 and `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
+For a non-closing Modern run, load historical authorization facts under one
+additional source guard with at most 16 event IDs on the stack. Each candidate
+still costs one indexed lookup. Skip unreachable parent chains. A parent denied
+by that lookup can have up to 15 children already checked in the same run.
+Reapply parent acceptance in order before admitting any child.
+`participant_network_modern_page_keeps_parent_and_authority_fences` requires
+two read guards for eight eligible rows and one for an unreachable run.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise
@@ -430,6 +437,17 @@ continuation with `control_history_budget_` and
 `sparse_history_publication_reuses_only_acknowledged_selections`.
 These are local admission bounds. Measure time to catch up separately
 for long histories, especially across churn and slow routes.
+
+Apply the same two rolling limits independently to the runtime profile
+publisher. The two concurrent attempts share capacity across peers and
+retries. A refusal keeps the current revision pending until the actual
+release time without charging a transport failure. An unchanged profile
+still requires a current proof. Exercise
+`profile_publication_unchanged_relay_round_uses_quiet_deadline`,
+`profile_publication_quiet_retains_recovery_and_rejects_stale_owner` and
+`control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page`.
+The 71-row fixture checks 64, seven and zero pre-upload probes on successive
+attempts. This bounds bursts. Long DM catch-up can span several windows.
 
 Only an active history publication can have a window of up to eight
 outstanding exact checks on a host TCP stream. Keep the current page
@@ -2543,6 +2561,19 @@ wake generic group recovery for the same unfinished exchange. Phase coalescing
 must yield before a remaining allowance falls below the next phase's minimum;
 it must never turn a valid full budget into an invalid sub-budget.
 
+On startup and during retries the two account workers together admit at
+most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.
+This window is independent of the channel control worker. Keep two bounded
+timestamp queues and one deadline for the account queue, one relay position
+per pending group and at most two active decisions. No periodic work runs
+for an empty queue. Grant live priority only to the original 15-second
+request. A long recovery can take more windows. Check this separately from
+interactive delivery. Exercise
+`account_recovery_shares_history_limits_and_rotates_only_attempted_relays`
+and `account_recovery_resumes_partial_recipient_beyond_view_capacity`
+and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`
+alongside the interrupted publication and segmented repair fixtures.
+
 Relay mailbox delta cutoffs use the mailbox's indexed maximum commit ordinal,
 not the event domain's global ordinal. An append to another mailbox therefore
 leaves a completed idle cursor unchanged without reading bodies or writing SQL.
@@ -2853,8 +2884,13 @@ already finished, run live admission immediately after the cooperative
 yield, ahead of any payload or wire work. Preserve the checks at every
 external boundary. A declined or failed check aborts the transfer.
 `private_file_history_continuation_rechecks_consent_after_yield_before_io`
-checks five consent guards on a cold continuation and one on rejection
-with no additional mailbox entries. Check terminal custody independently.
+checks four consent guards on a cold continuation, three on a known wrapper
+hit, and one when admission fails after yielding. A refusal during the
+reply must stop progress. For a two-part dispatch the head admission also
+validates a positive tail reply. Exercise three checks on two positive replies,
+missing parts and withdrawal with
+`file_dispatch_segment_probes_recheck_each_reply_before_progress`.
+Check terminal custody independently.
 
 ### Account channel invalidations
 

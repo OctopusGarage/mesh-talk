@@ -1155,6 +1155,11 @@ otherwise concurrent futures. The held-early-probe regression requires the exact
 signed receipt and Delivered before releasing the other connection, while the
 held-all-receipts control still requires Awaiting despite positive custody.
 
+Keep a denied record distinct from a failed eligibility read. Both must
+withhold content, but a read error cannot certify a page or advance its
+digest. Exercise the failure at sender and receiver and retry without
+changing the source, as in the [Favorites exchange](features/favorites.md#synchronization).
+
 Do not encode failed, unchanged and completed work as one empty-result boolean
 when their retry policies differ. A qualified unchanged result needs fresh exact
 source and authority evidence after all awaited stages; a denied or incomplete
@@ -3406,6 +3411,13 @@ the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
 Count statement executions inside a shared guard. Each completed autocommit
 statement can end a WAL read even when the connection mutex stays locked.
+Share immutable membership facts only within one bounded selection step.
+Check parent acceptance in order even if a child's fact is already available.
+Test a rejected parent and a changed source with
+`participant_network_modern_page_keeps_parent_and_authority_fences`.
+Adjacent checks may coincide only when no effect or suspension intervenes.
+Exercise withdrawal both during a reply and across a yield before reusing
+an admission check, as in the private file history continuation tests.
 For a fixed set of latest ranks, keep one bounded seek per kind in the same
 statement. Check missing kinds, independent replica activity and VM steps
 with skewed data as in `channel_rank_queries_bound_execution_and_keep_replica_separate`.
@@ -3416,6 +3428,11 @@ Seek the file or event before matching recipient rows and recheck the binding
 inside the write transaction. See the file book `group_custody_dispatch_` tests.
 
 A retry for one failed member should not reopen all successful routes.
+Apply the scheduler's bounds to every background caller, including replay
+of a persisted request with a target ID. Only a live request can grant
+interactive priority. Exercise concurrent workers, exhaustion, a new
+revision and resumption on the owning queue. See the account fanout tests
+and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`.
 The group control owner keeps bounded, expiring scheduling progress by
 device and by transport path. Validate the original target set, clear
 progress on fresh inputs and retain the normal repair path. Verify with

@@ -456,19 +456,41 @@ pub(in crate::node) struct ControlReplayTargets {
     direct: std::sync::atomic::AtomicU32,
     relay: std::sync::atomic::AtomicU32,
     first_relay: usize,
-    attempted: std::sync::atomic::AtomicBool,
+    attempted: std::sync::atomic::AtomicUsize,
 }
 
 impl ControlReplayTargets {
     const GROUPS: usize = 32;
     const DEVICES: usize = u32::BITS as usize;
 
+    // Account retries can carry a different confirmation target. Retain
+    // only the starting position, never a prior member completion mask.
+    pub(in crate::node) fn account_turn(
+        history: &super::opaque_relay::ControlHistoryBudget,
+        first_relay: usize,
+    ) -> Self {
+        Self {
+            first_relay,
+            ..Self::new(history, &[])
+        }
+    }
+
+    pub(in crate::node) fn next_account_relay(&self) -> Option<usize> {
+        let attempted = self.attempted.load(std::sync::atomic::Ordering::Relaxed);
+        // Resume the interrupted recipient before a large rotation displaces
+        // its partial rank page. A failed route instead yields to its successor.
+        (attempted != 0).then(|| {
+            let advance = attempted - usize::from(self.history.refused_at().is_some());
+            self.first_relay.wrapping_add(advance)
+        })
+    }
+
     pub(in crate::node) fn new(
         history: &super::opaque_relay::ControlHistoryBudget,
         members: &[PublicIdentity],
     ) -> Self {
         Self {
-            history: history.clone(),
+            history: history.new_attempt(),
             members: if members.len() <= Self::DEVICES {
                 members.to_vec()
             } else {
@@ -517,7 +539,7 @@ impl ControlReplayTargets {
 
     pub(in crate::node) fn start_relay(&self) {
         self.attempted
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(in crate::node) fn finish_relay(&self, peer: &PublicIdentity) {
@@ -590,7 +612,10 @@ impl ChannelControlReplay {
             .get(group.as_bytes())
             .copied()
             .unwrap_or_default();
-        *targets.attempted.get_mut() = false;
+        *targets.attempted.get_mut() = 0;
+        if targets.history.refused_at().is_some() {
+            targets.history = self.history.new_attempt();
+        }
         targets
     }
 
@@ -601,7 +626,7 @@ impl ChannelControlReplay {
         // together could repeatedly skip the same recipient on every wrap.
         if !self.gave_priority
             && self.selected_groups.is_empty()
-            && targets.attempted.load(std::sync::atomic::Ordering::Relaxed)
+            && targets.attempted.load(std::sync::atomic::Ordering::Relaxed) != 0
         {
             self.gave_priority = true;
             self.last_first_group = Some(*group.as_bytes());
@@ -4349,6 +4374,17 @@ impl Node {
         members: &'a [PublicIdentity],
         event: Option<EventId>,
     ) -> impl std::future::Future<Output = FanoutProgress> + Send + 'a {
+        self.distribute_channel_confirming_with_recovery(channel, members, event, None)
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn distribute_channel_confirming_with_recovery<'a>(
+        self: &'a Arc<Self>,
+        channel: ConversationId,
+        members: &'a [PublicIdentity],
+        event: Option<EventId>,
+        recovery: Option<&'a ControlReplayTargets>,
+    ) -> impl std::future::Future<Output = FanoutProgress> + Send + 'a {
         let origin = std::panic::Location::caller();
         async move {
             self.observe_distribution_origin(origin, true);
@@ -4367,7 +4403,7 @@ impl Node {
                 log::warn!("accepted channel control preparation deferred: {error}");
                 return FanoutProgress::Deferred;
             }
-            self.distribute_channel_targets_outcome(channel, members, None, true, event, None)
+            self.distribute_channel_targets_outcome(channel, members, None, true, event, recovery)
                 .await
                 .progress()
         }
@@ -5773,7 +5809,8 @@ impl Node {
                         )
                         .await;
                     // Local exhaustion leaves work pending without blaming this office.
-                    if result.is_err() && replay.is_some_and(|targets| targets.history.resume_at().is_some()) {
+                    if matches!(result, Err(super::session::SessionError::ResourceUnavailable))
+                        && replay.is_some_and(|targets| targets.history.refused_at().is_some()) {
                         deferred.store(true, std::sync::atomic::Ordering::Relaxed);
                         return;
                     }

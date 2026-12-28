@@ -3216,7 +3216,12 @@ async fn history_publication_legacy_round_never_qualifies_quiet() {
                 .await
                 .unwrap();
         let (_, observation, proofs) = node
-            .observe_history_publication(&mut channel, &recipient.public(), conversation)
+            .observe_history_publication(
+                &mut channel,
+                &recipient.public(),
+                conversation,
+                &Default::default(),
+            )
             .await
             .unwrap();
         drop(channel);
@@ -3404,7 +3409,7 @@ async fn control_history_budget_shares_sliding_limits_without_partial_windows() 
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     other.admit(limit - 9, |w| &mut w.probes).unwrap();
     assert!(first.admit(2, |w| &mut w.probes).is_err());
-    assert_eq!(other.0.lock().unwrap().probes.len(), limit - 1);
+    assert_eq!(other.window.lock().unwrap().probes.len(), limit - 1);
     // No window reset at an arbitrary wall-clock boundary. Only the first
     // eight reservations become reusable after the next 29 seconds.
     tokio::time::advance(std::time::Duration::from_secs(29)).await;
@@ -3505,7 +3510,7 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
                     ]
                 );
                 assert_eq!(
-                    budget.0.lock().unwrap().probes.len(),
+                    budget.window.lock().unwrap().probes.len(),
                     ControlHistoryBudget::LIMIT
                 );
                 assert_eq!(stored.len(), 2);
@@ -3516,7 +3521,77 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_limits_account_recovery_even_with_a_confirmation_target() {
+    let (_directory, node, remote, conversation, target) = cold_history(7);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    let relay = DeviceIdentity::generate();
+    let live = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    budget.exhaust_selection_for_test();
+    let recovery = crate::node::channels::ControlReplayTargets::account_turn(&budget, 0);
+    for (index, (route, mode)) in [
+        (&relay, RoundObservation::ControlReplay(&recovery)),
+        (&live, RoundObservation::None),
+        (&relay, RoundObservation::ControlReplay(&recovery)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 2 {
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+        }
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), route).await;
+        let mailbox = RelayMailbox::new(&node.identity, &peer, &route.public()).unwrap();
+        let scope = mailbox.id();
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                target,
+                MailboxIntent::HistoryPublication,
+                mode,
+            )
+            .await;
+        drop(channel);
+        let (_, observed) = task.await.unwrap();
+        let stored = office.mailbox_delta_page(&scope, None, 64).unwrap().ids;
+        if index == 0 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+            assert!(observed.is_empty() && stored.is_empty());
+        } else {
+            let result = result.unwrap();
+            assert!(result.confirmed);
+            assert_eq!(stored.len(), 7);
+            let (_, outer) = result
+                .selected
+                .iter()
+                .find(|(id, _)| Some(*id) == target)
+                .unwrap();
+            assert!(observed.contains(&(scope, *outer, true)));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
+    assert_history_budget_continuation(false).await;
+    assert_history_budget_continuation(true).await;
+}
+
+async fn assert_history_budget_continuation(profile: bool) {
     let limit = ControlHistoryBudget::LIMIT;
     let (_directory, node, remote, conversation, _) = cold_history((limit + 7) as u64);
     let root = tempfile::tempdir().unwrap();
@@ -3542,10 +3617,15 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
     .await;
     let relay = DeviceIdentity::generate();
     let budget = ControlHistoryBudget::default();
-    let replay =
-        crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
     let mut checked = HashSet::new();
     for (turn, expected) in [limit, 7, 0].into_iter().enumerate() {
+        let replay =
+            crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+        let mode = if profile {
+            RoundObservation::Publication(&replay.history)
+        } else {
+            RoundObservation::ControlReplay(&replay)
+        };
         let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
         let result = node
             .opaque_mailbox_round_confirmed_observing(
@@ -3555,7 +3635,7 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
                 RelayMailbox::federated(&node.identity, &peer).unwrap(),
                 None,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::ControlReplay(&replay),
+                mode,
             )
             .await;
         drop(channel);
@@ -3573,12 +3653,131 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
                 Err(crate::node::session::SessionError::ResourceUnavailable)
             ));
             assert!(budget.resume_at().is_some());
+            assert_eq!(replay.history.refused_at(), budget.resume_at());
             tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         } else {
             assert!(result.is_ok());
         }
     }
     assert_eq!(checked.len(), limit + 7);
+}
+
+#[tokio::test]
+async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::node::session::{SessionError, durable_have_response_for_test};
+
+    let (_directory, node, remote, conversation, _) = cold_history(0);
+    let peer = remote.public();
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![7; 62_000],
+    );
+    let inner = event.id;
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let [tail, head] = mailbox.segment_event(&event).unwrap();
+    node.log.lock().unwrap().append_durable(event).unwrap();
+
+    // The first publication learns the shape. Later offices retain only
+    // the tail or neither part, without sharing any dispatch certificate.
+    for held in [2, 1, 0] {
+        let root = tempfile::tempdir().unwrap();
+        let mut office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let relay = DeviceIdentity::generate();
+        if held == 2 {
+            recorded_scope_exchange(
+                &node,
+                office.clone(),
+                &relay,
+                &peer,
+                conversation,
+                true,
+                None,
+                MailboxIntent::HistoryPublication,
+            )
+            .await;
+        } else if held == 1 {
+            office.ingest(tail.clone()).unwrap();
+        }
+
+        // Invalidate a positive tail before the head, then exercise the last
+        // reply on each path (positive head, missing head or missing tail).
+        let attempts = match held {
+            2 => vec![Some(tail.id), Some(head.id), None],
+            1 => vec![Some(head.id), None],
+            _ => vec![Some(tail.id), None],
+        };
+        for revoke in attempts {
+            let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+            if let Some(target) = revoke {
+                let source = node.clone();
+                channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                    if !sent
+                        && durable_have_response_for_test(bytes)
+                            .is_some_and(|(_, part, _)| part == target)
+                    {
+                        source.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+            }
+            incremental::HISTORY_PROBE_CHECKS.set(0);
+            let result = node
+                .opaque_mailbox_round_confirmed(
+                    &mut channel,
+                    &peer,
+                    Some(conversation),
+                    RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                    None,
+                    MailboxIntent::FileDispatch,
+                )
+                .await;
+            drop(channel);
+            let (_, probes) = task.await.unwrap();
+            let first = (mailbox.id(), tail.id, held > 0);
+            let second = (mailbox.id(), head.id, held == 2);
+            if let Some(part) = revoke {
+                assert!(matches!(
+                    result,
+                    Err(SessionError::Store(LogError::StaleCursor))
+                ));
+                if part == tail.id {
+                    assert_eq!(probes, [first]);
+                } else {
+                    assert_eq!(probes, [first, second]);
+                }
+                assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), probes.len() + 1);
+                assert_eq!(
+                    office.durable_have(&mailbox.id(), &tail.id).unwrap(),
+                    held > 0
+                );
+                assert_eq!(
+                    office.durable_have(&mailbox.id(), &head.id).unwrap(),
+                    held == 2
+                );
+            } else {
+                assert!(result.unwrap().contains(&(inner, head.id)));
+                if held == 2 {
+                    assert_eq!(probes, [first, second]);
+                    assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), 3);
+                }
+                for part in [tail.id, head.id] {
+                    assert!(office.durable_have(&mailbox.id(), &part).unwrap());
+                }
+            }
+        }
+    }
 }
 
 #[tokio::test]

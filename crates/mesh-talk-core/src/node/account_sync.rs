@@ -3575,6 +3575,7 @@ impl Node {
                 document_owners.insert(task.id(), owner);
             }
             while let Some(group) = fanout.start_next() {
+                let recovery = fanout.recovery_targets(group);
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
                     return;
@@ -3602,7 +3603,9 @@ impl Node {
                         return (group, super::channels::FanoutProgress::Deferred);
                     }
                     let members = node.channel_members(group);
-                    let deferred = node.distribute_account_group_effects(group, &members).await;
+                    let deferred = node
+                        .distribute_account_group_effects_with_recovery(group, &members, &recovery)
+                        .await;
                     (group, deferred)
                 }));
                 fanout_owners.insert(task.id(), group);

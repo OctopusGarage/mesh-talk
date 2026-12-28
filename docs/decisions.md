@@ -44,6 +44,22 @@ Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
 snapshot cannot authorize a retry or merge. This avoids an idle polling loop
 and keeps the existing first-failure workflow as the only automated retry owner.
 
+## Distinguish live sends from journal recovery
+
+A confirmation target survives the original interactive request. Give
+background account fanout its own shared rolling history budget, including
+targeted recovery. The profile publisher also needs its own window because
+its relay fallback can visit DM history. Keep exact custody checks and
+direct sends independent.
+See [scheduled work](architecture/scheduled-work.md).
+
+## Scope repeated authorization work to the current step
+
+Read immutable event permissions together for a bounded ordinary message
+run. Keep live checks on each device and dependent child. A relay reply may
+share the next immediate admission check only before any effect or wait.
+See the [selection and transfer limits](performance-requirements.md).
+
 ## Select attachment work when the consumer needs it
 
 Discovery queues bounded offer references. The incremental sender resolves a

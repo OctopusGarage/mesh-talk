@@ -373,10 +373,20 @@ impl ChannelMembershipProjection {
         &self,
         event: EventId,
     ) -> Result<bool, crate::eventlog::LogError> {
+        Ok(self.authorized_page([Some(event)])?[0].is_some())
+    }
+
+    /// Filter just this caller's bounded set of event IDs. Empty slots need
+    /// no lookup and no result survives in the projection.
+    pub(in crate::node) fn authorized_page<const N: usize>(
+        &self,
+        events: [Option<EventId>; N],
+    ) -> Result<[Option<EventId>; N], crate::eventlog::LogError> {
+        const { assert!(N <= crate::eventlog::repository::selection::MAX_MESSAGE_RUN) };
         if let Some(history) = &self.historical {
-            history.is_authorized(event)
+            history.authorized_page(events)
         } else {
-            Ok(self.authorized.contains(&event))
+            Ok(events.map(|event| event.filter(|id| self.authorized.contains(id))))
         }
     }
 }

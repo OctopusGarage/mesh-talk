@@ -2634,11 +2634,22 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
             .routing_cost(&peer.public, peer.addr)
             .is_some_and(|cost| cost <= Duration::from_millis(100))
     );
+    // Another peer exhausted the shared window. A failed direct route
+    // must preserve the pending card and its exact local retry deadline.
+    let full = super::super::opaque_relay::ControlHistoryBudget::default();
+    full.exhaust_selection_for_test();
+    let retry = full.resume_at().unwrap().into_std();
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
+        Box::pin(node.deliver_profile_observing(&peer, conversation, &full.new_attempt())).await,
+        super::super::profile_io::ProfilePublicationOutcome::LimitedUntil(retry)
+    );
+    let history = super::super::opaque_relay::ControlHistoryBudget::default();
+    assert_eq!(
+        Box::pin(node.deliver_profile_observing(&peer, conversation, &history.new_attempt())).await,
         super::super::profile_io::ProfilePublicationOutcome::Complete
     );
-    let second = Box::pin(node.deliver_profile_observing(&peer, conversation)).await;
+    let second =
+        Box::pin(node.deliver_profile_observing(&peer, conversation, &history.new_attempt())).await;
     assert_eq!(
         second,
         super::super::profile_io::ProfilePublicationOutcome::QualifiedQuiet
@@ -2660,7 +2671,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     let owner = published[&uid].owner.clone();
     finish_profile_publication(&mut published, &uid, &owner, second, now);
     let (_, empty, _) = node
-        .replicate_profile_observing(conversation, Vec::new(), None, None, true)
+        .replicate_profile_observing(conversation, Vec::new(), &history.new_attempt())
         .await
         .unwrap();
     assert_eq!(
@@ -2672,9 +2683,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         .replicate_profile_observing(
             conversation,
             vec![recipient.public(), other_recipient.public()],
-            None,
-            None,
-            true,
+            &history.new_attempt(),
         )
         .await
         .unwrap();
@@ -2690,9 +2699,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         .replicate_profile_observing(
             conversation,
             vec![recipient.public(), other_recipient.public()],
-            None,
-            None,
-            true,
+            &history.new_attempt(),
         )
         .await
         .unwrap();
@@ -2707,7 +2714,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         super::super::opaque_relay::PublicationObservation::Deferred
     );
     let observation = node
-        .observe_profile_relay(&peer.public, conversation)
+        .observe_profile_relay(&peer.public, conversation, &history.new_attempt())
         .await
         .unwrap();
     assert_eq!(
@@ -2721,7 +2728,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     node.set_post_office_permissions(true, true);
     let observation = node
-        .observe_profile_relay(&peer.public, conversation)
+        .observe_profile_relay(&peer.public, conversation, &history.new_attempt())
         .await
         .unwrap();
     node.set_profile_display_name("New source").unwrap();
@@ -2734,20 +2741,20 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     node.set_post_office_permissions(false, false);
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
+        Box::pin(node.deliver_profile_observing(&peer, conversation, &history.new_attempt())).await,
         super::super::profile_io::ProfilePublicationOutcome::Retry
     );
     node.set_post_office_permissions(true, true);
     relay_owner.abort();
     let _ = relay_owner.await;
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
+        Box::pin(node.deliver_profile_observing(&peer, conversation, &history.new_attempt())).await,
         super::super::profile_io::ProfilePublicationOutcome::Retry,
         "closed relay transport stays retryable"
     );
     *node.roster.lock().unwrap() = Roster::default();
     assert_eq!(
-        node.observe_profile_relay(&peer.public, conversation)
+        node.observe_profile_relay(&peer.public, conversation, &history.new_attempt())
             .await
             .unwrap()
             .0,
@@ -2774,6 +2781,17 @@ fn profile_publication_quiet_retains_recovery_and_rejects_stale_owner() {
     let mut published = std::collections::HashMap::new();
     profile_republish_targets(&mut published, std::slice::from_ref(&peer), 1, scope, now);
     let owner = published[&uid].owner.clone();
+    let at = now + Duration::from_secs(30);
+    finish_profile_publication(
+        &mut published,
+        &uid,
+        &owner,
+        super::super::profile_io::ProfilePublicationOutcome::LimitedUntil(at),
+        now,
+    );
+    assert_eq!(published[&uid].retry_at, Some(at));
+    assert_eq!(published[&uid].failures, 0);
+    assert!(!published[&uid].complete);
     finish_profile_publication(&mut published, &uid, &owner, QualifiedQuiet, now);
     assert!(!published[&uid].complete);
     assert_eq!(published[&uid].failures, 0);

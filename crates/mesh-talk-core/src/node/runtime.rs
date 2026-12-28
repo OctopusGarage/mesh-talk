@@ -267,7 +267,9 @@ fn finish_profile_publication(
     };
     let outcome = complete.into();
     publication.complete = outcome == super::profile_io::ProfilePublicationOutcome::Complete;
-    if outcome == super::profile_io::ProfilePublicationOutcome::QualifiedQuiet {
+    if let super::profile_io::ProfilePublicationOutcome::LimitedUntil(at) = outcome {
+        publication.retry_at = Some(at);
+    } else if outcome == super::profile_io::ProfilePublicationOutcome::QualifiedQuiet {
         publication.retry_at = Some(now + Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS));
     } else if publication.complete {
         publication.failures = 0;
@@ -324,6 +326,9 @@ async fn run_profile_publisher(
         std::collections::HashMap::new();
     let mut in_flight = std::collections::HashSet::new();
     let mut relay_observation = ProfileRelayObservation::default();
+    // Profile cards share a DM history publication. Bound the background
+    // catch-up across peers, both mailbox generations and all route wakes.
+    let history = super::opaque_relay::ControlHistoryBudget::default();
     let mut attempts: FuturesUnordered<
         BoxFuture<
             'static,
@@ -504,8 +509,10 @@ async fn run_profile_publisher(
             in_flight.insert(uid.clone());
             let node = Arc::clone(&node);
             let peer = peer.clone();
+            let attempt = history.new_attempt();
             attempts.push(Box::pin(async move {
-                let complete = Box::pin(node.deliver_profile_observing(&peer, conversation)).await;
+                let complete =
+                    Box::pin(node.deliver_profile_observing(&peer, conversation, &attempt)).await;
                 (uid, owner, complete)
             }));
         }

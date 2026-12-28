@@ -486,7 +486,8 @@ impl Node {
             // Only duplex rounds process consent offers. Ordinary history
             // publication still selects identities, but has no quiet-proof
             // consumer unless the profile publisher requested observation.
-            if p.intent == MailboxIntent::Duplex || matches!(observe, RoundObservation::Publication)
+            if p.intent == MailboxIntent::Duplex
+                || matches!(observe, RoundObservation::Publication(_))
             {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }

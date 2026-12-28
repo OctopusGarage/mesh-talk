@@ -1,6 +1,15 @@
 //! Bounded public fanout scheduling; durable work remains in the source journal.
-use crate::{eventlog::ConversationId, node::channels::FanoutProgress};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::{
+    eventlog::ConversationId,
+    node::{
+        channels::{ControlReplayTargets, FanoutProgress},
+        opaque_relay::ControlHistoryBudget,
+    },
+};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 pub(super) const CAPACITY: usize = 128;
 pub(super) const WORKERS: usize = 2;
@@ -9,12 +18,17 @@ pub(super) const WORKERS: usize = 2;
 struct ActiveFanout {
     refreshed: bool,
     route_retry: Option<tokio::time::Instant>,
+    recovery: Option<Arc<ControlReplayTargets>>,
 }
 /// Only the source journal's bounded group index supplies observations. Remembered
 /// sequences therefore have at most its 100,000 distinct source groups. No event
 /// bodies, transmission confirmations or additional durable jobs live here.
 #[derive(Default)]
 pub(super) struct FanoutQueue {
+    // Both workers draw from the same rolling window, including after a
+    // route wake or a new journal revision. Only pending groups need a turn.
+    history: ControlHistoryBudget,
+    relay_start: HashMap<ConversationId, usize>,
     queued: VecDeque<ConversationId>,
     active: HashMap<ConversationId, ActiveFanout>,
     route_after: HashMap<ConversationId, tokio::time::Instant>,
@@ -84,6 +98,7 @@ impl FanoutQueue {
             self.queued.push_back(group);
         }
         self.retry_at.remove(&group);
+        self.relay_start.remove(&group);
         self.route_after.remove(&group);
         self.seen.insert(group, sequence);
         true
@@ -103,6 +118,17 @@ impl FanoutQueue {
         Some(group)
     }
 
+    pub(super) fn recovery_targets(&mut self, group: ConversationId) -> Arc<ControlReplayTargets> {
+        let active = self.active.get_mut(&group).expect("active account fanout");
+        active
+            .recovery
+            .get_or_insert_with(|| {
+                let first = self.relay_start.get(&group).copied().unwrap_or_default();
+                Arc::new(ControlReplayTargets::account_turn(&self.history, first))
+            })
+            .clone()
+    }
+
     /// Keep the observed revision pending after local admission backpressure.
     /// Overflow returns ownership to the existing durable journal cursor.
     #[cfg(test)]
@@ -118,6 +144,7 @@ impl FanoutQueue {
         let active = self.active.remove(&group).unwrap_or_default();
         if self.queued.len() >= CAPACITY {
             self.seen.remove(&group);
+            self.relay_start.remove(&group);
             self.route_after.remove(&group);
             self.retry_at.remove(&group);
             return false;
@@ -128,6 +155,25 @@ impl FanoutQueue {
         // the old completion and must not inherit its cooldown.
         if !active.refreshed {
             let previous = self.retry_at.get(&group).map_or(0, |(_, seconds)| *seconds);
+            if let Some(turn) = active.recovery {
+                if let Some(next) = turn.next_account_relay() {
+                    self.relay_start.insert(group, next);
+                }
+                // A local reservation refusal is neither peer failure nor a
+                // 500 ms continuation. A new live effect still wakes immediately.
+                if progress == FanoutProgress::Deferred
+                    && let Some(at) = turn.history.refused_at()
+                {
+                    self.retry_at.insert(
+                        group,
+                        (
+                            active.route_retry.map_or(at, |route| route.min(at)),
+                            previous,
+                        ),
+                    );
+                    return true;
+                }
+            }
             let (delay, seconds) = match progress {
                 FanoutProgress::More => (std::time::Duration::from_millis(500), previous),
                 FanoutProgress::Limited => (std::time::Duration::from_secs(300), previous),
@@ -197,6 +243,7 @@ impl FanoutQueue {
     /// Forget its observation so the caller can requeue the journal's latest row.
     pub(super) fn finished(&mut self, group: ConversationId) -> bool {
         self.retry_at.remove(&group);
+        self.relay_start.remove(&group);
         let active = self.active.remove(&group).unwrap_or_default();
         if !active.refreshed
             && let Some(due) = active.route_retry
@@ -249,6 +296,83 @@ mod tests {
         assert!(queue.observe(first, 1));
         assert_eq!(queue.start_next(), None);
         assert!(queue.next_retry().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_recovery_resumes_partial_recipient_beyond_view_capacity() {
+        // More recipients than the heavy and displaced view slots together.
+        // Completing one suffix and refusing the next must keep that next
+        // prefix hot even if the refusal expires before the owner wakes.
+        let history = ControlHistoryBudget::default();
+        let mut first = 0;
+        for recipient in 0..69 {
+            let turn = ControlReplayTargets::account_turn(&history, first);
+            assert!(!turn.history.blocked());
+            if recipient > 0 {
+                turn.start_relay();
+            }
+            turn.start_relay();
+            turn.history.exhaust_selection_for_test();
+            let at = turn.history.resume_at().unwrap();
+            tokio::time::advance(at - tokio::time::Instant::now()).await;
+            assert!(turn.history.resume_at().is_none());
+            assert_eq!(turn.history.refused_at(), Some(at));
+            first = turn.next_account_relay().unwrap();
+            assert_eq!(first, recipient);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_recovery_shares_history_limits_and_rotates_only_attempted_relays() {
+        let mut queue = FanoutQueue::default();
+        let (first, other) = (group(1), group(2));
+        for group in [first, other] {
+            assert!(queue.observe(group, 1));
+            assert_eq!(queue.start_next(), Some(group));
+        }
+        let attempt = queue.recovery_targets(first);
+        let concurrent = queue.recovery_targets(other);
+        attempt.start_relay();
+        attempt.history.exhaust_selection_for_test();
+        let at = concurrent.history.resume_at().unwrap();
+        assert_eq!(attempt.history.refused_at(), Some(at));
+        assert_eq!(attempt.next_account_relay(), Some(0));
+        assert!(queue.defer(first));
+        assert_eq!(queue.next_retry(), Some(at));
+        // A concurrent direct failure still starts ordinary backoff.
+        assert!(queue.defer(other));
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert_eq!(queue.start_next(), Some(other));
+        assert!(queue.recovery_targets(other).history.blocked());
+        assert!(queue.defer(other));
+        assert_eq!(queue.next_retry(), Some(at));
+        assert_eq!(queue.start_next(), None);
+        tokio::time::advance(at - tokio::time::Instant::now()).await;
+        assert_eq!(attempt.history.refused_at(), Some(at));
+        for (group, next) in [(first, 1), (other, 1)] {
+            assert_eq!(queue.start_next(), Some(group));
+            let turn = queue.recovery_targets(group);
+            assert!(turn.history.resume_at().is_none());
+            turn.start_relay();
+            assert_eq!(turn.next_account_relay(), Some(next));
+        }
+        // A new source gets its own starting position and can send live
+        // even while a former attempt's rolling window is exhausted.
+        let turn = queue.recovery_targets(first);
+        turn.history.exhaust_selection_for_test();
+        assert!(turn.history.refused_at().is_some());
+        assert!(queue.observe(first, 2));
+        assert!(queue.defer(first));
+        assert_eq!(queue.start_next(), Some(first));
+        let fresh = queue.recovery_targets(first);
+        assert!(fresh.history.resume_at().is_some());
+        assert!(fresh.history.refused_at().is_none());
+        fresh.start_relay();
+        assert_eq!(fresh.next_account_relay(), Some(1));
+        queue.finished(first);
+        queue.finished(other);
+        assert!(queue.relay_start.is_empty());
+        assert_eq!(queue.next_retry(), None);
     }
 
     #[tokio::test(start_paused = true)]

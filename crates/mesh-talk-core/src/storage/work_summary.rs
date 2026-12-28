@@ -333,7 +333,13 @@ impl fmt::Display for Summary {
         let publication_probes = w.work[Activity::PublicationProbe as usize]
             .saturating_add(w.work[Activity::ReplayProbe as usize])
             .saturating_add(w.work[Activity::AccountProbe as usize]);
-        let file_probes = w.work[Activity::FileProbe as usize];
+        let file_probes = w.work[Activity::FileDmProbe as usize]
+            .saturating_add(w.work[Activity::FileChunkProbe as usize])
+            .saturating_add(w.work[Activity::FileGroupProbe as usize]);
+        // Each completion decision occupies one bucket, including at rollover.
+        let history = |other: Activity, file: Activity| {
+            w.work[other as usize].saturating_add(w.work[file as usize])
+        };
         let probes = duplex_probes
             .saturating_add(publication_probes)
             .saturating_add(file_probes);
@@ -482,18 +488,36 @@ impl fmt::Display for Summary {
                 "group_attempt_timeout",
                 w.work[Activity::GroupAttemptTimeout as usize],
             ),
-            ("history_missing", w.work[Activity::HistoryMissing as usize]),
-            ("history_unknown", w.work[Activity::HistoryUnknown as usize]),
+            (
+                "history_missing",
+                history(Activity::HistoryMissing, Activity::FileHistoryMissing),
+            ),
+            (
+                "history_unknown",
+                history(Activity::HistoryUnknown, Activity::FileHistoryUnknown),
+            ),
             (
                 "history_local_changed",
-                w.work[Activity::HistoryLocalChanged as usize],
+                history(
+                    Activity::HistoryLocalChanged,
+                    Activity::FileHistoryLocalChanged,
+                ),
             ),
             (
                 "history_remote_changed",
-                w.work[Activity::HistoryRemoteChanged as usize],
+                history(
+                    Activity::HistoryRemoteChanged,
+                    Activity::FileHistoryRemoteChanged,
+                ),
             ),
-            ("history_cleared", w.work[Activity::HistoryCleared as usize]),
-            ("history_skipped", w.work[Activity::HistorySkipped as usize]),
+            (
+                "history_cleared",
+                history(Activity::HistoryCleared, Activity::FileHistoryCleared),
+            ),
+            (
+                "history_skipped",
+                history(Activity::HistorySkipped, Activity::FileHistorySkipped),
+            ),
             (
                 "slow_cached_handshake",
                 w.work[Activity::SlowCachedHandshake as usize],
@@ -653,6 +677,39 @@ impl fmt::Display for Summary {
             (
                 "consent_unscoped",
                 w.work[Activity::ConsentUnscoped as usize],
+            ),
+            ("probe_file_dm", w.work[Activity::FileDmProbe as usize]),
+            (
+                "probe_file_chunks",
+                w.work[Activity::FileChunkProbe as usize],
+            ),
+            (
+                "probe_file_group",
+                w.work[Activity::FileGroupProbe as usize],
+            ),
+            (
+                "file_history_missing",
+                w.work[Activity::FileHistoryMissing as usize],
+            ),
+            (
+                "file_history_unknown",
+                w.work[Activity::FileHistoryUnknown as usize],
+            ),
+            (
+                "file_history_local_changed",
+                w.work[Activity::FileHistoryLocalChanged as usize],
+            ),
+            (
+                "file_history_remote_changed",
+                w.work[Activity::FileHistoryRemoteChanged as usize],
+            ),
+            (
+                "file_history_cleared",
+                w.work[Activity::FileHistoryCleared as usize],
+            ),
+            (
+                "file_history_skipped",
+                w.work[Activity::FileHistorySkipped as usize],
             ),
         ] {
             if count != 0 {
@@ -921,7 +978,6 @@ pub(crate) enum Activity {
     ViewPressure,
     ViewDisplaced,
     PublicationProbe,
-    FileProbe,
     ViewRetained,
     ReplayMetadata,
     ReplayNetwork,
@@ -960,6 +1016,15 @@ pub(crate) enum Activity {
     AccountFanoutLimited,
     AccountFanoutDeferred,
     AccountProbe,
+    FileDmProbe,
+    FileChunkProbe,
+    FileGroupProbe,
+    FileHistoryMissing,
+    FileHistoryUnknown,
+    FileHistoryLocalChanged,
+    FileHistoryRemoteChanged,
+    FileHistoryCleared,
+    FileHistorySkipped,
 }
 impl Activity {
     pub(crate) fn group_zero(complete: bool, limited: bool, rejected: bool) -> Self {
@@ -974,7 +1039,7 @@ impl Activity {
         }
     }
 }
-const ACTIVITY_COUNT: usize = Activity::AccountProbe as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::FileHistorySkipped as usize + 1;
 /// Observe one successful participant SQL page, never the keys or digests.
 pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
     if let Some(collector) = COLLECTOR.get() {
@@ -1322,10 +1387,19 @@ mod tests {
         w.work[Activity::DuplexProbe as usize] = 2;
         w.record_activity(Activity::PublicationProbe, 3);
         DbOwner::Account.run(|| {
-            w.record_activity(Activity::FileProbe, 5);
+            w.record_activity(Activity::FileDmProbe, 1);
+            w.record_activity(Activity::FileChunkProbe, 3);
+            w.record_activity(Activity::FileGroupProbe, 1);
             w.record_activity(Activity::ReplayProbe, 7);
             w.record_activity(Activity::PublicationProbe, 11);
         });
+        w.record_activity(Activity::HistoryMissing, 4);
+        w.record_activity(Activity::FileHistoryMissing, 2);
+        w.record_activity(Activity::FileHistoryUnknown, 3);
+        w.record_activity(Activity::FileHistoryLocalChanged, 4);
+        w.record_activity(Activity::FileHistoryRemoteChanged, 5);
+        w.record_activity(Activity::FileHistoryCleared, 6);
+        w.record_activity(Activity::FileHistorySkipped, 7);
         for file in [
             "/private/media_store/indexed.rs",
             r"C:\private\account_profile_data\indexed.rs",
@@ -1346,6 +1420,9 @@ mod tests {
         assert!(text.contains(" probes=28 "));
         assert!(text.contains(" probe_duplex=2 probe_publication=21 probe_file=5"));
         assert!(text.contains(" probe_replay=7 probe_account=11"));
+        assert!(text.contains(" probe_file_dm=1 probe_file_chunks=3 probe_file_group=1"));
+        assert!(text.contains(" history_missing=6 history_unknown=3 history_local_changed=4 history_remote_changed=5 history_cleared=6 history_skipped=7"));
+        assert!(text.contains(" file_history_missing=2 file_history_unknown=3 file_history_local_changed=4 file_history_remote_changed=5 file_history_cleared=6 file_history_skipped=7"));
         let (pages, omitted) = summary.site_details();
         assert_eq!(omitted, 0);
         let labels = pages.concat();
@@ -1378,10 +1455,22 @@ mod tests {
             );
         }
         w.work[Activity::DuplexProbe as usize] = u64::MAX;
-        w.work[Activity::FileProbe as usize] = 1;
+        w.work[Activity::FileChunkProbe as usize] = 1;
         let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(text.contains(&format!(" probes={} ", u64::MAX)));
         assert!(!text.contains("probe_publication="));
+        assert!(!text.contains("probe_file_dm=") && !text.contains("file_history_"));
+        let quiet = w.take_due(now + 3 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains("probe_file"));
+        w.work[Activity::FileDmProbe as usize..=Activity::FileHistorySkipped as usize]
+            .fill(u64::MAX);
+        w.record_activity(Activity::HistoryMissing, 1);
+        let saturated = w.take_due(now + 4 * INTERVAL).unwrap().to_string();
+        assert!(saturated.contains(&format!(" probe_file={} ", u64::MAX)));
+        assert!(saturated.contains(&format!(" history_missing={} ", u64::MAX)));
+        // Nine sparse fields add 377 bytes. Existing totals add another 286.
+        assert_eq!(saturated.len(), quiet.len() + 663);
+        assert!(saturated.len() < 1024);
     }
 
     #[test]

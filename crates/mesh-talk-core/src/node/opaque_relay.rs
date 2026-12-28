@@ -215,7 +215,10 @@ enum MailboxIntent {
 /// devices, offices, mailbox generations, route wakes and retry attempts.
 /// Only admission times are retained. A grant is never custody evidence.
 #[derive(Clone, Default)]
-pub(in crate::node) struct ControlHistoryBudget(std::sync::Arc<Mutex<ControlHistoryWindow>>);
+pub(in crate::node) struct ControlHistoryBudget {
+    window: std::sync::Arc<Mutex<ControlHistoryWindow>>,
+    refusal: std::sync::Arc<std::sync::OnceLock<tokio::time::Instant>>,
+}
 
 #[derive(Default)]
 struct ControlHistoryWindow {
@@ -228,8 +231,35 @@ impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
+    // Admission is shared. A refusal belongs to the particular attempt even
+    // if capacity becomes available while its channel is being released.
+    pub(in crate::node) fn new_attempt(&self) -> Self {
+        Self {
+            window: self.window.clone(),
+            refusal: Default::default(),
+        }
+    }
+
+    pub(in crate::node) fn refused_at(&self) -> Option<tokio::time::Instant> {
+        self.refusal.get().copied()
+    }
+
+    pub(in crate::node) fn blocked(&self) -> bool {
+        if let Some(at) = self.resume_at() {
+            let _ = self.refusal.set(at);
+        }
+        self.refused_at().is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) fn exhaust_selection_for_test(&self) {
+        self.admit(Self::LIMIT, |window| &mut window.selected)
+            .unwrap();
+        assert!(self.admit(1, |window| &mut window.selected).is_err());
+    }
+
     pub(in crate::node) fn resume_at(&self) -> Option<tokio::time::Instant> {
-        self.0
+        self.window
             .lock()
             .expect("control history budget")
             .resume_at
@@ -246,7 +276,7 @@ impl ControlHistoryBudget {
         if count == 0 {
             return Ok(());
         }
-        let mut window = self.0.lock().expect("control history budget");
+        let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
         let admitted = lane(&mut window);
         while admitted
@@ -259,6 +289,7 @@ impl ControlHistoryBudget {
         if admitted.len() + count > Self::LIMIT {
             let release = admitted[admitted.len() + count - Self::LIMIT - 1] + Self::WINDOW;
             window.resume_at = Some(release);
+            let _ = self.refusal.set(release);
             drop(window);
             use crate::storage::work_summary::{Activity, activity};
             activity(Activity::ControlHistoryLimited);
@@ -272,7 +303,7 @@ impl ControlHistoryBudget {
 #[derive(Clone, Copy)]
 pub(in crate::node) enum RoundObservation<'a> {
     None,
-    Publication,
+    Publication(&'a ControlHistoryBudget),
     ControlReplay(&'a super::channels::ControlReplayTargets),
     Drain(&'a DrainBudget),
 }
@@ -829,6 +860,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         conversation: ConversationId,
+        history: &ControlHistoryBudget,
     ) -> Result<
         (
             Vec<(EventId, EventId)>,
@@ -847,7 +879,7 @@ impl Node {
                 Some(conversation),
                 None,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::Publication,
+                RoundObservation::Publication(history),
             )
             .await?;
         let observation = if !result.selected.is_empty() {
@@ -1053,11 +1085,12 @@ impl Node {
                 None,
             ),
         };
-        if let RoundObservation::ControlReplay(targets) = observe
-            && intent == MailboxIntent::HistoryPublication
-            && confirm.is_none()
-        {
-            progress.control_history = Some(targets.history.clone());
+        if intent == MailboxIntent::HistoryPublication {
+            progress.control_history = match observe {
+                RoundObservation::ControlReplay(targets) => Some(targets.history.clone()),
+                RoundObservation::Publication(history) => Some(history.clone()),
+                _ => None,
+            };
         }
         // Modern negotiation yields before any history rows. Arm the target
         // once for this exchange only. Legacy duplex keeps its original order.
@@ -1153,7 +1186,7 @@ impl Node {
                 }
             }
         }
-        let local = if matches!(observe, RoundObservation::Publication)
+        let local = if matches!(observe, RoundObservation::Publication(_))
             && confirm.is_none()
             && channel.io_admitted()
             && channel.peer_identity() == &progress.relay
@@ -1844,7 +1877,7 @@ mod drain_budget_tests {
         assert_eq!(budget.phase(), DrainPhase::Control);
         assert!(observe.start_preparation(DrainPhase::Control).is_none());
         assert!(
-            RoundObservation::Publication
+            RoundObservation::Publication(&Default::default())
                 .start_preparation(DrainPhase::Control)
                 .is_none()
         );

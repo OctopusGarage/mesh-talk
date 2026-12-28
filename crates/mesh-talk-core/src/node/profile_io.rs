@@ -60,6 +60,7 @@ pub(super) struct LocalProfilePublication<'a> {
 pub(in crate::node) enum ProfilePublicationOutcome {
     Complete,
     QualifiedQuiet,
+    LimitedUntil(std::time::Instant),
     Retry,
 }
 impl From<bool> for ProfilePublicationOutcome {
@@ -255,7 +256,7 @@ impl Node {
         peer: &PeerRecord,
         conv: ConversationId,
     ) -> bool {
-        Box::pin(self.deliver_profile_observing(peer, conv)).await
+        Box::pin(self.deliver_profile_observing(peer, conv, &Default::default())).await
             == ProfilePublicationOutcome::Complete
     }
 
@@ -335,6 +336,7 @@ impl Node {
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
         conv: ConversationId,
+        history: &super::opaque_relay::ControlHistoryBudget,
     ) -> ProfilePublicationOutcome {
         let direct = async {
             let delivered =
@@ -354,7 +356,7 @@ impl Node {
         let relay = async {
             tokio::time::timeout(
                 super::route_timing::MAX_CONTROL_DEADLINE,
-                self.observe_profile_relay(&peer.public, conv),
+                self.observe_profile_relay(&peer.public, conv, history),
             )
             .await
             .ok()
@@ -363,6 +365,15 @@ impl Node {
                 super::opaque_relay::PublicationObservation::Deferred,
                 Vec::new(),
             ))
+        };
+        let finish_relay = |result| {
+            let outcome = profile_relay_outcome(self, result);
+            if outcome == ProfilePublicationOutcome::Retry
+                && let Some(at) = history.refused_at()
+            {
+                return ProfilePublicationOutcome::LimitedUntil(at.into_std());
+            }
+            outcome
         };
         tokio::pin!(direct, relay);
         // Give fast, recently observed routes a bounded head start. Unknown
@@ -373,7 +384,7 @@ impl Node {
             let grace = (cost * 2).max(std::time::Duration::from_millis(20));
             match tokio::time::timeout(grace, &mut direct).await {
                 Ok(true) => return ProfilePublicationOutcome::Complete,
-                Ok(false) => return profile_relay_outcome(self, relay.await),
+                Ok(false) => return finish_relay(relay.await),
                 Err(_) => {}
             }
         }
@@ -381,12 +392,12 @@ impl Node {
         // future closes its channel; retries reconstruct any round-local state.
         tokio::select! {
             delivered = &mut direct => {
-                if delivered { ProfilePublicationOutcome::Complete } else { profile_relay_outcome(self, relay.await) }
+                if delivered { ProfilePublicationOutcome::Complete } else { finish_relay(relay.await) }
             },
             published = &mut relay => {
                 if published.0 == super::opaque_relay::PublicationObservation::SelectedResults || direct.await {
                     ProfilePublicationOutcome::Complete
-                } else { profile_relay_outcome(self, published) }
+                } else { finish_relay(published) }
             },
         }
     }
