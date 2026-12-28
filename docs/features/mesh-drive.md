@@ -177,7 +177,21 @@ Interrupted direct downloads must be restarted.
 
 In **Group files**, select a current account group and publish a regular
 file. Each participating host owns a separate encrypted copy for the group.
-In **Network shares**, choose the online contributor and filter by group.
+Choose **Group catalog** for the selected group to browse this device's
+retained copies alongside group publications and files explicitly shared
+with the group by reachable members. Search loaded names and sources or
+filter by device and file type. Files with the same digest and size share
+one row, with a name and source for every copy. Matching names alone remain
+separate. Export uses the displayed local copy when available. Select an
+individual source to browse just that host. **Save to My drive** uses a
+remote source to make a private copy.
+
+The catalog uses the [network resource limits](#network-resources).
+Refresh to include newly reachable members. A failed listing can be retried
+without discarding other results. Offline files have no persistent directory
+entry on this device unless you kept your own copy. You can also choose one
+online contributor in **Network shares** and filter by group.
+
 **Keep a copy for this group** downloads, verifies and republishes a new copy
 on your own device. Once that finishes, other members can retrieve the file
 from your device while the contributor is offline. Each transfer needs a

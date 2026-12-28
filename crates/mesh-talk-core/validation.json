@@ -316,6 +316,10 @@
             "reference": "docs/features/mesh-drive.md#standalone-storage"
           },
           {
+            "name": "Local archive rows and authorized group listings expose the same content digest and length for an identical retained object.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
             "name": "Drive verifies exact length and digest before publication. Resumed custody includes the saved prefix and rejects a suffix-only checksum without a receipt or retained partial.",
             "reference": "docs/architecture/sdk-business-boundary.md#development-checkout-interfaces"
           },

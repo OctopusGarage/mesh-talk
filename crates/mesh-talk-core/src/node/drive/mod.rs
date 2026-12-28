@@ -184,7 +184,7 @@ pub struct DriveEntry {
     pub shared: bool,
     #[serde(default)]
     pub replicas: u32,
-    /// Optional on pre-aggregation peers. Only advertised for readable remote files.
+    /// Optional on pre-aggregation peers. Present on readable remote files and local archive rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     #[serde(default)]

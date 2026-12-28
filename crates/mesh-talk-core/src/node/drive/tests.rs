@@ -685,6 +685,9 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .find(|entry| entry.id == archived)
         .unwrap();
     assert_eq!(copy.access_mask, 8);
+    assert!(copy.sha256.is_some());
+    assert_eq!(local.entries[0].sha256, copy.sha256);
+    assert_eq!(local.entries[0].size, copy.size);
     // The contributor is offline. Only Alice's independently authorized group
     // publication can satisfy this request, under its own object ID.
     bob.drive_fetch(

@@ -1074,8 +1074,13 @@ Flush the last change on completion. Park queued reads and automatic placement
 between files while hidden. Retire waits on navigation without freeing an
 in-flight native slot early. The 20-source regression checks the first result,
 the 80 ms batch and the final result, then no extra reads over 60 idle seconds.
-These are deterministic scheduling bounds. Native CPU, memory and network
-latency still require device measurements.
+The group catalog uses the same serial queue and 2,000-entry window.
+Page the local archive by 100 and remote sources by 20. Read existing
+digests with the archive rows. Opening, refreshing and successfully keeping
+a group copy each start a bounded scan. No persistent index or background
+polling is required. DriveActions exercises independent offsets, membership
+retirement and late responses. These are deterministic scheduling bounds.
+Native CPU, memory and network latency still require device measurements.
 
 On foreground activation or explicit copy, check one issued grant against
 successive 50-row pages, stopping on the exact match, the last page or read

@@ -67,10 +67,10 @@ impl Node {
         // Hosts must be able to erase their own stored bytes after leaving.
         // An empty selector is a local inventory, never a network request.
         self.drive_read(|c,owner|{
-            let mut stmt=c.prepare("SELECT id,name,size,modified,space FROM drive_archive_v1
+            let mut stmt=c.prepare("SELECT id,name,size,modified,space,digest FROM drive_archive_v1
                 WHERE owner=?1 AND (?2='' OR space=?2) ORDER BY modified DESC,id LIMIT 101 OFFSET ?3")?;
             let rows=stmt.query_map(params![owner,group,offset],|r|Ok(DriveEntry{
-                sha256: None, access_mask: 0,
+                sha256: Some(hex::encode(r.get::<_, [u8; 32]>(5)?)), access_mask: 0,
                 id:r.get(0)?,name:r.get(1)?,size:nonnegative(r,2)?,modified:r.get(3)?,
                 parent:r.get(4)?,folder:false,revision:1,shared:true,replicas:0,
             }))?;

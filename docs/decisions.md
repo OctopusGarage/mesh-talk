@@ -1223,6 +1223,10 @@ its own source identity and revision and pin the digest before publication.
 Offline access requires an independently authorized host or a saved copy.
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
+Build each group catalog on demand from the local archive and group-scoped
+pages on directly reachable, accepted member devices. Match both device and
+account before sending the group selector. Keep local archive IDs out of
+remote transfer candidates and leave deletion with each host.
 Members can explicitly retain a separately encrypted group file. Each host
 checks membership per read and can remove its own copy. This permits offline
 handoff without assigning group membership authority to the post office.
