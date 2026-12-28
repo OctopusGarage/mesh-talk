@@ -8,6 +8,13 @@ use crate::eventlog::{Event, LogError};
 use std::collections::{HashSet, VecDeque};
 
 pub(super) trait SessionBackend {
+    fn export_meter(
+        &self,
+        _view: &Self::View,
+        _events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        Default::default()
+    }
     type View;
     type HaveCursor;
     type ExportCursor;
@@ -403,6 +410,12 @@ pub(super) struct PagedNetworkBackend<'a, S>(
     pub(super) Option<&'a RemoteHaveBudget>,
 );
 impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
+    fn export_meter(&self, view: &Self::View, events: &[Event]) -> legacy_round::ExportMeter {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .export_meter(view, events)
+    }
     fn bind_session_peer(&self, peer: &crate::identity::device::PublicIdentity) {
         self.0
             .lock()
@@ -1050,6 +1063,9 @@ pub(super) struct RoundStoreAdapter<'a, B>(pub &'a B, pub(super) Option<&'a Mute
 
 impl<B: SessionBackend> legacy_round::RoundBackend<SessionError> for RoundStoreAdapter<'_, B> {
     type Peer = ReconciliationPeer;
+    fn export_meter(&self, view: &Self::View, events: &[Event]) -> legacy_round::ExportMeter {
+        self.0.export_meter(view, events)
+    }
     type View = B::View;
     type RemoteHave = have_budget::ReceivedHave;
 

@@ -113,6 +113,10 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             Err(e) => return Err(e.into()),
         }
     };
+    let meter = store
+        .lock()
+        .expect("store lock")
+        .export_meter(view, &page.events);
     let reset = page.status == RecentStatus::Reset;
     let preparing = page.status == RecentStatus::More;
     let exhausted = page.status == RecentStatus::Ready && page.next.is_none();
@@ -125,6 +129,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     channel
         .send(&[b"MHP1".as_slice(), &payload].concat())
         .await?;
+    meter.sent();
     if reset {
         state.retire(store);
     } else if exhausted {

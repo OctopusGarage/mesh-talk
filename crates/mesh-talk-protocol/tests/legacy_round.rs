@@ -13,12 +13,17 @@ use std::{
     cell::RefCell,
     collections::{HashSet, VecDeque},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[derive(Default)]
 struct Connection {
     incoming: VecDeque<Vec<u8>>,
     sent: Vec<Vec<u8>>,
+    fail_send_at: Option<usize>,
 }
 impl ReconciliationSession for Connection {
     type Peer = ();
@@ -28,6 +33,9 @@ impl ReconciliationSession for Connection {
         &()
     }
     async fn send(&mut self, bytes: &[u8]) -> Result<(), RoundFault> {
+        if self.fail_send_at == Some(self.sent.len()) {
+            return Err(RoundFault::NoProgress);
+        }
         self.sent.push(bytes.to_vec());
         Ok(())
     }
@@ -43,6 +51,7 @@ struct Replica {
     fingerprint: Option<[u8; 32]>,
     accepted: RefCell<HashSet<EventId>>,
     exports: Vec<Event>,
+    sent_bytes: Arc<AtomicU64>,
     deny_inventory: bool,
     reservation: Rc<()>,
 }
@@ -77,6 +86,16 @@ impl RoundBackend<RoundFault> for Replica {
     type View = ();
     type RemoteHave = Box<HashSet<EventId>>;
 
+    fn export_meter(
+        &self,
+        _: &(),
+        events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        mesh_talk_protocol::legacy_round::ExportMeter::new(
+            self.sent_bytes.clone(),
+            events.iter().map(|e| e.ciphertext.len() as u64).sum(),
+        )
+    }
     fn bind_session_peer(&self, _: &()) {}
     async fn prepared_probe(&self, _: &ConversationId) -> Result<Probe<()>, RoundFault> {
         Ok((
@@ -266,7 +285,7 @@ fn incoming(frames: impl IntoIterator<Item = SyncWire>) -> Connection {
             .into_iter()
             .map(|frame| legacy_wire::encode(&frame).unwrap())
             .collect(),
-        sent: Vec::new(),
+        ..Connection::default()
     }
 }
 
@@ -412,6 +431,10 @@ async fn responder_exports_only_missing_ids_and_finishes_its_inventory() {
         panic!("expected response and Have")
     };
     assert_eq!(response.events.as_slice(), std::slice::from_ref(&missed));
+    assert_eq!(
+        replica.sent_bytes.load(Ordering::Relaxed),
+        missed.ciphertext.len() as u64
+    );
     assert!(response.have.is_empty());
     assert!(!have.more);
     assert_eq!(
@@ -518,4 +541,99 @@ async fn responder_rejects_an_export_from_another_scope_before_sending() {
         Err(RoundFault::UnexpectedMessage)
     );
     assert!(channel.sent.is_empty());
+}
+
+#[tokio::test]
+async fn responder_meter_commits_only_the_successfully_written_payload() {
+    use mesh_talk_protocol::legacy_wire::SyncRequest;
+    let scope = ConversationId::new([9; 32]);
+    let event = Event::new(
+        &DeviceIdentity::generate(),
+        scope,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![7; 17],
+    );
+    let replica = Replica {
+        accepted: RefCell::new([event.id].into_iter().collect()),
+        exports: vec![event],
+        ..Default::default()
+    };
+    let request = legacy_wire::encode(&SyncWire::Request(SyncRequest {
+        conversation: scope,
+        have: vec![],
+    }))
+    .unwrap();
+    // A failed inventory after the response must not undo the payload charge.
+    for (failure, expected) in [(Some(0), 0), (Some(1), 17), (None, 34)] {
+        let mut connection = incoming([SyncWire::ReqHave(HaveChunk {
+            conversation: scope,
+            ids: vec![],
+            more: false,
+        })]);
+        connection.fail_send_at = failure;
+        let result = serve(&mut connection, &replica, &request).await;
+        assert_eq!(
+            result,
+            if failure.is_some() {
+                Err(RoundFault::NoProgress)
+            } else {
+                Ok(scope)
+            }
+        );
+        assert_eq!(replica.sent_bytes.load(Ordering::Relaxed), expected);
+    }
+}
+
+#[tokio::test]
+async fn requester_meter_excludes_failed_followup_and_charges_retry_once() {
+    let scope = ConversationId::new([11; 32]);
+    let event = Event::new(
+        &DeviceIdentity::generate(),
+        scope,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![4; 31],
+    );
+    let replica = Replica {
+        accepted: RefCell::new([event.id].into_iter().collect()),
+        exports: vec![event],
+        ..Default::default()
+    };
+    for failure in [Some(2), None] {
+        let mut connection = incoming([
+            SyncWire::Response(SyncResponse {
+                conversation: scope,
+                events: vec![],
+                have: vec![],
+            }),
+            SyncWire::RespHave(HaveChunk {
+                conversation: scope,
+                ids: vec![],
+                more: false,
+            }),
+        ]);
+        connection.fail_send_at = failure;
+        let result = SyncProgress::default()
+            .step(&mut connection, &replica, scope, 1)
+            .await;
+        assert_eq!(
+            result,
+            if failure.is_some() {
+                Err(RoundFault::NoProgress)
+            } else {
+                Ok(false)
+            }
+        );
+        assert_eq!(
+            replica.sent_bytes.load(Ordering::Relaxed),
+            if failure.is_some() { 0 } else { 31 }
+        );
+    }
 }

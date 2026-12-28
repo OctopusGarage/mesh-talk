@@ -363,15 +363,28 @@ pub async fn set_channel_replica_enabled(
         .await
 }
 
+#[derive(Serialize)]
+pub struct AssistanceSnapshot {
+    #[serde(flatten)]
+    sharing: mesh_talk_core::node::GroupFileSharingStatus,
+    activity: mesh_talk_core::node::AssistanceStatus,
+}
+
 /// One bounded observation when the device assistance page opens.
 #[tauri::command]
 pub async fn group_file_sharing_status(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     owner: String,
-) -> Result<mesh_talk_core::node::GroupFileSharingStatus, CommandError> {
+) -> Result<AssistanceSnapshot, CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
-        .with_runtime(|runtime| Ok(runtime.handle().group_file_sharing_status()))
+        .with_runtime(|runtime| {
+            let node = runtime.handle();
+            Ok(AssistanceSnapshot {
+                sharing: node.group_file_sharing_status(),
+                activity: node.assistance_status(),
+            })
+        })
         .await
 }
 

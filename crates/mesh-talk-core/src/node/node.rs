@@ -484,6 +484,7 @@ pub struct Node {
     pub(in crate::node) file_incoming: super::runtime_delivery::HostPayload<ReceivedFile>,
     pub(in crate::node) files: Mutex<IndexedFileBook>,
     pub(in crate::node) manifest_scopes: super::filebook::scopes::IndexedManifestScopes,
+    pub(super) assistance_activity: super::network_cost::Activity,
     pub(super) group_file_sharing: super::network_cost::GroupFileSharingPolicy,
     /// Coalesced hint for the durable download work owned by `files`.
     pub(in crate::node) file_pull_notify: tokio::sync::Notify,
@@ -1560,6 +1561,7 @@ impl Node {
             file_incoming,
             files: Mutex::new(files),
             manifest_scopes,
+            assistance_activity: Default::default(),
             group_file_sharing: Default::default(),
             file_pull_notify: tokio::sync::Notify::new(),
             group_file_notify: tokio::sync::Notify::new(),

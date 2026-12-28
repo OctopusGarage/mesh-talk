@@ -130,6 +130,13 @@ pub struct RequestedExport {
 /// Local failures propagate with their original source. `StaleCursor` identifies
 /// invalid view/cursor context; allocation/frame failures use typed budget errors.
 pub trait NetworkSyncStore {
+    fn export_meter(
+        &self,
+        _view: &Self::View,
+        _events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        Default::default()
+    }
     type View;
     type HaveCursor;
     type ExportCursor;
