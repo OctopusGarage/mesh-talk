@@ -1,5 +1,6 @@
 mod adopting;
 mod groups;
+mod permissions;
 mod personal;
 mod sharing;
 mod temporary;

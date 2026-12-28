@@ -659,6 +659,43 @@ Map typed errors to actions such as unlock, grant access, retry the same request
 or recover the profile. Keep private keys, database paths, live sockets and
 unbounded byte arrays out of the interface.
 
+### Control personal messages and calls
+
+Open **Messages and calls** from the main menu to choose **Approved
+contacts only** and review allowed or blocked accounts. The same entry
+in contact details opens that account directly. Show the full account
+ID and explain the effect before each change. A nickname, pin or draft
+cannot authorize anyone. Core applies the
+[personal communication rules](../features/privacy-controls.md#personal-communication-controls)
+to incoming private messages, calls and file invitations. Blocking takes
+precedence over manual and initiated approvals. Unblocking resumes any
+remaining approval. Keep joined group traffic, linked-device sync,
+history and invisible mode independent.
+
+Use the active profile's encrypted Core privacy policy. When disconnected,
+open the saved policy and verified route stores without binding a socket.
+A new profile needs to connect to Nearby once to initialize these stores.
+If unavailable, withhold the controls. Never substitute default permissions.
+Existing profiles may limit senders, block, unblock and revoke offline.
+A new manual reply permission requires a connected participant and an
+authenticated contact proof. It can disclose private return presence
+even when public discovery is invisible.
+
+[The mobile adapter](../../crates/mesh-talk-mobile-ffi/src/chat/permissions.rs)
+uses the current session lease and Core's guarded policy writers. Compare
+the account, device, general restriction and selected contact again inside
+the policy gate, before the state write lock. Never call back into session
+access from that gate. Core commits the grant before best-effort return
+presence publication, which shares one handshake deadline across routes.
+A lock can retire the screen while admitted I/O finishes. Reopen after
+an uncertain result. No automatic retry or second permission store.
+
+Read on entry and after a change. Merge up to 1,024 grants and 1,024
+blocks by account ID. Filter in memory and render at most 12 records per
+page. Drop the review when the screen closes. This adds no startup policy
+read, subscription or idle wake. Test lock latency with unreachable
+routes and large lists on hardware.
+
 ### Name and pin a contact
 
 Open a private conversation's account details to see the original name

@@ -22,6 +22,7 @@ internal fun ContactDetails(
     peer: Person,
     phone: PhoneModel,
     self: Boolean,
+    connected: Boolean,
     selection: ClearRequest?,
     close: () -> Unit,
 ) {
@@ -33,12 +34,17 @@ internal fun ContactDetails(
     var input by remember(peer.accountId) { mutableStateOf(original?.alias.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val stale = original == null || original != peer.label
+    val stale = !self && (original == null || original != peer.label)
     var verifying by remember(peer.accountId) { mutableStateOf(false) }
     var clearing by remember(peer.accountId) { mutableStateOf<ClearRequest?>(null) }
     clearing?.let { request ->
         val label = if (self) stringResource(R.string.message_self) else peer.name
         ClearHistoryDialog(phone.localHistory, request, selection, label, close)
+        return
+    }
+    var permissions by remember(peer.accountId) { mutableStateOf(false) }
+    if (!self && permissions) {
+        PermissionDialog(phone.personalPermissions, connected, peer) { permissions = false }
         return
     }
     if (verifying) {
@@ -52,13 +58,22 @@ internal fun ContactDetails(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(peer.originalName, style = MaterialTheme.typography.titleMedium)
                 SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) }
+                if (self) OutlinedButton(onClick = {
+                    close()
+                    phone.linking.showDevices()
+                }) {
+                    Text(stringResource(R.string.linked_devices))
+                }
+                if (!self) OutlinedButton(enabled = !saving, onClick = { permissions = true }) {
+                    Text(stringResource(R.string.privacy_title))
+                }
                 if (!self) OutlinedButton(enabled = !saving, onClick = { verifying = true }) {
                     Text(stringResource(R.string.verify_contact))
                 }
                 if (selection != null) TextButton(enabled = !saving, onClick = { clearing = selection }) {
                     Text(stringResource(R.string.history_action), color = LocalMeshColors.current.destructive)
                 }
-                if (original != null) {
+                if (!self && original != null) {
                     OutlinedTextField(
                         value = input,
                         onValueChange = { if (validAlias(it)) { input = it; failed = false } },
@@ -78,7 +93,7 @@ internal fun ContactDetails(
             }
         },
         confirmButton = {
-            if (original != null && !stale) {
+            if (!self && original != null && !stale) {
                 val changed = pinned != original.pinned || input.trim() != original.alias.orEmpty()
                 TextButton(enabled = changed && !saving, onClick = {
                     saving = true

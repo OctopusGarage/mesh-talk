@@ -327,4 +327,26 @@
     <string name="retention_apply">적용 및 삭제</string>
     <string name="retention_pending">설정이 적용되었습니다. 일부 파일은 아직 정리되지 않았습니다. 다시 저장하면 재시도합니다.</string>
     <string name="retention_error">기록 설정을 확인할 수 없습니다. 다시 열어 확인하세요.</string>
+    <string name="privacy_title">메시지 및 통화</string>
+    <string name="privacy_scope">이 휴대전화에서 받는 개인 메시지, 통화, 파일 초대를 관리합니다. 그룹 대화, 연결된 기기 동기화, 저장된 기록은 그대로 유지됩니다.</string>
+    <string name="privacy_only">승인한 연락처만 허용</string>
+    <string name="privacy_all">미승인 연락처도 허용</string>
+    <string name="privacy_all_detail">차단했거나 숨김 모드로 제한된 계정을 제외한 다른 계정도 연락할 수 있습니다.</string>
+    <string name="privacy_only_detail">답장을 허용하거나 먼저 연락하면 승인됩니다. 차단은 항상 우선합니다.</string>
+    <string name="privacy_lookup">이름 또는 계정 ID 검색</string>
+    <string name="privacy_no_rules">일치하는 권한이 없습니다. 연락처 상세 화면에서 권한을 관리하세요.</string>
+    <string name="privacy_blocked">차단됨</string>
+    <string name="privacy_manual">답장 허용됨</string>
+    <string name="privacy_initiated">먼저 연락한 계정</string>
+    <string name="privacy_default">기본 설정 적용</string>
+    <string name="privacy_block">계정 차단</string>
+    <string name="privacy_block_detail">이 계정의 모든 인증된 기기에서 오는 개인 메시지, 통화, 파일 초대를 거부합니다. 기존 답장 권한은 보존됩니다.</string>
+    <string name="privacy_unblock">차단 해제</string>
+    <string name="privacy_unblock_detail">기본 설정과 저장된 답장 권한을 다시 적용합니다.</string>
+    <string name="privacy_grant">답장 허용</string>
+    <string name="privacy_grant_detail">숨김 모드에서도 이 계정이 연락할 수 있습니다. 상대 기기에 회신용 연결 주소가 공유될 수 있습니다.</string>
+    <string name="privacy_revoke">답장 권한 취소</string>
+    <string name="privacy_revoke_detail">저장된 승인을 삭제합니다. 차단은 유지되며 그 외에는 기본 설정이 적용됩니다.</string>
+    <string name="privacy_offline">새 권한을 부여하려면 주변 기기에 연결하세요.</string>
+    <string name="privacy_error">권한을 확인할 수 없습니다. 주변 기기에 연결한 후 다시 여세요.</string>
 </resources>

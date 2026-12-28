@@ -33,6 +33,7 @@ pub use chat::groups::{
     GroupAction, GroupInfo, GroupMember, GroupPage, GroupRole, GroupRoute, GroupStatus,
     MobileGroupCreation, OperationState, TemporaryRule, TemporaryWindow,
 };
+pub use chat::{ContactAccess, PermissionAction, PermissionReview, PersonalPolicy, ReplyAccess};
 pub use chat::{
     ContactLabel, ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord, SearchTargets,
 };

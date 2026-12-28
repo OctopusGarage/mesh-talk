@@ -327,4 +327,26 @@
     <string name="retention_apply">套用並刪除</string>
     <string name="retention_pending">保留規則已生效。部分檔案未清理，再儲存一次可以重試。</string>
     <string name="retention_error">確認唔到保留設定，請重新開啟頁面查看。</string>
+    <string name="privacy_title">訊息同通話權限</string>
+    <string name="privacy_scope">管理呢部手機接收嘅私訊、通話同檔案邀請。群組聊天、已連結裝置同步同現有記錄唔受影響。</string>
+    <string name="privacy_only">只允許已批准嘅聯絡人</string>
+    <string name="privacy_all">允許未批准嘅聯絡人</string>
+    <string name="privacy_all_detail">未封鎖嘅其他帳號可以聯絡你，隱身模式嘅限制仍然有效。</string>
+    <string name="privacy_only_detail">允許回覆或者主動聯絡對方，就當係已批准。封鎖設定優先。</string>
+    <string name="privacy_lookup">搜尋名稱或帳號 ID</string>
+    <string name="privacy_no_rules">搵唔到相符嘅權限。可喺聯絡人詳情管理權限。</string>
+    <string name="privacy_blocked">已封鎖</string>
+    <string name="privacy_manual">已允許回覆</string>
+    <string name="privacy_initiated">你曾經主動聯絡呢個帳號</string>
+    <string name="privacy_default">用一般設定</string>
+    <string name="privacy_block">封鎖帳號</string>
+    <string name="privacy_block_detail">拒絕呢個帳號所有已驗證裝置發出嘅私訊、通話同檔案邀請。原有嘅回覆權限會保留。</string>
+    <string name="privacy_unblock">解除封鎖</string>
+    <string name="privacy_unblock_detail">會重新套用一般設定同已儲存嘅回覆權限。</string>
+    <string name="privacy_grant">允許回覆</string>
+    <string name="privacy_grant_detail">即使開咗隱身模式，呢個帳號都可以聯絡你。對方裝置可能會收到你嘅私人回連地址。</string>
+    <string name="privacy_revoke">撤銷回覆權限</string>
+    <string name="privacy_revoke_detail">移除已儲存嘅批准。封鎖繼續生效，未封鎖就用一般設定。</string>
+    <string name="privacy_offline">連接附近裝置後可以新增回覆權限。</string>
+    <string name="privacy_error">確認唔到權限，請連接附近裝置後重新開啟。</string>
 </resources>

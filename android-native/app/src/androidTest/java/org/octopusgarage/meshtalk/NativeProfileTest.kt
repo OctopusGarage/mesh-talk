@@ -332,6 +332,8 @@ class NativeProfileTest {
             val original = MobileSession.open(root.absolutePath, password, "Alice").use { phone ->
                 val me = phone.identity()
                 assertThrows(MobileException.Network::class.java) { phone.switchSources() }
+                assertThrows(MobileException.Unavailable::class.java) { phone.personalPolicy() }
+                assertFalse(phone.identity().connected)
                 assertThrows(MobileException.Network::class.java) {
                     phone.prepareAccountSwitch("11".repeat(16), "22".repeat(16)).close()
                 }

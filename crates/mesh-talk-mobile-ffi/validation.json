@@ -49,6 +49,10 @@
             "reference": "docs/architecture/android-client-design.md#keep-history-for-a-limited-time"
           },
           {
+            "name": "Review personal communication permissions against the current profile and selected contact inside the Core policy gate. Require connectivity for a new private return grant and preserve offline revocation.",
+            "reference": "docs/architecture/android-client-design.md#control-personal-messages-and-calls"
+          },
+          {
             "name": "An Android permission prompt may consume one leave hint. A background stop and a later Home press still lock.",
             "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
           },

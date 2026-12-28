@@ -51,6 +51,10 @@ applies only to the paired PWA. All Android release gates remain open.
 - Run `clear_local_history`, `TimelineTest` and
   `protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview`. Reopen
   a cleared profile and verify search, attachments, drafts and favorites.
+  Enter Message Yourself from the inbox on an isolated Android profile
+  with a protected photo and an unsent draft. Open account details from
+  the toolbar and check both Linked devices and Clear history. Cancel
+  once, then confirm. Only the draft should remain after reopening.
   Keep a group open on a second device, cancel clearing once, then change
   the tail during confirmation. Require another confirmation. Verify
   that only the first device loses its history and both receive new text.
@@ -61,6 +65,12 @@ applies only to the paired PWA. All Android release gates remain open.
   window after expiry. Exercise a late arrival, a clock rollback and
   background return with a cleanup due. Check the second device keeps
   its own history. Confirm that a local policy adds no timer badge.
+- Run `personal_permissions_recheck_identity_and_survive_offline_without_spending_history`,
+  Core's `personal_admission_` selectors and `PersonalPermissionsTest`.
+  Check unconditional block precedence for two devices of the same
+  sender, direct and relayed traffic, stale edits, offline revocation,
+  failed first initialization, unlock and the existing history. Verify
+  an incoming call and file offer on both sides of the policy change.
 - Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
   `contact_edits_follow_explicit_sibling_consent_without_history`.
   Pin a later-page contact, change its nickname offline and restart.

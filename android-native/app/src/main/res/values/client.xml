@@ -327,4 +327,26 @@
     <string name="retention_apply">Apply and delete</string>
     <string name="retention_pending">The limit is active. Some files still need cleanup. Save again to retry.</string>
     <string name="retention_error">Couldn’t verify the history setting. Reopen to check it.</string>
+    <string name="privacy_title">Messages and calls</string>
+    <string name="privacy_scope">Controls private messages, calls and file invitations on this phone. Group chats, linked-device sync and saved history stay unchanged.</string>
+    <string name="privacy_only">Approved contacts only</string>
+    <string name="privacy_all">Allow unapproved contacts</string>
+    <string name="privacy_all_detail">Other accounts can contact you unless blocked or restricted by invisible mode.</string>
+    <string name="privacy_only_detail">You approve an account by allowing replies or contacting it first. A block always takes priority.</string>
+    <string name="privacy_lookup">Find a name or account ID</string>
+    <string name="privacy_no_rules">No matching permissions. Open a contact to manage their access.</string>
+    <string name="privacy_blocked">Blocked</string>
+    <string name="privacy_manual">Replies allowed</string>
+    <string name="privacy_initiated">You contacted this account first</string>
+    <string name="privacy_default">Uses your general settings</string>
+    <string name="privacy_block">Block account</string>
+    <string name="privacy_block_detail">Reject private messages, calls and file invitations from all verified devices of this account. Any existing reply permission stays saved.</string>
+    <string name="privacy_unblock">Unblock account</string>
+    <string name="privacy_unblock_detail">Your general settings and any saved reply permission will apply again.</string>
+    <string name="privacy_grant">Allow replies</string>
+    <string name="privacy_grant_detail">Allow this account to reach you even in invisible mode. This may share your private return address with its devices.</string>
+    <string name="privacy_revoke">Revoke reply permission</string>
+    <string name="privacy_revoke_detail">Remove the saved approval. A block stays active. Otherwise your general settings apply.</string>
+    <string name="privacy_offline">Connect to Nearby to grant a new permission.</string>
+    <string name="privacy_error">Couldn’t confirm these permissions. Connect to Nearby and reopen this screen.</string>
 </resources>

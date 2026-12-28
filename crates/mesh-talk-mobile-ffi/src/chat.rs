@@ -21,6 +21,10 @@ pub(crate) mod groups;
 pub(crate) use directory::Contacts;
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
+mod permissions;
+pub use permissions::{
+    ContactAccess, PermissionAction, PermissionReview, PersonalPolicy, ReplyAccess,
+};
 mod protection;
 pub use protection::Protection;
 mod retention;

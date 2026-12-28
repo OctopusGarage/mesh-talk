@@ -327,4 +327,26 @@
     <string name="retention_apply">应用并删除</string>
     <string name="retention_pending">保留规则已生效。部分文件尚未清理，再次保存可重试。</string>
     <string name="retention_error">无法确认保留设置，请重新打开页面查看。</string>
+    <string name="privacy_title">消息与通话权限</string>
+    <string name="privacy_scope">仅管理本机接收的私聊消息、通话和文件邀请。群聊、关联设备同步和已有记录不受影响。</string>
+    <string name="privacy_only">仅允许已批准的联系人</string>
+    <string name="privacy_all">允许未批准的联系人</string>
+    <string name="privacy_all_detail">未屏蔽的其他账号可以联系你，隐身模式的限制仍然有效。</string>
+    <string name="privacy_only_detail">允许回复或主动联系对方，即视为批准。屏蔽始终优先。</string>
+    <string name="privacy_lookup">搜索名称或账号 ID</string>
+    <string name="privacy_no_rules">没有匹配的权限。可在联系人详情中管理权限。</string>
+    <string name="privacy_blocked">已屏蔽</string>
+    <string name="privacy_manual">已允许回复</string>
+    <string name="privacy_initiated">你主动联系过此账号</string>
+    <string name="privacy_default">使用通用设置</string>
+    <string name="privacy_block">屏蔽账号</string>
+    <string name="privacy_block_detail">拒绝此账号所有已验证设备发来的私聊消息、通话和文件邀请。保留原有的回复授权。</string>
+    <string name="privacy_unblock">解除屏蔽</string>
+    <string name="privacy_unblock_detail">将重新应用通用设置和已保存的回复授权。</string>
+    <string name="privacy_grant">允许回复</string>
+    <string name="privacy_grant_detail">即使处于隐身模式，此账号也可以联系你。对方设备可能会收到你的私密回连地址。</string>
+    <string name="privacy_revoke">撤销回复授权</string>
+    <string name="privacy_revoke_detail">移除已保存的批准。屏蔽继续生效，未屏蔽时按通用设置处理。</string>
+    <string name="privacy_offline">连接附近设备后可新增回复授权。</string>
+    <string name="privacy_error">无法确认权限，请连接附近设备后重新打开。</string>
 </resources>

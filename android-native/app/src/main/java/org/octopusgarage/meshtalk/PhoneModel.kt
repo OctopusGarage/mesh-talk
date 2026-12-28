@@ -119,6 +119,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
         alias, reason -> finishSession(alias, reason)
     }
+    val personalPermissions = PersonalPermissions(messageAccess) {
+        foregroundLan != null && !away.covered && !switching.busy && ui.me != null
+    }
     val history = HistoryMaintenance(viewModelScope, messageAccess, {
         session?.takeIf { foregroundLan != null && !away.covered && !switching.busy }
     }) { refreshes.trySend(it) }

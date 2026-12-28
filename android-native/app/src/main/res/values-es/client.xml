@@ -327,4 +327,26 @@
     <string name="retention_apply">Aplicar y borrar</string>
     <string name="retention_pending">El límite está activo. Algunos archivos siguen pendientes de limpieza. Guarda de nuevo para reintentar.</string>
     <string name="retention_error">No se pudo verificar el ajuste de historial. Vuelve a abrirlo para comprobarlo.</string>
+    <string name="privacy_title">Mensajes y llamadas</string>
+    <string name="privacy_scope">Controla mensajes privados, llamadas e invitaciones de archivos en este teléfono. No afecta a grupos, sincronización entre dispositivos ni al historial guardado.</string>
+    <string name="privacy_only">Solo contactos aprobados</string>
+    <string name="privacy_all">Permitir contactos sin aprobar</string>
+    <string name="privacy_all_detail">Otras cuentas podrán contactarte salvo que estén bloqueadas o restringidas por el modo invisible.</string>
+    <string name="privacy_only_detail">Apruebas una cuenta al permitir respuestas o contactarla primero. El bloqueo siempre tiene prioridad.</string>
+    <string name="privacy_lookup">Buscar nombre o ID de cuenta</string>
+    <string name="privacy_no_rules">No hay permisos coincidentes. Abre un contacto para gestionar el acceso.</string>
+    <string name="privacy_blocked">Bloqueado</string>
+    <string name="privacy_manual">Respuestas permitidas</string>
+    <string name="privacy_initiated">Iniciaste el contacto</string>
+    <string name="privacy_default">Usa los ajustes generales</string>
+    <string name="privacy_block">Bloquear cuenta</string>
+    <string name="privacy_block_detail">Rechaza mensajes privados, llamadas e invitaciones de archivos de todos los dispositivos verificados de esta cuenta. Conserva el permiso de respuesta existente.</string>
+    <string name="privacy_unblock">Desbloquear cuenta</string>
+    <string name="privacy_unblock_detail">Volverán a aplicarse los ajustes generales y el permiso de respuesta guardado.</string>
+    <string name="privacy_grant">Permitir respuestas</string>
+    <string name="privacy_grant_detail">Permite que esta cuenta te contacte incluso en modo invisible. Esto puede compartir tu dirección privada de conexión con sus dispositivos.</string>
+    <string name="privacy_revoke">Revocar permiso de respuesta</string>
+    <string name="privacy_revoke_detail">Elimina la aprobación guardada. El bloqueo seguirá activo. En los demás casos se aplican los ajustes generales.</string>
+    <string name="privacy_offline">Conéctate a dispositivos cercanos para dar un permiso nuevo.</string>
+    <string name="privacy_error">No se pudieron confirmar los permisos. Conéctate a dispositivos cercanos y vuelve a abrir la pantalla.</string>
 </resources>

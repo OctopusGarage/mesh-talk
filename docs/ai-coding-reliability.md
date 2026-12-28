@@ -4296,6 +4296,13 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+When a shared dialog has multiple entry points, exercise each distinct
+toolbar route through the real host. A test mounting the dialog directly
+can pass while a special conversation skips it. The Android
+[clear history check](requirements/android-client-readiness.md) enters
+Message Yourself from the inbox, verifies both actions and checks the
+protected message and draft separately after cancel and confirm.
+
 For native bridges, test the signed host under its actual library validation
 policy. A standalone loader can succeed while the hardened application rejects
 the same library. For Mac translation, run

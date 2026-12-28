@@ -165,8 +165,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                 IconButton(onClick = { searching = true }) {
                     Icon(Icons.Default.Search, stringResource(R.string.search_chat))
                 }
-                IconButton(onClick = { if (notes) phone.linking.showDevices() else detail = true }) {
-                    Icon(Icons.Default.Info, if (notes) stringResource(R.string.linked_devices) else stringResource(R.string.view_account))
+                IconButton(onClick = { detail = true }) {
+                    Icon(Icons.Default.Info, stringResource(R.string.view_account))
                 }
             }
         }
@@ -238,7 +238,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             attach = { phone.files.open(peer.accountId, title, imageProtection = ui.composer.protection) },
             timer = if (notes) null else TimerTarget(peer.accountId, phone.timers))
     }
-    if (detail) ContactDetails(peer, phone, notes, phone.localHistory.selection(peer.accountId)) { detail = false }
+    if (detail) ContactDetails(peer, phone, notes, ui.network == NetworkState.Active,
+        phone.localHistory.selection(peer.accountId)) { detail = false }
 }
 
 @Composable

@@ -327,4 +327,26 @@
     <string name="retention_apply">適用して削除</string>
     <string name="retention_pending">設定は有効です。一部のファイルの削除が未完了です。もう一度保存すると再試行します。</string>
     <string name="retention_error">履歴の設定を確認できません。開き直して確認してください。</string>
+    <string name="privacy_title">メッセージと通話</string>
+    <string name="privacy_scope">この端末で受け取る個人メッセージ、通話、ファイルの招待を管理します。グループ、連携端末の同期、保存済みの履歴には影響しません。</string>
+    <string name="privacy_only">承認済みの連絡先のみ</string>
+    <string name="privacy_all">未承認の連絡先も許可</string>
+    <string name="privacy_all_detail">ブロック中または非表示モードで制限中のアカウントを除き、他のアカウントからも連絡を受け付けます。</string>
+    <string name="privacy_only_detail">返信を許可するか、自分から連絡すると承認済みになります。ブロックが常に優先されます。</string>
+    <string name="privacy_lookup">名前またはアカウント ID を検索</string>
+    <string name="privacy_no_rules">一致する権限はありません。連絡先の詳細から権限を管理できます。</string>
+    <string name="privacy_blocked">ブロック中</string>
+    <string name="privacy_manual">返信を許可済み</string>
+    <string name="privacy_initiated">自分から連絡したアカウント</string>
+    <string name="privacy_default">全体設定に従う</string>
+    <string name="privacy_block">アカウントをブロック</string>
+    <string name="privacy_block_detail">このアカウントのすべての認証済み端末からの個人メッセージ、通話、ファイルの招待を拒否します。現在の返信許可は保存されます。</string>
+    <string name="privacy_unblock">ブロックを解除</string>
+    <string name="privacy_unblock_detail">全体設定と保存済みの返信許可が再び適用されます。</string>
+    <string name="privacy_grant">返信を許可</string>
+    <string name="privacy_grant_detail">非表示モードでもこのアカウントからの連絡を許可します。相手の端末に返信用の接続先が共有される場合があります。</string>
+    <string name="privacy_revoke">返信許可を取り消す</string>
+    <string name="privacy_revoke_detail">保存済みの承認を解除します。ブロックは有効なままです。それ以外は全体設定に従います。</string>
+    <string name="privacy_offline">新たに許可するには近くの端末に接続してください。</string>
+    <string name="privacy_error">権限を確認できません。近くの端末に接続してから開き直してください。</string>
 </resources>

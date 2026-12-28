@@ -270,6 +270,8 @@ internal fun Home(
         ) { choice = null }
         null -> Unit
     }
+    var permissions by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (permissions) PermissionDialog(phone.personalPermissions, ui.network == NetworkState.Active) { permissions = false }
     var storage by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
     if (storage) HistorySettings(phone.history) { storage = false }
     var showAlerts by remember { mutableStateOf(false) }
@@ -316,6 +318,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.security_title)) }, onClick = {
                     menu = false
                     phone.security.open()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.privacy_title)) }, onClick = {
+                    menu = false
+                    permissions = true
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.history_settings)) }, onClick = {
                     menu = false

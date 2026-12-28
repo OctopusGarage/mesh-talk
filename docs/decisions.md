@@ -93,6 +93,9 @@ history revision together because local sends can leave the revision unchanged.
 [Phone retention](architecture/android-client-design.md#keep-history-for-a-limited-time)
 uses Core's local visibility policy. Preserve the old cutoff when relaxing
 the limit, even when cleanup has yet to run. Leave other devices unchanged.
+[Personal communication permissions](architecture/android-client-design.md#control-personal-messages-and-calls)
+use the profile's Core policy on Android. New grants use a connected
+participant because they can publish private return presence.
 Commit [reactions and recalls](architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text)
 under the same authority as desktop. The current participant owns the
 immediate network attempt. Never hold the phone session through a network
