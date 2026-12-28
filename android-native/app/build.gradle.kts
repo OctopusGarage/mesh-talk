@@ -9,6 +9,23 @@ val product = providers.fileContents(layout.projectDirectory.file("../../Cargo.t
     .asText.get().substringAfter("[workspace.package]").substringBefore("[workspace.lints")
 val baseVersion = Regex("""(?m)^version\s*=\s*"([0-9.]+)"$""").find(product)!!.groupValues[1]
 
+// Only internal builds exist. Never fall back to an unsigned APK or a debug key.
+val internalStore = System.getenv("MESH_TALK_ANDROID_KEYSTORE")
+    ?.let { File(it) }?.takeIf { it.isAbsolute && it.isFile }?.canonicalFile
+    ?.takeUnless { it.toPath().startsWith(workspace.canonicalFile.toPath()) }
+val hasInternalSigning = internalStore != null &&
+    listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all {
+        !System.getenv("MESH_TALK_ANDROID_$it").isNullOrBlank()
+    }
+val requireInternalSigning = tasks.register("requireInternalSigning") {
+    val configured = hasInternalSigning
+    doLast {
+        check(configured) {
+            "Internal release signing requires an external keystore and all MESH_TALK_ANDROID_* credentials."
+        }
+    }
+}
+
 android {
     namespace = "org.octopusgarage.meshtalk"
     compileSdk = 36
@@ -28,6 +45,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    if (hasInternalSigning) {
+        val internalRelease = signingConfigs.create("internalRelease") {
+            storeFile = internalStore
+            storePassword = System.getenv("MESH_TALK_ANDROID_STORE_PASSWORD")
+            keyAlias = System.getenv("MESH_TALK_ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("MESH_TALK_ANDROID_KEY_PASSWORD")
+        }
+        buildTypes.getByName("release").signingConfig = internalRelease
+    }
     sourceSets["main"].res.srcDir(workspace.resolve("src-tauri/icons/android"))
 }
 
@@ -112,6 +138,7 @@ for (variant in listOf("debug", "release")) {
     val kotlinSources = generated.dir("kotlin")
     val library = jni.file("arm64-v8a/libmesh_talk_mobile.so")
     val buildNative = tasks.register<Exec>("build${suffix}Participant") {
+        if (variant == "release") dependsOn(requireInternalSigning)
         configureCargo()
         inputs.files(rustInputs)
         inputs.property("ndkVersion", pinnedNdk)
@@ -151,5 +178,8 @@ for (variant in listOf("debug", "release")) {
         java.srcDir(kotlinSources)
         jniLibs.srcDir(jni)
     }
-    tasks.matching { it.name == "pre${suffix}Build" }.configureEach { dependsOn(bindings) }
+    tasks.matching { it.name == "pre${suffix}Build" }.configureEach {
+        if (variant == "release") dependsOn(requireInternalSigning)
+        dependsOn(bindings)
+    }
 }

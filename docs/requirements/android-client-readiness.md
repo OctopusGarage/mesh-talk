@@ -469,6 +469,29 @@ upgrade with queued messages, rejection of a mismatched signer, uninstall,
 reinstall and automatic backup or device transfer. Require explicit recovery
 before restoring protected data to a new installation.
 
+Run `python3 -B -m unittest discover -s android-native -p test_verify_apk.py`.
+Follow [internal verification](../architecture/android-client-design.md#verify-an-internal-build)
+on both variants. With the signing variables absent, require
+`:app:assembleRelease` to fail at `requireInternalSigning` before
+`buildReleaseParticipant`. Repeat with an incomplete configuration and a
+store inside the checkout. Confirm the debug build still works. Use a
+separate, disposable signing identity and an isolated device for the
+negative upgrade test.
+
+1. On a populated profile keep a text draft, a sent message and an
+   annotated Favorite. Verify an upgrade with the trusted signer. Read
+   those records again after a fresh sign-in.
+2. Sign the same candidate with a different test key. Require the
+   verifier to reject it against the previous package. On the isolated
+   device require `adb install -r` to fail with
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Compare the installed APK
+   SHA-256 before and after. Sign in again and check all three records.
+3. On the disposable fixture only, uninstall and install again. Require
+   the create or link screen and no recovered profile. Separately test
+   system backup and transfer between devices. Run the optimized library
+   loading, sign-in, offline write and reopen checks with the matching
+   test signer.
+
 Establish an Android baseline for [package size](../updates.md#manual-package-size-budgets).
 Report download bytes and installed footprint separately for the same ABI and
 format. Compare clean APKs. If an incremental build grows much faster than its

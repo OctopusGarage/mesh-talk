@@ -1442,6 +1442,45 @@ connection. Keep the profile and its keys under no-backup storage. Verify
 the packaged library with the [device test](../requirements/android-client-readiness.md#repeatable-development-checks)
 after changing dependencies or build flags.
 
+### Verify an internal build
+
+The optimized `release` variant also uses the internal ID, development
+version and version code 1. Keep it on a separate test device or use the
+same internal signing identity for successive optimized builds. It cannot
+replace a debug install signed with another key. Do not uninstall a
+populated device to work around a rejected upgrade.
+
+Provide `MESH_TALK_ANDROID_KEYSTORE` as the absolute path to a keystore
+outside the checkout. Inject `MESH_TALK_ANDROID_STORE_PASSWORD`,
+`MESH_TALK_ANDROID_KEY_ALIAS` and `MESH_TALK_ANDROID_KEY_PASSWORD` into
+the signing process environment. Keep these out of command arguments,
+Gradle properties and build reports. Missing inputs stop the release
+build before native compilation. Cargo receives only its existing
+environment allowlist. Debug builds need none of these settings.
+
+Run the [APK verifier](../../android-native/verify_apk.py) with Python
+3.11 or later on macOS or Linux. For the first install, supply the
+expected certificate SHA-256 in hex from the trusted signing identity.
+For upgrades, use a previously verified APK of the same variant.
+Never derive the expected signer from the candidate itself.
+
+```sh
+./android-native/gradlew -p android-native --no-daemon :app:assembleRelease
+python3 android-native/verify_apk.py android-native/app/build/outputs/apk/release/app-release.apk \
+  --variant release --signer-sha256 "$TRUSTED_ANDROID_CERT_SHA256"
+python3 android-native/verify_apk.py android-native/app/build/outputs/apk/debug/app-debug.apk \
+  --variant debug --upgrade-from "$PREVIOUS_DEBUG_APK"
+```
+
+The verifier runs the SDK [signature](https://developer.android.com/tools/apksigner)
+and [ZIP alignment](https://developer.android.com/tools/zipalign) checks.
+It checks the packaged manifest and inspects every native library with
+the pinned NDK. Use its checksum to identify the exact file in the
+[installation tests](../requirements/android-client-readiness.md#packaging-gate).
+Equal version codes are intentional for internal upgrades.
+
+### Distribution
+
 The development path does not publish artifacts. The target distribution
 pipeline is as follows.
 

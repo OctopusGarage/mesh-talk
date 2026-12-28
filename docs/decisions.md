@@ -24,6 +24,10 @@ Both hosts use [the shared Rust workflow](../crates/mesh-talk-app/src/lib.rs)
 for private sign-in records and verified enrollment. Each host controls the
 final storage transaction and cancellation. An Android upgrade keeps the original
 keys and introduces the login envelope on explicit authorization.
+Keep [optimized internal APKs](architecture/android-client-design.md#verify-an-internal-build)
+on the development version. Require an external signing identity and
+verify the exact package against an independently trusted certificate or
+earlier build. Keep production identity and version codes unassigned.
 [Biometric sign-in](architecture/android-client-design.md#unlock-with-biometrics-on-one-phone)
 is local opt-in for a named login. Require one strong biometric per operation.
 Rust verifies the current password, account, device, signed revision and
