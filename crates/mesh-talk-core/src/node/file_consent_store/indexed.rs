@@ -1354,26 +1354,55 @@ mod tests {
         let offers = node.file_consent_offers(&sender.public()).unwrap();
         assert_eq!(offers.len(), 8);
         let mut policy = node.attachment_consent.lock().unwrap();
+        use crate::node::attachment_consent::ReceiveClass::{Attachment, Automatic, Video};
+        use ReceiveDecision::{Accepted, Declined, Pending};
+        let contact = "b".repeat(32);
         let before = READ_GUARDS.get();
         for &(file, _) in &offers {
             policy.generation().unwrap();
             assert_eq!(policy.file_decision(file).unwrap(), None);
         }
         assert_eq!(READ_GUARDS.get() - before, 2 * offers.len());
-        let before = READ_GUARDS.get();
-        for &(file, _) in &offers {
-            assert_eq!(policy.publication_policy(file).unwrap().explicit, None);
+
+        // Count the complete decision, including any default or contact rule.
+        for class in [Attachment, Video, Automatic] {
+            let before = READ_GUARDS.get();
+            for &(file, _) in &offers {
+                let result = policy.publication_policy(file, class, &contact).unwrap();
+                assert_eq!(result.decision, Accepted);
+                assert_eq!(result.action_sequence, 0);
+            }
+            assert_eq!(READ_GUARDS.get() - before, offers.len());
         }
-        assert_eq!(READ_GUARDS.get() - before, offers.len());
         let (file, event) = offers[0];
+        let check = |policy: &crate::node::attachment_consent::IndexedAttachmentConsent,
+                     class,
+                     expected| {
+            let generation = policy.generation().unwrap();
+            let before = READ_GUARDS.get();
+            let snapshot = policy.publication_policy(file, class, &contact).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(snapshot.generation, generation);
+            assert_eq!(snapshot.decision, expected);
+            snapshot.action_sequence
+        };
+        policy.set_contact_auto(&contact, Some(false)).unwrap();
+        check(&policy, Attachment, Pending);
+        check(&policy, Video, Pending);
+        policy.set_global_auto(false).unwrap();
+        policy.set_contact_auto(&contact, Some(true)).unwrap();
+        check(&policy, Attachment, Accepted);
+        drop(policy);
+        node.set_video_auto(false).unwrap();
+        let mut policy = node.attachment_consent.lock().unwrap();
+        check(&policy, Video, Pending);
         for accept in [true, false] {
             policy.decide(event, accept).unwrap();
-            let expected = policy.generation().unwrap();
-            let before = READ_GUARDS.get();
-            let snapshot = policy.publication_policy(file).unwrap();
-            assert_eq!(READ_GUARDS.get() - before, 1);
-            assert_eq!(snapshot.generation, expected);
-            assert_eq!(snapshot.explicit.unwrap().0, accept);
+            let expected = if accept { Accepted } else { Declined };
+            let sequence = u64::try_from(policy.decision(event).unwrap().unwrap().1).unwrap();
+            assert_eq!(check(&policy, Attachment, expected), sequence);
+            assert_eq!(check(&policy, Video, expected), sequence);
+            assert_eq!(check(&policy, Automatic, Accepted), sequence);
         }
     }
 

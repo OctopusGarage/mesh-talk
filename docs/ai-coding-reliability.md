@@ -263,6 +263,11 @@ Check the actual temporary scope before declaring a cycle: each operand of a laz
 Boolean expression has its own temporary scope. An explicit short block can make
 an observation boundary clearer without changing an already-released guard.
 
+Count database admissions through the complete decision, including conditional
+defaults. Exercise explicit choices and failed fallback reads separately.
+See `consent_publication_reads_current_policy_once_per_offer` in the
+[file consent store](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs).
+
 **Evidence:** exercise both competing paths and the real authorization variant.
 An ordinary admission fixture does not cover a sensitive proof that itself locks
 app state. Assert that the other operation progresses, not just that the first

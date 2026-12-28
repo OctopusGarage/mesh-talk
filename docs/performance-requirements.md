@@ -1519,9 +1519,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    During outgoing consent control preparation, spend one publication lookup per
    eligible offer (at most eight per batch), including missing and unchanged rows.
    In `consent_publication_reads_current_policy_once_per_offer`, eight offers
-   use eight policy read guards versus sixteen separate admissions. Reuse
-   compiled statements only. Read the current generation and explicit decision
-   on every offer, with no startup scan, timer or retained authorization.
+   use eight policy read guards, including implicit attachment and video
+   preferences. Count the complete decision per offer. Read the generation,
+   explicit action and any needed defaults on the same checked connection.
+   Multiple SQL statements may share that guard. Reuse compiled statements
+   only and recheck generation on publication. Retain no authorization.
    Read the signed body and action provenance together.
    Count one signature verification per newly published control and no extra
    verification to queue an unchanged prepared decision for incremental upload.

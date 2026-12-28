@@ -1,8 +1,6 @@
 //! Current receive policy and exact offer decisions on the participant connection.
 //! The single legacy file is published once; every decision remains account-local.
-#[cfg(test)]
-use super::ReceiveDecision;
-use super::{MAGIC, Record};
+use super::{MAGIC, ReceiveClass, ReceiveDecision, Record};
 use crate::{
     eventlog::{ConversationId, EventId, LogError},
     identity::account::AccountPublic,
@@ -20,7 +18,8 @@ use std::{path::Path, sync::Arc};
 
 pub(in crate::node) struct PublicationPolicy {
     pub(in crate::node) generation: u64,
-    pub(in crate::node) explicit: Option<(bool, u64)>,
+    pub(in crate::node) decision: ReceiveDecision,
+    pub(in crate::node) action_sequence: u64,
 }
 
 const VIDEO_SCHEMA: &str = "CREATE TABLE attachment_video_policy(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),auto INTEGER NOT NULL CHECK(auto IN(0,1))) WITHOUT ROWID;";
@@ -216,17 +215,20 @@ impl IndexedAttachmentConsent {
             .database()
             .read(|c| Self::generation_on(c, self.check_on(c)?))
     }
+    fn video_auto_on(c: &Connection, owner: &ParticipantEventOwner) -> Result<bool, LogError> {
+        Ok(
+            c.prepare_cached("SELECT auto FROM attachment_video_policy WHERE account=?1")?
+                .query_row([owner.namespace()], |row| row.get(0))
+                .optional()?
+                .unwrap_or(true),
+        )
+    }
+
     pub(super) fn video_auto(&self) -> Result<bool, LogError> {
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            Ok(c.query_row(
-                "SELECT auto FROM attachment_video_policy WHERE account=?1",
-                [owner.namespace()],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(true))
-        })
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::video_auto_on(c, self.check_on(c)?))
     }
 
     pub(super) fn set_video_auto(&mut self, auto: bool) -> Result<(), LogError> {
@@ -251,23 +253,56 @@ impl IndexedAttachmentConsent {
             )?)
         })
     }
+    fn contact_auto_on(
+        c: &Connection,
+        owner: &ParticipantEventOwner,
+        contact: &str,
+    ) -> Result<Option<bool>, LogError> {
+        Ok(c.prepare_cached(
+            "SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2",
+        )?
+        .query_row(params![owner.namespace(), contact], |r| r.get(0))
+        .optional()?)
+    }
+
     pub(crate) fn contact_auto(&self, contact: &str) -> Result<Option<bool>, LogError> {
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            Ok(c.query_row(
-                "SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2",
-                params![owner.namespace(), contact],
-                |r| r.get(0),
-            )
-            .optional()?)
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::contact_auto_on(c, self.check_on(c)?, contact))
+    }
+
+    fn automatic_on(
+        c: &Connection,
+        owner: &ParticipantEventOwner,
+        class: ReceiveClass,
+        contact: &str,
+    ) -> Result<bool, LogError> {
+        match class {
+            ReceiveClass::Automatic => Ok(true),
+            ReceiveClass::Video => Ok(Self::video_auto_on(c, owner)?
+                && Self::contact_auto_on(c, owner, contact)? != Some(false)),
+            ReceiveClass::Attachment => Ok(c.prepare_cached(
+                "SELECT COALESCE((SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2),global_auto)
+                 FROM attachment_policy_state WHERE account=?1",
+            )?.query_row(params![owner.namespace(), contact], |r| r.get(0))?),
+        }
+    }
+
+    pub(in crate::node) fn resolve(
+        &self,
+        class: ReceiveClass,
+        explicit: Option<bool>,
+        contact: &str,
+    ) -> Result<ReceiveDecision, LogError> {
+        class.resolve_with(explicit, || {
+            self.source
+                .profile()
+                .database()
+                .read(|c| Self::automatic_on(c, self.check_on(c)?, class, contact))
         })
     }
-    pub(crate) fn preference(&self, contact: &str) -> Result<bool, LogError> {
-        self.source.profile().database().read(|c|{
-            let owner=self.check_on(c)?;
-            Ok(c.query_row("SELECT COALESCE((SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2),global_auto) FROM attachment_policy_state WHERE account=?1",params![owner.namespace(),contact],|r|r.get(0))?)
-        })
-    }
+
     #[cfg(test)]
     pub(crate) fn decision(&self, event: EventId) -> Result<Option<(bool, i64)>, LogError> {
         self.source.profile().database().read(|c|{
@@ -319,12 +354,20 @@ impl IndexedAttachmentConsent {
     pub(in crate::node) fn publication_policy(
         &self,
         file: ConversationId,
+        class: ReceiveClass,
+        contact: &str,
     ) -> Result<PublicationPolicy, LogError> {
         self.source.profile().database().read(|c| {
             let owner = self.check_on(c)?;
+            let generation = Self::generation_on(c, owner)?;
+            let explicit = Self::file_decision_on(c, owner, file)?;
+            let decision = class.resolve_with(explicit.map(|(accepted, _)| accepted), || {
+                Self::automatic_on(c, owner, class, contact)
+            })?;
             Ok(PublicationPolicy {
-                generation: Self::generation_on(c, owner)?,
-                explicit: Self::file_decision_on(c, owner, file)?,
+                generation,
+                decision,
+                action_sequence: explicit.map_or(0, |(_, sequence)| sequence),
             })
         })
     }
@@ -351,12 +394,11 @@ impl IndexedAttachmentConsent {
         event: EventId,
         contact: &str,
     ) -> Result<ReceiveDecision, LogError> {
-        Ok(match self.decision(event)?.map(|(accepted, _)| accepted) {
-            Some(true) => ReceiveDecision::Accepted,
-            Some(false) => ReceiveDecision::Declined,
-            None if self.preference(contact)? => ReceiveDecision::Accepted,
-            None => ReceiveDecision::Pending,
-        })
+        self.resolve(
+            ReceiveClass::Attachment,
+            self.decision(event)?.map(|(accepted, _)| accepted),
+            contact,
+        )
     }
 }
 
@@ -418,7 +460,11 @@ pub(super) mod tests {
         );
         other.decide(event, true).unwrap();
         assert!(matches!(
-            old.publication_policy(ConversationId::new([1; 32])),
+            old.publication_policy(
+                ConversationId::new([1; 32]),
+                ReceiveClass::Attachment,
+                &contact
+            ),
             Err(LogError::StaleCursor)
         ));
         assert!(matches!(
