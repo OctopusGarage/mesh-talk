@@ -497,8 +497,11 @@ site using the existing [diagnostic labels](ARCHITECTURE.md#operational-logging-
 
 A signed phone directory page already has its candidate devices. Query
 history only for their distinct accounts beyond the cursor, excluding
-hidden and restored accounts. Preserve every eligible device proof for
-fallback and recheck the current grant and identity before disclosure.
+hidden and restored accounts. Try current roster proofs for the first
+64 accounts and one continuation candidate before checking history.
+Keep all devices for fallback if a proof fails. A committed call also
+qualifies its account for this observation. Recheck the current grant
+and require a valid identity proof before disclosure.
 
 For hidden-contact snapshots, overlay the authenticated personal account index
 on the owner's saved policy. Only personal controls can override a local row.

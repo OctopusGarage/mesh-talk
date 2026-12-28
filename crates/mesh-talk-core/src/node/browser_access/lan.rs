@@ -393,6 +393,7 @@ mod tests {
         let mut after = String::new();
         let mut ids = std::collections::HashSet::new();
         for expected in [64, 3] {
+            crate::node::queries::take_contact_history_keys();
             let (nonce, _) = access.challenge(&[5; 32]).unwrap();
             let sig = phone.sign(
                 &[
@@ -415,6 +416,11 @@ mod tests {
                 .unwrap();
             let rows = page["records"].as_array().unwrap();
             assert_eq!(rows.len(), expected);
+            assert_eq!(
+                crate::node::queries::take_contact_history_keys(),
+                0,
+                "valid roster proofs already fill this page or exhaust the suffix"
+            );
             for row in rows {
                 assert!(ids.insert(row["user_id"].as_str().unwrap().to_owned()));
             }
@@ -480,8 +486,37 @@ mod tests {
                 .contacts(&phone.public(), nonce, sig, &Default::default())
                 .await
         };
-        // Two proofs for the account with call history still require only
-        // one canonical probe. Only the unknown peer needs legacy probes.
+        // A call already qualifies both fallback devices. A missing live
+        // proof must not remove the second, valid historical device.
+        {
+            use crate::node::browser_access::DirectoryDevice;
+            let _grant = access.granted(&phone.public()).await.unwrap();
+            let _transition = desktop.privacy.gate.read().await;
+            let fallback = desktop
+                .historical_dm_peers()
+                .into_iter()
+                .find(|proof| proof.account_id() == Some(history.account_id()))
+                .unwrap();
+            take_contact_history_keys();
+            let selected = access
+                .directory_proofs(&[
+                    DirectoryDevice {
+                        account: history.account_id(),
+                        public: DeviceIdentity::generate().public(),
+                        seen: Some(std::time::Instant::now()),
+                    },
+                    DirectoryDevice {
+                        account: history.account_id(),
+                        public: fallback.public(),
+                        seen: None,
+                    },
+                ])
+                .unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].public(), fallback.public());
+            assert_eq!(take_contact_history_keys(), 0);
+        }
+        // Only the discovery-only peer requires canonical and legacy keys.
         let ids = [history.account_id(), unknown.account_id()];
         take_contact_history_keys();
         assert_eq!(
@@ -489,7 +524,7 @@ mod tests {
             std::collections::HashSet::from([history.account_id()])
         );
         let expected = take_contact_history_keys();
-        assert!(expected > ids.len());
+        assert!(expected >= 2);
         let page = read(&access).await.unwrap();
         assert_eq!(take_contact_history_keys(), expected);
         let rows = page["records"].as_array().unwrap();
@@ -527,7 +562,7 @@ mod tests {
             read(&access).await.unwrap()["records"],
             serde_json::json!([])
         );
-        assert_eq!(take_contact_history_keys(), expected - 1);
+        assert_eq!(take_contact_history_keys(), expected);
         access.exclusions = Some(Arc::new(|_| Err("unavailable".into())));
         assert!(read(&access).await.is_err());
         assert_eq!(take_contact_history_keys(), 0);

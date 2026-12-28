@@ -68,7 +68,7 @@
             "reference": "docs/help/topics/link-devices.md#configure-a-desktop-gateway-for-the-preview"
           },
           {
-            "name": "Phone directory history probes exclude the signed cursor prefix and hidden or restored accounts. Distinct account keys retain every fallback device proof and never create an offline row from discovery alone.",
+            "name": "Phone directory history probes exclude the signed cursor prefix, hidden or restored accounts, call history and successful roster proofs among the first 65 accounts. A failed primary retains alternate device proofs. Discovery alone never creates an offline row.",
             "reference": "docs/performance-requirements.md#local-storage-under-mixed-load"
           },
           {

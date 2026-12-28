@@ -1009,8 +1009,13 @@ account document owner and release its lock before querying storage.
 
 A phone directory page classifies only distinct accounts that can still
 supply an offline row. Skip the signed cursor prefix, host exclusions and
-restored contacts before deriving transcript keys. A call record also
-avoids legacy key expansion. Preserve all fallback device proofs. Exercise
+restored contacts before deriving transcript keys. A call record avoids
+both canonical and legacy probes. Resolve roster devices for at most 65
+distinct accounts in page order. If all succeed, perform no transcript
+lookups. Otherwise batch unresolved history with the remaining suffix,
+retaining all fallback devices. Do not recheck a successful roster proof.
+Exercise `signed_contacts_paginate_beyond_one_watch_batch` for zero keys
+on both pages of a 67-account roster. Exercise
 `signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`
 with two devices for one account, a discovery-only peer and a cursor past
 both accounts. The last case must issue zero transcript key lookups.

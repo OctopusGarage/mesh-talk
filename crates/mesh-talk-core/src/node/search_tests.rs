@@ -2085,6 +2085,16 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         0,
         "no canonical or legacy probes for calls"
     );
+    assert_eq!(
+        reopened
+            .accounts_with_ever_history(&requested[..3])
+            .unwrap(),
+        requested[..3]
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>()
+    );
+    assert_eq!(take_contact_history_keys(), 0);
     reopened
         .account_documents
         .lock()
@@ -2097,6 +2107,13 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         65,
         "call evidence is observation-local"
     );
+    assert_eq!(
+        reopened
+            .accounts_with_ever_history(&requested[..3])
+            .unwrap(),
+        legacy
+    );
+    assert!(take_contact_history_keys() >= 3);
 }
 
 fn configure_ever_history_privacy(node: &Node, directory: &std::path::Path) {

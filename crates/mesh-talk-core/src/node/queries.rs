@@ -36,20 +36,23 @@ impl Node {
         accounts: &[String],
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let own = self.account.account_id();
-        let mut result = self.indexed_history_accounts(
+        // Established call history is sufficient for this observation.
+        // Release the documents guard before any transcript or roster read.
+        let mut result: std::collections::HashSet<_> = {
+            let documents = self.account_documents.lock().expect("documents mutex");
             accounts
                 .iter()
+                .filter(|account| documents.call_accounts.contains(*account))
+                .cloned()
+                .collect()
+        };
+        let canonical = self.indexed_history_accounts(
+            accounts
+                .iter()
+                .filter(|account| !result.contains(*account))
                 .map(|account| (account.clone(), account_conversation_id(&own, account))),
         )?;
-        {
-            let documents = self.account_documents.lock().expect("documents mutex");
-            result.extend(
-                accounts
-                    .iter()
-                    .filter(|account| documents.call_accounts.contains(*account))
-                    .cloned(),
-            );
-        }
+        result.extend(canonical);
         let pending: std::collections::HashSet<_> = accounts
             .iter()
             .filter(|account| !result.contains(*account))

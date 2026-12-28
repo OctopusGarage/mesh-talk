@@ -3298,8 +3298,10 @@ expanding transcript keys. Exercise removal and caller attribution in
 `account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches`.
 When paging an authenticated device directory, deduplicate only the keys
 for account history. Preserve per-device alternatives until a live proof
-passes. Use the signed cursor before deriving keys and again before emitting
-a row. Cover both with `signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`.
+passes. Filter both device sources with the signed cursor before deriving
+keys or emitting rows. Resolve only the guaranteed page prefix early and
+reuse the results within the same request. Cover a missing primary proof,
+a valid alternate and call history in `signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`.
 
 ## R09: Bound input and resource use
 

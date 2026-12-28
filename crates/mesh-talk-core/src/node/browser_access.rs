@@ -72,6 +72,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const CONTACT_PAGE_SIZE: usize = 64;
+
+struct DirectoryDevice {
+    account: String,
+    public: PublicIdentity,
+    // Only the current roster provides a last-seen time. Historical devices
+    // require independent account history before they can supply a row.
+    seen: Option<Instant>,
+}
+
 type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
 
 pub struct BrowserAccess {
@@ -341,6 +351,78 @@ impl BrowserAccess {
         })
     }
 
+    // The caller holds the current grant and privacy gate, never the roster
+    // mutex. No device proof or history decision survives this request.
+    fn directory_proofs(
+        &self,
+        devices: &[DirectoryDevice],
+    ) -> Result<Vec<Announce>, super::NodeError> {
+        let groups = || devices.chunk_by(|a, b| a.account == b.account);
+        let resolve = |group: &[DirectoryDevice], roster: bool| {
+            group
+                .iter()
+                .filter(|d| d.seen.is_some() == roster)
+                .find_map(|d| {
+                    let proof = self.recipient_proof(&d.public.user_id())?;
+                    (proof.tcp_port != 0
+                        && proof.public() == d.public
+                        && proof.account_id().as_ref() == Some(&d.account))
+                    .then_some(proof)
+                })
+        };
+        // Every distinct account in the first page plus lookahead must be
+        // visited, even if every preceding device succeeds. Resolve those
+        // roster proofs once, before expanding any offline transcript keys.
+        let checked: Vec<_> = groups()
+            .take(CONTACT_PAGE_SIZE + 1)
+            .map(|group| resolve(group, true))
+            .collect();
+        if checked.iter().all(Option::is_some) {
+            return Ok(checked.into_iter().flatten().collect());
+        }
+        let restored: std::collections::HashSet<_> = self
+            .node
+            .recovery_contacts
+            .iter()
+            .map(String::as_str)
+            .collect();
+        // Classify the unresolved suffix with one roster observation. A
+        // failed primary proof must still allow the other devices to qualify.
+        let candidates: Vec<_> = groups()
+            .enumerate()
+            .filter_map(|(index, group)| {
+                let account = &group[0].account;
+                if checked.get(index).is_some_and(Option::is_some)
+                    || restored.contains(account.as_str())
+                    || group.iter().all(|d| d.seen.is_some())
+                {
+                    return None;
+                }
+                Some(account.clone())
+            })
+            .collect();
+        let previous = if candidates.is_empty() {
+            Default::default()
+        } else {
+            self.node.accounts_with_ever_history(&candidates)?
+        };
+        let mut resolved = checked.into_iter();
+        Ok(groups()
+            .filter_map(|group| {
+                let proof = resolved.next().unwrap_or_else(|| resolve(group, true));
+                proof.or_else(|| {
+                    let account = &group[0].account;
+                    if restored.contains(account.as_str()) || previous.contains(account) {
+                        resolve(group, false)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .take(CONTACT_PAGE_SIZE + 1)
+            .collect())
+    }
+
     /// Recipient rows exclude peer addresses. Only verified account siblings
     /// can appear in the separately signed gateway list.
     pub async fn contacts(
@@ -397,6 +479,9 @@ impl BrowserAccess {
         self.require_certified(device)?;
         let own = self.node.account_id();
         let now = Instant::now();
+        let eligible = |id: &str| {
+            id != own && after.is_none_or(|cursor| id > cursor) && !excluded.contains(id)
+        };
         let mut online = std::collections::HashSet::new();
         let mut peers: Vec<_> = self
             .node
@@ -404,82 +489,44 @@ impl BrowserAccess {
             .lock()
             .expect("roster")
             .peer_records()
-            .filter(|p| !p.post_office && p.account_id.as_ref().is_some_and(|id| id != &own))
-            .map(|p| {
+            .filter(|p| !p.post_office)
+            .filter_map(|p| {
+                let account = p.account_id.as_ref()?;
+                if !eligible(account) {
+                    return None;
+                }
                 if p.presence_deadline(now).is_some() {
                     online.insert(p.account_id.clone());
                 }
-                (p.last_seen, p.public.clone(), p.account_id.clone())
+                Some(DirectoryDevice {
+                    account: account.clone(),
+                    public: p.public.clone(),
+                    seen: Some(p.last_seen),
+                })
             })
             .collect();
-        peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
-        // A verified historical identity does not require a currently
-        // dialable address. Discovery by itself still creates no offline row.
-        let historical = self.node.historical_dm_peers();
-        if !historical.is_empty() {
-            // Only a device in this snapshot can supply an offline proof.
-            // Classify each remaining account once, keeping every device
-            // available for live proof validation and fallback below.
-            let restored: std::collections::HashSet<_> = self
-                .node
-                .recovery_contacts
-                .iter()
-                .map(String::as_str)
-                .collect();
-            let mut candidates: Vec<_> = historical
-                .iter()
-                .filter_map(Announce::account_id)
-                .filter(|id| {
-                    id != &own
-                        && after.is_none_or(|cursor| id.as_str() > cursor)
-                        && !excluded.contains(id)
-                        && !restored.contains(id.as_str())
-                })
-                .collect();
-            candidates.sort_unstable();
-            candidates.dedup();
-            let previous = if candidates.is_empty() {
-                Default::default()
-            } else {
-                self.node.accounts_with_ever_history(&candidates)?
-            };
-            let mut offline: Vec<_> = historical
-                .into_iter()
-                .filter_map(|proof| {
-                    let account = proof.account_id()?;
-                    (account != own
-                        && (restored.contains(account.as_str()) || previous.contains(&account)))
-                    .then(|| (now, proof.public(), Some(account)))
-                })
-                .collect();
-            // Prefer live devices above, then keep the fallback stable.
-            offline.sort_unstable_by_key(|(_, public, _)| public.ed25519_pub);
-            peers.extend(offline);
-        }
-        // Stable account order keeps pagination independent of presence churn.
-        peers.sort_by(|a, b| a.2.cmp(&b.2));
-        let mut accounts = std::collections::HashSet::new();
-        let mut remaining = 256 * 1024;
-        let mut proofs: Vec<_> = peers
+        peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.seen));
+        let mut offline: Vec<_> = self
+            .node
+            .historical_dm_peers()
             .into_iter()
-            .filter(|(_, _, account)| {
-                account.as_deref() > after
-                    && account.as_ref().is_some_and(|id| !excluded.contains(id))
+            .filter_map(|proof| {
+                let account = proof.account_id().filter(|id| eligible(id))?;
+                Some(DirectoryDevice {
+                    account,
+                    public: proof.public(),
+                    seen: None,
+                })
             })
-            .filter_map(|(_, public, account)| {
-                if accounts.contains(&account) {
-                    return None;
-                }
-                let proof = self.recipient_proof(&public.user_id())?;
-                (proof.tcp_port != 0
-                    && proof.public() == public
-                    && proof.account_id() == account
-                    && accounts.insert(account))
-                .then_some(proof)
-            })
-            .take(65)
             .collect();
-        let next = if proofs.len() > 64 {
+        offline.sort_unstable_by_key(|p| p.public.ed25519_pub);
+        peers.extend(offline);
+        // Stable account order preserves roster priority and device fallback.
+        peers.sort_by(|a, b| a.account.cmp(&b.account));
+        let mut proofs = self.directory_proofs(&peers)?;
+        drop(peers);
+        let mut remaining = 256 * 1024;
+        let next = if proofs.len() > CONTACT_PAGE_SIZE {
             proofs.pop();
             proofs.last().and_then(|p| p.account_id())
         } else {
