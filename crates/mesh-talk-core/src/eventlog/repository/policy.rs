@@ -18,17 +18,33 @@ impl EventRepository {
         std::ptr::eq(&*self.database, database)
     }
 
+    /// A retained offer can be checked again after another owner releases
+    /// its guard. Reuse only the last active scope on this leased repository.
     #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,
     ) -> Result<Option<ConversationId>, LogError> {
         self.database.read(|c| {
-            let conversation = self.event_conversation_on(c, id)?;
-            if let Some(conv) = conversation {
-                self.require_active_on(c, &conv)?;
+            let source = self.committed_source_on(c)?;
+            if let Some(current) = source
+                && let Ok(last) = self.last_active_event.try_lock()
+                && let Some((recorded, event, conversation)) = *last
+                && recorded == current
+                && event == *id
+            {
+                return Ok(Some(conversation));
             }
-            Ok(conversation)
+            let Some(conversation) = self.event_conversation_on(c, id)? else {
+                return Ok(None);
+            };
+            self.require_active_on(c, &conversation)?;
+            if let Some(source) = source
+                && let Ok(mut last) = self.last_active_event.try_lock()
+            {
+                *last = Some((source, *id, conversation));
+            }
+            Ok(Some(conversation))
         })
     }
 

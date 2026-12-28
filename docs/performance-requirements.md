@@ -3202,6 +3202,14 @@ must add zero scope queries and zero kind statement steps. Exercise busy
 hints, uncommitted appends, rollback and retirement in
 `kind_probe_reuses_only_committed_scope_and_kind`.
 
+For a scalar offer recheck, retain at most one active event and conversation
+per repository. After reading the manifest, repeat the parent lookup under
+a fresh guard. The same committed version must add zero conversation and
+scope queries. Keep body verification and current file permissions live.
+Never retain a missing result. Exercise contention, rollback, deletion,
+replacement and retirement in
+`event_conversation_reuses_only_a_committed_active_event`.
+
 The consent discovery cursor alone may wrap to the first eight offers.
 For a warm, complete first page of zero to seven offers with no cursor
 movement, budget one checked read guard per discovery, zero offer SELECTs

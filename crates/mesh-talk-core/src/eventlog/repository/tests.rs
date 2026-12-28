@@ -216,6 +216,76 @@ fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() 
     assert_eq!(repository.get(&first.id).unwrap(), Some(first));
 }
 
+fn take_event_conversation_queries(repository: &EventRepository) -> i32 {
+    repository
+        .database
+        .read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
+            )?
+            .reset_status(rusqlite::StatementStatus::Run))
+        })
+        .unwrap()
+}
+
+#[test]
+fn event_conversation_reuses_only_a_committed_active_event() {
+    use crate::storage::database::observations::READ_GUARDS;
+    use std::sync::atomic::Ordering;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let writer = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let offer = event(&identity, 1, vec![], 1, EventKind::FileManifest);
+    let scope = offer.conversation_id;
+    writer.append(&offer).unwrap();
+    let lookup = || repo.event_conversation(&offer.id);
+    let checks = || repo.scope_queries.load(Ordering::Relaxed);
+    let queries = || take_event_conversation_queries(&repo);
+    let _ = queries();
+
+    // Group consent resolves the parent, authenticates the retained event,
+    // then rechecks its scope after the completion owner releases its guard.
+    assert_eq!(lookup().unwrap(), Some(scope));
+    assert_eq!(queries(), 1);
+    let before = checks();
+    assert_eq!(repo.get(&offer.id).unwrap().as_ref(), Some(&offer));
+    assert_eq!(checks() - before, 1, "body reads still validate retirement");
+    let before = checks();
+    let guards = READ_GUARDS.get();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    assert_eq!(READ_GUARDS.get() - guards, 1);
+    assert_eq!(checks(), before);
+    assert_eq!(queries(), 0);
+
+    let missing = EventId::new([9; 32]);
+    for _ in 0..2 {
+        assert_eq!(repo.event_conversation(&missing).unwrap(), None);
+    }
+    assert_eq!(queries(), 2, "absence is never cached");
+    let busy = repo.last_active_event.lock().unwrap();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    drop(busy);
+    assert_eq!(queries(), 1, "busy hints fall back to SQL");
+
+    let result = db.transaction(|c| {
+        writer.drop_conversation_on(c, &scope)?;
+        assert_eq!(repo.event_conversation_on(c, &offer.id)?, None);
+        Err::<(), _>(LogError::StaleCursor)
+    });
+    assert!(matches!(result, Err(LogError::StaleCursor)));
+    assert_eq!(lookup().unwrap(), Some(scope));
+    writer.drop_conversation(&scope).unwrap();
+    assert_eq!(lookup().unwrap(), None);
+    writer.append(&offer).unwrap();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    writer.begin_retirement(&scope).unwrap();
+    assert!(matches!(lookup(), Err(LogError::ConversationRetiring)));
+}
+
 #[test]
 fn retained_prefix_reuses_active_scope_only_within_one_read() {
     use std::sync::atomic::Ordering;
@@ -240,17 +310,7 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
     repository.append(&third).unwrap();
     let missing = EventId::new([9; 32]);
     let mut hint = None;
-    let scope_lookups = || {
-        repository
-            .database
-            .read(|c| {
-                Ok(c.prepare_cached(
-                    "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
-                )?
-                .reset_status(rusqlite::StatementStatus::Run))
-            })
-            .unwrap()
-    };
+    let scope_lookups = || take_event_conversation_queries(&repository);
     let _ = scope_lookups();
     assert_eq!(
         repository
