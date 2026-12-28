@@ -459,10 +459,27 @@ impl BrowserAccess {
         avatars: &std::collections::HashMap<String, String>,
         after: Option<&str>,
     ) -> Result<serde_json::Value, super::NodeError> {
+        self.contacts_page_options(device, nonce, signature, avatars, after, false)
+            .await
+    }
+
+    pub(crate) async fn contacts_page_options(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+        avatars: &std::collections::HashMap<String, String>,
+        after: Option<&str>,
+        availability: bool,
+    ) -> Result<serde_json::Value, super::NodeError> {
         self.authenticate(
             device,
             nonce,
-            b"mesh-talk-browser-contacts-v1",
+            if availability {
+                b"mesh-talk-browser-availability-v1"
+            } else {
+                b"mesh-talk-browser-contacts-v1"
+            },
             after.unwrap_or_default().as_bytes(),
             signature,
         )?;
@@ -554,7 +571,16 @@ impl BrowserAccess {
         } else {
             None
         };
-        let availability = self.availability_grants(device, &proofs);
+        let note_links = if availability && after.is_none() && remarks.is_some() {
+            self.note_links(device, nonce)
+        } else {
+            None
+        };
+        let availability = if availability {
+            self.availability_grants(device, &proofs, nonce)
+        } else {
+            None
+        };
         // Seal private remarks only for this phone, in verified page order.
         // Never mix them into public peer announcements, office hints or logs.
         let sealed_remarks = if let Some(remarks) = remarks {
@@ -640,7 +666,7 @@ impl BrowserAccess {
         ]);
         let page_proof = self.node.identity.sign(page.to_string().as_bytes());
         Ok(
-            serde_json::json!({"availability":availability,"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"noteLinks":note_links,"availability":availability,"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 

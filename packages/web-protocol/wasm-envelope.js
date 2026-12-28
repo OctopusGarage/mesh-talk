@@ -2,7 +2,7 @@
 export * from "./event.js";
 import { bytes } from "./event.js";
 import init, {
-  verify_availability_grant, verify_availability_lease, availability_reference,
+  verify_availability_grant, verify_availability_lease, availability_reference, notes_writer,
   ratchet_header,
   ratchet_counters,
   ratchet_max_gap,
@@ -145,6 +145,7 @@ export async function mailPageFits(items) {
 export async function availabilityChecks() {
   await initialized();
   return {
+    notesWriter: notes_writer,
     grant: verify_availability_grant,
     lease: verify_availability_lease,
     reference: availability_reference,

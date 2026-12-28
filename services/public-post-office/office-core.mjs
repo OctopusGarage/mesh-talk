@@ -842,7 +842,7 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
-            ...(writer === "AccountPhone" ? { availability: 1 } : {}),
+            ...(writer === "AccountPhone" ? { availability: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
@@ -852,7 +852,7 @@ export function accountClass(Base, checks) {
           },
         ];
       }
-      let payload, wire, packet;
+      let payload, wire, packet, noteGrant;
       if (
         action === "directory" ||
         action === "mobile" ||
@@ -870,6 +870,7 @@ export function accountClass(Base, checks) {
         )
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
+        if (action === "directory") noteGrant = permitted || (await certified(b));
       } else if (action === "presence" || action === "presence-bridge") {
         if (typeof b.packet !== "string" || b.packet.length > 8192)
           return [400, {}];
@@ -1024,6 +1025,17 @@ export function accountClass(Base, checks) {
               return [202, item];
             }
             if (!checks.directoryEntryAllowed(item?.revision, item?.data)) return [400, {}];
+            let source = b.device;
+            if (item?.notes !== undefined) {
+              if (!noteGrant || writer !== "AccountPhone" || !Array.isArray(item.notes) ||
+                  item.notes.length !== 2 || !item.notes.every(v => typeof v === "string"))
+                return [403, {}];
+              source = checks.notesWriter(BigInt(Math.floor(custodyNow/1000)), b.account, b.device,
+                b.mailbox, item.data !== undefined, ...item.notes);
+              if (!source || !this.accountAccess({device:source}) ||
+                  !this.accountAccess({device:item.notes[0].split("\n")[5]}))
+                return [403, {}];
+            }
             if (item.data !== undefined) {
               if (
                 sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= checks.directoryMaxRows &&
@@ -1048,7 +1060,7 @@ export function accountClass(Base, checks) {
               .exec(
                 "SELECT revision,CASE WHEN revision>? THEN data END AS data FROM directory WHERE device=? AND mailbox=?",
                 item.revision,
-                b.device,
+                source,
                 b.mailbox,
               )
               .toArray()[0];

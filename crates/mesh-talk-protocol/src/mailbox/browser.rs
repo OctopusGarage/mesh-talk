@@ -1,5 +1,6 @@
 //! Portable mailbox signing inputs and device certificate checks. No storage or host keys.
 pub mod availability;
+pub mod notes;
 use crate::{
     legacy_event::Event,
     mailbox::{

@@ -904,7 +904,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -1080,8 +1080,19 @@ async fn handle(
         if !directory_entry_allowed(revision, data.as_ref().map(|v| v.len() as u32)) {
             return Err(StatusCode::BAD_REQUEST);
         }
+        let notes = if let Some(raw) = packet.get("notes") {
+            if !account_access || !valid_certificate(&scope, certificate) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Some(
+                serde_json::from_value::<[String; 2]>(raw.clone())
+                    .map_err(|_| StatusCode::BAD_REQUEST)?,
+            )
+        } else {
+            None
+        };
         return tokio::task::spawn_blocking(move || {
-            office.exchange_directory(scope, revision, data)
+            office.exchange_directory(scope, revision, data, notes)
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1166,14 +1177,43 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
 impl Office {
     fn exchange_directory(
         &self,
-        scope: Scope,
+        mut scope: Scope,
         revision: u64,
         data: Option<String>,
+        notes: Option<[String; 2]>,
     ) -> Result<Json<Value>, Error> {
         // A challenge issued before denial cannot commit or disclose a list after it.
         let _writer = self.denial_writer.lock().expect("denial writer");
         if !self.phone_allowed(&scope) {
             return Err(StatusCode::FORBIDDEN);
+        }
+        if let Some([permit, proof]) = notes {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let writer = mesh_talk_protocol::mailbox::browser::notes::notes_writer(
+                now,
+                &scope.account,
+                &scope.device,
+                &scope.mailbox,
+                data.is_some(),
+                &permit,
+                &proof,
+            )
+            .ok_or(StatusCode::FORBIDDEN)?;
+            for actor in [
+                permit.split('\n').nth(5).ok_or(StatusCode::FORBIDDEN)?,
+                writer.as_str(),
+            ] {
+                scope.device = actor.into();
+                if !self.accounts.admits(&scope)
+                    || self.accounts.bridge(&scope)
+                    || !self.phone_allowed(&scope)
+                {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+            }
         }
         let (version, contents) = if let Some(public) = &self.public_custody {
             public

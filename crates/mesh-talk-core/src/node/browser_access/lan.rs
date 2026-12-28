@@ -669,14 +669,14 @@ mod tests {
             let (nonce, _) = access.challenge(&[9; 32]).unwrap();
             let sig = phone.sign(
                 &[
-                    b"mesh-talk-browser-contacts-v1".as_slice(),
+                    b"mesh-talk-browser-availability-v1".as_slice(),
                     &desktop.identity.public().ed25519_pub,
                     &nonce,
                 ]
                 .concat(),
             );
             access
-                .contacts(&phone.public(), nonce, sig, &Default::default())
+                .contacts_page_options(&phone.public(), nonce, sig, &Default::default(), None, true)
                 .await
         };
         // A call already qualifies both fallback devices. A missing live

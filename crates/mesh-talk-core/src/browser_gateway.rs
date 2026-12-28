@@ -116,13 +116,15 @@ async fn challenge(
         .challenge(&client)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     Ok(Json(
-        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1 }),
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1, "availability": 1 }),
     ))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContactLookup {
+    #[serde(default)]
+    availability: bool,
     after: Option<String>,
     #[serde(default)]
     avatars: std::collections::HashMap<String, String>,
@@ -165,12 +167,13 @@ async fn contacts(
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .contacts_page(
+        .contacts_page_options(
             &lookup.device,
             lookup.nonce,
             signature,
             &lookup.avatars,
             lookup.after.as_deref(),
+            lookup.availability,
         )
         .await
         .map(Json)

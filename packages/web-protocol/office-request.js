@@ -228,9 +228,10 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, availability, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, availability, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
+  if (office.notesOnly && (action !== "directory" || contactNotes !== 1 || accountAccess !== true)) return;
   if (office.availabilityOnly &&
       (action !== "directory" || availability !== 1 || accountAccess !== true)) return;
   if (capabilities) {
@@ -333,7 +334,7 @@ export async function mailRequest(
     value,
     capabilities,
   );
-  if ((office.accountOnly || office.availabilityOnly) && !proof) return;
+  if ((office.accountOnly || office.availabilityOnly || office.notesOnly) && !proof) return;
   const result = await request(office, action, proof, capabilities.phoneSocket);
   if (office.accountOnly && !Array.isArray(result?.items))
     throw Error("Invalid post-office page");
