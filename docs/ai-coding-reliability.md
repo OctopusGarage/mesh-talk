@@ -3882,9 +3882,13 @@ check receiver retention and atomic refusal under count/byte pressure; the signe
 cold-receipt loopback regression checks recovery without new writes. Reject
 impossible optional cache admission before entering a guarded write transaction:
 changing a SQLite authorizer expires prepared queries even when no rows change.
-Derived TEMP receive hints must also use the existing closed transport-hint
-transaction owner: ordinary `total_changes` notifications would wake the source
-consumer for its own cache updates. Read exact unchanged, bounded pages before
+Give derived TEMP receive progress its own guarded write purpose. Ordinary
+`total_changes` notifications would wake the source consumer for its own
+cache updates. Sharing a generation with durable checkpoints would discard
+exact comparisons on each cursor advance. Fence both directions, including
+trigger writes and cached statements, as tested in
+`session_progress_has_a_private_temp_write_clock`.
+Read exact unchanged, bounded pages before
 installing that authorizer. The
 [receive-cache regressions](../crates/mesh-talk-core/src/node/opaque_receive_cache.rs)
 check source-watch silence, real append/retirement wakes, session recovery and

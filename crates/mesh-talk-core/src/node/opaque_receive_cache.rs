@@ -451,7 +451,7 @@ impl OpaqueReceiveCache {
             if self.session_cleaned {
                 // Capture before the read. A commit racing the read or its
                 // admission makes this stamp cold on the next call.
-                let stamp = profile.database().transport_hint_stamp();
+                let stamp = profile.database().session_progress_stamp();
                 if stamp != self.progress_stamp {
                     self.confirmed_progress.clear();
                     self.progress_stamp = stamp;
@@ -485,7 +485,7 @@ impl OpaqueReceiveCache {
                     continue;
                 }
             }
-            let result = profile.database().transport_hint_transaction(|c| {
+            let result = profile.database().session_progress_transaction(|c| {
                 // Retire a bounded batch of another run's optional hints.
                 let removed = if self.session_cleaned { 0 } else {
                     c.execute("DELETE FROM temp.opaque_runtime_session_hints WHERE (mailbox,outer_id) IN (SELECT mailbox,outer_id FROM temp.opaque_runtime_session_hints WHERE session<?1 UNION ALL SELECT mailbox,outer_id FROM temp.opaque_runtime_session_hints WHERE session>?1 LIMIT 128)", [self.session.as_slice()])?
@@ -741,9 +741,13 @@ mod tests {
         first.remember_session(mailbox, &ids);
         first.remember_session(mailbox, &ids);
         assert_eq!(first.confirmed_progress.len(), SESSION_PAGE);
-        let guards = READ_GUARDS.get();
-        first.remember_session(mailbox, &ids);
-        assert_eq!(READ_GUARDS.get(), guards);
+        for revision in 1..=8 {
+            assert!(first.put_checkpoint(b"checkpoint", &[revision]).unwrap());
+            assert!(first.put_wrapper_hint(b"wrapper", &[revision]).unwrap());
+            let guards = READ_GUARDS.get();
+            first.remember_session(mailbox, &ids);
+            assert_eq!(READ_GUARDS.get(), guards, "unrelated MAIN progress");
+        }
         let mut second = open();
         second.remember_session(mailbox, &ids[..1]);
         assert!(first.seen(mailbox, &log).unwrap().is_empty());

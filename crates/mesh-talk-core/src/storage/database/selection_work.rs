@@ -8,6 +8,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 pub(super) enum Purpose {
     Selection,
     TransportHint,
+    SessionProgress,
     ChannelScheduling,
     ReactionQuery,
     ProfileScan,
@@ -29,7 +30,7 @@ impl Purpose {
                 b"participant_sync_receipts",
                 b"participant_sync_export_work",
             ],
-            Self::ProfileScan => &[], // Exact actions are checked below.
+            Self::ProfileScan | Self::SessionProgress => &[], // Exact actions are checked below.
             Self::ReactionQuery => &[
                 b"reaction_query_state",
                 b"reaction_query_targets",
@@ -81,6 +82,18 @@ unsafe extern "C" fn authorize(
                     CStr::from_ptr(database).to_bytes(),
                 )
             };
+            // These TEMP rows have their own invalidation clock. No other
+            // derived writer may change them, even indirectly via a trigger.
+            let progress = database == b"temp"
+                && (table.eq_ignore_ascii_case(b"opaque_runtime_session_hints")
+                    || table.eq_ignore_ascii_case(b"opaque_runtime_session_usage"));
+            if progress || matches!(purpose, Purpose::SessionProgress) {
+                return if progress && matches!(purpose, Purpose::SessionProgress) {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
+            }
             if matches!(purpose, Purpose::ProfileScan) {
                 let allowed = database == b"main"
                     && match table {
@@ -158,12 +171,14 @@ impl Guard {
     pub(super) fn install(connection: &Connection, purpose: Purpose) -> Result<Self, LogError> {
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static SESSION_PROGRESS: Purpose = Purpose::SessionProgress;
         static REACTION_QUERY: Purpose = Purpose::ReactionQuery;
         static PROFILE_SCAN: Purpose = Purpose::ProfileScan;
         static CHANNEL_SCHEDULING: Purpose = Purpose::ChannelScheduling;
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::SessionProgress => &SESSION_PROGRESS,
             Purpose::ReactionQuery => &REACTION_QUERY,
             Purpose::ChannelScheduling => &CHANNEL_SCHEDULING,
             Purpose::ProfileScan => &PROFILE_SCAN,

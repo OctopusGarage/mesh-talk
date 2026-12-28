@@ -5003,7 +5003,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Repeated current-session hints with identical nullable inner references perform no SQL writes and skip reads after exact confirmation within unchanged source and transport hint generations; real transitions, capacity limits and bounded old-session retirement retain exact usage accounting and cannot invent receipt evidence.",
+            "name": "Repeated current-session hints with identical nullable inner references perform no SQL writes and skip reads after exact confirmation within unchanged source and TEMP progress generations, even across durable checkpoint and wrapper updates. Only the session progress purpose may mutate those TEMP tables among derived writers. Real transitions, capacity limits and bounded old-session retirement retain exact usage accounting and cannot invent receipt evidence.",
             "reference": "docs/architecture/module-boundaries.md"
           },
           {

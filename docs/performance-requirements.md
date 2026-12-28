@@ -1695,8 +1695,9 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    (256 bytes each for key and value). Check the publication barrier first.
    For runtime session progress, keep at most 128 confirmed comparisons per
    open receive cache. After cleanup and the first exact confirmation, a
-   repeat within the same source and hint generations adds zero database
-   guards. Retire the set on change or overflow. Exercise nullable bindings
+   repeat within the same source and TEMP progress generations adds zero
+   database guards, even across eight successive checkpoint and wrapper
+   updates. Retire the set on change or overflow. Exercise nullable bindings
    and a second run on the same connection in
    `session_progress_rechecks_after_another_run_retires_the_same_key`.
    For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page

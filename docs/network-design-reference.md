@@ -3855,7 +3855,7 @@ policy generations. An owner-qualified runtime work clock observes the current p
 version and non-reset dirty-page write count under its exclusive connection
 mutex. Default writes, including legacy mutations through read closures, remain
 conservative invalidations. The owner acknowledges only the write interval of
-an explicitly guarded disposable selection, transport-hint or channel-scheduling transaction; preceding
+an explicitly guarded derived transaction; preceding
 ordinary writes are observed first under the same guard. SQLite authorization
 allows that transaction to read current authority and use TEMP scratch, but write
 MAIN only through the purpose's closed table set. Selection work owns its nine
@@ -3868,8 +3868,13 @@ before opaque hint initialization. Connection close discards query progress;
 reopen rebuilds it from current authority. MAIN FULL durability, canonical ordering,
 policy and mailbox recovery checkpoints are unchanged. Optional transport-hint work owns
 `opaque_checkpoints`, `opaque_publication_reserve`, `opaque_wrapper_ids` and
-`opaque_checkpoint_usage` only.
-Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The three purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
+`opaque_checkpoint_usage`, plus insert-only retained hints and their usage
+columns. Only the session progress purpose may write the TEMP
+`opaque_runtime_session_hints` and `opaque_runtime_session_usage` tables
+among derived writers. It cannot write MAIN or other scratch tables. Its
+commit generation and the source epoch qualify duplicate-write suppression
+independently of durable cursor progress.
+Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
 statements, are rejected and rolled back. Schema/kind backfill, events, controls, receipts and other business facts
 retain the default fence. A transport checkpoint is not an authoritative delivery
 receipt: saving another mailbox's cursor must not force settled consent offers

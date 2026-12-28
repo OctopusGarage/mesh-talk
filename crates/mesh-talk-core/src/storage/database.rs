@@ -219,7 +219,7 @@ pub(crate) struct EncryptedDatabase {
     path: PathBuf,
     faulted: AtomicBool,
     source_epoch: AtomicU64,
-    transport_hint_epoch: AtomicU64,
+    session_progress_epoch: AtomicU64,
     source_changes: tokio::sync::watch::Sender<u64>,
     maintenance_changes: tokio::sync::watch::Sender<u64>,
     write_observer: Option<Mutex<observation::Observer>>,
@@ -357,7 +357,7 @@ impl EncryptedDatabase {
             path,
             faulted: AtomicBool::new(false),
             source_epoch: AtomicU64::new(0),
-            transport_hint_epoch: AtomicU64::new(0),
+            session_progress_epoch: AtomicU64::new(0),
             source_changes: tokio::sync::watch::channel(0).0,
             maintenance_changes: tokio::sync::watch::channel(0).0,
             write_observer,
@@ -730,11 +730,21 @@ impl EncryptedDatabase {
     }
     /// Only for suppressing a repeated TEMP hint write on this open owner.
     /// MAIN pager counters cannot see another session changing TEMP rows.
-    pub(crate) fn transport_hint_stamp(&self) -> Option<(u64, u64)> {
-        let hints = self.transport_hint_epoch.load(Ordering::Acquire);
+    pub(crate) fn session_progress_stamp(&self) -> Option<(u64, u64)> {
+        let hints = self.session_progress_epoch.load(Ordering::Acquire);
         let source = self.source_epoch();
         (!self.requires_reopen() && hints != u64::MAX && source != u64::MAX)
             .then_some((hints, source))
+    }
+
+    /// Only TEMP receive progress and its usage count. Durable checkpoint
+    /// commits cannot change either table and keep exact comparisons warm.
+    #[track_caller]
+    pub(crate) fn session_progress_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::SessionProgress), operation)
     }
 
     /// Optional protocol checkpoints/wrapper hints and their bounded usage only.
@@ -815,11 +825,11 @@ impl EncryptedDatabase {
                     let commit = committing.map(|started| started.elapsed());
                     // Serialize invalidation with commit, before even the fallible
                     // pager observation. A zero-row attempt keeps warm evidence.
-                    if matches!(purpose, Some(selection_work::Purpose::TransportHint))
+                    if matches!(purpose, Some(selection_work::Purpose::SessionProgress))
                         && connection.total_changes() != changes_before
                     {
-                        let epoch = self.transport_hint_epoch.load(Ordering::Relaxed);
-                        self.transport_hint_epoch
+                        let epoch = self.session_progress_epoch.load(Ordering::Relaxed);
+                        self.session_progress_epoch
                             .store(epoch.saturating_add(1), Ordering::Release);
                     }
                     if purpose.is_some() {
@@ -1265,6 +1275,102 @@ mod tests {
         assert_ne!(db.work_hint_stamp().unwrap(), Some(prior));
         assert_eq!(body(&db), "real change");
     }
+    #[test]
+    fn session_progress_has_a_private_temp_write_clock() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE opaque_checkpoints(value INTEGER);
+                 CREATE TEMP TABLE scratch(value INTEGER);
+                 CREATE TEMP TABLE opaque_runtime_session_hints(value INTEGER);
+                 CREATE TEMP TABLE opaque_runtime_session_usage(records INTEGER);
+                 INSERT INTO opaque_runtime_session_hints VALUES(1);
+                 INSERT INTO opaque_runtime_session_usage VALUES(1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let source = db.work_hint_stamp().unwrap().unwrap();
+        let initial = db.session_progress_stamp().unwrap();
+        const CHANGE: &str = "UPDATE temp.opaque_runtime_session_hints SET value=?1";
+        db.session_progress_transaction(|c| {
+            c.prepare_cached(CHANGE)?.execute([2])?;
+            c.execute("UPDATE temp.opaque_runtime_session_usage SET records=2", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let warm = db.session_progress_stamp().unwrap();
+        assert_ne!(warm, initial);
+        db.transport_hint_transaction(|c| {
+            c.execute("INSERT INTO opaque_checkpoints VALUES(1)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        db.session_progress_transaction(|c| {
+            c.execute("DELETE FROM temp.opaque_runtime_session_hints WHERE 0", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.session_progress_stamp(), Some(warm));
+        assert_eq!(db.work_hint_stamp().unwrap(), Some(source));
+        assert!(
+            db.transport_hint_transaction(|c| {
+                c.prepare_cached(CHANGE)?.execute([3])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.selection_work_transaction(|c| {
+                c.execute("DELETE FROM temp.opaque_runtime_session_usage", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        for forbidden in ["DELETE FROM opaque_checkpoints", "DELETE FROM temp.scratch"] {
+            assert!(
+                db.session_progress_transaction(|c| {
+                    c.execute(CHANGE, [4])?;
+                    c.execute(forbidden, [])?;
+                    Ok(())
+                })
+                .is_err()
+            );
+        }
+        assert_eq!(db.session_progress_stamp(), Some(warm));
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TEMP TRIGGER cross_clock AFTER UPDATE ON main.opaque_checkpoints
+                 BEGIN DELETE FROM opaque_runtime_session_hints; END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.transport_hint_transaction(|c| {
+                c.execute("UPDATE opaque_checkpoints SET value=2", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        let before = db.session_progress_stamp().unwrap();
+        db.transaction(|c| {
+            assert_eq!(
+                c.query_row(
+                    "SELECT value FROM temp.opaque_runtime_session_hints",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                2
+            );
+            c.execute(CHANGE, [5])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(db.session_progress_stamp(), Some(before));
+    }
+
     #[test]
     fn retained_transport_hints_preserve_work_stamp_and_cannot_change_identity() {
         let directory = tempfile::tempdir().unwrap();
