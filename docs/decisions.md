@@ -94,6 +94,9 @@ A confirmation target survives the original interactive request. Give
 background account fanout its own shared rolling history budget, including
 targeted recovery. Resume at the first unfinished recipient on exhaustion
 because another worker may consume the last slot between recipients.
+Bound that continuation to the remaining recipients of the same traversal.
+Starting at the next device alone can wrap back to already finished devices
+on every retry. Invalidate the bound on changed inputs or failure.
 Keep journal refills separate from network retries. An already selected
 revision can retry without reopening unrelated local maintenance. Share
 one extra admission across queued and active groups to prevent repeated

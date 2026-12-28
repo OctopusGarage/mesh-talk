@@ -1,19 +1,146 @@
 //! Bounded public fanout scheduling; durable work remains in the source journal.
 use crate::{
-    eventlog::ConversationId,
+    eventlog::{ConversationId, EventId},
+    identity::device::PublicIdentity,
     node::{
+        Node,
+        channel::checkpoint::ChannelSource,
         channels::{ControlReplayTargets, FanoutProgress},
         opaque_relay::ControlHistoryBudget,
     },
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::Arc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub(super) const CAPACITY: usize = 128;
 pub(super) const WORKERS: usize = 2;
 const REFILL_BATCH: usize = CAPACITY / 4;
+
+// A budget can interrupt a single traversal more than once. Rotation alone
+// would put the completed recipients back at the end on every retry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RelayScope {
+    source: ChannelSource,
+    confirm: Option<EventId>,
+    recipients: [u8; 32],
+    policy: [u64; 3],
+}
+
+impl RelayScope {
+    fn ordered_keys(targets: &[PublicIdentity]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for peer in targets {
+            hash.update(peer.ed25519_pub);
+            hash.update(peer.x25519_pub);
+        }
+        hash.finalize().into()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RelaySuffix {
+    scope: RelayScope,
+    remaining: usize,
+    expires: tokio::time::Instant,
+}
+
+#[derive(Default)]
+struct RelayCursor {
+    first: usize,
+    suffix: Option<RelaySuffix>,
+}
+
+// A worker owns one traversal. Only its joined, budget-interrupted result
+// can hand the unused suffix back to the queue. No receipt or permission
+// survives in this cursor.
+pub(in crate::node) struct AccountRelayTurn {
+    sequence: u64,
+    prior: Option<RelaySuffix>,
+    current: OnceLock<RelaySuffix>,
+    invalid: AtomicBool,
+}
+
+impl AccountRelayTurn {
+    const LIFETIME: std::time::Duration = std::time::Duration::from_secs(300);
+
+    // The sibling worker can consume the window before this attempt even
+    // opens a stream. Preserve the cursor without consulting storage or
+    // using it to skip anything. Its next use still needs a full match.
+    pub(in crate::node) fn suspend(&self) {
+        if let Some(prior) = self.prior
+            && self.current.set(prior).is_err()
+        {
+            self.invalidate();
+        }
+    }
+
+    pub(in crate::node) fn remaining(
+        &self,
+        node: &Node,
+        group: ConversationId,
+        confirm: Option<EventId>,
+        targets: &[PublicIdentity],
+    ) -> Option<usize> {
+        if targets.len() <= 1
+            || self.invalid.load(Ordering::Acquire)
+            || node.account_group_fanout_sequence(group) != Some(self.sequence)
+        {
+            return None;
+        }
+        // Release the journal before checking the published projection.
+        // An unavailable projection only disables the scheduling shortcut.
+        let scope = RelayScope {
+            source: node.channel_checkpoints.source_binding(group).ok()??,
+            confirm,
+            recipients: RelayScope::ordered_keys(targets),
+            policy: [
+                node.privacy.generation.load(Ordering::SeqCst),
+                node.privacy.projection_revision.load(Ordering::SeqCst),
+                node.bridge_generation.load(Ordering::SeqCst),
+            ],
+        };
+        self.bind(scope, targets.len())
+    }
+
+    fn bind(&self, scope: RelayScope, count: usize) -> Option<usize> {
+        let now = tokio::time::Instant::now();
+        let page = self
+            .prior
+            .filter(|prior| {
+                prior.scope == scope && now < prior.expires && (1..count).contains(&prior.remaining)
+            })
+            .unwrap_or(RelaySuffix {
+                scope,
+                remaining: count,
+                expires: now + Self::LIFETIME,
+            });
+        if self.current.set(page).is_err() {
+            self.invalidate();
+            return None;
+        }
+        // Source replacement and route wakes can race the projection read.
+        (!self.invalid.load(Ordering::Acquire)).then_some(page.remaining)
+    }
+
+    pub(in crate::node) fn invalidate(&self) {
+        self.invalid.store(true, Ordering::Release);
+    }
+
+    fn interrupted(&self, completed: usize) -> Option<RelaySuffix> {
+        let mut page = *self.current.get()?;
+        if self.invalid.load(Ordering::Acquire) || tokio::time::Instant::now() >= page.expires {
+            return None;
+        }
+        page.remaining = page.remaining.checked_sub(completed)?;
+        (page.remaining != 0).then_some(page)
+    }
+}
 
 #[derive(Default)]
 struct ActiveFanout {
@@ -29,7 +156,7 @@ pub(super) struct FanoutQueue {
     // Both workers draw from the same rolling window, including after a
     // route wake or a new journal revision. Only pending groups need a turn.
     history: ControlHistoryBudget,
-    relay_start: HashMap<ConversationId, usize>,
+    relay_start: HashMap<ConversationId, RelayCursor>,
     queued: VecDeque<ConversationId>,
     // Only an unfinished or interrupted journal page needs another local scan.
     // Retrying a known revision is owned by the queue's existing deadlines.
@@ -177,6 +304,9 @@ impl FanoutQueue {
         }
         if let Some(refresh) = self.active.get_mut(&group) {
             refresh.refreshed = true;
+            if let Some(turn) = &refresh.recovery {
+                turn.invalidate_account_suffix();
+            }
         } else if known.is_none() || !self.queued.contains(&group) {
             if self.queued.len() >= limit {
                 self.refill = true;
@@ -204,11 +334,21 @@ impl FanoutQueue {
 
     pub(super) fn recovery_targets(&mut self, group: ConversationId) -> Arc<ControlReplayTargets> {
         let active = self.active.get_mut(&group).expect("active account fanout");
+        let invalid = active.refreshed || active.route_retry.is_some();
         active
             .recovery
             .get_or_insert_with(|| {
-                let first = self.relay_start.get(&group).copied().unwrap_or_default();
-                Arc::new(ControlReplayTargets::account_turn(&self.history, first))
+                let cursor = self.relay_start.remove(&group).unwrap_or_default();
+                let mut turn = ControlReplayTargets::account_turn(&self.history, cursor.first);
+                if let Some(&sequence) = self.seen.get(&group) {
+                    turn.account = Some(Box::new(AccountRelayTurn {
+                        sequence,
+                        prior: cursor.suffix,
+                        current: OnceLock::new(),
+                        invalid: AtomicBool::new(invalid),
+                    }));
+                }
+                Arc::new(turn)
             })
             .clone()
     }
@@ -251,14 +391,23 @@ impl FanoutQueue {
         if !active.refreshed {
             let previous = self.retry_at.get(&group).map_or(0, |(_, seconds)| *seconds);
             if let Some(turn) = active.recovery {
-                if let Some(next) = turn.next_account_relay() {
-                    self.relay_start.insert(group, next);
-                }
+                let mut cursor = RelayCursor {
+                    first: turn
+                        .next_account_relay()
+                        .unwrap_or_else(|| turn.account_relay_start()),
+                    suffix: None,
+                };
                 // A local reservation refusal is neither peer failure nor a
                 // 500 ms continuation. A new live effect still wakes immediately.
                 if progress == FanoutProgress::Deferred
                     && let Some(at) = turn.history.refused_at()
                 {
+                    if active.route_retry.is_none()
+                        && let Some(account) = turn.account.as_deref()
+                    {
+                        cursor.suffix = account.interrupted(turn.completed_relays());
+                    }
+                    self.relay_start.insert(group, cursor);
                     self.retry_at.insert(
                         group,
                         (
@@ -268,6 +417,7 @@ impl FanoutQueue {
                     );
                     return true;
                 }
+                self.relay_start.insert(group, cursor);
             }
             let (delay, seconds) = match progress {
                 FanoutProgress::More => (std::time::Duration::from_millis(500), previous),
@@ -301,8 +451,14 @@ impl FanoutQueue {
     pub(super) fn wake_pending(&mut self) {
         self.route_after.clear();
         self.retry_at.clear();
+        for cursor in self.relay_start.values_mut() {
+            cursor.suffix = None;
+        }
         for active in self.active.values_mut() {
             active.refreshed = true;
+            if let Some(turn) = &active.recovery {
+                turn.invalidate_account_suffix();
+            }
         }
     }
 
@@ -323,11 +479,17 @@ impl FanoutQueue {
             if let Some((at, _)) = self.retry_at.get_mut(group)
                 && affected(*group)
             {
+                if let Some(cursor) = self.relay_start.get_mut(group) {
+                    cursor.suffix = None;
+                }
                 *at = (*at).min(route_deadline(*group));
             }
         }
         for (group, active) in &mut self.active {
             if !active.refreshed && affected(*group) {
+                if let Some(turn) = &active.recovery {
+                    turn.invalidate_account_suffix();
+                }
                 let due = route_deadline(*group);
                 active.route_retry = Some(active.route_retry.map_or(due, |old| old.min(due)));
             }
@@ -599,6 +761,129 @@ mod tests {
         assert!(queue.observe(first, 1));
         assert_eq!(queue.start_next(), None);
         assert!(queue.next_retry().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_recovery_budget_resumes_a_finite_relay_suffix() {
+        use crate::identity::device::DeviceIdentity;
+        let (_dir, node, _sibling) = super::super::selection_tests::sibling_nodes();
+        let peers: Vec<_> = (0..3)
+            .map(|_| DeviceIdentity::generate().public())
+            .collect();
+        let group = node.create_channel("resume", peers.clone()).await.unwrap();
+        node.prepare_account_group_fanout(group).await.unwrap();
+        let account = node.account_id();
+        let id = node.new_account_group_operation_id(&account).unwrap();
+        node.submit_account_group_text_if(
+            &account,
+            id,
+            group,
+            crate::node::AccountGroupTextInput {
+                text: b"one finite publication".to_vec(),
+                reply_to: None,
+                expires_at_ms: None,
+                protection: None,
+            },
+            |commit| commit(),
+        )
+        .unwrap();
+        assert!(
+            node.maintain_account_group_operation_effects()
+                .contains(&group)
+        );
+        node.prepare_account_group_fanout(group).await.unwrap();
+        let sequence = node.account_group_fanout_sequence(group).unwrap();
+        let confirm = node.account_group_fanout_message(group).unwrap();
+        assert!(confirm.is_some());
+
+        // The second recipient starts before the first refusal. The next
+        // refusal lands between recipients. Neither case reopens the prefix.
+        let mut queue = FanoutQueue::default();
+        assert!(queue.observe(group, sequence));
+        for index in 0..peers.len() {
+            assert_eq!(queue.start_next(), Some(group));
+            let turn = queue.recovery_targets(group);
+            let mut targets = peers.clone();
+            turn.order_publication_targets(&node, group, confirm, &mut targets);
+            assert_eq!(targets, peers[index..]);
+            turn.start_relay();
+            turn.finish_relay(&targets[0]);
+            if targets.len() == 1 {
+                assert!(!queue.finished(group));
+                break;
+            }
+            if index == 0 {
+                turn.start_relay();
+            }
+            turn.history.exhaust_selection_for_test();
+            assert!(queue.defer(group));
+            let release = queue.next_retry().unwrap();
+            tokio::time::advance(release - tokio::time::Instant::now()).await;
+            if index == 0 {
+                // Another worker can claim the next entire window first.
+                assert_eq!(queue.start_next(), Some(group));
+                let blocked = queue.recovery_targets(group);
+                queue.history.new_attempt().exhaust_selection_for_test();
+                assert!(blocked.history.blocked());
+                blocked.account.as_ref().unwrap().suspend();
+                assert!(queue.defer(group));
+                tokio::time::advance(std::time::Duration::from_secs(30)).await;
+            }
+        }
+        assert!(queue.relay_start.is_empty());
+        assert_eq!(queue.start_next(), None);
+
+        // All invalidations fall back to full rotation. Keep the real source
+        // and confirmation target for every case except the one under test.
+        for case in [
+            "target", "order", "key", "expired", "route", "active", "failure", "policy",
+            "revision", "wake",
+        ] {
+            let mut queue = FanoutQueue::default();
+            assert!(queue.observe(group, sequence));
+            assert_eq!(queue.start_next(), Some(group));
+            let turn = queue.recovery_targets(group);
+            let mut first = peers.clone();
+            turn.order_publication_targets(&node, group, confirm, &mut first);
+            turn.start_relay();
+            turn.finish_relay(&peers[0]);
+            turn.history.exhaust_selection_for_test();
+            if case == "active" {
+                queue.wake_pending_for(|_| true);
+            }
+            if case == "failure" {
+                turn.invalidate_account_suffix();
+            }
+            assert!(queue.defer(group));
+            assert_eq!(
+                queue.relay_start[&group].suffix.is_some(),
+                !matches!(case, "active" | "failure")
+            );
+            let mut targets = peers.clone();
+            let mut target = confirm;
+            match case {
+                "target" => target = None,
+                "order" => targets.swap(1, 2),
+                "key" => targets[0].x25519_pub[0] ^= 1,
+                "expired" => tokio::time::advance(AccountRelayTurn::LIFETIME).await,
+                "route" => queue.wake_pending_for(|_| true),
+                "wake" => queue.wake_pending(),
+                "policy" => {
+                    node.bridge_generation.fetch_add(1, Ordering::SeqCst);
+                }
+                "revision" => assert!(queue.observe(group, sequence + 1)),
+                _ => {}
+            }
+            tokio::time::advance(std::time::Duration::from_secs(30)).await;
+            assert_eq!(queue.start_next(), Some(group));
+            queue.recovery_targets(group).order_publication_targets(
+                &node,
+                group,
+                target,
+                &mut targets,
+            );
+            assert_eq!(targets.len(), peers.len(), "{case}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

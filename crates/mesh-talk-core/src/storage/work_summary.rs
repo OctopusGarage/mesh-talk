@@ -686,6 +686,10 @@ impl fmt::Display for Summary {
                 "fanout_account_deferred",
                 w.work[Activity::AccountFanoutDeferred as usize],
             ),
+            (
+                "fanout_account_prefix_skipped",
+                w.work[Activity::AccountRelayPrefixSkipped as usize],
+            ),
             ("probe_account_budgeted", budgeted),
             ("probe_profile", profile_probes),
             ("receive_due", w.work[Activity::ReceiveDue as usize]),
@@ -1143,6 +1147,7 @@ pub(crate) enum Activity {
     AccountFanoutMore,
     AccountFanoutLimited,
     AccountFanoutDeferred,
+    AccountRelayPrefixSkipped,
     AccountProbe,
     BudgetedAccountProbe,
     ProfileProbe,
@@ -1522,6 +1527,8 @@ mod tests {
         w.work[Activity::AccountFanoutMore as usize] = 24;
         w.work[Activity::AccountFanoutLimited as usize] = 25;
         w.work[Activity::AccountFanoutDeferred as usize] = 26;
+        w.record_activity(Activity::AccountRelayPrefixSkipped, 3);
+        w.record_activity(Activity::AccountRelayPrefixSkipped, 5);
         DbOwner::Account.run(|| {
             w.record_activity(Activity::publication_probe(false), 17);
             w.record_activity(Activity::publication_probe(true), 10);
@@ -1547,14 +1554,16 @@ mod tests {
         assert!(text.contains("probe_account=27 fanout_account_complete=23 fanout_account_more=24 fanout_account_limited=25 fanout_account_deferred=26"));
         assert!(text.contains(" probes=42 ") && text.contains(" probe_publication=42"));
 
-        assert!(text.contains(" probe_account_budgeted=10 "));
+        assert!(text.contains(" fanout_account_prefix_skipped=8 probe_account_budgeted=10 "));
         // Keep the same hard limit including the sparse owner fields.
         w.work[Activity::ReplayMetadata as usize..=Activity::ReceiveRepair as usize].fill(u64::MAX);
         w.work[Activity::AccountFanoutComplete as usize..=Activity::ProfileProbe as usize]
             .fill(u64::MAX);
         let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
         let n = u64::MAX;
-        let extra = format!(" probe_account_budgeted={n} probe_profile={n}");
+        let extra = format!(
+            " fanout_account_prefix_skipped={n} probe_account_budgeted={n} probe_profile={n}"
+        );
         assert!(saturated.contains(&extra));
         assert!(saturated.contains(&format!(" probe_account={} ", u64::MAX)));
         assert_eq!(saturated.len(), quiet.len() + 1068 + extra.len());

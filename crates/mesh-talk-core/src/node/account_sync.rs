@@ -56,6 +56,7 @@ use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons
 mod attachment_selection;
 mod availability;
 mod fanout;
+pub(in crate::node) use fanout::AccountRelayTurn;
 mod favorite_attachment;
 mod favorites;
 pub(in crate::node) mod forum;
@@ -3989,7 +3990,10 @@ impl Node {
                         },
                         Some(Err(error)) => {
                             log::debug!("account control fanout worker terminated: {error}");
-                            fanout_owners.remove(&error.id()).map(|group| (group, super::channels::FanoutProgress::Deferred))
+                            fanout_owners.remove(&error.id()).map(|group| {
+                                fanout.recovery_targets(group).invalidate_account_suffix();
+                                (group, super::channels::FanoutProgress::Deferred)
+                            })
                         }
                         None => None,
                     };

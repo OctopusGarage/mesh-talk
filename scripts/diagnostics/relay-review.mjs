@@ -227,6 +227,7 @@ const counters = [
   "group_probe_retry",
   "group_dial_busy",
   "group_dial_deferred",
+  "fanout_account_prefix_skipped",
   "rejection_paused",
   "rejection_repeated",
   "inbound_have",

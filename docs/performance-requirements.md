@@ -2871,8 +2871,11 @@ before the first overflow retries.
 On startup and during retries the two account workers together admit at
 most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.
 This window is independent of the channel control worker. Keep two bounded
-timestamp queues and one deadline for the account queue, one relay position
-per pending group and at most two active decisions. No periodic work runs
+timestamp queues and one deadline for the account queue, one fixed-size
+relay cursor per pending group and at most two active decisions. The cursor
+retains a count and source binding for up to five minutes without renewal.
+A multi-recipient recovery can read one channel source before selection.
+A refusal before selection must avoid even this read. No periodic work runs
 for an empty queue. Grant live priority only to the original 15-second
 request. A long recovery can take more windows. On budget refusal, resume at
 the first unfinished recipient, including when the other worker exhausts the
@@ -2881,8 +2884,12 @@ grants authority or proves delivery. Check this separately from interactive
 delivery. Exercise
 `account_recovery_shares_history_limits_and_rotates_only_attempted_relays`
 and `account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window`
-and `account_recovery_resumes_partial_recipient_beyond_view_capacity`
-and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`
+and `account_recovery_resumes_partial_recipient_beyond_view_capacity`.
+Require a stable three-recipient traversal to visit only the remaining
+three, two and one positions across budget interruptions in
+`account_recovery_budget_resumes_a_finite_relay_suffix`. Keep the full
+rotation on scope changes and failure. Run the loopback check
+`control_history_budget_limits_account_recovery_even_with_a_confirmation_target`
 alongside the interrupted publication and segmented repair fixtures.
 
 Relay mailbox delta cutoffs use the mailbox's indexed maximum commit ordinal,

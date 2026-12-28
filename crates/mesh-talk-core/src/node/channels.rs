@@ -537,6 +537,7 @@ type ChannelRouteDeadlines = HashMap<([u8; 32], [u8; 32]), Option<Instant>>;
 // checks current membership, consent and routes.
 pub(in crate::node) struct ControlReplayTargets {
     pub(in crate::node) history: super::opaque_relay::ControlHistoryBudget,
+    pub(in crate::node) account: Option<Box<super::account_sync::AccountRelayTurn>>,
     members: Vec<PublicIdentity>,
     expires: tokio::time::Instant,
     direct: std::sync::atomic::AtomicU32,
@@ -550,8 +551,8 @@ impl ControlReplayTargets {
     const GROUPS: usize = 32;
     const DEVICES: usize = u32::BITS as usize;
 
-    // Account retries can carry a different confirmation target. Retain
-    // only the starting position, never a prior member completion mask.
+    // New account attempts carry only the rotation. The journal owner can
+    // additionally bind an interrupted suffix to one exact publication.
     pub(in crate::node) fn account_turn(
         history: &super::opaque_relay::ControlHistoryBudget,
         first_relay: usize,
@@ -560,6 +561,20 @@ impl ControlReplayTargets {
             first_relay,
             ..Self::new(history, &[])
         }
+    }
+
+    pub(in crate::node) fn invalidate_account_suffix(&self) {
+        if let Some(account) = &self.account {
+            account.invalidate();
+        }
+    }
+
+    pub(in crate::node) fn account_relay_start(&self) -> usize {
+        self.first_relay
+    }
+
+    pub(in crate::node) fn completed_relays(&self) -> usize {
+        self.completed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(in crate::node) fn next_account_relay(&self) -> Option<usize> {
@@ -584,6 +599,7 @@ impl ControlReplayTargets {
     ) -> Self {
         Self {
             history: history.new_attempt(),
+            account: None,
             members: if members.len() <= Self::DEVICES {
                 members.to_vec()
             } else {
@@ -628,6 +644,28 @@ impl ControlReplayTargets {
         let done = self.relay.load(std::sync::atomic::Ordering::Relaxed);
         if done != 0 {
             targets.retain(|peer| done & self.bit(peer) == 0);
+        }
+    }
+
+    pub(in crate::node) fn order_publication_targets(
+        &self,
+        node: &Node,
+        group: ConversationId,
+        confirm: Option<EventId>,
+        targets: &mut Vec<PublicIdentity>,
+    ) {
+        let remaining = self
+            .account
+            .as_ref()
+            .and_then(|turn| turn.remaining(node, group, confirm, targets));
+        self.order_relay_targets(targets);
+        if let Some(count) = remaining
+            && count < targets.len()
+        {
+            use crate::storage::work_summary::{self, Activity};
+            let skipped = targets.len() - count;
+            targets.truncate(count);
+            work_summary::activity_count(Activity::AccountRelayPrefixSkipped, skipped as u64);
         }
     }
 
@@ -5976,6 +6014,7 @@ impl Node {
                         }
                     }
                 }).await };
+                let mut history_refused = false;
                 let relay = async {
                     if !replicate_to_post_office {
                         return;
@@ -6010,7 +6049,7 @@ impl Node {
                     // Local exhaustion leaves work pending without blaming this office.
                     if matches!(result, Err(super::session::SessionError::ResourceUnavailable))
                         && replay.is_some_and(|targets| targets.history.refused_at().is_some()) {
-                        deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                        history_refused = true;
                         return;
                     }
                     if result.is_err() {
@@ -6028,7 +6067,15 @@ impl Node {
                     direct.await;
                     relay.await;
                 }
-                Ok(deferred.load(std::sync::atomic::Ordering::Relaxed))
+                // A simultaneous direct failure must not look like a pure
+                // budget interruption when the aggregate outcome is Deferred.
+                use std::sync::atomic::Ordering::Relaxed;
+                if let Some(turn) = replay
+                    && (deferred.load(Relaxed) || failed.load(Relaxed) || more.load(Relaxed) || limited.load(Relaxed))
+                {
+                    turn.invalidate_account_suffix();
+                }
+                Ok(history_refused || deferred.load(Relaxed))
             }
             .await;
         match result {

@@ -3603,9 +3603,11 @@ A retry for one failed member should not reopen all successful routes.
 Apply the scheduler's bounds to every background caller, including replay
 of a persisted request with a target ID. Only a live request can grant
 interactive priority. Exercise shared budget exhaustion before the first
-item, during an item and between items. Only the unfinished item needs to
-resume. Check a new revision and resumption on the owning queue. See the
-account fanout tests
+item, during an item and between items. Record the end of a finite
+traversal as well as its next position. Rotation alone can revisit completed
+work forever if each window holds fewer items than the list. Check repeated
+refusals, a concurrent failure and a new revision on the owning queue. See
+`account_recovery_budget_resumes_a_finite_relay_suffix`
 and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`.
 The group control owner keeps bounded, expiring scheduling progress by
 device and by transport path. Validate the original target set, clear

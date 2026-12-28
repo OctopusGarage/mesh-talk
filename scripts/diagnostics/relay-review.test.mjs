@@ -212,6 +212,23 @@ test("client keeps only the documented inbound and consent removal counters", ()
   assert.equal(totals.drain_success, 4);
 });
 
+test("client counts skipped account relay targets across sparse mixed windows", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=1 drain_success=2 drain_timeout=0 ${details}`;
+  const first = row("12:00:30", "fanout_account_prefix_skipped=3 fanout_account_private=42");
+  const { totals, windows } = client([
+    first,
+    first,
+    row("12:01:00", "fanout_account_deferred=1"),
+    row("12:01:30", "fanout_account_prefix_skipped=5"),
+  ]);
+  assert.equal(windows, 3);
+  assert.equal(totals.fanout_account_prefix_skipped, 8);
+  assert.equal(totals.fanout_account_private, undefined);
+  assert.equal(totals.drain_success, 6);
+  assert.equal(totals.drain_failed, 3);
+});
+
 test("client keeps file clear causes and the overlapping retained cursor count", () => {
   const { totals } = client([
     "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 file_history_cleared=8 file_clear_store=2 file_clear_epoch=1 file_clear_first_seen=1 file_clear_upper=1 file_clear_revision=1 file_clear_reset=1 file_clear_cursor=1 file_clear_kept=1 file_clear_unknown=99",

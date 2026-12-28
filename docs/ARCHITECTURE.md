@@ -3252,8 +3252,12 @@ These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
 and `fanout_account_deferred` count account fanout outcomes, independently
-of control recovery. None of these counts establishes delivery or attributes
-all database work of the task. The receive owner reports its actual
+of control recovery. When account fanout resumes the same round,
+`fanout_account_prefix_skipped` counts recipient positions skipped in the
+completed relay prefix. Rotating the target list adds nothing. A recipient
+can contribute again on a later retry. These counts cannot establish delivery,
+attribute all database work or measure the reads or network probes saved.
+The receive owner reports its actual
 wait result in `receive_due`, `receive_signal`, `receive_network`,
 `receive_available`, `receive_channel`, `receive_route` or `receive_repair`.
 Network interruptions during pulls count as network wakes. A notification

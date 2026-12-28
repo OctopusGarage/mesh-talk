@@ -678,7 +678,14 @@ impl Node {
         use super::opaque_relay::RoundObservation;
         let replay = match mode {
             RoundObservation::ControlReplay(replay) => {
-                replay.order_relay_targets(&mut targets);
+                if !targets.is_empty()
+                    && let Some(account) = &replay.account
+                    && replay.history.blocked()
+                {
+                    account.suspend();
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                replay.order_publication_targets(self, conv, confirm, &mut targets);
                 Some(replay)
             }
             _ => None,
@@ -696,6 +703,11 @@ impl Node {
                 Vec::new(),
             ));
         }
+        let abandon_suffix = || {
+            if let Some(turn) = replay {
+                turn.invalidate_account_suffix();
+            }
+        };
         let mut uploaded = false;
         let mut quiet = true;
         let mut proofs = Vec::new();
@@ -718,6 +730,7 @@ impl Node {
                     return Err(SessionError::ResourceUnavailable);
                 }
                 if !self.relay_send_allowed(&po.public) {
+                    abandon_suffix();
                     quiet = false;
                     continue;
                 }
@@ -727,6 +740,7 @@ impl Node {
                         channel
                     }
                     Err(error) => {
+                        abandon_suffix();
                         quiet = false;
                         attempted |=
                             !matches!(error, crate::transport::TransportError::AdmissionDenied);
@@ -737,6 +751,7 @@ impl Node {
                     }
                 };
                 if !self.relay_send_allowed(&po.public) {
+                    abandon_suffix();
                     quiet = false;
                     continue;
                 }
@@ -760,6 +775,7 @@ impl Node {
                     if history.is_some_and(|budget| budget.refused_at().is_some()) {
                         return Err(SessionError::ResourceUnavailable);
                     }
+                    abandon_suffix();
                     quiet = false;
                     continue;
                 };
@@ -769,6 +785,14 @@ impl Node {
                 if let Some(id) = confirm.filter(|_| held) {
                     self.publish_and_record_channel_custody(conv, id, &po.public, true, true)
                         .map_err(|error| SessionError::Serialization(error.to_string()))?;
+                }
+                if let Some(progress) = replay
+                    && progress.account.is_some()
+                    && ((confirm.is_some() && !held)
+                        || !channel.io_admitted()
+                        || !self.relay_send_allowed(&po.public))
+                {
+                    progress.invalidate_account_suffix();
                 }
                 self.recycle_sync_channel(channel);
                 uploaded |= !events.is_empty();

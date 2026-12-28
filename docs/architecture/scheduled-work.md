@@ -105,10 +105,20 @@ pages. Count zero rows for confirmation after page completion.
 The deadline is shared within the worker, so smaller retries can wait for
 the interrupted batch. Recheck admission on retry because the selected
 set or available capacity can change. Keep already admitted work running.
-Resume the interrupted recipient after a budget refusal. Rotate to the
-next recipient after a failed route. Carry no
-completed-member mask into a new account attempt. A newer journal revision
-resets the starting position and the delay while retaining the shared limit.
+Resume the interrupted recipient after a budget refusal. Keep the end of
+the same traversal so a rotation cannot requeue its completed prefix. Bind
+the remaining count to the journal sequence, channel source, confirmation
+target, ordered device keys and privacy, projection and bridge generations.
+Only completed relay rounds advance this boundary. A requested confirmation
+requires a positive result. A refusal before dispatch can carry the cursor
+without consulting storage. Recheck the scope before using it.
+
+Discard the suffix on failure, mixed direct and relay deferral, applicable
+route wakes, broad refresh, overflow, retirement or after five minutes from
+the original selection. A failed route still rotates to the next recipient.
+A newer journal revision resets both position and delay while retaining the
+shared limit. Carry no completed-member mask into a new account attempt.
+Direct turns remain independent.
 
 A channel metadata notification identifies one group. Before scheduling,
 drain at most one broadcast buffer and deduplicate its IDs. On lag or

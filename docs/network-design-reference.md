@@ -3604,8 +3604,10 @@ custody check. Only the matching, unexpired live request bypasses this
 history window. Use the original 15-second deadline across preparation and
 all relay recipients. On expiry stop polling that publication, release the
 unfinished connection and defer the revision to budgeted recovery. Let
-direct delivery finish independently. Previously acknowledged work keeps
-its ordinary validity checks. Local expiry proves neither custody nor peer
+direct delivery finish independently. A [bounded relay cursor](architecture/scheduled-work.md)
+can skip previously finished recipients of that interrupted traversal.
+It never establishes custody or relaxes checks for remaining recipients.
+Local expiry proves neither custody nor peer
 failure. Preserve the final exact confirmation and the original fanout
 revision across local refusals. The account queue retains a starting
 recipient index only while pending. It never infers custody from that index.
