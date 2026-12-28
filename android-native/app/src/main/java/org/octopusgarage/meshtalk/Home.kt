@@ -270,6 +270,8 @@ internal fun Home(
         ) { choice = null }
         null -> Unit
     }
+    var storage by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (storage) HistorySettings(phone.history) { storage = false }
     var showAlerts by remember { mutableStateOf(false) }
     if (ui.network == NetworkState.Active && showAlerts) {
         MessageAlertDialog(phone.alerts) { showAlerts = false }
@@ -314,6 +316,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.security_title)) }, onClick = {
                     menu = false
                     phone.security.open()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.history_settings)) }, onClick = {
+                    menu = false
+                    storage = true
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.lock_delay)) }, onClick = {
                     menu = false

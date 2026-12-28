@@ -8,6 +8,23 @@ import uniffi.mesh_talk_mobile.CallLine
 import uniffi.mesh_talk_mobile.CallResult
 
 class TimelineTest {
+    @Test fun localRetentionHidesMessagesWithoutTurningThemIntoDisappearingMessages() {
+        val initial = page("older", "newer", "both")
+        val rows = initial.messages
+        val local = rows[0].copy(retainedForMs = 400uL)
+        assertTrue(local.copyable())
+        val timeline = Timeline(initial.copy(messages = listOf(
+            local, rows[1].copy(retainedForMs = 800uL),
+            rows[2].copy(retainedForMs = 700uL, expiresInMs = 300uL),
+        )), sampledAt = 100L)
+        assertEquals(300L, timeline.nextExpiry(100))
+        assertEquals(listOf("older", "newer"), timeline.visible(400).map { it.id })
+        assertEquals(100L, timeline.nextExpiry(400))
+        assertEquals(listOf("newer"), timeline.visible(500).map { it.id })
+        assertTrue(timeline.visible(900).isEmpty())
+        assertNull(timeline.nextExpiry(900))
+    }
+
     @Test fun clearHistoryRequiresTheSameUnlockedProfileConversationAndLatestPage() {
         val end = page("first", "last")
         val shown = Timeline(end)
@@ -49,7 +66,7 @@ class TimelineTest {
     }
 
     private fun page(vararg ids: String) = MessageWindow(
-        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false, null) },
+        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false, null, null) },
         emptyList(), false, false, ids.isEmpty(), 0uL,
     )
 

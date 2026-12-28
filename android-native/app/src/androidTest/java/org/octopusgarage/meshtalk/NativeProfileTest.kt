@@ -299,6 +299,9 @@ class NativeProfileTest {
                 assertThrows(MobileException.Conflict::class.java) { phone.saveMyProfile(current) }
                 phone.setAppearance(current.accountId, AppearanceField.THEME, "oled")
                 phone.setAppearance(current.accountId, AppearanceField.LANGUAGE, "zh-Hans")
+                assertNull(phone.maintainHistory())
+                assertTrue(phone.setHistoryRetention(0u, 86_400u))
+                assertTrue(checkNotNull(phone.maintainHistory()) in 1uL..3_600_000uL)
                 phone.lock()
                 edited
             }
@@ -306,6 +309,13 @@ class NativeProfileTest {
                 assertEquals(saved, phone.myProfile())
                 assertEquals("oled", phone.appearance().theme)
                 assertEquals("zh-Hans", phone.appearance().language)
+                val retention = phone.historyStorage()
+                assertEquals(86_400u, retention.seconds)
+                assertFalse(retention.cleanupPending)
+                assertTrue(checkNotNull(retention.profileBytes) > 0uL)
+                assertThrows(MobileException.Conflict::class.java) { phone.setHistoryRetention(0u, 1u) }
+                assertTrue(phone.setHistoryRetention(86_400u, 0u))
+                assertNull(phone.maintainHistory())
                 assertNull(phone.saveMyProfile(saved.copy(avatar = null)).avatar)
                 phone.lock()
             }

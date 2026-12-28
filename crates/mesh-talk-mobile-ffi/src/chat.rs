@@ -23,6 +23,9 @@ pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
 mod protection;
 pub use protection::Protection;
+mod retention;
+pub(crate) use retention::HistoryRetention;
+pub use retention::HistoryStorage;
 mod selection;
 mod snapshot;
 mod submissions;
@@ -88,6 +91,7 @@ pub struct Message {
     pub attachment: Option<attachments::FileCard>,
     pub in_custody: bool,
     pub protection: Option<Protection>,
+    pub retained_for_ms: Option<u64>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]

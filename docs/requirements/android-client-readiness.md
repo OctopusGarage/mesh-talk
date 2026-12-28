@@ -55,6 +55,12 @@ applies only to the paired PWA. All Android release gates remain open.
   the tail during confirmation. Require another confirmation. Verify
   that only the first device loses its history and both receive new text.
   Test lock during cleanup and reopening after an interrupted write.
+- Run `phone_retention`, `HistorySettingsTest`, `TimelineTest` and
+  `privateAppearanceAndProfileSurviveLockWithNoNetwork`. Check the
+  disabled default, stale edits, failed storage, unlock and a longer
+  window after expiry. Exercise a late arrival, a clock rollback and
+  background return with a cleanup due. Check the second device keeps
+  its own history. Confirm that a local policy adds no timer badge.
 - Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
   `contact_edits_follow_explicit_sibling_consent_without_history`.
   Pin a later-page contact, change its nickname offline and restart.

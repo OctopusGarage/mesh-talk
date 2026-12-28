@@ -43,6 +43,7 @@ pub(super) struct State {
     pub contacts: super::chat::Contacts,
     pub submissions: Option<super::chat::Submissions>,
     pub timers: Option<super::chat::TextTimers>,
+    pub retention: super::chat::HistoryRetention,
     pub reads: Option<super::chat::Reads>,
     pub alerts: Option<super::chat::MessageAlerts>,
     pub call_slots: Arc<tokio::sync::Semaphore>,
@@ -210,6 +211,7 @@ impl State {
             contacts: Default::default(),
             submissions: None,
             timers: None,
+            retention: Default::default(),
             reads: None,
             alerts: None,
             call_slots: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -219,6 +221,7 @@ impl State {
             flush_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         };
         state.recover_switch()?;
+        state.install_history_retention()?;
         state.load_device_trust();
         if state.login.is_none() && state.node.account_access_snapshot().is_some() {
             return Err(MobileError::Profile);

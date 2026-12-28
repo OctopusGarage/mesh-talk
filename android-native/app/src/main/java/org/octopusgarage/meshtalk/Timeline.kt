@@ -4,8 +4,15 @@ import android.os.SystemClock
 import uniffi.mesh_talk_mobile.Message
 import uniffi.mesh_talk_mobile.MessageWindow
 
+// Retention controls visibility on this device only. Keep it out of the
+// disappearing-message badge and the rules for copying or forwarding.
+private val Message.visibleFor: ULong? get() {
+    val local = retainedForMs ?: return expiresInMs
+    return expiresInMs?.coerceAtMost(local) ?: local
+}
+
 private fun sample(window: MessageWindow?) =
-    if (window?.messages?.any { it.expiresInMs != null } == true) SystemClock.elapsedRealtime() else 0L
+    if (window?.messages?.any { it.visibleFor != null } == true) SystemClock.elapsedRealtime() else 0L
 
 // A conversation has one visible window. A refresh may replace only the
 // window it started with. A page turn never reloads the draft or changes
@@ -49,12 +56,12 @@ internal data class Timeline(
     }
 
     fun visible(now: Long) = if (sampledAt == 0L) messages else messages.filter { row ->
-        row.expiresInMs?.let { it > (now - sampledAt).coerceAtLeast(0).toULong() } ?: true
+        row.visibleFor?.let { it > (now - sampledAt).coerceAtLeast(0).toULong() } ?: true
     }
 
     fun nextExpiry(now: Long): Long? {
         val elapsed = (now - sampledAt).coerceAtLeast(0).toULong()
-        val next = messages.mapNotNull { it.expiresInMs }.filter { it > elapsed }.minOrNull() ?: return null
+        val next = messages.mapNotNull { it.visibleFor }.filter { it > elapsed }.minOrNull() ?: return null
         return (next - elapsed).coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
     }
 

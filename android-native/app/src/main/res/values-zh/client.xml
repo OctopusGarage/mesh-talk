@@ -313,4 +313,18 @@
     <string name="history_detail">将永久删除本机这段聊天中的所有消息和附件，包括清空前刚收到的消息。草稿、收藏、通话记录和其他设备上的副本会保留。</string>
     <string name="history_changed">聊天记录有变化，请查看最新消息后重试。</string>
     <string name="history_confirm">清空记录</string>
+    <string name="history_settings">聊天记录与存储</string>
+    <string name="retention_setting">聊天记录保留时间</string>
+    <string name="retention_scope">按每条消息的发送时间计算，适用于本机所有聊天。其他设备有各自的设置。</string>
+    <string name="retention_forever">永久保留</string>
+    <string name="retention_custom">自定义</string>
+    <string name="retention_seconds">秒</string>
+    <string name="retention_invalid">请输入正整数，总时长不超过 4,294,967,295 秒。</string>
+    <string name="retention_size">本机个人数据文件 · %1$d KiB</string>
+    <string name="retention_size_scope">包含聊天记录和索引，不含附件文件夹及外部备份。删除记录后大小可能不会立即变小。</string>
+    <string name="retention_confirm">只保留最近 %1$s 的聊天记录？</string>
+    <string name="retention_warning">本机会立即删除超期消息和附件，以后延长保留时间也无法恢复。如需留存，请取消并先在登录页创建加密备份。</string>
+    <string name="retention_apply">应用并删除</string>
+    <string name="retention_pending">保留规则已生效。部分文件尚未清理，再次保存可重试。</string>
+    <string name="retention_error">无法确认保留设置，请重新打开页面查看。</string>
 </resources>

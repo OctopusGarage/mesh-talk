@@ -313,4 +313,18 @@
     <string name="history_detail">會永久刪除呢部手機上呢段聊天嘅所有訊息同附件，包括清空前啱啱收到嘅訊息。草稿、收藏、通話記錄同其他裝置上嘅副本都會保留。</string>
     <string name="history_changed">聊天記錄有變，請睇完最新訊息再試。</string>
     <string name="history_confirm">清空記錄</string>
+    <string name="history_settings">聊天記錄同儲存空間</string>
+    <string name="retention_setting">聊天記錄保留時間</string>
+    <string name="retention_scope">由訊息發送時間起計，適用於呢部手機嘅所有聊天。其他裝置各自設定。</string>
+    <string name="retention_forever">永久保留</string>
+    <string name="retention_custom">自訂</string>
+    <string name="retention_seconds">秒</string>
+    <string name="retention_invalid">請輸入正整數，總時間唔可以超過 4,294,967,295 秒。</string>
+    <string name="retention_size">呢部手機嘅個人資料檔案 · %1$d KiB</string>
+    <string name="retention_size_scope">包括聊天記錄同索引，唔包括附件資料夾同外置備份。刪除記錄後大小未必會即時減少。</string>
+    <string name="retention_confirm">只保留最近 %1$s 嘅聊天記錄？</string>
+    <string name="retention_warning">呢部手機會即刻刪除過期嘅訊息同附件，之後延長保留時間都無法復原。想保留副本，請取消並先喺登入頁建立加密備份。</string>
+    <string name="retention_apply">套用並刪除</string>
+    <string name="retention_pending">保留規則已生效。部分檔案未清理，再儲存一次可以重試。</string>
+    <string name="retention_error">確認唔到保留設定，請重新開啟頁面查看。</string>
 </resources>

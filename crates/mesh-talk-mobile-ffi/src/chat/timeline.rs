@@ -129,6 +129,7 @@ impl State {
                     },
                     reply_to: entry.reply_to.map(|id| hex::encode(id.as_bytes())),
                     sent_at_ms: entry.wall_clock,
+                    retained_for_ms: self.retention.remaining(entry.wall_clock, now),
                     confirmed: matches!(destination, MessageDestination::Account(_))
                         && entry.from_me
                         && self.node.delivery_status(entry.id) == Some(DeliveryStatus::Delivered),

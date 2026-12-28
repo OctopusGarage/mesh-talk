@@ -5,7 +5,7 @@ mod adoption;
 mod appearance;
 mod chat;
 pub use chat::{
-    CallCheckpoint, CallDetails, CallDispatch, CallLine, CallResult, DirectSignal,
+    CallCheckpoint, CallDetails, CallDispatch, CallLine, CallResult, DirectSignal, HistoryStorage,
     IncomingCallSignal,
 };
 mod device_activity;

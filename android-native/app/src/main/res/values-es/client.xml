@@ -313,4 +313,18 @@
     <string name="history_detail">Se eliminarán de este teléfono todos los mensajes y adjuntos del chat, incluidos los que lleguen antes de iniciar el borrado. Se conservarán los borradores, los favoritos, el historial de llamadas y las copias en otros dispositivos.</string>
     <string name="history_changed">El chat cambió. Revisa los últimos mensajes y vuelve a intentarlo.</string>
     <string name="history_confirm">Borrar chat</string>
+    <string name="history_settings">Historial y almacenamiento</string>
+    <string name="retention_setting">Conservar historial</string>
+    <string name="retention_scope">Se aplica a todos los chats de este teléfono desde el envío de cada mensaje. Cada dispositivo tiene sus propios ajustes.</string>
+    <string name="retention_forever">Para siempre</string>
+    <string name="retention_custom">Personalizado</string>
+    <string name="retention_seconds">s</string>
+    <string name="retention_invalid">Introduce un entero positivo que no supere los 4.294.967.295 segundos.</string>
+    <string name="retention_size">Archivos de perfil en este teléfono · %1$d KiB</string>
+    <string name="retention_size_scope">Incluye el historial y los índices. Excluye las carpetas de adjuntos y las copias externas. El tamaño puede tardar en reducirse tras el borrado.</string>
+    <string name="retention_confirm">¿Conservar solo los últimos %1$s?</string>
+    <string name="retention_warning">Los mensajes y adjuntos antiguos se borrarán ahora de este teléfono. Ampliar el plazo no los recuperará. Para conservarlos, cancela y crea una copia cifrada desde la pantalla de inicio de sesión.</string>
+    <string name="retention_apply">Aplicar y borrar</string>
+    <string name="retention_pending">El límite está activo. Algunos archivos siguen pendientes de limpieza. Guarda de nuevo para reintentar.</string>
+    <string name="retention_error">No se pudo verificar el ajuste de historial. Vuelve a abrirlo para comprobarlo.</string>
 </resources>

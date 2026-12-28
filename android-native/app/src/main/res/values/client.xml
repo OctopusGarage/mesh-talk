@@ -313,4 +313,18 @@
     <string name="history_detail">This permanently removes all messages and attachments in this chat from this phone, including any that arrive before clearing starts. Drafts, favorites, call history and copies on other devices stay intact.</string>
     <string name="history_changed">The chat changed. Review the latest messages and try again.</string>
     <string name="history_confirm">Clear chat</string>
+    <string name="history_settings">History and storage</string>
+    <string name="retention_setting">Keep chat history</string>
+    <string name="retention_scope">Applies to all chats on this phone, from the time each message was sent. Other devices keep their own settings.</string>
+    <string name="retention_forever">Forever</string>
+    <string name="retention_custom">Custom</string>
+    <string name="retention_seconds">s</string>
+    <string name="retention_invalid">Enter a positive whole number within 4,294,967,295 seconds.</string>
+    <string name="retention_size">Profile files on this phone · %1$d KiB</string>
+    <string name="retention_size_scope">Includes history and indexes. Excludes attachment folders and external backups. Deletion may not reduce this size immediately.</string>
+    <string name="retention_confirm">Keep only the last %1$s?</string>
+    <string name="retention_warning">Older messages and attachments will be deleted from this phone now. Extending the period later cannot restore them. To keep a copy, cancel and create an encrypted backup from the sign-in screen first.</string>
+    <string name="retention_apply">Apply and delete</string>
+    <string name="retention_pending">The limit is active. Some files still need cleanup. Save again to retry.</string>
+    <string name="retention_error">Couldn’t verify the history setting. Reopen to check it.</string>
 </resources>

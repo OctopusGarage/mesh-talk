@@ -119,6 +119,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
         alias, reason -> finishSession(alias, reason)
     }
+    val history = HistoryMaintenance(viewModelScope, messageAccess, {
+        session?.takeIf { foregroundLan != null && !away.covered && !switching.busy }
+    }) { refreshes.trySend(it) }
     val localHistory = LocalHistory(messageAccess, selection = { target ->
         val group = groups.view
         val page = when {
@@ -339,6 +342,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 security.resumeDestination()
                 files.resumePicker()
                 refreshes.trySend(owner)
+                history.reschedule()
                 resumeDiscovery()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -377,6 +381,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             resumeNearby = entry.nearby && ui.discoveryMode == DiscoveryMode.AfterUnlock
             session?.let { refreshes.trySend(it) }
         }
+        history.reschedule()
         resumeDiscovery()
     }
 
@@ -387,6 +392,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun leaveApp() {
         reveals.foreground(false)
         foregroundLan = null
+        history.reschedule()
         val ordinaryChat = session != null && ui.lockDelay == LockDelay.Short && !ui.savingLockDelay &&
             !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
             files.view == null && security.view == null && switching.view == null && profile.view == null &&
@@ -977,6 +983,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         linking.reset()
         val owner = session
         session = null
+        history.reschedule()
         save?.cancel()
         wifi?.close()
         wifi = null

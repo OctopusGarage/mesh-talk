@@ -313,4 +313,18 @@
     <string name="history_detail">消去開始直前に届いたものを含め、この端末のチャット内のすべてのメッセージと添付ファイルを完全に削除します。下書き、お気に入り、通話履歴、他の端末のコピーは残ります。</string>
     <string name="history_changed">チャットが更新されました。最新のメッセージを確認してからもう一度お試しください。</string>
     <string name="history_confirm">履歴を消去</string>
+    <string name="history_settings">履歴とストレージ</string>
+    <string name="retention_setting">履歴の保存期間</string>
+    <string name="retention_scope">この端末のすべてのチャットが対象です。メッセージの送信時から計算します。他の端末は個別に設定できます。</string>
+    <string name="retention_forever">無期限</string>
+    <string name="retention_custom">カスタム</string>
+    <string name="retention_seconds">秒</string>
+    <string name="retention_invalid">4,294,967,295 秒以内の正の整数を入力してください。</string>
+    <string name="retention_size">この端末のプロファイルファイル · %1$d KiB</string>
+    <string name="retention_size_scope">履歴とインデックスを含みます。添付ファイルのフォルダと外部バックアップは除きます。削除してもすぐには小さくならない場合があります。</string>
+    <string name="retention_confirm">直近 %1$s の履歴のみ残しますか？</string>
+    <string name="retention_warning">古いメッセージと添付ファイルをこの端末から今すぐ削除します。後で期間を延ばしても復元できません。残すにはキャンセルし、先にログイン画面から暗号化バックアップを作成してください。</string>
+    <string name="retention_apply">適用して削除</string>
+    <string name="retention_pending">設定は有効です。一部のファイルの削除が未完了です。もう一度保存すると再試行します。</string>
+    <string name="retention_error">履歴の設定を確認できません。開き直して確認してください。</string>
 </resources>

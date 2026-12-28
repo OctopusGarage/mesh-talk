@@ -56,7 +56,7 @@ class CallHistoryDeviceTest {
             assertTrue("Call direction, medium and duration", visible(title, "1:05"))
             val rows = List(40) { index ->
                 Message(null, "id$index", "Row $index", false, index.toULong(), false, null,
-                    index == 38, false, false, null, 0u, null, false, null)
+                    index == 38, false, false, null, 0u, null, false, null, null)
             }
             instrumentation.runOnMainSync {
                 activity.setContent { MaterialTheme { MessagePicker("id39", rows, close = {}, save = {}) } }

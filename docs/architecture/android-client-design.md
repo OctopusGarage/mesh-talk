@@ -790,6 +790,50 @@ suppression storage depend on retained history. Measure large histories
 and lock latency on hardware. There is no startup work or idle scan for
 this action.
 
+### Keep history for a limited time
+
+**History and storage** applies to all chats in this phone profile.
+Use the [desktop retention choices](../help/topics/history.md#change-retention)
+and default to **Forever**. Custom values are whole seconds, minutes,
+hours or days within an unsigned 32-bit number of seconds. Show a new
+confirmation when enabling or shortening a limit. Include the duration,
+the effect on older messages and attachments, and the option to cancel
+and make an encrypted backup from the sign-in screen first.
+
+Rust owns one encrypted policy record under the profile lease. Its account
+and device must match the selected binding. Reopen and compare the staged
+write before replacing the file. A failed write leaves the installed rule
+intact. Reject a stale original value. An unreadable existing policy stops
+unlock before any history is exposed. Keep the policy out of device sync
+and Android saved state. On unlock, check for the file and install
+`Node::set_local_history_policy` after resolving the account. There is no
+transcript scan on this path. When extending or disabling the limit, keep
+the previous inclusive cutoff so delayed cleanup cannot restore older rows.
+
+Measure age from the original message timestamp, including late arrivals.
+Apply the earlier of local retention and message expiry to the existing
+visible-row deadline and protected viewer. Keep the two values separate
+for copying, forwarding and timer labels. The local policy adds no
+sender deadline and makes no deletion request on another device.
+
+After a change, apply visibility before invoking Core cleanup. If physical
+removal fails, expose the saved rule and allow a retry. Reuse the same
+directory and unread invalidation as [clearing one chat](#clear-one-chat-on-this-phone).
+[HistoryMaintenance](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/HistoryMaintenance.kt)
+owns at most one foreground wait for this session. With a limit, defer
+the first scheduled pass for one minute after unlock. Run at most one
+pass per hour thereafter, except for explicit edits or retries. Pause
+cancels the wait. A foreground return asks the same session for its
+remaining delay. There is no periodic wake with **Forever** and no
+pending cleanup. An admitted write finishes on the serial dispatcher.
+Physical deletion can lag while locked or asleep. Measure large-profile
+cleanup time, lock latency and battery cost on hardware.
+
+Only opening the settings page requests a storage estimate. Count
+regular files directly inside the profile directory. Omit the estimate
+on error or above 4,096 entries. Exclude subdirectories and symlinks.
+Deleting messages need not shrink database files immediately.
+
 ### React to a message and recall a sent text
 
 Use the [same account controls](communication-channels.md) as desktop.

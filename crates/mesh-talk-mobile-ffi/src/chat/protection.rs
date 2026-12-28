@@ -168,13 +168,19 @@ impl MobileSession {
                 s.check_reveal_login()?;
             }
             let now = s.node.expiry_now();
-            if row.expires_at_ms.is_some_and(|at| at <= now) {
+            let expires_in_ms = row
+                .expires_at_ms
+                .map(|at| at.saturating_sub(now))
+                .into_iter()
+                .chain(s.retention.remaining(row.wall_clock, now))
+                .min();
+            if expires_in_ms == Some(0) {
                 return Err(MobileError::Unavailable);
             }
             Ok(RevealedMessage {
                 body,
                 image,
-                expires_in_ms: row.expires_at_ms.map(|at| at - now),
+                expires_in_ms,
             })
         })
     }

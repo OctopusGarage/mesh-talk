@@ -159,7 +159,7 @@ class ChatEditorDeviceTest {
         ) as MainActivity
         val attempts = AtomicInteger()
         val row = Message(null, "one", "", false, 0uL, false, null, true, false, false, null, 0u, null,
-            false, Protection.AUTHENTICATE)
+            false, Protection.AUTHENTICATE, null)
         val reader = ProtectedMessages { _, _, password ->
             attempts.incrementAndGet()
             if (password == "local") TemporaryContent("Revealed only here", null, null) else null

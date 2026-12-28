@@ -313,4 +313,18 @@
     <string name="history_detail">Todas as mensagens e anexos desta conversa serão apagados do celular para sempre, inclusive os recebidos antes do início da limpeza. Rascunhos, favoritos, histórico de chamadas e cópias em outros dispositivos serão mantidos.</string>
     <string name="history_changed">A conversa mudou. Confira as últimas mensagens e tente novamente.</string>
     <string name="history_confirm">Limpar conversa</string>
+    <string name="history_settings">Histórico e armazenamento</string>
+    <string name="retention_setting">Manter histórico de conversas</string>
+    <string name="retention_scope">Vale para todas as conversas neste celular a partir do envio de cada mensagem. Cada dispositivo tem suas próprias configurações.</string>
+    <string name="retention_forever">Para sempre</string>
+    <string name="retention_custom">Personalizado</string>
+    <string name="retention_seconds">s</string>
+    <string name="retention_invalid">Digite um número inteiro positivo que não ultrapasse 4.294.967.295 segundos.</string>
+    <string name="retention_size">Arquivos de perfil neste celular · %1$d KiB</string>
+    <string name="retention_size_scope">Inclui o histórico e os índices. Exclui pastas de anexos e backups externos. O tamanho pode demorar a diminuir após a exclusão.</string>
+    <string name="retention_confirm">Manter apenas os últimos %1$s?</string>
+    <string name="retention_warning">Mensagens e anexos antigos serão apagados deste celular agora. Aumentar o prazo depois não os recupera. Para ter uma cópia, cancele e crie um backup criptografado na tela de entrada.</string>
+    <string name="retention_apply">Aplicar e apagar</string>
+    <string name="retention_pending">O limite está ativo. Alguns arquivos ainda precisam de limpeza. Salve novamente para tentar de novo.</string>
+    <string name="retention_error">Não foi possível confirmar a configuração. Abra novamente para conferir.</string>
 </resources>
