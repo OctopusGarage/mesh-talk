@@ -456,6 +456,14 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+## Reuse exact session progress only for duplicate writes
+
+A session-only hint lives in TEMP. A MAIN pager stamp cannot detect its
+replacement by another run on the same connection. Keep a bounded set of
+successful comparisons per open receive cache. Invalidate it on source or
+transport hint changes. It has no authority over receipt, consent, history
+or retransmission decisions.
+
 ## Keep intermediate Profile scan progress local
 
 The background owner schedules its next bounded turn when it advances a

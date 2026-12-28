@@ -47,6 +47,7 @@ INSERT OR IGNORE INTO temp.opaque_runtime_session_usage(singleton) VALUES(1);
 ";
 
 const RETAINED_PAGE: usize = 128;
+const SESSION_PAGE: usize = 128;
 const RECORDED_GROUPS: usize = 32;
 const RECORDED_LIMIT: usize = RETAINED_PAGE * RECORDED_GROUPS;
 
@@ -86,6 +87,10 @@ pub(super) struct OpaqueReceiveCache {
     session: [u8; 16],
     record_bytes: u64,
     session_cleaned: bool,
+    // One open run. Only a successful exact TEMP read admits an entry.
+    // Never used by seen(), delivery, consent, retention or HAVE selection.
+    progress_stamp: Option<(u64, u64)>,
+    confirmed_progress: HashSet<(ConversationId, EventId, Option<EventId>)>,
     checkpoints_ready: bool,
     publication_reserve_ready: bool,
     // Append-only SQL keys, scoped to this open owner. This only suppresses
@@ -122,6 +127,8 @@ impl OpaqueReceiveCache {
             session,
             record_bytes: 0,
             session_cleaned: false,
+            progress_stamp: None,
+            confirmed_progress: HashSet::new(),
             checkpoints_ready: false,
             publication_reserve_ready: false,
             recorded: RecordedHints::default(),
@@ -434,7 +441,7 @@ impl OpaqueReceiveCache {
             return;
         };
         loop {
-            let page: Vec<_> = progress.by_ref().take(128).collect();
+            let page: Vec<_> = progress.by_ref().take(SESSION_PAGE).collect();
             if page.is_empty() {
                 break;
             }
@@ -442,6 +449,20 @@ impl OpaqueReceiveCache {
             // avoid a no-op transaction and authorizer-induced SQL reprepare.
             // A miss or read failure retains the original transactional recheck.
             if self.session_cleaned {
+                // Capture before the read. A commit racing the read or its
+                // admission makes this stamp cold on the next call.
+                let stamp = profile.database().transport_hint_stamp();
+                if stamp != self.progress_stamp {
+                    self.confirmed_progress.clear();
+                    self.progress_stamp = stamp;
+                }
+                if stamp.is_some()
+                    && page.iter().all(|&(outer, inner)| {
+                        self.confirmed_progress.contains(&(mailbox, outer, inner))
+                    })
+                {
+                    continue;
+                }
                 let unchanged = profile.database().read(|c| {
                     let mut statement = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM temp.opaque_runtime_session_hints WHERE mailbox=?1 AND outer_id=?2 AND session=?3 AND inner_id IS ?4)")?;
                     for (outer, inner) in &page {
@@ -452,6 +473,15 @@ impl OpaqueReceiveCache {
                     Ok(true)
                 });
                 if matches!(unchanged, Ok(true)) {
+                    if stamp.is_some() {
+                        if self.confirmed_progress.len() + page.len() > SESSION_PAGE {
+                            self.confirmed_progress.clear();
+                        }
+                        self.confirmed_progress.extend(
+                            page.into_iter()
+                                .map(|(outer, inner)| (mailbox, outer, inner)),
+                        );
+                    }
                     continue;
                 }
             }
@@ -654,11 +684,18 @@ mod tests {
                 })
                 .unwrap()
         };
+        use crate::storage::database::observations::READ_GUARDS;
         let before = counters();
         let source = owner.database().subscribe_source_changes();
+        let guards = READ_GUARDS.get();
         for _ in 0..16 {
             cache.remember_session(mailbox, &[id(2)]);
         }
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            1,
+            "first exact confirmation only"
+        );
         let after = counters();
         assert_eq!(
             after, before,
@@ -678,6 +715,47 @@ mod tests {
             changed.1 > after.1,
             "genuine hint mutation must still install the closed transaction guard"
         );
+    }
+
+    #[test]
+    fn session_progress_rechecks_after_another_run_retires_the_same_key() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("events");
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let log = PersistentEventLog::open_profile(owner.clone(), "pw").unwrap();
+        let open = || {
+            OpaqueReceiveCache::open(
+                owner.clone(),
+                &path,
+                "pw",
+                &device.public(),
+                &account.account_id(),
+            )
+        };
+        let mailbox = ConversationId::new([1; 32]);
+        let ids: Vec<_> = (0..SESSION_PAGE as u64).map(id).collect();
+        let mut first = open();
+        first.remember_session(mailbox, &ids);
+        first.remember_session(mailbox, &ids);
+        assert_eq!(first.confirmed_progress.len(), SESSION_PAGE);
+        let guards = READ_GUARDS.get();
+        first.remember_session(mailbox, &ids);
+        assert_eq!(READ_GUARDS.get(), guards);
+        let mut second = open();
+        second.remember_session(mailbox, &ids[..1]);
+        assert!(first.seen(mailbox, &log).unwrap().is_empty());
+        first.remember_session(mailbox, &ids[..1]);
+        assert_eq!(first.seen(mailbox, &log).unwrap(), HashSet::from([ids[0]]));
+        assert!(second.seen(mailbox, &log).unwrap().is_empty());
+        // A nullable binding change must invalidate the previous confirmation.
+        first.remember_session(mailbox, &ids[..1]);
+        first.remember_progress(mailbox, std::iter::once((ids[0], Some(id(999)))));
+        assert!(first.seen(mailbox, &log).unwrap().is_empty());
+        first.remember_session(mailbox, &ids[..1]);
+        assert_eq!(first.seen(mailbox, &log).unwrap(), HashSet::from([ids[0]]));
     }
 
     #[test]

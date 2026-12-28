@@ -1644,7 +1644,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
-   Under the single leased profile guard, reuse the MAIN version and dirty-page
+   For runtime session progress, keep at most 128 confirmed comparisons per
+   open receive cache. After cleanup and the first exact confirmation, a
+   repeat within the same source and hint generations adds zero database
+   guards. Retire the set on change or overflow. Exercise nullable bindings
+   and a second run on the same connection in
+   `session_progress_rechecks_after_another_run_retires_the_same_key`.
+   For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page
    write stamp. TEMP session progress and zero-row updates must keep warm
    hits and misses. Clear both batches on a real MAIN change and bypass
    reuse inside transactions or without a supported stamp. Rotate two

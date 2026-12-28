@@ -3858,7 +3858,11 @@ consumer for its own cache updates. Read exact unchanged, bounded pages before
 installing that authorizer. The
 [receive-cache regressions](../crates/mesh-talk-core/src/node/opaque_receive_cache.rs)
 check source-watch silence, real append/retirement wakes, session recovery and
-unchanged cached-statement plans.
+unchanged cached-statement plans. For a TEMP comparison reused across calls,
+capture the writer generation before reading. A concurrent commit must make
+the evidence cold even if it lands before cache admission. Test another run
+retiring the same key with
+`session_progress_rechecks_after_another_run_retires_the_same_key`.
 Keep the actual mutation guard and capacity recheck; a racing capacity release
 may miss an optional hint until retry, never authorize eviction. The byte-pressure
 regression checks zero `RePrepare` after both refused insertion and refused growth,

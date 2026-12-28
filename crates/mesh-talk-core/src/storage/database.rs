@@ -219,6 +219,7 @@ pub(crate) struct EncryptedDatabase {
     path: PathBuf,
     faulted: AtomicBool,
     source_epoch: AtomicU64,
+    transport_hint_epoch: AtomicU64,
     source_changes: tokio::sync::watch::Sender<u64>,
     maintenance_changes: tokio::sync::watch::Sender<u64>,
     write_observer: Option<Mutex<observation::Observer>>,
@@ -356,6 +357,7 @@ impl EncryptedDatabase {
             path,
             faulted: AtomicBool::new(false),
             source_epoch: AtomicU64::new(0),
+            transport_hint_epoch: AtomicU64::new(0),
             source_changes: tokio::sync::watch::channel(0).0,
             maintenance_changes: tokio::sync::watch::channel(0).0,
             write_observer,
@@ -726,6 +728,15 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::Selection), operation)
     }
+    /// Only for suppressing a repeated TEMP hint write on this open owner.
+    /// MAIN pager counters cannot see another session changing TEMP rows.
+    pub(crate) fn transport_hint_stamp(&self) -> Option<(u64, u64)> {
+        let hints = self.transport_hint_epoch.load(Ordering::Acquire);
+        let source = self.source_epoch();
+        (!self.requires_reopen() && hints != u64::MAX && source != u64::MAX)
+            .then_some((hints, source))
+    }
+
     /// Optional protocol checkpoints/wrapper hints and their bounded usage only.
     /// These do not change consent authority, source history or current custody.
     /// Writes outside explicitly allowed hint tables and usage columns are denied.
@@ -802,6 +813,15 @@ impl EncryptedDatabase {
             Ok(value) => match tx.commit() {
                 Ok(()) => {
                     let commit = committing.map(|started| started.elapsed());
+                    // Serialize invalidation with commit, before even the fallible
+                    // pager observation. A zero-row attempt keeps warm evidence.
+                    if matches!(purpose, Some(selection_work::Purpose::TransportHint))
+                        && connection.total_changes() != changes_before
+                    {
+                        let epoch = self.transport_hint_epoch.load(Ordering::Relaxed);
+                        self.transport_hint_epoch
+                            .store(epoch.saturating_add(1), Ordering::Release);
+                    }
                     if purpose.is_some() {
                         let stamp =
                             match self.checked_operation(Self::main_write_stamp_on(&connection)) {
