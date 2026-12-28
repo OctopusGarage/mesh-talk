@@ -3209,6 +3209,13 @@ allowance and observer contention can lose samples. Older logs cannot
 distinguish these paths. No extra event, identifier or database read is
 needed for this classification.
 
+The sparse `probe_profile` counts publications from the profile task,
+with or without a recovery budget. In an unsaturated window on a build
+that emits it, subtract `probe_account`, `probe_replay` and `probe_profile`
+from `probe_publication` to obtain the other publication attempts. Older
+builds include profile attempts in that remainder. These counts cannot
+identify repeated checks of the same record.
+
 On a budgeted history publication that needs more work, count the local
 cursor once at checkout. `budget_cursor_kept` means a completed page rank
 or last accepted pair survived qualification. `budget_cursor_reset` means

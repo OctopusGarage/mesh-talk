@@ -4981,7 +4981,7 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
-            "name": "Budgeted account probes are a sparse subset of account publications. One admission updates one bucket. Account, replay, profile and overall counts reconcile across window resets and saturation without another observation.",
+            "name": "Budgeted account probes are a sparse subset of account publications. One admission updates one bucket. Profile probes with and without a budget share one sparse count disjoint from account and replay. Publication and overall totals reconcile across window resets and saturation without another observation.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {

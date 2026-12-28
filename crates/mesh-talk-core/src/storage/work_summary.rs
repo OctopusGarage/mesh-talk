@@ -332,8 +332,10 @@ impl fmt::Display for Summary {
             .saturating_add(w.work[Activity::GroupRejectedZero as usize]);
         let budgeted = w.work[Activity::BudgetedAccountProbe as usize];
         let account_probes = w.work[Activity::AccountProbe as usize].saturating_add(budgeted);
+        let profile_probes = w.work[Activity::ProfileProbe as usize];
         let publication_probes = w.work[Activity::PublicationProbe as usize]
             .saturating_add(w.work[Activity::ReplayProbe as usize])
+            .saturating_add(profile_probes)
             .saturating_add(account_probes);
         let file_probes = w.work[Activity::FileDmProbe as usize]
             .saturating_add(w.work[Activity::FileChunkProbe as usize])
@@ -659,6 +661,7 @@ impl fmt::Display for Summary {
                 w.work[Activity::AccountFanoutDeferred as usize],
             ),
             ("probe_account_budgeted", budgeted),
+            ("probe_profile", profile_probes),
             ("receive_due", w.work[Activity::ReceiveDue as usize]),
             ("receive_signal", w.work[Activity::ReceiveSignal as usize]),
             ("receive_network", w.work[Activity::ReceiveNetwork as usize]),
@@ -1040,6 +1043,7 @@ pub(crate) enum Activity {
     AccountFanoutDeferred,
     AccountProbe,
     BudgetedAccountProbe,
+    ProfileProbe,
     FileDmProbe,
     FileChunkProbe,
     FileGroupProbe,
@@ -1065,7 +1069,8 @@ impl Activity {
         match (DbOwner::current(), budgeted) {
             (DbOwner::Account, true) => Self::BudgetedAccountProbe,
             (DbOwner::Account, false) => Self::AccountProbe,
-            (DbOwner::Profile, _) | (_, false) => Self::PublicationProbe,
+            (DbOwner::Profile, _) => Self::ProfileProbe,
+            (_, false) => Self::PublicationProbe,
             (_, true) => Self::ReplayProbe,
         }
     }
@@ -1371,6 +1376,7 @@ mod tests {
                 && !quiet.contains("fanout_account_")
                 && !quiet.contains("probe_account=")
                 && !quiet.contains("probe_account_budgeted=")
+                && !quiet.contains("probe_profile=")
         );
         assert!(text.contains(
             "replay_full=11 replay_quiet=12 replay_retry=13 replay_scoped=14 probe_replay=15"
@@ -1380,13 +1386,13 @@ mod tests {
         assert!(text.contains(" probes=42 ") && text.contains(" probe_publication=42"));
 
         assert!(text.contains(" probe_account_budgeted=10 "));
-        // The existing 1068-byte worst-case addition grows by one sparse
-        // account field. Keep the same hard limit for this group of counters.
+        // Keep the same hard limit including the sparse owner fields.
         w.work[Activity::ReplayMetadata as usize..=Activity::ReceiveRepair as usize].fill(u64::MAX);
-        w.work[Activity::AccountFanoutComplete as usize..=Activity::BudgetedAccountProbe as usize]
+        w.work[Activity::AccountFanoutComplete as usize..=Activity::ProfileProbe as usize]
             .fill(u64::MAX);
         let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
-        let extra = format!(" probe_account_budgeted={}", u64::MAX);
+        let n = u64::MAX;
+        let extra = format!(" probe_account_budgeted={n} probe_profile={n}");
         assert!(saturated.contains(&extra));
         assert!(saturated.contains(&format!(" probe_account={} ", u64::MAX)));
         assert_eq!(saturated.len(), quiet.len() + 1068 + extra.len());
@@ -1451,7 +1457,10 @@ mod tests {
         let mut w = Window::new(now);
         w.work[Activity::DuplexProbe as usize] = 2;
         w.record_activity(Activity::publication_probe(false), 1);
-        DbOwner::Profile.run(|| w.record_activity(Activity::publication_probe(true), 2));
+        DbOwner::Profile.run(|| {
+            w.record_activity(Activity::publication_probe(true), 1);
+            w.record_activity(Activity::publication_probe(false), 1);
+        });
         DbOwner::Control.run(|| w.record_activity(Activity::publication_probe(true), 7));
         DbOwner::Account.run(|| {
             w.record_activity(Activity::FileDmProbe, 1);
@@ -1487,6 +1496,7 @@ mod tests {
         assert!(text.contains(" probes=28 "));
         assert!(text.contains(" probe_duplex=2 probe_publication=21 probe_file=5"));
         assert!(text.contains(" probe_replay=7 probe_account=11 probe_account_budgeted=5"));
+        assert!(text.contains(" probe_profile=2"));
         assert!(text.contains(" probe_file_dm=1 probe_file_chunks=3 probe_file_group=1"));
         assert!(text.contains(" history_missing=6 history_unknown=3 history_local_changed=4 history_remote_changed=5 history_cleared=6 history_skipped=7"));
         assert!(text.contains(" file_history_missing=2 file_history_unknown=3 file_history_local_changed=4 file_history_remote_changed=5 file_history_cleared=6 file_history_skipped=7"));
@@ -1526,6 +1536,7 @@ mod tests {
         let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(text.contains(&format!(" probes={} ", u64::MAX)));
         assert!(!text.contains("probe_publication="));
+        assert!(!text.contains("probe_profile="));
         assert!(!text.contains("probe_file_dm=") && !text.contains("file_history_"));
         let quiet = w.take_due(now + 3 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains("probe_file"));
