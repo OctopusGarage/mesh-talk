@@ -2313,6 +2313,12 @@ or dismissal. Exercise denial after success and late completion after reopening
 in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
 and [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
 
+A failed refresh provides no evidence of deletion. Keep the last authorized
+view on transient failure or invalid proof. Require complete authenticated
+membership before removing rows. Quarantine a denied snapshot across restart
+and replica fallback until a fresh authorized read succeeds. Exercise all
+four transitions in the [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
+
 Live and cached recipient selection share one admission check. Resolve history,
 route and pending work before replacing the active editor or remembered recipient.
 The [offline selection regression](../scripts/e2e-pwa-enrollment.mjs) checks a

@@ -533,7 +533,7 @@ export async function phoneProfiles(browser, origin) {
 
 // Keep the native recipient proof. A disposable paired computer supplies the
 // private projection without changing the CLI gateway's host policy.
-export async function verifyPhoneRemarks(page) {
+export async function verifyPhoneRemarks(page, capture) {
   await page.evaluate(async () => {
     const { listContacts, desktopSelector } = await import("./recipient.js");
     const { openCommand, sealCommand } = await import("./receipt.js");
@@ -570,6 +570,7 @@ export async function verifyPhoneRemarks(page) {
       );
     const proof = (data) => sign(utf8(JSON.stringify(data)));
     let value = "Desktop friend";
+    window.simulateRemoval = () => { records = []; };
     window.simulateDesktopRename = (next) => {
       value = next;
     };
@@ -712,6 +713,22 @@ export async function verifyPhoneRemarks(page) {
   await page.locator("#recent").click();
   await edit("");
   assert.equal(await page.locator("#title").textContent(), "Recipient");
+  await page.locator("#return").click();
+  await page.locator("#people-tab").click();
+  await page.evaluate(() => window.simulateRemoval());
+  await page.locator("#reload-contacts").click();
+  await page.getByText(/No contacts available/).waitFor();
+  await capture("no-contacts");
+  await page.locator("#chats-tab").click();
+  await page.locator("#recent").waitFor();
+  await page.locator("#people-tab").click();
+  assert.ok(await page.locator("#recent").isHidden(), "A removed contact remained in Contacts");
+  await page.locator("#chats-tab").click();
+  await page.locator("#recent").waitFor();
+  await page.locator("#chat-search").fill("other name");
+  assert.ok(await page.locator("#no-results").isHidden());
+  await page.locator("#clear-search").click();
+  await page.locator("#recent").click();
   await page.reload();
   await page.locator("#compose:visible").waitFor();
   console.log(

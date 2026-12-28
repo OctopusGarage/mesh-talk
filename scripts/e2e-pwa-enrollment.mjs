@@ -525,8 +525,12 @@ try {
   let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
-  let directoryGate;
+  let directoryGate, directoryStatus;
   const gatewayServer = createServer(tls, async (req, res) => {
+    if (directoryStatus && req.method === "POST" && req.url === "/v1/contacts") {
+      res.writeHead(directoryStatus, { "Access-Control-Allow-Origin": origin }).end();
+      return;
+    }
     if (directoryGate && req.method === "POST" && req.url === "/v1/contacts") {
       await directoryGate.promise;
     }
@@ -1456,20 +1460,28 @@ try {
         };
       });
       try {
-        assert.deepEqual(await snapshot.jsonValue(), { message, visible: true, contacts: 0 });
+        assert.deepEqual(await snapshot.jsonValue(), { message, visible: true, contacts: originalRows.length });
+        assert.deepEqual(await page.locator("#contacts button").allTextContents(), originalRows);
+        assert.ok(await contact.isEnabled());
       } finally {
         await snapshot.dispose();
       }
+    }
+    const originalRows = await page.locator("#contacts button").allTextContents();
+    assert.ok(originalRows.some((name) => name.includes("Recipient")));
+    for (const [status, denied] of [[503, false], [429, false], [403, true], [503, true], [401, true], [0, false]]) {
+      directoryStatus = status;
+      await page.locator("#reload-contacts").click();
+      await page.locator("#reload-contacts:enabled").waitFor();
+      assert.deepEqual(await page.locator("#contacts button").allTextContents(), denied ? [] : originalRows);
+      if (!denied) assert.ok(await contact.isEnabled());
     }
     const invalidSignature = "Recipient signature verification failed";
     await rejectedDirectory((reply) => ({
       ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
     }));
     await rejectedDirectory((reply) => ({...reply, records: []}));
-    alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
-    await page.locator("#reload-contacts").click();
-    await page.getByText(/No contacts available/).waitFor();
-    await capture("no-contacts");
+    await rejectedDirectory((reply) => ({...reply, pageProof: undefined, records: []}));
     await rejectedDirectory((reply) => {
       reply.records[0].name += " forged";
       return reply;
@@ -1603,7 +1615,7 @@ try {
   });
   await capture("empty");
   const { verifyPhoneRemarks } = await import("./validation/pwa-phone-pair.mjs");
-  await verifyPhoneRemarks(page);
+  await verifyPhoneRemarks(page, capture);
   await checkRuntime("MT-PWA-016", "browser_runtime", async () => {
     await page.locator("#greet").click();
     assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
@@ -1662,19 +1674,8 @@ try {
   await page.locator("#people-tab").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
-  alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
-  await page.locator("#reload-contacts").click();
-  await page.getByText(/No contacts available/).waitFor();
   await page.locator("#chats-tab").click();
   await page.locator("#recent").waitFor();
-  await page.locator("#people-tab").click();
-  assert.ok(await page.locator("#recent").isHidden(), "A removed contact remained in Contacts");
-  await page.locator("#chats-tab").click();
-  await page.locator("#recent").waitFor();
-  await search.fill("other name");
-  assert.ok(await page.locator("#no-results").isHidden());
-  await page.locator("#clear-search").click();
-  alteredReplies.delete("/v1/contacts");
   await page.locator("#people-tab").click();
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
@@ -3415,6 +3416,7 @@ try {
       .locator("#recipient-status")
       .getByText(/contact permissions.*403/)
       .waitFor();
+    assert.equal(await page.locator("#contacts button").count(), 0);
   });
   assert.deepEqual(errors, []);
   await verifyPhoneAudit();

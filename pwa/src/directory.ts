@@ -28,6 +28,7 @@ type PairedDevice = DeviceKeys & { certificate: Binding["certificate"] };
 type Box = Awaited<ReturnType<typeof federatedMailbox>>;
 type Guard = () => void;
 interface Snapshot {
+  denied?: boolean;
   revision: number;
   contacts: Contact[];
 }
@@ -349,7 +350,7 @@ export async function directoryExchange(
   local: Snapshot | undefined,
   guard: Guard,
 ) {
-  if (!offices.length || !navigator.onLine) return;
+  if (local?.denied || !offices.length || !navigator.onLine) return;
   // A route can go offline while waiting for the lock or signing a challenge.
   // Check each send, including publication started by a previous route save.
   const beforeRequest = () => {
@@ -573,7 +574,7 @@ export async function inboxIndex(
   const owner = hex(binding.certificate.signature);
   const directory = await localPreference<Snapshot>("directory/" + owner);
   const entries = new Map<string, Contact>();
-  if (!directory) return entries;
+  if (!directory || directory.denied) return entries;
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const known = new Map(
     Array.from(previous, ([id, peer]) => [address(peer), id]),

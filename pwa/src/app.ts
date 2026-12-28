@@ -1013,6 +1013,7 @@ async function bind(binding: Binding, fresh = false) {
   directoryDue = !navigator.onLine;
   welcomePending = fresh;
   $("network-welcome").hidden = true;
+  onlineUntil.clear();
   linked = binding;
   clearTrust();
   nearby.clear();
@@ -1729,7 +1730,7 @@ function showOnline() {
 }
 function observe(account: string, until: number) {
   if (until > Date.now()) {
-    if (onlineUntil.size >= 65)
+    if (!onlineUntil.has(account) && onlineUntil.size >= 65)
       onlineUntil.delete(required(onlineUntil.keys().next().value));
     onlineUntil.set(account, Math.max(until, onlineUntil.get(account) ?? 0));
   }
@@ -1917,13 +1918,25 @@ async function syncDirectory(
       discovered = routes;
     },
     { owner: binding, guard },
-  );
+  ).catch(async (error) => {
+    guard();
+    if ([401, 403].includes(Number(httpStatus(error))) && !local?.denied) {
+      // Keep the encrypted snapshot for repair, but prevent offline or office
+      // restore until a current desktop authorizes a complete refresh.
+      await localPreference(key, {
+        revision: local?.revision ?? 0,
+        contacts: previous,
+        denied: true,
+      });
+    }
+    throw error;
+  });
   guard();
   if (!gatewayRevision)
     await applyDirectory(binding, discovered, offices, guard);
   guard();
   for (const id of online) observe(id, Date.now() + 10000);
-  if (!local || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
+  if (!local || local.denied || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
     local = {
       revision: Math.max(Date.now(), (local?.revision ?? 0) + 1),
       contacts,
@@ -2181,7 +2194,32 @@ async function loadContacts(background = false, initial?: Directory) {
     try {
       contacts = await syncDirectory(binding, local, guard);
     } catch (error) {
-      if (!(error instanceof ConnectionProblem) || error.status) throw error;
+      guard();
+      const status = httpStatus(error);
+      if (
+        local?.denied ||
+        status === 401 ||
+        status === 403 ||
+        (error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
+      const enrolled = await savedBinding();
+      guard();
+      if (!enrolled || key !== "directory/" + hex(enrolled.certificate.signature))
+        throw error;
+      // Only transport failures and temporary overload trigger another route.
+      // A bad proof cannot replace the local view or authorize another read.
+      const retryable =
+        (error instanceof ConnectionProblem && !status) ||
+        status === 408 ||
+        status === 429 ||
+        (typeof status === "number" && status >= 500);
+      if (!retryable) {
+        if (!local) throw error;
+        renderDirectory(previous, true, false, quiet);
+        if (!background) $("recipient-status").textContent = describe(error);
+        return;
+      }
       const recovered = await directoryExchange(
         nodes,
         recipient ?? accountEndpoint,
@@ -5253,9 +5291,10 @@ async function restore() {
         const peer = notification
           ? await localPreference<Contact>("push-target/" + notification)
           : await localPreference<Contact>("last-recipient");
-        const directory = await directoryForRefresh<Directory>(
+        const stored = await directoryForRefresh<Directory>(
           "directory/" + hex(binding.certificate.signature),
         ).catch(() => undefined);
+        const directory = stored?.denied ? undefined : stored;
         const home = !peer || (!notification && !reloadChat);
         if (peer) {
           const current = directory?.contacts.find(

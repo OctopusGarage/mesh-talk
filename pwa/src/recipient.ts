@@ -51,6 +51,7 @@ export interface Contact extends Peer {
   avatar?: string | null;
 }
 interface Directory {
+  complete: boolean;
   remarks?: (string | null)[];
   next?: string | null;
   offices: unknown[];
@@ -375,7 +376,7 @@ export async function listContacts(
         .filter((p) => p.avatarRevision)
         .map((p) => [p.account, p.avatarRevision]),
     );
-    const { records, nonce, gateway, desktops, offices, next, remarks } =
+    const { records, nonce, gateway, desktops, offices, next, remarks, complete } =
       await lookup(
         undefined,
         Object.keys(avatars).length ? avatars : undefined,
@@ -388,6 +389,12 @@ export async function listContacts(
     source = hex(gateway);
     if (!Array.isArray(records) || records.length > 64)
       throw Error("Recipient identity mismatch");
+    // A legacy signature authenticates each row, but cannot prove deletion.
+    if (!complete) {
+      const ids = new Set(records.map((record) => record.user_id));
+      if (previous.some((peer) => !ids.has(peer.device)))
+        throw Error("Invalid desktop directory");
+    }
     for (const [index, record] of records.entries()) {
       read?.guard();
       const peer = await verifyRecipient(record, record.user_id);
@@ -704,6 +711,7 @@ async function lookup(
   return {
     desktops,
     offices,
+    complete: pageProof !== undefined,
     remarks: names,
     records,
     next,

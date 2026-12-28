@@ -95,7 +95,7 @@
             "reference": "docs/help/topics/link-devices.md#configure-a-desktop-gateway-for-the-preview"
           },
           {
-            "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent.",
+            "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent. Only authenticated membership can remove rows. Keep authorized rows on temporary failure and quarantine a denied snapshot through fallback until authorized recovery.",
             "reference": "docs/network/post-office-federation.md#phone-directory-replicas"
           },
           {
