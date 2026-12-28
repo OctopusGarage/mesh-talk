@@ -469,6 +469,29 @@ mod tests {
         assert_eq!(store.0.lock().unwrap().get(&id).unwrap(), "New");
     }
 
+    #[test]
+    fn signed_contacts_sparse_refills_keep_the_lookup_batch_across_occasional_hits() {
+        use crate::node::browser_access::{CONTACT_PAGE_SIZE, contact_refill_width};
+        let mut remaining = CONTACT_PAGE_SIZE + 1;
+        let mut width = remaining;
+        let mut examined = 0;
+        let mut batches = 0;
+        while examined < 4096 {
+            assert!((1..=128).contains(&width));
+            let end = (examined + width).min(4096);
+            let accepted = end / 100 - examined / 100;
+            examined = end;
+            remaining -= accepted;
+            width = contact_refill_width(width, accepted, remaining);
+            batches += 1;
+        }
+        assert_eq!(remaining, 25);
+        assert_eq!(batches, 33);
+        assert_eq!(contact_refill_width(65, 64, 1), 1);
+        assert_eq!(contact_refill_width(1, 0, 1), 2);
+        assert_eq!(contact_refill_width(4, 2, 2), 2);
+    }
+
     #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
         use crate::node::{

@@ -1017,8 +1017,11 @@ restored contacts before deriving transcript keys. A call record avoids
 both canonical and legacy probes. Start with the first 65 distinct
 accounts in page order. Resolve roster proofs first, then batch only
 unresolved offline candidates in this slice. Stop when 64 rows and one
-continuation qualify. Refill gaps in order. After an empty batch, double
-the batch width up to 128 accounts. Keep all fallback devices together.
+continuation qualify. Refill gaps in order. When fewer than half of the
+examined accounts qualify, double the batch width up to 128 accounts.
+With one hit per 100 candidates, 4,096 candidates require 33 batches.
+Exercise `signed_contacts_sparse_refills_keep_the_lookup_batch_across_occasional_hits`.
+Keep all fallback devices together.
 Build the legacy binding index at most once per signed page, only on a
 legacy miss path. Recheck proofs and eligibility on each new request.
 Exercise `signed_contacts_paginate_beyond_one_watch_batch` for zero keys

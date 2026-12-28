@@ -74,6 +74,16 @@ use std::time::{Duration, Instant};
 
 const CONTACT_PAGE_SIZE: usize = 64;
 
+// Sporadic matches in a sparse directory must not repeatedly shrink a
+// full lookup batch to the few rows still needed for this page.
+fn contact_refill_width(width: usize, accepted: usize, remaining: usize) -> usize {
+    if accepted * 2 < width {
+        (width * 2).min(super::queries::CONTACT_HISTORY_BATCH)
+    } else {
+        remaining
+    }
+}
+
 struct DirectoryDevice {
     account: String,
     public: PublicIdentity,
@@ -422,13 +432,7 @@ impl BrowserAccess {
                     break;
                 }
             }
-            // Fill just the gaps. Widen after an empty batch so a sparse
-            // suffix cannot turn one remaining row into a query per account.
-            width = if page.len() == before {
-                (width * 2).min(super::queries::CONTACT_HISTORY_BATCH)
-            } else {
-                target - page.len()
-            };
+            width = contact_refill_width(width, page.len() - before, target - page.len());
         }
         Ok(page)
     }
