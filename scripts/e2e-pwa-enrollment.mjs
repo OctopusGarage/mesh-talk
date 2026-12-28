@@ -2809,7 +2809,12 @@ try {
   assert.equal(await search.inputValue(), "Recip");
   await search.fill("unsent draft");
   await page.locator("#no-results").waitFor();
+  const contactHelp = page.locator("#contact-help");
+  await contactHelp.locator("summary").click();
+  assert.match(await contactHelp.innerText(), /profile name/i);
+  assert.match(await contactHelp.innerText(), /verified device/i);
   await page.locator("#chats-tab").click();
+  assert.ok(await contactHelp.isHidden());
   assert.equal(await search.inputValue(), "");
   await search.fill("unsent draft");
   await page.locator("#recent").click();

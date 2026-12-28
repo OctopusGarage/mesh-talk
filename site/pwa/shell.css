@@ -638,8 +638,19 @@ main:has(#preferences:not([hidden])) header {
 }
 #directory-heading,
 #choose.directory
-  #directory-heading:not(:has(+ #contacts button:not([hidden]))) {
+  #directory-heading:not(:has(+ #contacts button:not([hidden]))),
+#choose:not(.directory) #contact-help,
+#contact-hint:not([data-state="ready"], [data-state="empty"]) ~ #contact-help {
   display: none;
+}
+#contact-help {
+  margin: 8px 12px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+#contact-help p {
+  margin: 0 0 8px;
 }
 
 /* Shared surfaces for the inbox, conversation and sheets. */
