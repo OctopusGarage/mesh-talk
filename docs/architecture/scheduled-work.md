@@ -101,6 +101,13 @@ broad replay for post-office changes, shared policy changes, lost scope,
 deferred broad wakes and unavailable or oversized book snapshots. Membership
 and permission checks still run at dispatch. Custody observes all peers.
 
+Use the same recipient scope for committed private routes and signed proofs.
+The control observer reads each owner's last 32 device changes under one
+privacy guard. A missing suffix, unknown binding, post-office change,
+browser or sibling dependency, account transition or bulk pruning requires
+shared repair even if the roster wakes first. Keep independent cursors for
+observers. No scheduling hint survives restart.
+
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
 database commits supply no profile wake. Background profile relay attempts

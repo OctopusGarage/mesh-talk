@@ -364,6 +364,10 @@ Otherwise control replay can block a transport worker on the channel book.
 When several wake sources consume one snapshot, classify the changes before
 advancing it. Exercise both wake orders with unrelated and relevant inputs,
 including a shared change during cooldown. See `direct_control_routes_`.
+Include the actual persistence path in these tests. A directory-wide
+revision can otherwise defeat per-device selection after a snapshot save.
+Check a proof-only change and an endpoint-only change separately. A failed
+save or identical observation must leave the writer's cursor unchanged.
 Top-level channel plaintext, join-history and metadata discovery share the
 serial repair owner. A notification received during remote work retains one
 local turn and one dirty follow-up; the remote future remains polled while the

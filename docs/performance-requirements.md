@@ -2666,6 +2666,15 @@ zero control dispatches on an available book within budget.
 check route scope and credit under both wake orders. The failed-control loopback test checks that
 one member's return leaves the healthy group at its startup count.
 
+Private proof and route writers each keep at most 32 changed device key pairs
+in memory, 4 KiB of keys in total. Record them after successful commits only.
+Retire old keys on overflow, shared invalidation or owner drop. A control
+observation examines at most 64 changes and does no additional database I/O.
+Keep custody's complete route observation independent. Exercise
+`direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
+`route_changes_preserve_independent_cursors_and_report_gaps` with startup,
+coalesced writes, identical observations and recovery after a gap.
+
 Destination recovery separates positive remote storage evidence from signed
 recipient confirmation. After a fresh exact-event Have, subsequent unfinished
 receipt work uses the same bounded destination lane and scalar reference to pull

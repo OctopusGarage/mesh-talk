@@ -124,7 +124,7 @@ pub(crate) struct PeerDirectory {
     key: EncryptionKey,
     records: Vec<Announce>,
     heads: Vec<TransitionHead>,
-    revision: u64,
+    changes: super::privacy_routes::RouteChanges,
     ambiguous_accounts: Vec<PublicIdentity>,
     // Reconstructed from the durable local account-device registry at startup.
     linked_bindings: Vec<super::account_devices::AccountDevice>,
@@ -139,7 +139,7 @@ impl PeerDirectory {
                 key: EncryptionKey::from_password(password, &salt).map_err(invalid_error)?,
                 records: Vec::new(),
                 heads: Vec::new(),
-                revision: 0,
+                changes: Default::default(),
                 ambiguous_accounts: Vec::new(),
                 linked_bindings: Vec::new(),
             };
@@ -266,7 +266,7 @@ impl PeerDirectory {
             key,
             records: snapshot.records,
             heads,
-            revision: 0,
+            changes: Default::default(),
             ambiguous_accounts,
             linked_bindings: Vec::new(),
         })
@@ -397,14 +397,17 @@ impl PeerDirectory {
         }
         ambiguous_accounts.sort_by_key(PublicIdentity::user_id);
         self.save_snapshot(&records, &heads, &ambiguous_accounts)?;
-        self.revision = self.revision.wrapping_add(1);
+        self.changes.invalidate();
         self.records = records;
         self.heads = heads;
         self.ambiguous_accounts = ambiguous_accounts;
         Ok(())
     }
     pub(in crate::node) fn revision(&self) -> u64 {
-        self.revision
+        self.changes.revision()
+    }
+    pub(super) fn changes(&self) -> &super::privacy_routes::RouteChanges {
+        &self.changes
     }
     pub(crate) fn record(&mut self, announce: &Announce) -> io::Result<()> {
         self.record_bound(announce, false, false)
@@ -458,7 +461,7 @@ impl PeerDirectory {
                 Err(invalid())
             };
         }
-        self.revision = self.revision.wrapping_add(1);
+        self.changes.invalidate();
         self.linked_bindings.push(device);
         Ok(())
     }
@@ -622,7 +625,18 @@ impl PeerDirectory {
         }
         self.save_snapshot(&next, &heads, &ambiguous_accounts)
             .map_err(io::Error::other)?;
-        self.revision = self.revision.wrapping_add(1);
+        // A role or account transition affects shared routing dependencies.
+        // Keep a gap even if the same device changes back before observation.
+        if browser
+            || announce.post_office
+            || self.by_id(&announce.user_id).is_some_and(|old| {
+                old.post_office || old.tcp_port == 0 || old.account_cert != announce.account_cert
+            })
+        {
+            self.changes.invalidate();
+        } else {
+            self.changes.record(&announce.public());
+        }
         self.records = next;
         self.heads = heads;
         self.ambiguous_accounts = ambiguous_accounts;
@@ -747,6 +761,7 @@ mod tests {
         let mut forged = first.clone();
         forged.name.push('!');
         assert!(directory.record(&forged).is_err());
+        assert_eq!(directory.changes().revision(), revision);
         let second_account = Account::generate();
         directory
             .authorize_linked_device(
@@ -757,6 +772,7 @@ mod tests {
                 &second_account.account_id(),
             )
             .unwrap();
+        assert!(directory.changes().since(revision).is_none());
         let error = directory.record(&first).unwrap_err();
         assert_eq!(
             rejection_code(&error),

@@ -72,6 +72,42 @@ struct ProbeFailure {
     repeated: bool,
 }
 
+/// A process-local suffix of committed device changes. An observer missing
+/// any part of the suffix must fall back to a full observation. The entries
+/// identify scheduling candidates only and never authorize a connection.
+#[derive(Default)]
+pub(super) struct RouteChanges {
+    revision: u64,
+    devices: std::collections::VecDeque<PublicIdentity>,
+}
+
+impl RouteChanges {
+    const LIMIT: usize = 32;
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn record(&mut self, public: &PublicIdentity) {
+        self.revision = self.revision.wrapping_add(1);
+        if self.devices.len() == Self::LIMIT {
+            self.devices.pop_front();
+        }
+        self.devices.push_back(public.clone());
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.devices.clear();
+    }
+
+    pub(super) fn since(&self, revision: u64) -> Option<impl Iterator<Item = &PublicIdentity>> {
+        let count = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
+        let start = self.devices.len().checked_sub(count)?;
+        Some(self.devices.range(start..))
+    }
+}
+
 pub(crate) struct RouteCache {
     // At most one entry per retained IP. Never write a snapshot for a strike.
     failures: std::collections::HashMap<([u8; 32], IpAddr), ProbeFailure>,
@@ -81,6 +117,7 @@ pub(crate) struct RouteCache {
     key: EncryptionKey,
     routes: Vec<Route>,
     scheduling_digest: std::sync::OnceLock<[u8; 32]>,
+    changes: RouteChanges,
     first_route: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 impl RouteCache {
@@ -95,6 +132,7 @@ impl RouteCache {
                 failures: Default::default(),
                 prune_due: false,
                 scheduling_digest: Default::default(),
+                changes: Default::default(),
                 first_route: None,
             };
             cache.save(&[])?;
@@ -169,8 +207,12 @@ impl RouteCache {
             failures: Default::default(),
             prune_due: false,
             scheduling_digest: Default::default(),
+            changes: Default::default(),
             first_route: None,
         })
+    }
+    pub(super) fn changes(&self) -> &RouteChanges {
+        &self.changes
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.routes.is_empty()
@@ -224,6 +266,7 @@ impl RouteCache {
         }
         self.routes = next;
         self.scheduling_digest.take();
+        self.changes.record(public);
         if let Some(waker) = &self.first_route {
             waker.notify_one();
         }
@@ -316,6 +359,8 @@ impl RouteCache {
             self.save(&next)?;
             self.routes = next;
             self.scheduling_digest.take();
+            // One prune can retire the last address of many devices.
+            self.changes.invalidate();
             for key in &removed {
                 self.failures.remove(key);
             }
@@ -445,6 +490,27 @@ pub(in crate::node) async fn stable_listener(
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn route_changes_preserve_independent_cursors_and_report_gaps() {
+        let mut changes = RouteChanges::default();
+        let public = DeviceIdentity::generate().public();
+        for _ in 0..RouteChanges::LIMIT {
+            changes.record(&public);
+        }
+        let recent = changes.revision();
+        assert_eq!(changes.since(0).unwrap().count(), RouteChanges::LIMIT);
+        changes.record(&public);
+        assert!(changes.since(0).is_none());
+        assert_eq!(changes.since(recent).unwrap().next(), Some(&public));
+        changes.invalidate();
+        let shared = changes.revision();
+        changes.record(&public);
+        assert!(changes.since(recent).is_none());
+        assert_eq!(changes.since(shared).unwrap().count(), 1);
+        assert_eq!(changes.since(changes.revision()).unwrap().count(), 0);
+    }
+
     #[test]
     fn full_directory_noops_and_rejections_do_not_clone_routes() {
         let root = tempfile::tempdir().unwrap();
@@ -603,6 +669,7 @@ mod tests {
         let ip = "127.0.0.1".parse().unwrap();
         let mut cache = RouteCache::open(&path, "pw").unwrap();
         cache.record(&public, ip).unwrap();
+        let revision = cache.changes().revision();
         let original = std::fs::read(&path).unwrap();
         cache.record(&public, ip).unwrap();
         assert_eq!(original, std::fs::read(&path).unwrap());
@@ -619,6 +686,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(cache.record(&public, "127.0.0.2".parse().unwrap()).is_err());
+        assert_eq!(cache.changes().revision(), revision);
         assert_eq!(cache.routes(), vec![(public, ip)]);
     }
 }

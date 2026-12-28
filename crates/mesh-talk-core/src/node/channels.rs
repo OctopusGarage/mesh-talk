@@ -441,6 +441,52 @@ struct ChannelRouteInput {
     digest: [u8; 32],
     metadata_epoch: u64,
     renewed: bool,
+    shared_cache_changed: bool,
+}
+
+#[derive(Default)]
+struct ControlRouteObservation {
+    roster: DirectControlRoutes,
+    cached: Option<(u64, u64)>,
+}
+
+impl ControlRouteObservation {
+    /// Read both suffixes under the same privacy guard. A gap or an identity
+    /// that cannot be classified as an ordinary recipient requires full repair.
+    fn observe_cache(
+        &mut self,
+        state: &super::privacy_runtime::PrivacyState,
+        changed: &mut HashSet<ControlDevice>,
+    ) -> bool {
+        let proofs = state.proofs.changes();
+        let routes = state.routes.changes();
+        let now = (proofs.revision(), routes.revision());
+        let Some((before_proofs, before_routes)) = self.cached.replace(now) else {
+            return true;
+        };
+        let (Some(proofs), Some(routes)) =
+            (proofs.since(before_proofs), routes.since(before_routes))
+        else {
+            return true;
+        };
+        for device in proofs.chain(routes) {
+            let Some(proof) = state.proofs.by_id(&device.user_id()) else {
+                return true;
+            };
+            let (Some(cert), Some(own)) = (&proof.account_cert, &state.own.account_cert) else {
+                return true;
+            };
+            if proof.public() != *device
+                || proof.post_office
+                || proof.tcp_port == 0
+                || cert.account_ed25519_pub == own.account_ed25519_pub
+            {
+                return true;
+            }
+            changed.insert((device.ed25519_pub, device.x25519_pub));
+        }
+        false
+    }
 }
 
 type ChannelRouteDeadlines = HashMap<([u8; 32], [u8; 32]), Option<Instant>>;
@@ -764,7 +810,7 @@ struct ChannelControlInputs {
     changed_groups: BTreeSet<[u8; 32]>,
     input: [u8; 32],
     deadlines: ChannelRouteDeadlines,
-    direct: DirectControlRoutes,
+    direct: ControlRouteObservation,
 }
 impl ChannelControlInputs {
     fn new(node: &Node) -> Self {
@@ -774,7 +820,7 @@ impl ChannelControlInputs {
         let availability = node.subscribe_sibling_availability();
         let maintenance = node.storage.database().subscribe_maintenance_changes();
         let mut deadlines = HashMap::new();
-        let mut direct = DirectControlRoutes::new();
+        let mut direct = ControlRouteObservation::default();
         let input = node
             .channel_route_input(&mut deadlines, Some(&mut direct))
             .digest;
@@ -855,10 +901,11 @@ impl ChannelControlInputs {
         let ChannelRouteInput {
             digest: input,
             renewed,
+            shared_cache_changed,
             direct_changes,
             ..
         } = node.channel_route_input(&mut self.deadlines, Some(&mut self.direct));
-        let global = renewed || input != self.input;
+        let global = renewed || shared_cache_changed || input != self.input;
         let route_changed = global || !direct_changes.is_empty();
         let changed = force || route_changed;
         if changed {
@@ -884,7 +931,10 @@ impl ChannelControlInputs {
         // receiver. All three consume the same route snapshot. Scope a direct
         // change by that snapshot, regardless of which receiver woke us.
         let direct_only = !force && !global && !direct_changes.is_empty();
-        if changed && (counter == reason::REPLAY_ROSTER_INPUT || direct_only) {
+        // A shared cache invalidation is consumed here even if the roster
+        // woke first. Its follow-up maintenance signal sees an empty suffix.
+        let roster_only = counter == reason::REPLAY_ROSTER_INPUT && !shared_cache_changed;
+        if changed && (roster_only || direct_only) {
             if !global && let Some(groups) = node.direct_control_groups(&direct_changes) {
                 if groups.is_empty() {
                     return Some(false);
@@ -2150,7 +2200,7 @@ impl Node {
     fn channel_route_input(
         &self,
         deadlines: &mut ChannelRouteDeadlines,
-        direct: Option<&mut DirectControlRoutes>,
+        mut direct: Option<&mut ControlRouteObservation>,
     ) -> ChannelRouteInput {
         use sha2::{Digest, Sha256};
         let now = Instant::now();
@@ -2193,7 +2243,8 @@ impl Node {
         drop(roster);
         // Custody still observes every peer. For controls, only post offices
         // are shared destinations. Ordinary routes belong to exact recipients.
-        if let Some(previous) = direct {
+        if let Some(observation) = direct.as_deref_mut() {
+            let previous = &mut observation.roster;
             let mut current = DirectControlRoutes::new();
             peers = peers
                 .into_iter()
@@ -2214,23 +2265,24 @@ impl Node {
             *previous = current;
         }
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-        let (routes, proof_revision) = self
+        let mut shared_cache_changed = false;
+        let custody_cache = self
             .privacy
             .state
             .read()
             .expect("privacy state")
             .as_ref()
-            .map(|state| {
-                (
-                    state.routes.scheduling_digest(),
-                    Some(state.proofs.revision()),
-                )
-            })
-            .unwrap_or_default();
+            .and_then(|state| {
+                if let Some(observation) = direct {
+                    shared_cache_changed = observation.observe_cache(state, &mut direct_changes);
+                    None
+                } else {
+                    Some((state.routes.scheduling_digest(), state.proofs.revision()))
+                }
+            });
         let bytes = bincode::serialize(&(
             peers,
-            routes,
-            proof_revision,
+            custody_cache,
             self.privacy
                 .generation
                 .load(std::sync::atomic::Ordering::Acquire),
@@ -2243,6 +2295,7 @@ impl Node {
             digest: Sha256::digest(bytes).into(),
             metadata_epoch,
             renewed,
+            shared_cache_changed,
         }
     }
 
@@ -8485,6 +8538,161 @@ mod fanout_tests {
                 .unwrap(),
             Some(true)
         );
+    }
+
+    #[tokio::test]
+    async fn direct_control_routes_scope_persisted_proofs_and_endpoint_changes() {
+        use crate::identity::account::Account;
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        node.configure_privacy(
+            dir.path(),
+            "pw",
+            &node.signed_announce("owner", 1),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        let member = DeviceIdentity::generate();
+        let group = node
+            .create_channel("selected", vec![member.public()])
+            .await
+            .unwrap();
+        node.create_channel("unrelated", vec![DeviceIdentity::generate().public()])
+            .await
+            .unwrap();
+        let stranger = DeviceIdentity::generate();
+        let account = Account::generate();
+        let stranger_proof = Announce::new_with_account(&stranger, &account, "other", 9);
+        let member_account = Account::generate();
+        let member_proof = Announce::new_with_account(&member, &member_account, "member", 9);
+        let mut inputs = ChannelControlInputs::new(&node);
+        let mut custody_deadlines = ChannelRouteDeadlines::new();
+        let custody = node
+            .channel_route_input(&mut custody_deadlines, None)
+            .digest;
+        let persist = |inputs: &mut ChannelControlInputs, proof: &Announce, ip: &str| {
+            node.roster
+                .lock()
+                .unwrap()
+                .update(proof, ip.parse().unwrap(), &node.user_id());
+            node.cached_peer_snapshot().unwrap();
+            inputs.roster.mark_unchanged();
+            node.storage.database().maintenance_waker().notify();
+        };
+        // Persist both signed proofs and route IPs, including a coalesced
+        // change to an unrelated device. Custody still observes the full set.
+        persist(&mut inputs, &stranger_proof, "127.0.0.2");
+        persist(&mut inputs, &stranger_proof, "127.0.0.3");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(inputs.changed_groups.is_empty());
+        assert!(inputs.roster_wake.next.is_none());
+        assert_ne!(
+            node.channel_route_input(&mut custody_deadlines, None)
+                .digest,
+            custody
+        );
+
+        persist(&mut inputs, &member_proof, "127.0.0.4");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, false))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*group.as_bytes()])
+        );
+
+        // A signed port change alone also matters without a live roster edge.
+        let moved = Announce::new_with_account(&member, &member_account, "member", 10);
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .proofs
+            .record(&moved)
+            .unwrap();
+        node.storage.database().maintenance_waker().notify();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, false))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*group.as_bytes()])
+        );
+
+        // No roster delta: a new private endpoint alone must select the
+        // member's group, while an identical write must stay quiet.
+        for changed in [true, false] {
+            node.privacy
+                .state
+                .write()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .routes
+                .record(&member.public(), "127.0.0.5".parse().unwrap())
+                .unwrap();
+            node.storage.database().maintenance_waker().notify();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, false))
+                    .await
+                    .unwrap(),
+                Some(false)
+            );
+            assert_eq!(inputs.changed_groups.remove(group.as_bytes()), changed);
+            assert!(inputs.changed_groups.is_empty());
+        }
+
+        // A role change and then an address-only change on the cached
+        // office must each wake shared repair, even during roster cooldown.
+        assert!(
+            inputs
+                .roster_wake
+                .observe(true, tokio::time::Instant::now())
+        );
+        let office = Announce::new_post_office_with_account(&stranger, &account, "office", 9);
+        for role_change in [true, false] {
+            {
+                let mut guard = node.privacy.state.write().unwrap();
+                let state = guard.as_mut().unwrap();
+                if role_change {
+                    state.proofs.record(&office).unwrap();
+                } else {
+                    state
+                        .routes
+                        .record(&office.public(), "127.0.0.6".parse().unwrap())
+                        .unwrap();
+                }
+            }
+            if role_change {
+                node.roster.lock().unwrap().update(
+                    &stranger_proof,
+                    "127.0.0.7".parse().unwrap(),
+                    &node.user_id(),
+                );
+                inputs.maintenance.mark_unchanged();
+            } else {
+                node.storage.database().maintenance_waker().notify();
+            }
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+        }
     }
 
     #[tokio::test]
