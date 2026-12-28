@@ -3472,6 +3472,12 @@ preserve full device/account matching, current invisible policy and real storage
 failure/recovery. No-op optimization cannot skip a changed binding or publish
 an uncommitted mutation.
 
+Select device candidates before consulting group authority. A live or persisted
+snapshot winner excludes its cached fallback. Multiple IPs share one decision
+within that lookup. Recheck after eviction or policy changes. Exercise
+`invisible_cached_group_routes_do_not_hydrate_stamp_inputs` with a live winner
+and a cached fallback, and keep alternate addresses available to the dialer.
+
 Filter impossible candidates before canonical history or protection projection;
 an empty attachment query must not build an unrelated history index. Keep current
 protection and final eligibility checks for selected candidates. The

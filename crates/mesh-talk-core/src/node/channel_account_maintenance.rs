@@ -3096,17 +3096,57 @@ mod tests {
             let proof = peer.signed_announce("cached member", address.port());
             state.proofs.record(&proof).unwrap();
             state.routes.record(&proof.public(), address.ip()).unwrap();
+            for octet in 2..=8 {
+                state
+                    .routes
+                    .record(
+                        &proof.public(),
+                        std::net::Ipv4Addr::new(127, 0, 0, octet).into(),
+                    )
+                    .unwrap();
+            }
         }
-        let before = node.channel_checkpoints.state_hydrations();
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let before = reads();
+        let cached = node.routing_peers();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].public, peer.identity.public());
+        assert_eq!(cached[0].addr, address);
+        let per_device = reads() - before;
         assert!(
-            node.cached_routing_peers()
-                .iter()
-                .any(|candidate| candidate.public == peer.identity.public()),
-            "fixture must exercise a genuine cached shared-group grant"
+            per_device > 0,
+            "cached fallback needs genuine group authority"
         );
-        assert!(
-            node.channel_checkpoints.state_hydrations() > before,
-            "negative control must show filtered routing hydrates authority"
+        let before = reads();
+        assert!(node.group_member(&peer.identity.public()).unwrap());
+        assert_eq!(
+            reads() - before,
+            per_device,
+            "one membership decision per device"
+        );
+
+        let live = peer.signed_announce("live member", address.port());
+        let live_ip = "127.0.0.9".parse().unwrap();
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&live, live_ip, &node.user_id());
+        let before = reads();
+        let merged = node.routing_peers();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].addr.ip(), live_ip);
+        assert_eq!(
+            reads(),
+            before,
+            "a shadowed cache entry cannot require a checkpoint"
+        );
+        node.roster.lock().unwrap().forget(&peer.identity.public());
+        let before = reads();
+        assert_eq!(node.routing_peer(&peer.user_id()).unwrap().addr, address);
+        assert_eq!(
+            reads() - before,
+            per_device,
+            "fallback must recheck authority"
         );
         let counts = (
             node.channel_checkpoints.projection_hydrations(),

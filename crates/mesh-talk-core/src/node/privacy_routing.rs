@@ -17,6 +17,14 @@ thread_local! {
 const MAX_ACTIVE_PRIVATE_PROBES: usize = 2;
 const MAX_PRIVATE_PROBES_PER_ROUND: usize = 8;
 
+enum CachedRoutes<'a> {
+    Device(&'a str),
+    MissingFrom(&'a HashSet<String>),
+    Probe,
+    #[cfg(test)]
+    AllAddresses,
+}
+
 type ProbeIdentity = ([u8; 32], [u8; 32]);
 pub(in crate::node) type PrivateProbeRetries =
     super::delivery_retry::RetrySchedule<ProbeIdentity, (u64, u64, Vec<std::net::SocketAddr>)>;
@@ -203,11 +211,20 @@ impl Node {
         !proof.post_office && peer != self.identity.public() && self.known_account_allowed(&peer)
     }
 
+    #[cfg(test)]
     pub(in crate::node) fn cached_routing_peers(&self) -> Vec<PeerRecord> {
-        self.cached_routing_peers_for(None)
+        self.cached_routing_peers_for(CachedRoutes::AllAddresses)
     }
 
-    fn cached_routing_peers_for(&self, user_id: Option<&str>) -> Vec<PeerRecord> {
+    fn cached_routing_peers_for(&self, selection: CachedRoutes<'_>) -> Vec<PeerRecord> {
+        // The pinned dial selects among all verified endpoints. The routing
+        // winner and its authority are per device, independent of IP count.
+        let (user_id, addresses_per_device) = match selection {
+            CachedRoutes::Device(id) => (Some(id), 1),
+            CachedRoutes::MissingFrom(_) | CachedRoutes::Probe => (None, 1),
+            #[cfg(test)]
+            CachedRoutes::AllAddresses => (None, usize::MAX),
+        };
         let guard = self
             .privacy
             .state
@@ -218,7 +235,13 @@ impl Node {
         };
         let candidates: Vec<_> = state
             .routes
-            .routes_for(user_id)
+            .device_routes_for(user_id)
+            .filter(|(public, _)| {
+                !matches!(selection, CachedRoutes::MissingFrom(live) if live.contains(&public.user_id()))
+            })
+            .flat_map(|(public, ips)| {
+                ips.iter().take(addresses_per_device).map(move |ip| (public.clone(), *ip))
+            })
             .filter_map(|(public, ip)| {
                 let proof = state
                     .proofs
@@ -270,13 +293,15 @@ impl Node {
             .lock()
             .expect("roster lock not poisoned")
             .peers();
-        let mut seen: HashSet<_> = peers.iter().map(|p| p.public.user_id()).collect();
-        peers.extend(
-            self.cached_routing_peers()
-                .into_iter()
-                .filter(|p| seen.insert(p.public.user_id())),
-        );
+        self.extend_with_cached_routes(&mut peers);
         peers
+    }
+
+    pub(in crate::node) fn extend_with_cached_routes(&self, peers: &mut Vec<PeerRecord>) {
+        // Preserve the caller's roster or persisted snapshot winner. A shadowed
+        // fallback doesn't need a proof lookup or a shared-group scan.
+        let live = peers.iter().map(|peer| peer.public.user_id()).collect();
+        peers.extend(self.cached_routing_peers_for(CachedRoutes::MissingFrom(&live)));
     }
 
     pub(in crate::node) fn routing_peer(&self, user_id: &str) -> Option<PeerRecord> {
@@ -292,7 +317,7 @@ impl Node {
         if live.is_some() {
             return live;
         }
-        self.cached_routing_peers_for(Some(user_id))
+        self.cached_routing_peers_for(CachedRoutes::Device(user_id))
             .into_iter()
             .next()
     }
@@ -378,16 +403,9 @@ impl Node {
         if retry_snapshot {
             log::warn!("verified discovery cache update failed");
         }
-        let mut peers = self.cached_routing_peers();
-        // A dial already races this device's verified address candidates. Cache
-        // entries are route hints, not independent probe destinations: spawning
-        // once per address lets one moved device consume every outbound slot.
-        let mut devices = HashSet::new();
+        let mut peers = self.cached_routing_peers_for(CachedRoutes::Probe);
         let observed = Instant::now();
-        peers.retain(|peer| {
-            devices.insert(peer.public.user_id())
-                && (peer.post_office || self.has_live_presence(&peer.public, observed))
-        });
+        peers.retain(|peer| peer.post_office || self.has_live_presence(&peer.public, observed));
         if peers.is_empty() {
             return (retry_snapshot, None);
         }
@@ -1065,6 +1083,14 @@ mod tests {
                 "127.0.0.2:54321".parse().unwrap(),
                 "127.0.0.1:54321".parse().unwrap()
             ]
+        );
+        let probes = node.cached_routing_peers_for(CachedRoutes::Probe);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].addr, addresses[0]);
+        assert_eq!(
+            node.privacy_route_candidates(probes[0].addr, &cached.public(), Some(&cached)),
+            addresses,
+            "one probe must retain all verified dial alternatives"
         );
         assert_eq!(
             node.routing_peer(&cached.user_id).unwrap().addr,

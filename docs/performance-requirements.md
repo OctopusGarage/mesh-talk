@@ -1906,6 +1906,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    For historical endpoints, share one digest of the full device keys and IP set
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
+   For route discovery, private probes and account fanout, select one candidate
+   per cached device before proof and membership reads. A roster or persisted
+   snapshot winner requires zero fallback checks. One device with eight IPs
+   requires at most one shared-group decision per lookup, which can still visit
+   multiple groups. After eviction, recheck current authority. The dialer must
+   retain every verified alternate. Check
+   `invisible_cached_group_routes_do_not_hydrate_stamp_inputs` and
+   `routing_point_preserves_live_precedence_cached_ip_order_and_missing_results`.
    Poll the first candidate without waiting for a race tick. Check the
    first poll of a cooled route with both free and occupied endpoint admission in
    `historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers`.

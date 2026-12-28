@@ -346,6 +346,15 @@ impl RouteCache {
         &self,
         user_id: Option<&str>,
     ) -> impl Iterator<Item = (PublicIdentity, IpAddr)> + '_ {
+        self.device_routes_for(user_id)
+            .flat_map(|(public, ips)| ips.iter().map(move |ip| (public.clone(), *ip)))
+    }
+
+    /// Each device has one exact public binding and an ordered set of 1–8 IPs.
+    pub(super) fn device_routes_for(
+        &self,
+        user_id: Option<&str>,
+    ) -> impl Iterator<Item = (&PublicIdentity, &[IpAddr])> + '_ {
         let routes = match user_id {
             None => self.routes.as_slice(),
             Some(id) => self
@@ -356,7 +365,7 @@ impl RouteCache {
         };
         routes
             .iter()
-            .flat_map(|route| route.ips.iter().map(|ip| (route.public.clone(), *ip)))
+            .map(|route| (&route.public, route.ips.as_slice()))
     }
     pub(crate) fn contains(&self, public: &PublicIdentity, ip: IpAddr) -> bool {
         let id = public.user_id();

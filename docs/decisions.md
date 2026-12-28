@@ -44,6 +44,13 @@ Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
 snapshot cannot authorize a retry or merge. This avoids an idle polling loop
 and keeps the existing first-failure workflow as the only automated retry owner.
 
+## Select private routing candidates by device
+
+A cached device can have eight IPs. Merge it once, only when the captured
+roster or persisted snapshot has no winner for its ID. Verify the full device
+binding and current permissions on fallback. The pinned dial still owns
+endpoint selection. See the [routing limits](performance-requirements.md).
+
 ## Distinguish live sends from journal recovery
 
 A confirmation target survives the original interactive request. Give
