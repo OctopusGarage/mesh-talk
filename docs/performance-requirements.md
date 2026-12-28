@@ -2929,6 +2929,10 @@ reply must stop progress. For a two-part dispatch the head admission also
 validates a positive tail reply. Exercise three checks on two positive replies,
 missing parts and withdrawal with
 `file_dispatch_segment_probes_recheck_each_reply_before_progress`.
+A cached file dispatch sends two existence probes, one per part. Count
+write confirmations separately. Both parts held, only the tail held and
+both parts missing require two, three and four HAVE requests respectively.
+Charge the second existence probe even if a tail miss prepared the pair.
 Check terminal custody independently.
 
 ### Account channel invalidations

@@ -3431,6 +3431,9 @@ Test a rejected parent and a changed source with
 Adjacent checks may coincide only when no effect or suspension intervenes.
 Exercise withdrawal both during a reply and across a yield before reusing
 an admission check, as in the private file history continuation tests.
+When a hint covers several parts, compare the actual request sequence
+on each partial hit. Distinguish preflight queries from confirmations of
+new writes, as in `file_dispatch_segment_probes_recheck_each_reply_before_progress`.
 For a fixed set of latest ranks, keep one bounded seek per kind in the same
 statement. Check missing kinds, independent replica activity and VM steps
 with skewed data as in `channel_rank_queries_bound_execution_and_keep_replica_separate`.

@@ -3707,9 +3707,11 @@ impl Node {
                 None
             }
             WrapperShape::Single => None,
-            WrapperShape::Segmented { tail } if p.control_history.is_some() => {
-                // Probe and repair each part in one pass. A miss must not
-                // restart the pair or charge another reservation on retry.
+            WrapperShape::Segmented { tail }
+                if p.control_history.is_some() || p.intent == MailboxIntent::FileDispatch =>
+            {
+                // Repair a missing part in place. Falling back to a fresh
+                // upload would restart the pair and repeat earlier probes.
                 self.dispatch_history_segments(channel, p, inner, [tail, outer], None, current)
                     .await?;
                 return Ok(true);
@@ -3777,9 +3779,12 @@ impl Node {
         if let Some(budget) = &p.control_history {
             budget.admit(ids.len(), |w| &mut w.probes)?;
         }
+        // Count both cached probes even if the first miss prepares the pair.
+        // Only budgeted control work also counts cold uploads.
+        let count_probes = prepared.is_none() || p.control_history.is_some();
         let mut parts = prepared.map(|pair| pair.map(Some)).unwrap_or_default();
         for (index, id) in ids.into_iter().enumerate() {
-            if p.control_history.is_some() {
+            if count_probes {
                 self.admit_history_probe(p, id, current)?;
             } else {
                 self.validate_history_probe(p, current)?;
@@ -3790,7 +3795,7 @@ impl Node {
                 // revalidates authority after this response.
                 continue;
             }
-            if p.control_history.is_some() {
+            if count_probes {
                 self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
             }
             if parts[index].is_none() {

@@ -3768,8 +3768,17 @@ async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
                 );
             } else {
                 assert!(result.unwrap().contains(&(inner, head.id)));
+                // Query each part once. Only a newly written part needs a
+                // second HAVE, the positive acknowledgement of that write.
+                let mut expected = Vec::new();
+                for (mailbox, part, present) in [first, second] {
+                    expected.push((mailbox, part, present));
+                    if !present {
+                        expected.push((mailbox, part, true));
+                    }
+                }
+                assert_eq!(probes, expected);
                 if held == 2 {
-                    assert_eq!(probes, [first, second]);
                     assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), 3);
                 }
                 for part in [tail.id, head.id] {

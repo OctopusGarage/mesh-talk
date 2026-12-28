@@ -69,6 +69,14 @@ run. Keep live checks on each device and dependent child. A relay reply may
 share the next immediate admission check only before any effect or wait.
 See the [selection and transfer limits](performance-requirements.md).
 
+## Repair cached file segments in one pass
+
+For a known two-part file wrapper, continue at the missing part under
+the same live selection. Reconstruct the pair once, match both IDs and
+confirm each write independently. Starting the upload over repeats
+custody probes and can undercount work. See the
+[mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Select attachment work when the consumer needs it
 
 Discovery queues bounded offer references. The incremental sender resolves a
