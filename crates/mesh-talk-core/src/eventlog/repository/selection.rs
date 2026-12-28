@@ -582,7 +582,7 @@ impl EventRepository {
         }
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
+            self.validate_committed_view_on(c, view, None)?;
             if matches!(source, UploadRankSource::History { .. })
                 && !Self::selected_export_complete_on(c, selection)?
             {
@@ -625,7 +625,7 @@ impl EventRepository {
         upper: i64,
     ) -> Result<bool, LogError> {
         self.require_selection_on(c, selection)?;
-        self.validate_network_on(c, view)?;
+        self.validate_committed_view_on(c, view, None)?;
         let mut stmt = c.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
              WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",
@@ -687,7 +687,7 @@ impl EventRepository {
         }
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
+            self.validate_committed_view_on(c, view, None)?;
             if anchors.len() > 32 { return Err(LogError::InvalidPageBudget); }
             let mut after_rank = after_rank;
             if !anchors.is_empty() {

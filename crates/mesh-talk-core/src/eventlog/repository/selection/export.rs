@@ -195,6 +195,99 @@ mod tests {
     use crate::identity::device::DeviceIdentity;
 
     #[test]
+    fn upload_pages_share_committed_facts_but_recheck_selection_and_capabilities() {
+        use std::sync::atomic::Ordering;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let author = DeviceIdentity::generate();
+        let root = event(&author, 1, vec![], 1, EventKind::Message);
+        repo.append(&root).unwrap();
+        let view = repo.open_view(&root.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        db.selection_work_transaction(|c| {
+            let key = selection.id.as_slice();
+            c.execute(
+                "INSERT INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own,outgoing)
+                 VALUES(?1,?2,0,1,1,1,1)",
+                params![key, root.id.as_bytes().as_slice()],
+            )?;
+            c.execute(
+                "INSERT INTO participant_work.participant_sync_export_work VALUES(?1,0,NULL,1,1)",
+                [key],
+            )?;
+            Ok(())
+        }).unwrap();
+        let ids = || {
+            repo.selected_upload_id_rank_page(
+                &selection,
+                &view,
+                -1,
+                UploadRankSource::History { upper: 1 },
+                IdPageBudget {
+                    ids: 1,
+                    examined: 1,
+                },
+                |_| {},
+            )
+        };
+        let contains = || repo.selected_upload_contains(&selection, &view, root.id, 1);
+        let body = || repo.selected_upload_event(&selection, &view, root.id, 1, 4096);
+        let page = || {
+            repo.selected_upload_rank_page(
+                &selection,
+                &view,
+                -1,
+                &[],
+                1,
+                ExportPageBudget {
+                    examined: 1,
+                    events: 1,
+                    encoded_bytes: 4096,
+                    allocated_bytes: 16384,
+                },
+            )
+        };
+        repo.validate_view(&view).unwrap();
+        repo.scope_queries.store(0, Ordering::Relaxed);
+        for _ in 0..8 {
+            assert_eq!(ids().unwrap().0, vec![root.id]);
+            assert!(contains().unwrap());
+            assert_eq!(body().unwrap().unwrap().id, root.id);
+            assert_eq!(page().unwrap().0[0].id, root.id);
+        }
+        // Scratch can change independently of the committed MAIN source.
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_rows SET outgoing=0 WHERE view=?1",
+                [selection.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(ids().unwrap().0.is_empty());
+        assert!(!contains().unwrap());
+        assert!(body().unwrap().is_none());
+        assert!(page().unwrap().0.is_empty());
+        assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
+
+        repo.append(&event(
+            &author,
+            2,
+            vec![root.id],
+            2,
+            EventKind::ChannelMetadata,
+        ))
+        .unwrap();
+        assert!(matches!(ids(), Err(LogError::StaleCursor)));
+        assert!(matches!(contains(), Err(LogError::StaleCursor)));
+        assert!(matches!(body(), Err(LogError::StaleCursor)));
+        assert!(matches!(page(), Err(LogError::StaleCursor)));
+    }
+
+    #[test]
     fn export_reuses_statements_and_resumes_at_each_parent() {
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);

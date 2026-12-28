@@ -202,6 +202,14 @@ ordinary range inventory keeps its separate preparation path.
 Do not carry a guard or assume unchanged authority across a network wait.
 Exercise
 `ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
+Only the repository's committed view facts can be shared between upload
+ID, membership, body and rank reads. On the same leased connection and
+unchanged MAIN version, eight repetitions of all four reads must execute
+zero additional scope queries. Read the selection owner and outgoing flags
+every time, including after scratch-only updates. A new required protocol
+capability invalidates the old view even when the requested row is absent.
+Exercise `upload_pages_share_committed_facts_but_recheck_selection_and_capabilities`.
+
 A partial range preparation on either side validates its view once on entry
 and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
