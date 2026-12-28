@@ -70,7 +70,42 @@ enum Completion {
     Repair,
 }
 
+struct DrainCancellation {
+    key: DrainKey,
+    abort: futures_util::future::AbortHandle,
+    // Only a successfully rearmed watch carries a completed pass's source.
+    watch_source: Option<u64>,
+}
+
 impl Node {
+    fn apply_local_receive_repair(
+        &self,
+        attempts: &[DrainCancellation],
+        dirty: &mut Vec<DrainKey>,
+        ready: &mut Vec<(DrainKey, Watch)>,
+    ) {
+        // A remote wake can finish a fresh pass before the coalesced local
+        // deadline. Verify its original source without waiting on a writer.
+        // A later commit retains its own notification on the same subscription.
+        let database = self.storage.database();
+        let epoch = database.source_epoch();
+        let current = database.with_source_epoch(epoch, || epoch);
+        for attempt in attempts {
+            if let Some(source) = attempt.watch_source {
+                if Some(source) == current {
+                    continue;
+                }
+                attempt.abort.abort();
+            }
+            // Keep in-flight drains alive, with at most one pending follow-up.
+            if !dirty.contains(&attempt.key) {
+                dirty.push(attempt.key.clone());
+            }
+        }
+        // A matching ready watch still has to process its remote notification.
+        ready.retain(|(_, (_, state))| Some(state.source) == current);
+    }
+
     fn parked_receive_deadline(
         &self,
         candidates: &[PeerRecord],
@@ -353,7 +388,11 @@ impl Node {
                             .any(|(k, at)| k == &key && *at > tokio::time::Instant::now());
                     active.push(key.clone());
                     let (abort, registration) = futures_util::future::AbortHandle::new_pair();
-                    cancellations.push((key.clone(), abort));
+                    cancellations.push(DrainCancellation {
+                        key: key.clone(),
+                        abort,
+                        watch_source: None,
+                    });
                     // Own the peer in the drain so the queue can box the abortable
                     // attempt directly, without another large async frame.
                     attempts.push(
@@ -381,7 +420,7 @@ impl Node {
                             let was_watching = watching.contains(&key);
                             active.retain(|k| k != &key);
                             watching.retain(|k| k != &key);
-                            cancellations.retain(|(k,_)| k != &key);
+                            cancellations.retain(|attempt| attempt.key != key);
                             match result {
                                 Ok(Completion::Drain { result, mut watch, retry_watch: delay }) => {
                                     let follow_up = dirty.contains(&key);
@@ -398,7 +437,11 @@ impl Node {
                                     if let Some((mut channel, mut state)) = watch {
                                         watching.push(key.clone());
                                         let (abort, registration) = futures_util::future::AbortHandle::new_pair();
-                                        cancellations.push((key.clone(), abort));
+                                        cancellations.push(DrainCancellation {
+                                            key: key.clone(),
+                                            abort,
+                                            watch_source: Some(state.source),
+                                        });
                                         let node = &self;
                                         attempts.push(async move {
                                             let wait = async {
@@ -471,18 +514,7 @@ impl Node {
                     },
                     _ = tokio::time::sleep_until(local_repair_at.unwrap_or_else(tokio::time::Instant::now)), if local_repair_at.is_some() => {
                         local_repair_at = None;
-                        // A source update invalidates quietness, not valid work.
-                        // Keep actual drains alive and coalesce one follow-up.
-                        for key in active.iter().chain(watching.iter()) {
-                            if !dirty.contains(key) { dirty.push(key.clone()); }
-                        }
-                        for (key, abort) in &cancellations {
-                            if watching.contains(key) { abort.abort(); }
-                        }
-                        // Preserve the ordinary cadence for parked relays. A
-                        // broad storage hint can arrive during an empty drain,
-                        // even though it added no attributable mailbox scope.
-                        ready.clear();
+                        self.apply_local_receive_repair(&cancellations, &mut dirty, &mut ready);
                     },
                     _ = network.changed() => {
                         self.observe_mailbox_work(work::RECEIVE_NETWORK_RESTART, None);
@@ -504,10 +536,10 @@ impl Node {
                     .iter()
                     .map(|po| self.drain_key(po))
                     .collect::<Vec<_>>();
-                for (key, abort) in &cancellations {
-                    if !current.contains(key) {
+                for attempt in &cancellations {
+                    if !current.contains(&attempt.key) {
                         self.observe_mailbox_work(work::RECEIVE_TOPOLOGY_CANCEL, None);
-                        abort.abort();
+                        attempt.abort.abort();
                     }
                 }
                 dirty.retain(|key| current.contains(key));
@@ -653,6 +685,50 @@ mod tests {
             }
             assert_eq!(turns, (0..n).map(|i| (7 + i) % n).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn local_repair_preserves_only_watches_covering_the_committed_source() {
+        let root = tempfile::tempdir().unwrap();
+        let relay = Announce::new_post_office(&DeviceIdentity::generate(), "Relay", 10);
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &relay,
+        );
+        let key = node.drain_key(&node.post_office_drain_candidates()[0]);
+        let repair = |watch_source| {
+            let (abort, _) = futures_util::future::AbortHandle::new_pair();
+            let attempts = [DrainCancellation {
+                key: key.clone(),
+                abort,
+                watch_source,
+            }];
+            let mut dirty = Vec::new();
+            for _ in 0..2 {
+                node.apply_local_receive_repair(&attempts, &mut dirty, &mut Vec::new());
+            }
+            (dirty.len(), attempts[0].abort.is_aborted())
+        };
+        let database = node.storage.database();
+        node.set_attachment_global_auto(false).unwrap();
+        let old = database.source_epoch();
+        node.set_attachment_global_auto(true).unwrap();
+        let covered = database.source_epoch();
+        assert_ne!(old, covered);
+        // A relay wake completed a full pass inside the one-second window.
+        assert_eq!(repair(Some(covered)), (0, false));
+        assert_eq!(repair(Some(old)), (1, true));
+        assert_eq!(repair(None), (1, false), "active drains keep one follow-up");
+        database
+            .read(|_| {
+                assert_eq!(repair(Some(covered)), (1, true), "busy writer fence");
+                Ok(())
+            })
+            .unwrap();
+        node.set_attachment_global_auto(false).unwrap();
+        assert_eq!(repair(Some(covered)), (1, true), "later commit");
     }
 
     #[test]

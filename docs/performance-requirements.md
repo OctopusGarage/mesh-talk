@@ -365,6 +365,11 @@ After complete watched mailbox coverage, a change for one of 64 otherwise
 stable peers should schedule one peer exchange. Keep at most one bounded
 mapping per watch, drop it with the watch, and retain the five-minute full
 repair deadline. Measure full and delta passes separately from message delivery.
+At the one-second local repair deadline, use one nonblocking source check
+and zero SQL. A completed watch covering that source needs no additional
+drain. In-flight drains retain at most one follow-up. Exercise busy, stale
+and covered epochs in
+`local_repair_preserves_only_watches_covering_the_committed_source`.
 
 ### Message time disclosure
 

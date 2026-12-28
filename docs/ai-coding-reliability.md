@@ -542,6 +542,11 @@ peer positions. Retain the absolute repair deadline across notifications and
 require a new baseline on local or membership changes. Exercise both mailbox
 forms, replacement stores and the highest mask bit in
 `watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+Check delayed local invalidations against the starting epoch of a completed
+pass. A pending timer can outlive the change it represents. Keep the remote
+notification and repair deadline intact when the completed pass covers it.
+Verify a later commit, an active pass and an unavailable writer fence in
+`local_repair_preserves_only_watches_covering_the_committed_source`.
 An async timeout cannot preempt synchronous preparation within a poll.
 Before starting network work, check whether that preparation consumed a
 previously live idle deadline. Preserve the earlier timer owner and test

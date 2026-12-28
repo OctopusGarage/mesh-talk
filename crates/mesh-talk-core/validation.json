@@ -4960,7 +4960,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "A broad source invalidation keeps the next eligible deadline of an empty relay receive turn. An owned drain or watch retains a coalesced follow-up, and group mailbox selection checks exact historical identity before canonical membership.",
+            "name": "A broad source invalidation keeps the next eligible deadline of an empty relay receive turn. An active drain retains a coalesced follow-up. Only completed watches covering the current source may absorb the delayed local wake, preserving outstanding remote changes and the original repair deadline. Group mailbox selection checks exact historical identity before canonical membership.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

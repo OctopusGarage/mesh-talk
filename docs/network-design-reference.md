@@ -3497,6 +3497,14 @@ selection after its proof is persisted and policy rechecked. The existing receiv
 owner coalesces these notifications and rebuilds the scope set. Renewing a live
 lease or changing only the gateway port adds no receive work.
 
+An ordinary local commit starts a fixed one-second coalescing window. A
+remote wake can already complete a full pass at the new source epoch before
+the window ends. Keep such a watch, including any pending remote change, when
+the connection owner still confirms that epoch without blocking. An active
+drain retains one follow-up. A busy or faulted owner or a changed epoch keeps
+the normal repair path. Explicit, membership and network restarts remain
+independent.
+
 After a successful full drain the receive owner retains the exact ordered
 device list, history-only roles, federation mode, local source epoch and
 token-to-peer mapping in the watch. A changed snapshot may select only
