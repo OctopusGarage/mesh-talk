@@ -9,6 +9,8 @@ use super::{DmEnvelope, HistoryEntry, MessageBody, Node};
 use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
+pub(super) const CONTACT_HISTORY_BATCH: usize = 128;
+
 #[cfg(test)]
 thread_local! {
     static CONTACT_HISTORY_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -17,6 +19,38 @@ thread_local! {
 #[cfg(test)]
 pub(super) fn take_contact_history_keys() -> usize {
     CONTACT_HISTORY_KEYS.replace(0)
+}
+
+// Reuse the authenticated device bindings within one directory request only.
+// Each batch still reads current call evidence and indexed transcript facts.
+pub(super) struct ContactHistoryLookup<'a> {
+    node: &'a Node,
+    legacy: Option<LegacyContactBindings>,
+}
+
+struct LegacyContactBindings {
+    own_authors: Vec<[u8; 32]>,
+    devices: std::collections::HashMap<String, Vec<[u8; 32]>>,
+}
+
+impl LegacyContactBindings {
+    fn conversations<'a>(
+        &'a self,
+        account: &'a str,
+    ) -> impl Iterator<Item = (String, ConversationId)> + 'a {
+        self.devices
+            .get(account)
+            .into_iter()
+            .flatten()
+            .flat_map(move |peer| {
+                self.own_authors.iter().map(move |author| {
+                    (
+                        account.to_owned(),
+                        super::conversation::dm_conversation_id_from_ed25519(author, peer),
+                    )
+                })
+            })
+    }
 }
 
 impl Node {
@@ -35,18 +69,39 @@ impl Node {
         &self,
         accounts: &[String],
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
-        let own = self.account.account_id();
+        self.contact_history_lookup().matching_accounts(accounts)
+    }
+
+    pub(super) fn contact_history_lookup(&self) -> ContactHistoryLookup<'_> {
+        ContactHistoryLookup {
+            node: self,
+            legacy: None,
+        }
+    }
+}
+
+impl ContactHistoryLookup<'_> {
+    #[track_caller]
+    pub(super) fn matching_accounts(
+        &mut self,
+        accounts: &[String],
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        if accounts.is_empty() {
+            return Ok(Default::default());
+        }
+        let node = self.node;
+        let own = node.account.account_id();
         // Established call history is sufficient for this observation.
         // Release the documents guard before any transcript or roster read.
         let mut result: std::collections::HashSet<_> = {
-            let documents = self.account_documents.lock().expect("documents mutex");
+            let documents = node.account_documents.lock().expect("documents mutex");
             accounts
                 .iter()
                 .filter(|account| documents.call_accounts.contains(*account))
                 .cloned()
                 .collect()
         };
-        let canonical = self.indexed_history_accounts(
+        let canonical = node.indexed_history_accounts(
             accounts
                 .iter()
                 .filter(|account| !result.contains(*account))
@@ -56,16 +111,21 @@ impl Node {
         let pending: std::collections::HashSet<_> = accounts
             .iter()
             .filter(|account| !result.contains(*account))
-            .cloned()
             .collect();
         if !pending.is_empty() {
-            result.extend(self.indexed_history_accounts(
-                self.legacy_account_conversations(|account| pending.contains(account)),
-            )?);
+            let bindings: &LegacyContactBindings = self
+                .legacy
+                .get_or_insert_with(|| node.legacy_contact_bindings());
+            let pairs = pending
+                .into_iter()
+                .flat_map(|account| bindings.conversations(account));
+            result.extend(node.indexed_history_accounts(pairs)?);
         }
         Ok(result)
     }
+}
 
+impl Node {
     /// Contact-specific optional classification: protect supplied canonical
     /// accounts and return positive offline legacy account candidates as well.
     /// This remains separate from generic known-account enumeration so hosts
@@ -115,18 +175,19 @@ impl Node {
         )?;
         result.extend(canonical);
         // Filter each verified peer before expanding the local signing keys.
-        let legacy =
-            self.indexed_history_accounts(self.legacy_account_conversations(|account| {
-                needed(account) && !result.contains(account)
-            }))?;
+        let bindings = self.legacy_contact_bindings();
+        let legacy = self.indexed_history_accounts(
+            bindings
+                .devices
+                .keys()
+                .filter(|account| needed(account) && !result.contains(*account))
+                .flat_map(|account| bindings.conversations(account)),
+        )?;
         result.extend(legacy);
         Ok(result)
     }
 
-    fn legacy_account_conversations<'a>(
-        &'a self,
-        include: impl Fn(&str) -> bool + 'a,
-    ) -> impl Iterator<Item = (String, ConversationId)> + 'a {
+    fn legacy_contact_bindings(&self) -> LegacyContactBindings {
         let peers = self
             .roster
             .lock()
@@ -136,41 +197,30 @@ impl Node {
         // The existing owners authenticate each source: current identity,
         // recovery-origin journal (64), and own certified-device registry (64).
         // Deduplicate at most 129 signing keys; never synthesize exchange keys.
-        let own_authors: std::sync::Arc<[[u8; 32]]> =
-            std::iter::once(self.identity.public().ed25519_pub)
-                .chain(
-                    self.recovery_origins
-                        .iter()
-                        .map(|origin| *origin.ed25519_pub()),
-                )
-                .chain(
-                    self.linked_devices()
-                        .into_iter()
-                        .map(|device| device.public.ed25519_pub),
-                )
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-                .into();
-        self.human_dm_peer_bindings(&peers)
+        let own_authors = std::iter::once(self.identity.public().ed25519_pub)
+            .chain(
+                self.recovery_origins
+                    .iter()
+                    .map(|origin| *origin.ed25519_pub()),
+            )
+            .chain(
+                self.linked_devices()
+                    .into_iter()
+                    .map(|device| device.public.ed25519_pub),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
-            .filter_map(move |(public, account, _)| {
-                account
-                    .filter(|account| account != &own && include(account))
-                    .map(|account| (public, account))
-            })
-            .flat_map(move |(peer, account)| {
-                let own_authors = own_authors.clone();
-                (0..own_authors.len()).map(move |index| {
-                    (
-                        account.clone(),
-                        super::conversation::dm_conversation_id_from_ed25519(
-                            &own_authors[index],
-                            &peer.ed25519_pub,
-                        ),
-                    )
-                })
-            })
+            .collect();
+        let mut devices = std::collections::HashMap::<_, Vec<_>>::new();
+        for (public, account, _) in self.human_dm_peer_bindings(&peers) {
+            if let Some(account) = account.filter(|account| account != &own) {
+                devices.entry(account).or_default().push(public.ed25519_pub);
+            }
+        }
+        LegacyContactBindings {
+            own_authors,
+            devices,
+        }
     }
 
     #[track_caller]
@@ -181,7 +231,7 @@ impl Node {
         let mut associations = associations.into_iter();
         let mut result = std::collections::HashSet::new();
         loop {
-            let batch: Vec<_> = associations.by_ref().take(128).collect();
+            let batch: Vec<_> = associations.by_ref().take(CONTACT_HISTORY_BATCH).collect();
             if batch.is_empty() {
                 return Ok(result);
             }

@@ -471,6 +471,10 @@ mod tests {
 
     #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
+        use crate::node::{
+            MessageBody, browser_access::DirectoryDevice, conversation::dm_conversation_id,
+            privacy_routing::FULL_PROOF_READS, queries::take_contact_history_keys,
+        };
         let dir = tempfile::tempdir().unwrap();
         let owner = Account::generate();
         let desktop = node(&dir.path().join("desktop"), &owner);
@@ -487,6 +491,7 @@ mod tests {
             .unwrap();
         desktop.grant_phone(&phone.public()).unwrap();
         let access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        let mut devices = Vec::new();
         for i in 0..67 {
             let account = Account::generate();
             let identity = DeviceIdentity::generate();
@@ -496,6 +501,11 @@ mod tests {
                 Ipv4Addr::LOCALHOST.into(),
                 &desktop.user_id(),
             );
+            devices.push(DirectoryDevice {
+                account: account.account_id(),
+                public: identity.public(),
+                seen: None,
+            });
         }
         let mut after = String::new();
         let mut ids = std::collections::HashSet::new();
@@ -535,6 +545,59 @@ mod tests {
         }
         assert!(after.is_empty());
         assert_eq!(ids.len(), 67);
+
+        // Reuse the verified devices offline. Calls cover the first 64 rows
+        // and the continuation is known only by its legacy transcript.
+        desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
+        devices.sort_by(|a, b| a.account.cmp(&b.account));
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .extend(devices[..64].iter().map(|d| d.account.clone()));
+        for d in &devices[64..66] {
+            desktop
+                .sentlog
+                .lock()
+                .unwrap()
+                .record(
+                    dm_conversation_id(&desktop.identity.public(), &d.public),
+                    1,
+                    10,
+                    &MessageBody::new(b"legacy".to_vec(), None).encode(),
+                )
+                .unwrap();
+        }
+        let _grant = access.granted(&phone.public()).await.unwrap();
+        let _transition = desktop.privacy.gate.read().await;
+        take_contact_history_keys();
+        let first = desktop
+            .accounts_with_ever_history(std::slice::from_ref(&devices[64].account))
+            .unwrap();
+        assert!(first.contains(&devices[64].account));
+        let one = take_contact_history_keys();
+        assert!(one > 1);
+        let page = access.directory_proofs(&devices).unwrap();
+        assert_eq!(page.len(), 65);
+        assert_eq!(page[64].public(), devices[64].public);
+        assert_eq!(take_contact_history_keys(), one, "no keys past lookahead");
+
+        // Losing one call must fill the gap from the next group without
+        // rebuilding legacy device bindings for every batch.
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .remove(&devices[0].account);
+        FULL_PROOF_READS.set(0);
+        let page = access.directory_proofs(&devices).unwrap();
+        assert_eq!(page.len(), 65);
+        assert_eq!(page[0].public(), devices[1].public);
+        assert_eq!(page[64].public(), devices[65].public);
+        assert_eq!(take_contact_history_keys(), 3 * one);
+        assert_eq!(FULL_PROOF_READS.replace(0), 1);
     }
 
     #[tokio::test]

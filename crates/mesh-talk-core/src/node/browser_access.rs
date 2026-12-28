@@ -359,7 +359,7 @@ impl BrowserAccess {
         &self,
         devices: &[DirectoryDevice],
     ) -> Result<Vec<Announce>, super::NodeError> {
-        let groups = || devices.chunk_by(|a, b| a.account == b.account);
+        let mut groups = devices.chunk_by(|a, b| a.account == b.account);
         let resolve = |group: &[DirectoryDevice], roster: bool| {
             group
                 .iter()
@@ -372,57 +372,65 @@ impl BrowserAccess {
                     .then_some(proof)
                 })
         };
-        // Every distinct account in the first page plus lookahead must be
-        // visited, even if every preceding device succeeds. Resolve those
-        // roster proofs once, before expanding any offline transcript keys.
-        let checked: Vec<_> = groups()
-            .take(CONTACT_PAGE_SIZE + 1)
-            .map(|group| resolve(group, true))
-            .collect();
-        if checked.iter().all(Option::is_some) {
-            return Ok(checked.into_iter().flatten().collect());
-        }
-        let restored: std::collections::HashSet<_> = self
-            .node
-            .recovery_contacts
-            .iter()
-            .map(String::as_str)
-            .collect();
-        // Classify the unresolved suffix with one roster observation. A
-        // failed primary proof must still allow the other devices to qualify.
-        let candidates: Vec<_> = groups()
-            .enumerate()
-            .filter_map(|(index, group)| {
+        let restored = std::cell::LazyCell::new(|| {
+            self.node
+                .recovery_contacts
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        let mut history = self.node.contact_history_lookup();
+        let mut page = Vec::new();
+        let target = CONTACT_PAGE_SIZE + 1;
+        let mut width = target;
+        while page.len() < target {
+            // Start with just the page and its continuation. Never split an
+            // account or repeat a successful roster proof during fallback.
+            let mut checked = Vec::new();
+            let mut candidates = Vec::new();
+            let mut confirmed = page.len();
+            for group in groups.by_ref().take(width) {
+                let proof = resolve(group, true);
                 let account = &group[0].account;
-                if checked.get(index).is_some_and(Option::is_some)
-                    || restored.contains(account.as_str())
-                    || group.iter().all(|d| d.seen.is_some())
+                if proof.is_some() {
+                    confirmed += 1;
+                } else if group.iter().any(|d| d.seen.is_none())
+                    && !restored.contains(account.as_str())
                 {
-                    return None;
+                    candidates.push(account.clone());
                 }
-                Some(account.clone())
-            })
-            .collect();
-        let previous = if candidates.is_empty() {
-            Default::default()
-        } else {
-            self.node.accounts_with_ever_history(&candidates)?
-        };
-        let mut resolved = checked.into_iter();
-        Ok(groups()
-            .filter_map(|group| {
-                let proof = resolved.next().unwrap_or_else(|| resolve(group, true));
-                proof.or_else(|| {
-                    let account = &group[0].account;
-                    if restored.contains(account.as_str()) || previous.contains(account) {
-                        resolve(group, false)
-                    } else {
-                        None
-                    }
-                })
-            })
-            .take(CONTACT_PAGE_SIZE + 1)
-            .collect())
+                checked.push((group, proof));
+                if confirmed == target {
+                    break;
+                }
+            }
+            if checked.is_empty() {
+                break;
+            }
+            let previous = history.matching_accounts(&candidates)?;
+            let before = page.len();
+            for (group, proof) in checked {
+                let account = &group[0].account;
+                if let Some(proof) = proof {
+                    page.push(proof);
+                } else if (restored.contains(account.as_str()) || previous.contains(account))
+                    && let Some(proof) = resolve(group, false)
+                {
+                    page.push(proof);
+                }
+                if page.len() == target {
+                    break;
+                }
+            }
+            // Fill just the gaps. Widen after an empty batch so a sparse
+            // suffix cannot turn one remaining row into a query per account.
+            width = if page.len() == before {
+                (width * 2).min(super::queries::CONTACT_HISTORY_BATCH)
+            } else {
+                target - page.len()
+            };
+        }
+        Ok(page)
     }
 
     /// Recipient rows exclude peer addresses. Only verified account siblings

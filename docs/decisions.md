@@ -502,6 +502,9 @@ A signed phone directory page already has its candidate devices. Query
 history only for their distinct accounts beyond the cursor, excluding
 hidden and restored accounts. Try current roster proofs for the first
 64 accounts and one continuation candidate before checking history.
+Resolve missing rows within that batch before expanding any later accounts.
+Reuse verified legacy device bindings only within this signed page request.
+Keep the transcript and call results local to each batch.
 Keep all devices for fallback if a proof fails. A committed call also
 qualifies its account for this observation. Recheck the current grant
 and require a valid identity proof before disclosure.
