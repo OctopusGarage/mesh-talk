@@ -3514,11 +3514,19 @@ lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry
 owner's local pause classification. Attempt counters include ordinary drains
 as well as watched ones. A missing field means zero observations on builds
-with these counters enabled. The optional `drain_delta` counter records admission of a changed-peer
-pass, including passes later interrupted. The detailed trace appends resource, capacity
+with these counters enabled. The optional `drain_delta` counter records admission
+of a changed-peer pass, including passes later interrupted.
+`drain_watch_paced` counts requests deferred when only the revision changes
+again for the same peers and local source within one second of rearming
+after a successful delta. This fixed window ends sooner if full repair is due.
+At each local repair deadline, `drain_watch_covered` counts each waiting or
+ready watch retained because its completed pass already covers the current
+local source version. Neither count establishes dropped work or database
+reads saved. The detailed trace appends resource, capacity
 and stale counts after yield. Existing labels retain their positions.
-Source wakes, dirty follow-ups, changed watch tokens, watch aborts, explicit
-restarts and watch errors use separate sparse counters. A source wake alone
+Source wakes (`drain_source_wake`), dirty follow-ups (`drain_dirty`), changed
+watch tokens (`drain_watch_changed`), watch aborts, explicit restarts and
+watch errors use separate sparse counters. A source wake alone
 does not imply that a drain ran.
 
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch

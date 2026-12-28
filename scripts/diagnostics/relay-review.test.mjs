@@ -119,6 +119,26 @@ test("sibling history stalls stay separate from mailbox exchange timeouts", () =
   assert.equal(totals.drain_timeout_dial, 0);
 });
 
+test("client distinguishes watch scheduling from completed drains across sparse windows", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=0 drain_timeout=0 ${details}`;
+  const { totals, windows } = client([
+    row("12:00:30", "drain_source_wake=1 drain_dirty=2 drain_watch_changed=3 drain_delta=4 drain_watch_paced=1 drain_watch_covered=5"),
+    row("12:01:00", "drain_watch_paced=2 drain_watch_covered=1 drain_watch_private=7"),
+    row("12:01:30", ""),
+  ]);
+  assert.equal(windows, 3);
+  assert.equal(totals.drain_source_wake, 1);
+  assert.equal(totals.drain_dirty, 2);
+  assert.equal(totals.drain_watch_changed, 3);
+  assert.equal(totals.drain_delta, 4);
+  assert.equal(totals.drain_watch_paced, 3);
+  assert.equal(totals.drain_watch_covered, 6);
+  assert.equal(totals.drain_watch_private, undefined);
+  assert.equal(totals.drain_success, 0);
+  assert.equal(totals.drain_failed, 0);
+});
+
 test("distinguishes local control work from custody probes and uploads", () => {
   const { totals } = client([
     "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=8 drain_success=0 drain_timeout=5 drain_stall_control=1 drain_stall_control_have=2 drain_stall_control_have_send=1 drain_stall_control_recheck=1 drain_resource_control_upload=3",

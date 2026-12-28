@@ -258,6 +258,11 @@ Healthy sessions have no additional periodic work.
 
 ## Choose an existing owner
 
+The [participant mailbox watch](../../crates/mesh-talk-core/src/node/serving/mailbox_watch.rs)
+owns local repair coalescing and the short delay for repeated remote
+notifications. Keep both within its cancellation lifetime. Follow the
+[receive deadlines](../network-design-reference.md#event-driven-participant-mailbox-receive).
+
 | Work | Existing entry point or reference | When to use it |
 | --- | --- | --- |
 | Batch desktop Forum route and catalog changes | [Forum reader](../../frontend/src/features/chat/nearby/nearbyReader.ts) and [shared renderer deadlines](../../frontend/src/lib/recoveryRefresh.ts) | Arm one short deadline on the first pending change. Keep dirty work while hidden. Activation with no pending work costs no reads. |

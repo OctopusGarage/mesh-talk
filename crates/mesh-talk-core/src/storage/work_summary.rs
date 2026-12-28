@@ -397,6 +397,8 @@ impl fmt::Display for Summary {
             (Activity::Explicit, "restart"),
             (Activity::WatchError, "watch_error"),
             (Activity::WatchDelta, "delta"),
+            (Activity::WatchPaced, "watch_paced"),
+            (Activity::WatchCovered, "watch_covered"),
             (Activity::TimeoutDial, "timeout_dial"),
             (Activity::TimeoutHistory, "timeout_history"),
             (Activity::TimeoutExchange, "timeout_exchange"),
@@ -997,6 +999,8 @@ pub(crate) enum Activity {
     Explicit,
     WatchError,
     WatchDelta,
+    WatchPaced,
+    WatchCovered,
     TimeoutDial,
     TimeoutHistory,
     TimeoutExchange,
@@ -1533,6 +1537,26 @@ mod tests {
             format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
         assert!(saturated.contains(&fields));
         assert!(fields.len() <= 128);
+    }
+
+    #[test]
+    fn watch_scheduling_counters_are_sparse_and_reset_between_windows() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.record_activity(Activity::SourceWake, 1);
+        w.record_activity(Activity::Dirty, 2);
+        w.record_activity(Activity::WatchChanged, 3);
+        w.record_activity(Activity::WatchDelta, 4);
+        w.record_activity(Activity::WatchPaced, 1);
+        w.record_activity(Activity::WatchCovered, 5);
+        w.record_activity(Activity::WatchCovered, 1);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("drain_source_wake=1 drain_dirty=2 drain_watch_changed=3"));
+        assert!(text.contains("drain_delta=4 drain_watch_paced=1 drain_watch_covered=6"));
+        assert!(text.contains("drains=0 drain_failed=0"));
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("drain_watch_") && !quiet.contains("drain_delta="));
+        assert!(!quiet.contains("drain_source_wake=") && !quiet.contains("drain_dirty="));
     }
 
     #[test]

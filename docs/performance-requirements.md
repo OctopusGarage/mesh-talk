@@ -370,6 +370,16 @@ and zero SQL. A completed watch covering that source needs no additional
 drain. In-flight drains retain at most one follow-up. Exercise busy, stale
 and covered epochs in
 `local_repair_preserves_only_watches_covering_the_committed_source`.
+For repeated revision changes to the same peer set under the same source,
+allow one second from rearming after a delta. Spend no socket, drain slot,
+SQL callback or extra task on this wait. Keep only the existing observation.
+Verify immediate first and changed-peer wakes, a retained notification,
+local invalidation and the absolute repair deadline with
+`repeated_watch_delta_keeps_the_pending_tokens_and_fixed_deadline` and
+`watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+Compare `drain_watch_paced`, `drain_watch_covered`, `drain_delta` and mailbox
+callbacks over complete desktop windows. Record added receive latency
+separately from the reduction in preparation work.
 
 ### Message time disclosure
 

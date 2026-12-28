@@ -3516,6 +3516,16 @@ requires fresh observation. Never renew the five-minute full reconciliation
 deadline on a delta. Discard the partial socket at the deadline and schedule
 a new observation. Incomplete work cannot supply a baseline.
 
+Admit the first changed peer set immediately. After a successful delta,
+another revision-only notification for that same set can wait until one
+second after rearming. Require the same local source under a nonblocking
+writer fence. A changed peer set, eligibility floor or source, a reset
+and unavailable evidence bypass this delay. The existing abortable watch
+owns the wait, releases its socket first and keeps the observed tokens.
+The next pass still checks both applicable mailboxes for each selected
+peer, including current consent. Arrivals after the snapshot remain
+visible to the next watch. Never delay past the full repair deadline.
+
 Each pass captures its starting offset once and visits at most eight scopes per
 connection batch. The last batch stops at the captured count. Record the next
 turn before awaiting each scope so cancellation leaves a fair restart point.

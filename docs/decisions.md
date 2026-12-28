@@ -154,6 +154,15 @@ Keep renderer attachment demand separate from automatic downloads. A hidden
 card has no standing need for file status or media bytes. Restore it through
 the [shared recovery scheduler](architecture/scheduled-work.md).
 
+## Pace repeated mailbox notifications before preparing controls
+
+An active mailbox can change again during a successful incremental pass.
+Each new revision can require fresh checks of up to eight attachment offers.
+Keep those checks at dispatch. Coalesce rapid changes for the same peers
+and unchanged local source in the [receive owner](network-design-reference.md#event-driven-participant-mailbox-receive).
+Retain the original observation so an arrival during the pass still wakes
+the receiver.
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a
