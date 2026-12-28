@@ -1275,7 +1275,10 @@ this document scheduler. Notifications received during that turn retain one
 follow-up; completing a no-op turn alone does not schedule another. The actual
 blocking closure owns its runtime retirement permit through cancellation, so
 shutdown cannot reopen stores before that work retires. Source execution and
-signed publication retain their existing durable order. Ordinary and legacy
+signed publication retain their existing durable order. Source turns and remote
+executor selection use the journal's ordered nonterminal IDs. Recompute remote
+priorities after waits when the mandatory control lane needs them. Publication
+and file-copy recovery still include eligible terminal records. Ordinary and legacy
 operation-document publishers share a feature-owned per-Node unit guard. Each
 group pass acquires it before projection capture and retains it through the
 signed store merge, so an older snapshot cannot overwrite a newer published

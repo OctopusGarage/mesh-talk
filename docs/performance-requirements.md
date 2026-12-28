@@ -1699,6 +1699,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    one read at expiry. The fake-clock DriveActions test observes one initial
    read, one at expiry and no additional reads over the next minute. This
    bounds renderer requests, leaving native I/O cost to separate measurement.
+   In the group operation journal, select local source turns and remote
+   priorities from admitted nonterminal IDs. The pending budget is 128 across
+   operations and reservations. Empty selection must visit zero retained
+   operations even after restart. Check
+   `source_selection_skips_terminal_history_after_failure_compaction_and_restart`.
    Retained terminal records do not justify fast observation. Use actionable
    demand and unfinished cursors, retain failed or capacity-deferred work and
    changes arriving during reads, then fall back to sparse discovery when quiet.

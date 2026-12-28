@@ -840,10 +840,8 @@ impl Node {
             .lock()
             .expect("group operation journal mutex");
         let mut requests = std::collections::HashMap::new();
-        for entry in journal.entries.values().filter(|entry| {
-            !entry.terminal()
-                && entry.reference.origin.public() == own
-                && entry.reference.executor.device != own
+        for entry in journal.pending_entries().filter(|entry| {
+            entry.reference.origin.public() == own && entry.reference.executor.device != own
         }) {
             let public = &entry.reference.executor.device;
             requests

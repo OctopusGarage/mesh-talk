@@ -4433,7 +4433,9 @@ impl Node {
                 }
                 pending_refresh.retain(|id| certified.contains(id));
                 let directed = self.take_sibling_pull_requests();
-                let selected_sources = self.pending_account_operation_source_requests();
+                // Workers may have committed while we waited. Take one fresh
+                // snapshot only if a peer needs the mandatory control lane.
+                let mut selected_sources = None;
                 let mut current_routes = HashMap::new();
                 for device in devices {
                     let id = device.public.user_id();
@@ -4495,7 +4497,11 @@ impl Node {
                     );
                     let mandatory_only =
                         !reconcile_all && !changed && !directed.contains(&identity);
-                    if mandatory_only && !selected_sources.contains_key(&identity) {
+                    if mandatory_only
+                        && !selected_sources
+                            .get_or_insert_with(|| self.pending_account_operation_source_requests())
+                            .contains_key(&identity)
+                    {
                         continue;
                     }
                     if id == self.user_id() {

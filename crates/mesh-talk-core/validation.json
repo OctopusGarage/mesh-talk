@@ -1002,6 +1002,10 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
+            "name": "Local source turns and remote executor selection skip terminal operation history. Failed appends preserve the pending set and replay rebuilds it, including legacy batches.",
+            "reference": "docs/decisions.md#select-pending-group-operations-from-the-installed-journal"
+          },
+          {
             "name": "Original group File preparation retains one signed manifest and ciphertext through retries; actual synchronized bytes precede source execution, pending preparations pin the existing cache, and monotonic local copy completion prevents deliberate reclamation from restarting downloads.",
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },

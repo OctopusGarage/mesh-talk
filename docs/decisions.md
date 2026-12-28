@@ -455,6 +455,13 @@ page. Preserve each event position even when its header is missing.
 The caller still compares inputs across materialization and verifies the
 published head. See [performance requirements](performance-requirements.md).
 
+## Select pending group operations from the installed journal
+
+Keep an ordered set of unfinished operation IDs beside the journal entries.
+Rebuild it during replay and update it on installation after successful append.
+Source selection and executor priority use the set. Publication evidence and
+incomplete file copies can outlive an operation and keep their own selection.
+
 ## Coalesce account-channel invalidations before observing state
 
 The timed maintenance owner reconciles current state for all trigger types.

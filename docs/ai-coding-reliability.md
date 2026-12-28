@@ -2144,8 +2144,10 @@ exercise progress alongside capability, proof, roster and file-policy invalidati
 
 **Evidence:** create more eligible items than one batch, put pending work behind
 terminal history, and include a failed item, cancellation and newly arriving work.
-Assert progress and budget preservation across turns. See publication rotation
-tests in the [group journal](../crates/mesh-talk-core/src/node/account_group/operations/journal.rs).
+Assert progress and budget preservation across turns. Count records examined
+as well as results returned. A bounded result can still scan terminal history.
+Verify failed append, compaction and replay against the same pending set.
+See source selection and publication rotation tests in the [group journal](../crates/mesh-talk-core/src/node/account_group/operations/journal.rs).
 The `account_history_after_favorites_*` regressions in
 [account sync tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
 cover successful and failed optional exchanges, retained refreshes, unfinished
