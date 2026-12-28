@@ -236,6 +236,8 @@ const counters = [
   "budget_account_reset",
   "budget_account_advanced",
   "budget_account_finished",
+  "budget_replay_advanced",
+  "budget_replay_finished",
   "rejection_paused",
   "rejection_repeated",
   "inbound_have",

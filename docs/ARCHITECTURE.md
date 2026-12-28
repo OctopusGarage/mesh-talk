@@ -3256,6 +3256,11 @@ nonterminal page. `budget_account_finished` counts progress reaching the end,
 including an empty final page. These counters use existing local progress
 after releasing the upload entry. They can span windows and include the
 same work after invalidation. Neither ranks nor identities are logged.
+The sparse `budget_replay_advanced` and `budget_replay_finished` counts
+apply the same progress rules to the `probe_replay` owner, excluding
+account and profile tasks. Empty terminal pages can advance without a
+probe. Older builds lack this breakdown. Each window adds two counters
+and no storage reads, identifiers, timers or additional log records.
 Page progress cannot establish unique messages or recipient delivery.
 
 These history probes exclude mandatory post-upload acknowledgements,

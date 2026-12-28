@@ -3882,7 +3882,7 @@ impl Node {
             };
             if p.intent == MailboxIntent::HistoryPublication && p.control_history.is_some() {
                 use crate::storage::work_summary::{Activity, activity};
-                if let Some(progress) = Activity::account_page_progress(advanced, complete) {
+                if let Some(progress) = Activity::budget_page_progress(advanced, complete) {
                     activity(progress);
                 }
             }

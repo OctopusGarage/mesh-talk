@@ -694,6 +694,14 @@ impl fmt::Display for Summary {
                 w.work[Activity::BudgetAccountFinished as usize],
             ),
             (
+                "budget_replay_advanced",
+                w.work[Activity::BudgetReplayAdvanced as usize],
+            ),
+            (
+                "budget_replay_finished",
+                w.work[Activity::BudgetReplayFinished as usize],
+            ),
+            (
                 "range_source_ids",
                 w.work[Activity::RangeSourceIds as usize],
             ),
@@ -1175,6 +1183,8 @@ pub(crate) enum Activity {
     BudgetAccountReset,
     BudgetAccountAdvanced,
     BudgetAccountFinished,
+    BudgetReplayAdvanced,
+    BudgetReplayFinished,
     RangeSourceIds,
     RangeReceiverIds,
     RangeStarts,
@@ -1278,15 +1288,19 @@ impl Activity {
         }
     }
 
-    pub(crate) fn account_page_progress(advanced: bool, complete: bool) -> Option<Self> {
-        if !advanced || DbOwner::current() != DbOwner::Account {
+    pub(crate) fn budget_page_progress(advanced: bool, complete: bool) -> Option<Self> {
+        if !advanced {
             return None;
         }
-        Some(if complete {
-            Self::BudgetAccountFinished
-        } else {
-            Self::BudgetAccountAdvanced
-        })
+        // Use the probe owner even for an empty terminal page. No probe
+        // occurs in that case and progress must not increment its count.
+        match (Self::publication_probe(true), complete) {
+            (Self::BudgetedAccountProbe, false) => Some(Self::BudgetAccountAdvanced),
+            (Self::BudgetedAccountProbe, true) => Some(Self::BudgetAccountFinished),
+            (Self::ReplayProbe, false) => Some(Self::BudgetReplayAdvanced),
+            (Self::ReplayProbe, true) => Some(Self::BudgetReplayFinished),
+            _ => None,
+        }
     }
 
     // One bucket per admission. Reconstruct the parent counts at formatting
@@ -1753,17 +1767,23 @@ mod tests {
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(!quiet.contains("budget_cursor_"));
         assert!(!quiet.contains("budget_account_"));
+        assert!(!quiet.contains("budget_replay_"));
         DbOwner::Account.run(|| {
             w.record_activity(Activity::budget_cursor(false, false), 4);
             w.record_activity(Activity::budget_cursor(true, true), 5);
             w.record_activity(Activity::budget_cursor(true, false), 6);
-            assert!(Activity::account_page_progress(false, true).is_none());
-            w.record_activity(Activity::account_page_progress(true, false).unwrap(), 7);
-            w.record_activity(Activity::account_page_progress(true, true).unwrap(), 8);
+            assert!(Activity::budget_page_progress(false, true).is_none());
+            w.record_activity(Activity::budget_page_progress(true, false).unwrap(), 7);
+            w.record_activity(Activity::budget_page_progress(true, true).unwrap(), 8);
         });
         DbOwner::Control.run(|| {
             w.record_activity(Activity::budget_cursor(true, true), 3);
-            assert!(Activity::account_page_progress(true, false).is_none());
+            assert!(Activity::budget_page_progress(false, false).is_none());
+            w.record_activity(Activity::budget_page_progress(true, false).unwrap(), 9);
+            w.record_activity(Activity::budget_page_progress(true, true).unwrap(), 10);
+        });
+        DbOwner::Profile.run(|| {
+            assert!(Activity::budget_page_progress(true, false).is_none());
         });
         let mixed = w.take_due(now + INTERVAL * 3).unwrap().to_string();
         assert!(mixed.contains("budget_cursor_empty=4 budget_cursor_kept=8 budget_cursor_reset=6"));
@@ -1771,12 +1791,15 @@ mod tests {
             mixed.contains("budget_account_empty=4 budget_account_kept=5 budget_account_reset=6")
         );
         assert!(mixed.contains("budget_account_advanced=7 budget_account_finished=8"));
+        assert!(mixed.contains("budget_replay_advanced=9 budget_replay_finished=10"));
+        assert!(mixed.contains(" probes=0 ") && !mixed.contains("probe_replay="));
         let n = u64::MAX;
         w.work[Activity::BudgetCursorEmpty as usize..=Activity::BudgetCursorReset as usize].fill(n);
         w.record_activity(Activity::BudgetAccountKept, 1);
         let saturated = w.take_due(now + INTERVAL * 4).unwrap().to_string();
         assert!(!saturated.contains("budget_account_advanced="));
         assert!(!saturated.contains("budget_account_finished="));
+        assert!(!saturated.contains("budget_replay_"));
         let fields =
             format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
         assert!(saturated.contains(&fields));
