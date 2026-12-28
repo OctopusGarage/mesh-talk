@@ -24,10 +24,15 @@ limit and four member readers. Session retirement and personal invalidation
 supersede the recheck. Never schedule it for deletion of a known row or idle
 full refresh. See `channelRefresh.test.ts`.
 
-For preference-only history admission, keep one short retry per peer cursor
-after local pressure. A second denial waits five seconds. A successful page,
-route replacement or policy change restores the allowance. No new task,
-startup read or idle timer is needed.
+For an Appearance read with History, Attachments and Contacts off, a full
+peer socket budget may delay the first V2 dial by up to two seconds within
+the existing five-second negotiation. Release all dial permits before
+waiting. Use the same admission owner as Wake. The scheduler retains one
+500 ms retry per preference-only cursor after local pressure. A second
+denial waits five seconds. A successful page, route replacement or policy
+change restores the allowance. Bulk history keeps immediate peer denial.
+The `preference_only_history_` tests cover release and saturation without
+an extra worker, socket or idle timer.
 
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.

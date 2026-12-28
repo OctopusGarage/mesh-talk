@@ -503,9 +503,15 @@ impl Node {
                 else {
                     continue;
                 };
-                if retry_after.get(&id).is_some_and(|retry| {
-                    retry.blocks(&wake_routes(&peer), revision, Instant::now())
-                }) {
+                if let Some(retry) = retry_after.get(&id)
+                    && retry.blocks(&wake_routes(&peer), revision, Instant::now())
+                {
+                    #[cfg(test)]
+                    if retry.local_revision.is_none() {
+                        self.trace_account_client(&peer.public, || {
+                            format!("remote_cooldown revision={revision}")
+                        });
+                    }
                     continue;
                 }
                 queue.push_back((id, peer));

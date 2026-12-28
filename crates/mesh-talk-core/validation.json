@@ -881,6 +881,7 @@
             "cold_inbound_control_proves_capabilities_before_the_warm_role_clock",
             "cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack",
             "external_custody_reaches_sibling_while_authenticated_history_is_held",
+            "held_history_setup_requires_a_current_custody_comparison",
             "account_fixture_health_snapshot_precedes_real_peer_shutdown",
             "recovered_group_beyond_publication_slice_refreshes_before_exact_network_fanout",
             "failed_refresh_retains_original_fanout_revision_for_authenticated_retry",
@@ -912,6 +913,7 @@
             "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
             "account_wake_admits_the_initial_revision_before_the_first_timer_turn",
             "account_wake_reclaims_a_peer_slot_without_a_new_publication",
+            "legacy_wake_shares_one_peer_wait_with_the_rejected_session_probe",
             "account_wake_stops_after_one_saturated_peer_wait",
             "account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint",
             "selected_source_lower_key_receipt_preserves_both_partial_control_comparisons",
@@ -1002,7 +1004,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires both startup Wake acknowledgements before the explicit signed-role pull, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup, keeps the external route cold and requires real propagation during the hold and recovery after release within the original eight seconds each.",
+            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires both startup Wake acknowledgements before the explicit signed-role pull, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup. Observe the source Wake acknowledgement, committed History and the terminal Optional pass with a matching custody digest before the hold. Keep the external route cold and require real propagation during the hold and recovery after release within the original eight seconds each.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1090,7 +1092,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "The publisher admits the initial revision on its first poll and retires queued work on cancellation. Periodic repair starts one interval later. Before the first V2 Wake write, a local peer socket rejection permits one device-specific wait of at most two seconds inside the five-second exchange. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
+            "name": "The publisher admits the initial revision on its first poll and retires queued work on cancellation. Periodic repair starts one interval later. A V2 Wake shares one local peer socket wait of at most two seconds across its probe and permitted legacy dial within five seconds. An Appearance-only V2 pull can wait once before its first write. Bulk History and stale stream replacements cannot wait. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -1593,6 +1595,8 @@
             "only_remote_dial_timeout_allows_wake_recovery",
             "account_history_capacity_backoff_retains_demand_without_periodic_repair",
             "preference_only_admission_has_one_short_retry_until_progress",
+            "preference_only_history_reclaims_one_peer_slot_before_writing",
+            "preference_only_history_bounds_pressure_without_delaying_bulk_denial",
             "clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances",
             "quiet_pull_deadline_and_changed_admission_do_not_requeue_as_progress",
             "refreshing_same_verified_pull_set_does_not_invalidate_quiet_deadline",
@@ -2358,7 +2362,7 @@
             "reference": "docs/architecture/bounded-sync.md#stored-ranges-and-repair"
           },
           {
-            "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
+            "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate. Both full hosts must project the same signed account authority before measuring unchanged source, scans and distribution.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {

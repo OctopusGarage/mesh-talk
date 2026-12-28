@@ -4336,6 +4336,18 @@ admission with the same account, epoch and revision under the original deadline.
 The fixture must verify the exact WakeAck without adding its own retry.
 Exercise both a matching release and sustained saturation in the
 [Wake tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs).
+If a probe can fall back to a fresh one-shot request, saturate the peer
+between those dials. Exercise both an available and a spent wait with
+`legacy_wake_shares_one_peer_wait_with_the_rejected_session_probe`. Require
+the original identity and revision and keep the total allowance at one.
+For a legacy rejection test, distinguish a local admission failure from an
+authenticated peer closing an unsupported request. Establish the initial
+history exchanges in both directions before releasing the publisher. Count
+the actual Wake at the peer and observe the sender suppressing the later
+publication under remote cooldown. A successful periodic pull can precede
+the end of the publication window and cannot prove suppression on its own.
+Keep the original deadline around setup, rejection and recovery in
+`legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs`.
 Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
@@ -4381,7 +4393,13 @@ Canonical channel presentation and selected metadata fields have separate bounde
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query
 readiness before measuring quiet replay; one presentation turn cannot certify a
-ready field index. When setup can outlast public presence, keep signed observations
+ready field index. Acceptance also permits account maintenance to append
+the signed authority after both control owners have parked. Require both
+published projections to identify the same nonempty authority event before
+checking field readiness and simultaneous idle. Keep the three-second
+unchanged-source window independent of setup. See
+`two_full_accept_owners_settle_signed_controls_without_replay_feedback`.
+When setup can outlast public presence, keep signed observations
 live while the real owners converge. Stop refreshes before taking the baseline
 and require each expected peer's lease to cover the full observation window.
 The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
@@ -4505,6 +4523,16 @@ during authentication. Preserve that proof across
 and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/files.rs).
 The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
 checks both cached sibling proofs before advertising the offline holder.
+Imported rows can be visible before the source's terminal custody digest
+has been verified. Require the source's acknowledged Wake, the sibling's
+first committed History sweep and the completion of the same Optional pass
+that compared custody with the source. A new pass or custody request
+invalidates the earlier comparison. Check the outgoing copy and zero
+external holders independently.
+Keep the external holder offline through setup and the original eight-second
+limits for progress under the hold and recovery after release. See
+`held_history_setup_requires_a_current_custody_comparison`.
+
 A successful pull cannot certify an outgoing Wake. Before the explicit role
 pull in simultaneous message, File and queued-source fixtures, observe each
 publisher's acknowledgement from its exact sibling under the existing cold

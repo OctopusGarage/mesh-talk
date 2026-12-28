@@ -1274,7 +1274,12 @@ to the held read, operation admission, private receipt or recovery.
 
 In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for
-all three hosts. Launch the external host only after the authenticated History
+all three hosts. Before arming the hold, observe the source's authenticated
+Wake acknowledgement and the sibling's committed History sweep. The outgoing
+copy and zero external holders can be visible while import is still running.
+Require a matching custody digest and a successful terminal page of that
+Optional pass on the sibling within the same cold deadline. Keep all of
+these observations passive. Launch the external host only after the authenticated History
 request reaches the hold. Keep its route unavailable to the sibling and
 require real custody propagation within eight seconds, followed by History
 and custody recovery within eight seconds of release. The legacy inventory

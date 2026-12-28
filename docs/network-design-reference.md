@@ -2432,12 +2432,15 @@ enforces its category permissions. The publisher admits the initial snapshot
 of eligible siblings on its first poll, sharing the same two senders with
 later publications. The first periodic repair is due five minutes after
 startup. Admission does not imply a connection or an acknowledgement.
-Before the first V2 Wake write, a full per-device socket budget permits
-one wait of up to two seconds inside the
-existing five-second exchange. The failed dial releases its permits first.
-On a matching release or idle return, recheck the certified sibling and repeat
-normal checkout and authenticated admission for the same revision. This adds
-no retry after transmission. A remaining local TCP or authentication rejection
+The V2 Wake negotiation has one peer socket wait of up to two seconds
+within its five-second deadline. A failed dial releases its permits first.
+Only local peer saturation before a write qualifies. If an authenticated
+peer closes a fresh session probe before acknowledgement, the permitted
+one-shot Wake dial can use the same wait if it remains available. A stale
+stream replacement grants no wait. On release or idle return, recheck
+certification and repeat normal admission for the same revision. The
+one-shot dial still requires a fresh authenticated socket. Waiting never
+authorizes another frame. A remaining local TCP or authentication rejection
 leaves the Wake revision unacknowledged for sparse reconciliation while the peer
 remains eligible. A newer durable local publication may bypass
 only that local-admission cooldown through the existing notification/debounce;
@@ -2580,6 +2583,12 @@ parent scheduler or delay otherwise ready document workers. On completion, the
 parent still checks the captured policy revision and certified sibling before
 scheduling selected files; cancellation retains the blocking worker's admission
 until it exits.
+
+For a V2 Appearance read with History, Attachments and Contacts off, the
+first dial may use the same bounded peer socket wait before writing. It
+stays inside the five-second negotiation. A stale stream replacement and
+a legacy history dial cannot wait for a slot. The existing preference
+cursor still owns the single 500 ms retry after local admission failure.
 
 Local history admission backpressure retains the peer, history/favorites cursors
 and pending refresh through the existing five-second backoff. The queued retry

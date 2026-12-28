@@ -158,6 +158,13 @@ could consume the entire five-second observation window. Give that peer one
 500 ms retry on the existing history scheduler. Repeated pressure retains
 the five-second delay. Ordinary history and remote failures keep their budgets.
 
+Concurrent document transfers can occupy all peer sockets across that retry.
+Let an Appearance-only V2 read wait once for an existing socket before
+its first write, within the negotiation deadline. Reuse the Wake admission
+owner. A Wake probing a legacy device shares one wait across the probe and
+the permitted one-shot dial. See the
+[sibling admission contract](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
+
 ## Isolate delivery control scheduling state
 
 Keep control-work keys, route snapshots, task ownership and retry completion

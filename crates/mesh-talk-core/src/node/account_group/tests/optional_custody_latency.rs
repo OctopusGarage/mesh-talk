@@ -6,6 +6,99 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot};
 
+// A record becomes visible during import, before the peer's terminal digest
+// has been checked. Observe the live sibling pull without requesting a page.
+#[derive(Clone, Copy, Debug, Default)]
+struct CustodyProgress {
+    source_acks: usize,
+    source_cooldowns: usize,
+    history_sweeps: usize,
+    wakes: usize,
+    requests: usize,
+    comparisons: usize,
+    local_denials: usize,
+    interruptions: usize,
+    compared: bool,
+    terminal: bool,
+}
+
+impl CustodyProgress {
+    fn ready(&self) -> bool {
+        self.source_acks > 0 && self.history_sweeps > 0 && self.compared && self.terminal
+    }
+
+    fn observe_source(&mut self, phase: &str) {
+        if phase.starts_with("wake_send_ack ") {
+            self.source_acks += 1;
+        } else if phase.starts_with("remote_cooldown ") {
+            self.source_cooldowns += 1;
+        }
+    }
+
+    fn observe(&mut self, phase: &str) {
+        match phase {
+            "document_scope_started scope=Optional" | "custody_setup_exchange_started" => {
+                if phase == "custody_setup_exchange_started" {
+                    self.requests += 1;
+                }
+                self.compared = false;
+                self.terminal = false;
+            }
+            "custody_setup_exchange_completed settled=true" => {
+                self.comparisons += 1;
+                self.compared = true;
+            }
+            _ if phase.starts_with("wake_received ") => self.wakes += 1,
+            _ if phase.starts_with("history_sweep_committed ") => self.history_sweeps += 1,
+            _ if phase.starts_with("page_end ") && phase.contains("scope=Optional") => {
+                self.terminal =
+                    crate::node::test_support::terminal_document_scope(phase) == Some("Optional");
+                if phase.contains("outcome=capacity_busy") {
+                    self.local_denials += 1;
+                } else if !phase.contains("outcome=ok ") {
+                    self.interruptions += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn held_history_setup_requires_a_current_custody_comparison() {
+    let terminal = "page_end outcome=ok scope=Optional completed=true pending=false after=false deferred=false";
+    let mut progress = CustodyProgress::default();
+    progress.observe("custody_setup_exchange_started");
+    progress.observe("custody_setup_exchange_completed settled=false");
+    progress.observe(terminal);
+    assert!(!progress.ready());
+    progress.observe("custody_setup_exchange_started");
+    progress.observe("custody_setup_exchange_completed settled=true");
+    progress.observe(terminal);
+    progress.observe("history_sweep_committed revision=1");
+    progress.observe("wake_send_ack revision=1");
+    assert!(
+        !progress.ready(),
+        "a reverse Wake cannot qualify the source"
+    );
+    progress.observe_source("wake_send_ack revision=1");
+    assert!(progress.ready());
+    progress.observe("document_scope_started scope=Optional");
+    progress.observe("wake_received revision=2");
+    progress.observe("page_end outcome=capacity_busy scope=Optional");
+    assert!(!progress.ready());
+    assert_eq!(progress.local_denials, 1);
+    progress.observe("custody_setup_exchange_started");
+    progress.observe("custody_setup_exchange_completed settled=true");
+    progress.observe(&terminal.replace("pending=false", "pending=true"));
+    progress.observe(&terminal.replace("Optional", "Directory"));
+    assert!(!progress.ready());
+    progress.observe(terminal);
+    assert!(progress.ready());
+    progress.observe("custody_setup_exchange_started");
+    assert!(!progress.ready());
+}
+
 struct ReleaseHistoryOnDrop(Arc<Semaphore>);
 impl Drop for ReleaseHistoryOnDrop {
     fn drop(&mut self) {
@@ -92,6 +185,25 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
         IndependentPeerRuntime::start_multithreaded(sibling.clone(), sibling_listener).await;
     let mut external_host =
         IndependentPeerRuntime::start_multithreaded(external.clone(), external_listener).await;
+    let progress = Arc::new(Mutex::new(CustodyProgress::default()));
+    *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let expected = sibling.identity.public();
+        let progress = progress.clone();
+        move |peer, phase| {
+            if peer == expected {
+                progress.lock().unwrap().observe_source(&phase);
+            }
+        }
+    }));
+    *sibling.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let expected = source.identity.public();
+        let progress = progress.clone();
+        move |peer, phase| {
+            if peer == expected {
+                progress.lock().unwrap().observe(&phase);
+            }
+        }
+    }));
     source_host.launch();
     sibling_host.launch();
     let sender = source.clone();
@@ -111,7 +223,8 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
             match sibling.channel_history(group, 10) {
                 Ok(rows)
                     if rows.iter().any(|row| row.id == event && row.from_me)
-                        && sibling.channel_custody_count(group, event).unwrap() == Some(0) =>
+                        && sibling.channel_custody_count(group, event).unwrap() == Some(0)
+                        && progress.lock().unwrap().ready() =>
                 {
                     break;
                 }
@@ -152,8 +265,9 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
             .unwrap()
             .get(&event)
             .map(|event| event.is_some());
+        let observed = *progress.lock().unwrap();
         panic!(
-            "the real outgoing copy, entitlement and own-sibling-only evidence must bootstrap: {error:?}; sibling_outgoing_copy={sibling_outgoing_copy:?} source_custody={source_custody:?} sibling_custody={sibling_custody:?} external_has_original={external_has_original:?} evidence=(total,positive,readable,physical) source={source_evidence:?} sibling={sibling_evidence:?}"
+            "the real outgoing copy, entitlement and own-sibling-only evidence must bootstrap: {error:?}; sibling_outgoing_copy={sibling_outgoing_copy:?} source_custody={source_custody:?} sibling_custody={sibling_custody:?} external_has_original={external_has_original:?} evidence=(total,positive,readable,physical) source={source_evidence:?} sibling={sibling_evidence:?} progress={observed:?}"
         );
     }
     assert_eq!(source.channel_custody_count(group, event).unwrap(), Some(0));
@@ -190,9 +304,13 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     source.note_account_local_change();
     super::cold_account_setup(held)
         .await
-        .expect("the next real authenticated History request must reach the gate")
+        .unwrap_or_else(|error| {
+            let observed = *progress.lock().unwrap();
+            panic!("the next real authenticated History request must reach the gate: {error:?} progress={observed:?}")
+        })
         .unwrap();
 
+    let at_hold = *progress.lock().unwrap();
     external_host.launch();
     advertise_configured_peer(&source, &external, addresses[2]);
     advertise_configured_peer(&external, &source, addresses[0]);
@@ -222,6 +340,7 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     let sibling_count = sibling.channel_custody_count(group, event).unwrap();
     let matched =
         source_meta.is_some() && source_meta == sibling.account_document_meta(&custody_key);
+    let before_release = *progress.lock().unwrap();
     release.close();
     source.note_account_local_change();
     let resumed = tokio::time::timeout(Duration::from_secs(8), async {
@@ -238,6 +357,9 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     })
     .await;
     *source.account_session_test_hook.lock().unwrap() = None;
+    *source.account_client_test_hook.lock().unwrap() = None;
+    *sibling.account_client_test_hook.lock().unwrap() = None;
+    let after_release = *progress.lock().unwrap();
     for node in [&source, &sibling, &external] {
         node.runtime_work.close();
     }
@@ -259,7 +381,7 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     }
     assert!(
         resumed.is_ok(),
-        "history and custody must resume after release: requests={} before_release=(source={source_count:?}, sibling={sibling_count:?}, external={external_has_original}, matched={matched})",
+        "history and custody must resume after release: requests={} before_release=(source={source_count:?}, sibling={sibling_count:?}, external={external_has_original}, matched={matched}) progress={at_hold:?} -> {before_release:?} -> {after_release:?}",
         history_requests.load(Ordering::SeqCst),
     );
     assert_eq!(
@@ -271,6 +393,6 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     assert!(source_meta.is_some());
     assert!(
         converged.is_ok(),
-        "external custody must converge while history is held: sibling={sibling_count:?} matched={matched}"
+        "external custody must converge while history is held: sibling={sibling_count:?} matched={matched} progress={at_hold:?} -> {before_release:?}"
     );
 }
