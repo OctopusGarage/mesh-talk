@@ -170,10 +170,23 @@ async fn completed_channel_receive_callbacks_are_quiet_and_new_messages_resume()
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
+    // Row counts alone miss attempts to write unchanged scheduling cursors.
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", true)?;
+            Ok(())
+        })
+        .unwrap();
     for _ in 0..8 {
         node.process_channel_reception_inner(channel, "catch_up")
             .unwrap();
     }
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", false)?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         database.read(|c| Ok(c.total_changes())).unwrap(),
         changes,

@@ -3660,6 +3660,7 @@ impl Node {
         {
             return Ok(());
         }
+        let fresh = !pending.lanes.contains_key(&conv);
         let lane = pending.lanes.entry(conv).or_default();
         let mut arrival = *lane.continuation.get_or_insert_with(|| {
             if context == "live" {
@@ -3676,6 +3677,25 @@ impl Node {
             pending.lanes.remove(&conv);
             return Ok(());
         };
+        if fresh {
+            // The plaintext owner serializes receive continuations. Release
+            // the history lock before touching storage or the receive barrier.
+            let receiving = self
+                .join_history_work
+                .lock()
+                .expect("history retry lock")
+                .receiving(conv);
+            if !receiving && self.channel_checkpoints.message_reception_idle(&source)? {
+                self.received
+                    .lock()
+                    .expect("received lock")
+                    .check_publication()?;
+                // No durable entry was observed. Never clear work that raced
+                // this observation, or reuse the result on another wake.
+                pending.lanes.remove(&conv);
+                return Ok(());
+            }
+        }
         let name = state.name().to_owned();
         // A deferred startup may expose current display metadata, but no
         // plaintext handoff precedes the admitted recall attempt boundary.

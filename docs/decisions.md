@@ -701,6 +701,13 @@ before decoding or paging members and revalidate before returning. Independent
 loads retain their own revision lookup. See the
 [membership read budget](performance-requirements.md#current-channel-membership-reads).
 
+## Check receiver queues before starting empty transactions
+
+For a fresh group message callback, use [indexed queue checks](performance-requirements.md#attachment-receive-discovery)
+to skip an empty receive turn. A missing scheduler entry alone cannot rule
+out recalls, retry chains, history or an uncommitted terminal. Never carry
+this observation across wakes or delete work that arrived after it.
+
 ## Check channel presentation ranks together
 
 The checkpoint owner reads control and replica ranks under one current

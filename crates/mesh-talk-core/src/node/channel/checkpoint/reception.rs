@@ -63,6 +63,40 @@ fn batch_on(
     .transpose()
 }
 impl ChannelCheckpointStore {
+    /// A fresh plaintext turn can finish without entering the recall, message,
+    /// history or terminal transactions only when every owner is idle. Leave
+    /// any runtime demand for the ordinary checked completion path.
+    pub(in crate::node) fn message_reception_idle(
+        &self,
+        source: &ChannelSource,
+    ) -> Result<bool, LogError> {
+        self.profile.database().read(|c| {
+            self.check_source_on(c, source)?;
+            c.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
+                    WHERE channel=?1 AND kind IN (?2,?3) AND reason=0 AND admitted=1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_retry_chains WHERE channel=?1 AND kind=?2)
+                 AND NOT EXISTS(SELECT 1 FROM channel_history_pending WHERE job=?4 AND channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_reception_batches
+                    WHERE account=?5 AND channel=?1 AND role=?6)",
+            )?
+            .query_row(
+                params![
+                    source.channel.as_bytes().as_slice(),
+                    crate::eventlog::EventKind::Message as i64,
+                    crate::eventlog::EventKind::Delete as i64,
+                    source.job.as_slice(),
+                    self.account.as_slice(),
+                    ChannelReceptionRole::Message.code(),
+                ],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+    }
+
     /// An empty file turn needs neither a preview reset, a scheduling cursor
     /// nor a terminal commit. Probe only the indexed heads used by those
     /// owners. A retry chain can require cleanup even with no matching event.

@@ -503,6 +503,83 @@ fn channel_late_control_generation_preserves_consumed_holes_and_rejects_old_cand
 }
 
 #[test]
+fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let f = Fixture::new(0);
+    f.project();
+    let channel = f.channel;
+    let store = &f.store;
+    let db = store.profile.database();
+    store.finish_runtime(channel, None).unwrap();
+    let source = store.source_binding(channel).unwrap().unwrap();
+    let idle = || store.message_reception_idle(&source).unwrap();
+    // The signed key rotation can wake a receiver chain even without a
+    // message. Run its actual owner before measuring the settled case.
+    let turn = store
+        .prepare_message_turn(f.log.repository().unwrap(), channel)
+        .unwrap();
+    assert!(!turn.more_work && turn.candidates.is_empty());
+    let before = READ_GUARDS.get();
+    assert!(idle());
+    assert_eq!(READ_GUARDS.get() - before, 1);
+    store.queue_runtime(channel).unwrap();
+    assert!(!idle());
+    store.finish_runtime(channel, None).unwrap();
+
+    let key = channel.as_bytes().as_slice();
+    let check = |table: &str, insert: &str, values: &[&dyn rusqlite::ToSql]| {
+        db.transaction(|c| {
+            assert_eq!(c.execute(insert, values)?, 1);
+            Ok(())
+        })
+        .unwrap();
+        assert!(!idle(), "{table} must still reach its owner");
+        db.transaction(|c| {
+            c.execute(&format!("DELETE FROM {table} WHERE channel=?1"), [key])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(idle());
+    };
+    check(
+        "channel_recall_wakes",
+        "INSERT INTO channel_recall_wakes VALUES(?1,zeroblob(32))",
+        params![key],
+    );
+    check(
+        "channel_retry_chains",
+        "INSERT INTO channel_retry_chains VALUES(?1,'retry',zeroblob(8),?2,1,0)",
+        params![key, EventKind::Message as i64],
+    );
+    check(
+        "channel_history_pending",
+        "INSERT INTO channel_history_pending(job,channel,event,rank)
+         SELECT source_job,channel,zeroblob(32),1 FROM channel_current WHERE channel=?1",
+        params![key],
+    );
+    check("channel_reception_batches",
+        "INSERT INTO channel_reception_batches
+         SELECT owner_account,channel,0,zeroblob(32),zeroblob(0) FROM channel_current WHERE channel=?1", params![key]);
+    for kind in [EventKind::Message, EventKind::Delete] {
+        check(
+            "channel_pending",
+            "INSERT INTO channel_pending(channel,event,ordinal,reason,author,kind,admitted)
+             VALUES(?1,zeroblob(32),1,0,'author',?2,1)",
+            params![key, kind as i64],
+        );
+    }
+    f.log
+        .repository()
+        .unwrap()
+        .drop_conversation(&channel)
+        .unwrap();
+    assert!(matches!(
+        store.message_reception_idle(&source),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
 fn channel_pending_failure_is_dormant_until_receiver_key_material_changes() {
     let fixture = Fixture::new(130);
     fixture.project();

@@ -2048,6 +2048,12 @@ next page. Count actual work across a batch boundary and inject new input
 to verify recovery. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
 in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
 
+Measure empty receiver callbacks with writes disabled. Unchanged row and
+commit counts can hide a repeated scheduling UPSERT. Exercise each queue
+independently, including cleanup with no eligible body. See
+`empty_message_turn_rechecks_each_work_queue_and_the_source` and
+`completed_channel_receive_callbacks_are_quiet_and_new_messages_resume`.
+
 Check pending readers separately from execution queues. A terminal operation
 can still require local cleanup. Keep it visible until that evidence arrives
 without re-admitting execution. Count candidates before cloning and exercise

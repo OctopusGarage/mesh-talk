@@ -826,6 +826,16 @@ Validate the source in that read when clean. When dirty, validate again in
 the deleting transaction. Exercise
 `channel_projection_checkpoint_retires_already_projected_discovery`.
 
+After current metadata installation, a fresh plaintext callback without a
+live history continuation may check all pending work in one additional
+source-checked read. Seek runtime demand, admitted messages and recalls,
+recall wakes, message retry chains, current-job history releases and the
+account's message terminal. Keep publication checks and independent file
+recovery. An empty callback must never try to write a scheduling cursor.
+Exercise `empty_message_turn_rechecks_each_work_queue_and_the_source` and
+eight read-only calls followed by fresh demand in
+`completed_channel_receive_callbacks_are_quiet_and_new_messages_resume`.
+
 After checking publication and projecting a group, a fresh file turn can
 establish that no work remains with one checked read. Probe the new and
 deferred manifest indexes, retry chains and the account's pending file
