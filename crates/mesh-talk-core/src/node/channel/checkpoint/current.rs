@@ -207,6 +207,19 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<Option<(ChannelState, ChannelSource)>, LogError> {
+        Ok(self
+            .current_state_and_idle(channel, false)?
+            .map(|(state, source, _)| (state, source)))
+    }
+
+    /// Only fresh message turns without a history continuation may finish
+    /// here. Keep the current row live through all indexed queue probes so
+    /// the account, publication and replay checks cover the same snapshot.
+    pub(in crate::node) fn current_state_and_idle(
+        &self,
+        channel: ConversationId,
+        check_idle: bool,
+    ) -> Result<Option<(ChannelState, ChannelSource, bool)>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
             let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
@@ -230,7 +243,9 @@ impl ChannelCheckpointStore {
             #[cfg(test)]
             STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
             let state = ChannelState::decode_current(bytes).map_err(|e| invalid(&e.to_string()))?;
-            Ok(Some((state, self.channel_source(channel, job, revision))))
+            let source = self.channel_source(channel, job, revision);
+            let idle = check_idle && self.message_reception_idle_on(c, &source)?;
+            Ok(Some((state, source, idle)))
         })
     }
 

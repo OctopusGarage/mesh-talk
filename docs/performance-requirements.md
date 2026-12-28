@@ -845,8 +845,11 @@ the deleting transaction. Exercise
 `channel_projection_checkpoint_retires_already_projected_discovery`.
 
 After current metadata installation, a fresh plaintext callback without a
-live history continuation may check all pending work in one additional
-source-checked read. Seek runtime demand, admitted messages and recalls,
+live history continuation checks all pending work before releasing the
+current-state row. Decode that row even for an empty queue. Eight unchanged
+state and queue checks require eight read guards in total, with one account
+and source validation per guard. A live continuation always enters its
+regular owner. Seek runtime demand, admitted messages and recalls,
 recall wakes, message retry chains, current-job history releases and the
 account's message terminal. Keep publication checks and independent file
 recovery. An empty callback must never try to write a scheduling cursor.

@@ -68,13 +68,13 @@ impl ChannelCheckpointStore {
     /// any runtime demand for the ordinary checked completion path. Match
     /// join history's next_pending position, since rejected releases stay
     /// indexed behind the cursor even after the control stamp changes.
-    pub(in crate::node) fn message_reception_idle(
+    /// Called only while the validated current-state row is still open.
+    pub(super) fn message_reception_idle_on(
         &self,
+        c: &Connection,
         source: &ChannelSource,
     ) -> Result<bool, LogError> {
-        self.profile.database().read(|c| {
-            self.check_source_on(c, source)?;
-            c.prepare_cached(
+        c.prepare_cached(
                 "SELECT NOT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)
                  AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
                     WHERE channel=?1 AND kind IN (?2,?3) AND reason=0 AND admitted=1)
@@ -98,7 +98,6 @@ impl ChannelCheckpointStore {
                 |r| r.get(0),
             )
             .map_err(Into::into)
-        })
     }
 
     /// An empty file turn needs neither a preview reset, a scheduling cursor

@@ -512,7 +512,14 @@ fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
     let db = store.profile.database();
     store.finish_runtime(channel, None).unwrap();
     let source = store.source_binding(channel).unwrap().unwrap();
-    let idle = || store.message_reception_idle(&source).unwrap();
+    let idle = || {
+        let (_, current, idle) = store
+            .current_state_and_idle(channel, true)
+            .unwrap()
+            .unwrap();
+        assert!(current == source);
+        idle
+    };
     // The signed key rotation can wake a receiver chain even without a
     // message. Run its actual owner before measuring the settled case.
     let turn = store
@@ -520,8 +527,18 @@ fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
         .unwrap();
     assert!(!turn.more_work && turn.candidates.is_empty());
     let before = READ_GUARDS.get();
-    assert!(idle());
-    assert_eq!(READ_GUARDS.get() - before, 1);
+    for _ in 0..8 {
+        assert!(idle());
+    }
+    assert_eq!(READ_GUARDS.get() - before, 8);
+    // A live continuation must run even with all persisted queues empty.
+    assert!(
+        !store
+            .current_state_and_idle(channel, false)
+            .unwrap()
+            .unwrap()
+            .2
+    );
     store.queue_runtime(channel).unwrap();
     assert!(!idle());
     store.finish_runtime(channel, None).unwrap();
@@ -599,7 +616,11 @@ fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
         .drop_conversation(&channel)
         .unwrap();
     assert!(matches!(
-        store.message_reception_idle(&source),
+        store.current_state_and_idle(channel, true),
+        Ok(None) | Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        store.check_source(&source),
         Err(LogError::StaleCursor)
     ));
 }

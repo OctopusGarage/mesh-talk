@@ -3672,29 +3672,30 @@ impl Node {
         if !self.prepare_channel_metadata_turn(conv)? {
             return Ok(());
         }
-        let Some((state, source)) = self.channel_checkpoints.current_state_with_source(conv)?
-        else {
-            pending.lanes.remove(&conv);
-            return Ok(());
-        };
-        if fresh {
-            // The plaintext owner serializes receive continuations. Release
-            // the history lock before touching storage or the receive barrier.
-            let receiving = self
+        // The plaintext owner serializes receive continuations. Release
+        // the history lock before touching storage or the receive barrier.
+        let check_idle = fresh
+            && !self
                 .join_history_work
                 .lock()
                 .expect("history retry lock")
                 .receiving(conv);
-            if !receiving && self.channel_checkpoints.message_reception_idle(&source)? {
-                self.received
-                    .lock()
-                    .expect("received lock")
-                    .check_publication()?;
-                // No durable entry was observed. Never clear work that raced
-                // this observation, or reuse the result on another wake.
-                pending.lanes.remove(&conv);
-                return Ok(());
-            }
+        let Some((state, source, idle)) = self
+            .channel_checkpoints
+            .current_state_and_idle(conv, check_idle)?
+        else {
+            pending.lanes.remove(&conv);
+            return Ok(());
+        };
+        if idle {
+            self.received
+                .lock()
+                .expect("received lock")
+                .check_publication()?;
+            // No durable entry was observed. Never clear work that raced
+            // this observation, or reuse the result on another wake.
+            pending.lanes.remove(&conv);
+            return Ok(());
         }
         let name = state.name().to_owned();
         // A deferred startup may expose current display metadata, but no
