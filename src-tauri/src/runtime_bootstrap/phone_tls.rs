@@ -7,6 +7,13 @@ use mesh_talk_core::{
 use std::path::Path;
 use tokio::sync::watch;
 
+#[cfg(any(target_os = "macos", test))]
+fn includes_preview(origins: &str) -> bool {
+    origins
+        .split(',')
+        .any(|origin| origin == "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev")
+}
+
 pub(super) fn attach(
     runtime: &mut NodeRuntime,
     base: &Path,
@@ -25,12 +32,27 @@ pub(super) fn attach(
     }
     let host = host.to_owned();
     let dir = base.join("phone-tls").join(&host);
+    #[cfg(target_os = "macos")]
+    let preview = includes_preview(app);
     let _ = runtime.attach_phone_service(
         base,
         gateway,
         app,
         installed,
         move |router, stopped| async move {
+            #[cfg(target_os = "macos")]
+            let listener = if preview {
+                let requested = match std::env::var_os("MESH_TALK_PWA_LAN_IP") {
+                    Some(value) => Some(value.to_str()?.parse().ok()?),
+                    None => None,
+                };
+                mesh_talk_core::lan_https::bind_development_phone(port, requested)
+                    .await
+                    .ok()?
+            } else {
+                bind_lan(port).await.ok()?
+            };
+            #[cfg(not(target_os = "macos"))]
             let listener = bind_lan(port).await.ok()?;
             let (tls, root) = tokio::task::spawn_blocking(move || identity(&dir, &host))
                 .await
@@ -234,6 +256,16 @@ pub(crate) async fn revoke_phone_access(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_exact_preview_site_selects_the_development_listener() {
+        let preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
+        let stable = "https://octopusgarage.github.io";
+        assert!(includes_preview(preview));
+        assert!(includes_preview(&format!("{stable},{preview}")));
+        assert!(!includes_preview(stable));
+        assert!(!includes_preview(&format!("{preview}.invalid")));
+    }
 
     #[test]
     fn native_phone_access_requires_explicit_local_host_and_exact_origins() {

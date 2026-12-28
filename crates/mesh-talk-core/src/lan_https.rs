@@ -38,6 +38,56 @@ pub async fn bind_lan(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn phone_interface(
+    interfaces: &[crate::discovery::scope::LanInterface],
+    requested: Option<std::net::Ipv4Addr>,
+) -> io::Result<Option<std::num::NonZeroU32>> {
+    let mut selected = None;
+    for interface in interfaces {
+        let std::net::IpAddr::V4(ip) = interface.address else {
+            continue;
+        };
+        if !ip.is_private() || requested.is_some_and(|address| address != ip) {
+            continue;
+        }
+        let index = interface.index.and_then(std::num::NonZeroU32::new);
+        if index.is_none() || (selected.is_some() && selected != index) {
+            selected = None;
+            break;
+        }
+        selected = index;
+    }
+    if requested.is_some() && selected.is_none() {
+        return Err(io::ErrorKind::AddrNotAvailable.into());
+    }
+    Ok(selected)
+}
+
+/// A USB debugging link can win the TCP handshake before the LAN checks in
+/// serve() reject that connection. Restrict the development listener before
+/// listen(), keeping its wildcard address so DHCP renewals still work.
+#[cfg(target_os = "macos")]
+pub async fn bind_development_phone(
+    port: u16,
+    requested: Option<std::net::Ipv4Addr>,
+) -> io::Result<TcpListener> {
+    let interfaces = tokio::task::spawn_blocking(crate::discovery::scope::inventory).await?;
+    match phone_interface(&interfaces, requested)? {
+        Some(index) => listen_on_interface(port, index),
+        None => bind_lan(port).await,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn listen_on_interface(port: u16, index: std::num::NonZeroU32) -> io::Result<TcpListener> {
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.set_reuseaddr(true)?;
+    socket2::SockRef::from(&socket).bind_device_by_index_v4(Some(index))?;
+    socket.bind((std::net::Ipv4Addr::UNSPECIFIED, port).into())?;
+    socket.listen(1024)
+}
+
 /// Public listener information for authenticated clients on the bound LAN.
 #[derive(Clone)]
 pub struct OfficeListener {
@@ -263,6 +313,74 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn development_phone_ignores_usb_and_never_guesses_between_lans() {
+        let entry = |address: &str, index| crate::discovery::scope::LanInterface {
+            address: address.parse().unwrap(),
+            prefix: 24,
+            index: Some(index),
+        };
+        let mut interfaces = vec![
+            entry("169.254.4.5", 7),
+            entry("fe80::1", 7),
+            entry("203.0.113.1", 9),
+        ];
+        assert_eq!(phone_interface(&interfaces, None).unwrap(), None);
+        interfaces.extend([entry("192.168.1.7", 4), entry("192.168.1.8", 4)]);
+        let wifi = std::num::NonZeroU32::new(4);
+        assert_eq!(phone_interface(&interfaces, None).unwrap(), wifi);
+        interfaces.push(entry("10.0.0.3", 5));
+        assert_eq!(phone_interface(&interfaces, None).unwrap(), None);
+        let requested = |ip: &str| Some(ip.parse().unwrap());
+        assert_eq!(
+            phone_interface(&interfaces, requested("192.168.1.8")).unwrap(),
+            wifi
+        );
+        for ip in ["169.254.4.5", "203.0.113.1", "192.168.1.10", "127.0.0.1"] {
+            assert!(phone_interface(&interfaces, requested(ip)).is_err());
+        }
+        interfaces.push(entry("192.168.1.8", 6));
+        assert!(phone_interface(&interfaces, requested("192.168.1.8")).is_err());
+        assert!(!lan_pair(
+            "169.254.1.2".parse().unwrap(),
+            "169.254.1.3".parse().unwrap()
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn development_phone_scopes_the_listening_socket_before_accept() {
+        let index = if_addrs::get_if_addrs()
+            .unwrap()
+            .into_iter()
+            .find(|iface| iface.ip() == std::net::Ipv4Addr::LOCALHOST)
+            .and_then(|iface| iface.index)
+            .and_then(std::num::NonZeroU32::new)
+            .unwrap();
+        let listener = listen_on_interface(0, index).unwrap();
+        assert_eq!(
+            socket2::SockRef::from(&listener).device_index_v4().unwrap(),
+            Some(index)
+        );
+        let addr = listener.local_addr().unwrap();
+        assert!(addr.ip().is_unspecified());
+        let client = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, addr.port()));
+        let (client, (server, _)) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::try_join!(client, listener.accept())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(client.local_addr().unwrap(), server.peer_addr().unwrap());
+        drop(listener);
+        assert_eq!(
+            socket2::SockRef::from(&bind_lan(0).await.unwrap())
+                .device_index_v4()
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn managed_lan_shares_only_the_root_and_preserves_existing_keys() {

@@ -330,6 +330,17 @@ address or restart is needed when DHCP changes the machine’s private IPv4
 address. Allow the port only on trusted LANs. For a reverse proxy, use its
 HTTPS origin with a regular DNS name or the default HTTPS port.
 
+On macOS you can leave the iPhone connected by USB for Web Inspector.
+When the hosted development PWA is enabled, the shared phone gateway uses
+the only eligible private LAN interface if there is one. This also applies
+to other allowed sites on the same listener. If several LANs are available
+the default listener stays unscoped. To select one, set
+`MESH_TALK_PWA_LAN_IP` to its current private IPv4 address in the development
+launcher. An invalid, missing-on-host or ambiguous address prevents startup.
+The address selects an interface at sign-in. DHCP renewals on that interface
+keep working. Restart the launcher to change interfaces or after updating an
+explicit address. Keep the original `.local` name and certificate.
+
 The app provisions one identity per local hostname under
 `phone-tls/<hostname>/` in the native data directory. On Windows, keep this directory in your private user profile with restricted permissions. For manual transfer, copy only
 `Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.

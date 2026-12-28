@@ -2731,8 +2731,14 @@ per local hostname across account sessions. LAN offices and built-in desktop
 HTTPS use the machine’s mDNS name for invitations and certificates. A single
 IPv4 listener checks local and peer addresses per connection so renewing a
 DHCP lease cannot strand the service or its upstream connector. Discovery
-uses the same checks. No background DNS polling or certificate rotation is
-needed when only the address changes. Keep the server key private, discard
+uses the same checks. On macOS, enabling the hosted preview also scopes the
+shared phone listener to the single eligible physical LAN interface when
+available. A USB debugging link can otherwise win the TCP handshake before
+the address check rejects it. Bind the interface index before listening and
+keep checking both endpoints. An explicit launcher selection must resolve
+unambiguously or the gateway stays unavailable. No background DNS polling
+or certificate rotation is needed when only the address changes.
+Keep the server key private, discard
 the CA key after signing, and never silently replace a broken identity. Only the
 installed account serves the shared browser router. Limit native HTTPS to 16
 connections, four seconds for TLS and 30 seconds for one request per connection.

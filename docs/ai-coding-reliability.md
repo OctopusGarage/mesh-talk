@@ -113,6 +113,12 @@ reopen the previous checkpoint. The regression lives in
 
 ## Check service options against the startup path
 
+For a multihomed listener, check which interface completes the handshake.
+Rejecting an ineligible peer after accept can still prevent the client from
+trying another address. Verify the listening socket's interface and retain
+per-connection authorization. See `development_phone_scopes_the_listening_socket_before_accept`
+and `development_phone_ignores_usb_and_never_guesses_between_lans`.
+
 When adding a headless role with an early return, trace which listeners and
 owners it actually starts. Reject incompatible listener options during argument
 parsing, before opening a keystore or binding a port. Exercise each valid role,

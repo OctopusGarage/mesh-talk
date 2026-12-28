@@ -1065,6 +1065,12 @@ attachment protocol. Exercise v4 upgrade, concurrent restore, failed pointer
 publication, tampering and unchanged ciphertext across lock changes in
 `scripts/validation/pwa-mobile.mjs`. Measure physical-device memory separately.
 
+For the macOS development phone gateway, take one physical interface inventory
+off the UI thread at listener startup. Scope the existing socket before listen.
+Keep one listener and the existing 16-connection limit. There is no idle
+interface probe or extra work on each connection. Verify with USB attached
+and the signed gateway challenge over Wi-Fi, including after an address change.
+
 The separate gateway directory considers at most 32 live LAN listener
 identities in stable key order, plus eight configured suggestions. Keep the
 16 approved office and six active office socket budgets independent. Use
