@@ -1,0 +1,79 @@
+name: Android native
+
+on:
+  pull_request:
+    paths:
+      - android-native/**
+      - crates/mesh-talk-mobile-ffi/**
+      - .github/workflows/android-native.yml
+      - scripts/diagnostics/android-native.test.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-native-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Check the ARM64 participant
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check package fixtures and translated resources
+        run: node --test scripts/diagnostics/android-native.test.mjs
+
+      # Use the hosted image's SDK and JDK. Desktop disk cleanup removes the SDK.
+      - name: Prepare the Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      # Workspace CI owns Rust host tests. This job verifies the cross-compiled
+      # library, Kotlin bindings, JVM behavior and device-test compilation.
+      - name: Build and verify the internal debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./android-native/gradlew -p android-native --no-daemon --max-workers=2 \
+            :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+          expected=$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" \
+            -alias androiddebugkey -storepass android | sha256sum | cut -d' ' -f1)
+          python3 -B android-native/verify_apk.py android-native/app/build/outputs/apk/debug/app-debug.apk \
+            --variant debug --signer-sha256 "$expected"
+
+      - name: Verify optimized bindings and packaging with a disposable signer
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage=$(mktemp -d "$RUNNER_TEMP/mesh-android.XXXXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+          export MESH_TALK_ANDROID_KEYSTORE="$stage/fixture.p12"
+          export MESH_TALK_ANDROID_KEY_ALIAS=fixture
+          export MESH_TALK_ANDROID_STORE_PASSWORD=internal-test
+          export MESH_TALK_ANDROID_KEY_PASSWORD=internal-test
+          keytool -genkeypair -storetype PKCS12 -keystore "$MESH_TALK_ANDROID_KEYSTORE" \
+            -storepass:env MESH_TALK_ANDROID_STORE_PASSWORD -alias fixture \
+            -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Disposable ARM64 Check" -noprompt
+          expected=$(keytool -exportcert -keystore "$MESH_TALK_ANDROID_KEYSTORE" \
+            -storepass:env MESH_TALK_ANDROID_STORE_PASSWORD -alias fixture | sha256sum | cut -d' ' -f1)
+          ./android-native/gradlew -p android-native --no-daemon --max-workers=2 :app:assembleRelease
+          python3 -B android-native/verify_apk.py android-native/app/build/outputs/apk/release/app-release.apk \
+            --variant release --signer-sha256 "$expected"

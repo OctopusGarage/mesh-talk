@@ -106,6 +106,23 @@ first-pass and eventual success separately.
 
 For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](development/pr-merge-flow.md).
 
+## Android package checks
+
+The [Android native job](../.github/workflows/android-native.yml) adds
+one Ubuntu worker for pull requests changing the phone project, mobile
+FFI, workflow or its diagnostic. Cancel superseded runs on the same ref.
+The existing workspace suites own Rust host tests. Keep the hosted Android
+SDK intact and install the pinned NDK on demand. This job has read-only
+repository access and publishes no APK, signing material or build cache.
+
+Run the manual workflow on a selected ref for changes to shared dependencies,
+the workspace version, desktop colors or account recovery labels. It also
+builds the optimized package and verifies a disposable certificate.
+The [device and package gate](requirements/android-client-readiness.md#packaging-gate)
+owns acceptance. Record cold runner setup, cross-compilation, JVM checks,
+packaging and peak disk usage separately on the first hosted run. Local
+incremental timings cannot establish a hosted deadline.
+
 ## Make the cost of a change explicit
 
 Before adding a suite, fixture, dependency, platform or workflow, identify the

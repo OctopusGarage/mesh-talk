@@ -548,7 +548,19 @@ upgrade with queued messages, rejection of a mismatched signer, uninstall,
 reinstall and automatic backup or device transfer. Require explicit recovery
 before restoring protected data to a new installation.
 
-Run `python3 -B -m unittest discover -s android-native -p test_verify_apk.py`.
+Run `node --test scripts/diagnostics/android-native.test.mjs` with Python
+3.11 or later. This runs the package fixtures and resource checks without
+an SDK. Check indexed format arguments in every account language and
+the exact desktop labels in the device-loss instructions.
+
+The [Android native workflow](../../.github/workflows/android-native.yml)
+builds the ARM64 debug APK and instrumentation APK, runs the JVM tests
+and verifies the installed toolchain inputs and expected debug certificate.
+Its manual run also checks optimized bindings and packaging with a new
+disposable signer. Use it for shared Rust or palette changes outside the
+[automatic scope](../ci-maintenance.md#android-package-checks).
+Require separate device evidence for installation, media and networking.
+
 Exercise generation from clean debug and optimized native libraries.
 Confirm the intermediate release library still has `.symtab`, the Kotlin
 file contains `MobileSession` and the packaged participant has neither

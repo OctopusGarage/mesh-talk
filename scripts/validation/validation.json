@@ -563,6 +563,18 @@
       ]
     },
     {
+      "id": "android-package-verification",
+      "paths": [
+        ".github/workflows/android-native.yml",
+        "android-native/",
+        "scripts/diagnostics/android-native.test.mjs"
+      ],
+      "node": ["scripts/diagnostics/android-native.test.mjs"],
+      "escalation": [
+        "Run actionlint on the Android workflow when it changes. Validate the applicable APK with a separate signer expectation and follow docs/requirements/android-client-readiness.md for device and upgrade evidence."
+      ]
+    },
+    {
       "id": "ci-verification",
       "paths": [
         "_typos.toml",
