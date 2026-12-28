@@ -761,6 +761,13 @@ ready page. A pooled connection owns outstanding cursors, not idle indexes.
 Legacy preparation still requires an exact stamp at admission. See the
 [participant preparation budget](performance-requirements.md).
 
+## Defer duplex consent checks until offers exist
+
+Discover file offer identifiers before building the consent context in a
+duplex exchange. Check that context before using hints and again before
+remembering results. An observed history publication can certify an empty
+round, so its context still covers identity discovery.
+
 ## Preserve confirmed mailbox keys across overflow
 
 Retire one dispersed group of 128 keys when the open profile reaches

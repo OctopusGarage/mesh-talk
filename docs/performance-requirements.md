@@ -3092,6 +3092,13 @@ fingerprint versions. Check
 Keep each frame breakdown inside the existing work window. Record no
 payloads, peer identifiers or extra database queries.
 
+An empty duplex offer page needs no consent context. Keep the nonempty
+page check before hint lookup and the second check before storing a result.
+Require zero context reads during settled rotation of six empty scopes in
+`incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
+Check policy changes during preparation and a page with all hints present in
+`incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`.
+
 When diagnosing repeated consent work, separate lookups from removals.
 Compare `consent_absent` with expiry cleanup (`consent_pruned`) and
 capacity removals (`consent_evicted`) across consecutive windows. Keep

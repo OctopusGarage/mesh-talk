@@ -175,6 +175,7 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
     .unwrap();
     // Mutate real policy after the helper returns. It must not learn a
     // no-control result across even an off/on transition with the same value.
+    incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
     let changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let changed = changed.clone();
@@ -201,6 +202,11 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
     .await;
     *node.account_client_test_hook.lock().unwrap() = None;
     assert!(changed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(
+        incremental::CONTROL_SCOPE_READS.with(|reads| reads.get()),
+        2,
+        "one scope must bracket preparation with a fresh check before admission"
+    );
     assert_eq!(
         node.opaque_upload_cache
             .lock()
@@ -234,6 +240,7 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         );
     }
     super::super::file_consent::offered_observations::reset();
+    incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
     let (_, custody, _) = counted_scope_exchange(
         &node,
         office.clone(),
@@ -244,6 +251,11 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         None,
     )
     .await;
+    assert_eq!(
+        incremental::CONTROL_SCOPE_READS.with(|reads| reads.get()),
+        1,
+        "a nonempty page still needs current scope evidence to reuse pending hints"
+    );
     assert_eq!(
         super::super::file_consent::offered_observations::count(),
         0,
@@ -1892,6 +1904,7 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
             .body_read_counts();
         for _ in 0..2 {
             incremental::HISTORY_METADATA_ROWS.with(|rows| rows.set(0));
+            incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
             let mut frames = 0;
             let mut custody = 0;
             for (relay, office) in &relays {
@@ -1913,6 +1926,11 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
             assert_eq!(
                 custody, 0,
                 "quiet scope rotation must not replay history custody probes"
+            );
+            assert_eq!(
+                incremental::CONTROL_SCOPE_READS.with(|reads| reads.get()),
+                0,
+                "duplex mailboxes without consent offers need no control scope"
             );
             assert_eq!(
                 incremental::HISTORY_METADATA_ROWS.with(|rows| rows.get()),

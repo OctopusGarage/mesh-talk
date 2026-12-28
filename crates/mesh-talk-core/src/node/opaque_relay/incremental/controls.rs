@@ -342,9 +342,6 @@ impl Node {
         offers: Vec<Offer>,
     ) -> Vec<Offer> {
         use crate::storage::work_summary::{self, Activity};
-        if offers.is_empty() {
-            return offers;
-        }
         let Some(scope) = scope else {
             work_summary::activity_count(Activity::ConsentUnscoped, offers.len() as u64);
             return offers;
@@ -493,11 +490,10 @@ impl Node {
                 state_mut(p).controls = Some(ControlQueue::default());
                 return Ok(control);
             }
-            // Only duplex rounds process consent offers. Ordinary history
-            // publication still selects identities, but has no quiet-proof
-            // consumer unless the profile publisher requested observation.
-            if p.intent == MailboxIntent::Duplex
-                || matches!(observe, RoundObservation::Publication(..))
+            // A profile publication must cover identity discovery too, even
+            // when it finds no controls and later claims a quiet round.
+            if p.intent == MailboxIntent::HistoryPublication
+                && matches!(observe, RoundObservation::Publication(..))
             {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }
@@ -517,8 +513,14 @@ impl Node {
                 }
                 if p.intent == MailboxIntent::Duplex {
                     let offers = self.file_consent_offers(&p.recipient)?;
-                    queue.offers =
-                        self.unsettled_consent_offers(state(p).control_scope.as_ref(), offers);
+                    // Discovery returns IDs only. Capture evidence before
+                    // the first hint lookup or decision, then check it again
+                    // in remember_control_results before learning any outcome.
+                    if !offers.is_empty() {
+                        let scope = self.consent_control_scope(p)?;
+                        queue.offers = self.unsettled_consent_offers(scope.as_ref(), offers);
+                        state_mut(p).control_scope = scope;
+                    }
                 }
             }
             #[cfg(test)]
