@@ -9,7 +9,7 @@ use crate::{
 };
 use mesh_talk_core::node::NodeRuntime;
 use std::path::Path;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 async fn graceful_after_install<Fut: std::future::Future<Output = ()>>(
     mut ready: tokio::sync::watch::Receiver<bool>,
@@ -67,6 +67,20 @@ pub(super) async fn install<R: tauri::Runtime>(
             .clone();
         let owner = reception_scope.owner.clone();
         runtime.set_phone_contact_exclusions(move |node| policy.phone_exclusions(&owner, node));
+        let app = app_handle.clone();
+        let scope = reception_scope.clone();
+        runtime.set_phone_remarks(crate::favorites::PhoneRemarks {
+            state: app
+                .state::<crate::favorites::FavoritesState>()
+                .inner()
+                .clone(),
+            authority: authority.clone(),
+            lock: integration_state.app_lock().clone(),
+            changed: Box::new(move || {
+                // A scoped invalidation only. Never put a private remark on the event bus.
+                let _ = app.emit("phone-remarks-changed", &scope);
+            }),
+        });
         if url.domain().is_some_and(|host| host.ends_with(".local")) && url.port().is_some() {
             super::phone_tls::attach(
                 &mut runtime,

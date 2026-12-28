@@ -17,7 +17,7 @@ import {
 } from "../frontend/node_modules/playwright/index.mjs";
 import { startReport, checkRuntime, finishReport, recordFailure } from "./evals/pwa-runtime.mjs";
 import { waitForCommit } from "./validation/pwa-phone-pair.mjs";
-import { capturePhone, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
+import { capturePhone, openChatConnections, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 // Render the desktop QR at its actual CSS size and decode its pixels in
@@ -1268,6 +1268,7 @@ try {
   await checkRuntime("MT-PWA-002", "browser_runtime", async () => {
     await page.locator("#people-tab").click();
     assert.equal(await search.inputValue(), "rECipi");
+    await page.locator("#chats-tab").click();
     await page.locator("#new-chat").click();
     assert.equal(await search.inputValue(), "");
     assert.ok(await search.evaluate((el) => document.activeElement === el));
@@ -1315,7 +1316,8 @@ try {
   if (endpoint) {
     assert.ok(await welcome.isHidden());
     // The signed directory arrives before selecting a conversation.
-    await page.locator("#settings").click();
+    await page.locator("#prefs-tab").click();
+    await page.locator('[data-detail="nodes"]').click();
     const trust = page.locator("#network-roots details");
     await trust.locator("summary").click();
     assert.equal(await trust.count(), 1);
@@ -1352,7 +1354,8 @@ try {
         navigator.locks.request = request;
       }
     });
-    await page.locator("#settings").click();
+    await page.locator("#prefs-tab").click();
+    await page.locator('[data-detail="nodes"]').click();
     await trust.locator("summary").click();
     assert.equal((await trust.locator("code").textContent()).replaceAll(" ", "").toLowerCase(), digest);
     await page.locator("#close").click();
@@ -1381,6 +1384,7 @@ try {
       try { await readGateways(); } catch (error) { return error.message; }
     }), "Invalid desktop directory");
   } finally { alteredReplies.delete("/v1/gateways"); }
+  await page.locator("#people-tab").click();
   console.log("Passed nonce-bound gateway discovery and conditional refresh without a chat.");
   await checkRuntime("MT-PWA-015", "browser_runtime", async () => {
     // A background refresh may clear the status between two Playwright reads.
@@ -1521,7 +1525,14 @@ try {
       "unknown",
     ],
   );
-  await page.locator("#forwarding").tap();
+  assert.equal(await page.locator("main #forwarding, main #refresh, main #nodes").count(), 0);
+  assert.ok(await welcome.isHidden());
+  await page.locator("#settings").tap();
+  await page.locator("#chat-info").waitFor();
+  assert.ok(await page.locator("#connections").isHidden());
+  assert.ok(await page.locator("#app-updates").isHidden());
+  await capture("chat-details");
+  await page.locator("#chat-connection").tap();
   const desktop = page.locator("#nodes li.current");
   await checkRuntime("MT-PWA-007", "browser_runtime", async () => {
     await desktop.getByText("Same-account PC · Loopback").waitFor();
@@ -1539,11 +1550,13 @@ try {
     await page.locator("#details").waitFor({ state: "hidden" });
     assert.equal(
       await page.evaluate(() => document.activeElement.id),
-      "forwarding",
+      "settings",
     );
     await page.locator("#compose:visible").waitFor();
   });
   await capture("empty");
+  const { verifyPhoneRemarks } = await import("./validation/pwa-phone-pair.mjs");
+  await verifyPhoneRemarks(page);
   await checkRuntime("MT-PWA-016", "browser_runtime", async () => {
     await page.locator("#greet").click();
     assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
@@ -1590,11 +1603,7 @@ try {
   await page.locator("#pair button").click();
   await page.locator("#compose:visible").waitFor();
   assert.equal(enrollRequests, enrolled + 2);
-  if (endpoint) {
-    await welcome.waitFor();
-    await page.locator("#skip-network").click();
-    await welcome.waitFor({ state: "hidden" });
-  }
+  assert.ok(await welcome.isHidden());
   await page.locator("#return").click();
   assert.equal(
     await page.locator("#choose input:not([type=search])").count(),
@@ -1603,11 +1612,13 @@ try {
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
+  await page.locator("#people-tab").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
   alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
+  await page.locator("#chats-tab").click();
   await page.locator("#recent").waitFor();
   await page.locator("#people-tab").click();
   assert.ok(await page.locator("#recent").isHidden(), "A removed contact remained in Contacts");
@@ -1617,6 +1628,7 @@ try {
   assert.ok(await page.locator("#no-results").isHidden());
   await page.locator("#clear-search").click();
   alteredReplies.delete("/v1/contacts");
+  await page.locator("#people-tab").click();
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(
@@ -1626,9 +1638,8 @@ try {
           !request.url().includes(hash) && !request.postData()?.includes(hash),
       ),
   );
-  await page.locator("#settings").click();
-  if (!(await linked.isVisible()))
-    await page.locator("#device-settings summary").click();
+  await page.locator("#prefs-tab").click();
+  await page.locator('[data-detail="device-settings"]').click();
   await linked.waitFor();
   await page.locator("#relink").click();
   await capture("relink");
@@ -1832,7 +1843,8 @@ try {
   );
   submitStatus = 502;
   await context.setOffline(false);
-  await page.getByText(/could not forward the message.*502/).waitFor();
+  await page.locator("#send-status").filter({hasText: /Message saved/}).waitFor();
+  assert.match(await page.locator("#connection-issue").textContent(), /could not forward the message.*502/);
   assert.deepEqual(await pending(), second);
   for (const [code, message] of [
     [503, /computer is busy.*503/],
@@ -1842,7 +1854,9 @@ try {
     submitStatus = code;
     // A temporarily unavailable gateway should recover without another tap.
     if (code !== 503) await page.locator("#deliver").click();
-    await page.getByText(message).waitFor();
+    await page.waitForFunction((code) => document.querySelector("#connection-issue").textContent.includes(String(code)), code);
+    assert.match(await page.locator("#connection-issue").textContent(), message);
+    assert.doesNotMatch(await page.locator("#send-status").textContent(), /50\d|403|post office/i);
     assert.equal(
       await page.locator("#forwarding").getAttribute("data-state"),
       code === 403 ? "denied" : "error",
@@ -1875,7 +1889,8 @@ try {
   submitStatus = 0;
   alteredReplies.set("/v1/account-chat", () => "00".repeat(64));
   await page.locator("#deliver").click();
-  await page.getByText(/Invalid desktop response/).waitFor();
+  await page.locator("#send-status").filter({hasText: "Couldn’t verify the response"}).waitFor();
+  assert.equal(await page.locator("#connection-issue").textContent(), "Invalid desktop response");
   assert.deepEqual(await pending(), second);
   await assertManualRetry();
   alteredReplies.delete("/v1/account-chat");
@@ -1906,8 +1921,8 @@ try {
   });
   // Hold automatic checks during one peer append so the base cannot
   // be displaced by an intervening read from the same device.
-  await page.locator("#refresh").waitFor({ state: "visible" });
   await page.locator("#settings").click();
+  await page.locator("#refresh").waitFor({ state: "visible" });
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
@@ -1967,7 +1982,8 @@ try {
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
   });
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.getByText("Invalid desktop response", { exact: true }).waitFor();
+  await page.locator("#send-status").filter({hasText: "Couldn’t verify the response"}).waitFor();
+  assert.equal(await page.locator("#connection-issue").textContent(), "Invalid desktop response");
   alteredReplies.delete("/v1/account-chat");
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
@@ -2075,8 +2091,9 @@ try {
   // A failed foreground check adds a line above the editor. At the
   // bottom, keep the last receipt in view. Identical checks stay silent.
   const checkReplies = async () => {
+    await page.locator("#settings").click();
     await page.locator("#refresh").click();
-    await page.locator("#refresh:enabled").waitFor();
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled && history.state?.view === "chat");
   };
   const gap = () => page.locator("#history").evaluate((el) =>
     el.scrollHeight - el.clientHeight - el.scrollTop);
@@ -2084,7 +2101,8 @@ try {
   challengeStatus = 503;
   try {
     await checkReplies();
-    await page.locator("#send-status").filter({ hasText: /503/ }).waitFor();
+    await page.locator("#send-status").filter({ hasText: /Couldn’t check new messages/ }).waitFor();
+    assert.match(await page.locator("#connection-issue").textContent(), /503/);
     assert.ok(Math.abs(await gap()) <= 1, "Connection notice obscured the latest receipt");
     await page.evaluate(() => {
       window.chatMutations = 0;
@@ -2259,7 +2277,7 @@ try {
     assert.ok(await page.locator("#quote").isHidden());
     // An unchanged inbox read can finish between touchmove and touchend.
     // End the gesture on the original button, as a real touch would.
-    await page.locator("#refresh:enabled").waitFor();
+    await page.locator("#refresh:enabled").waitFor({ state: "attached" });
     await swipe(0, false, false, true);
     await checkReplies();
     assert.ok(
@@ -2427,7 +2445,7 @@ try {
     await translated.goBack();
     await translated.locator("#lookup").waitFor({ state: "hidden" });
     await checkRuntime("MT-PWA-029", "browser_runtime", async () => {
-      await translated.locator("#forwarding").click();
+      await openChatConnections(translated);
       await translated.locator("#office-settings summary").first().click();
       await translated.locator("#route-status").waitFor();
       await capturePhone(translated, "settings-zh");
@@ -2786,7 +2804,12 @@ try {
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await page.locator("#recent time[datetime]").waitFor();
   await checkRuntime("MT-PWA-028", "browser_runtime", async () => {
-    await page.locator('[data-scope="draft"]').click();
+    assert.deepEqual(
+      await page.locator("#scopes button").evaluateAll((buttons) =>
+        buttons.map((button) => button.dataset.scope),
+      ),
+      ["all", "unread"],
+    );
     await page.locator("#recent").waitFor();
     await capture("draft");
     await page.locator('[data-scope="unread"]').click();
@@ -3318,6 +3341,7 @@ try {
     }), gateway);
     await preview.close();
     await sibling.bringToFront();
+    await sibling.locator("#people-tab").click();
     await sibling.locator("#reload-contacts").click();
     await sibling.locator("#reload-contacts:enabled").waitFor();
     assert.equal((await projection(sibling)).device, primary.device);
@@ -3334,7 +3358,10 @@ try {
     await nextMatch(/(browser gateway access revoked)/);
     if (await page.locator("#chat").isVisible())
       await page.locator("#return").click();
-    else await page.locator("#reload-contacts").click();
+    else {
+      await page.locator("#people-tab").click();
+      await page.locator("#reload-contacts").click();
+    }
     // A concurrent chat read can also receive 403. Only the visible directory
     // response proves that the revoked device cannot refresh its contacts.
     await page

@@ -377,7 +377,12 @@ expedites the fallback check. Later failed socket retries keep the existing
 deadline. With office presence enabled, cap the HTTP-only interval at six
 seconds during active renewal. Reuse that pass for an authorized desktop
 recovery read at most once every 30 seconds on backup, or on explicit refresh.
+On desktop socket recovery reuse the authenticated standby read for return.
+Losing notifications alone cannot disqualify a working HTTP route.
 Skip automatic return while any submission or receipt needs the office.
+Coalesce nickname changes with directory hints. On foreground return,
+refresh a missed projection through the existing reader once the desktop
+listener is ready. Defer work while a sheet is open.
 A failed read waits 30 seconds. During bounded automatic send recovery the
 same timer drives the next attempt. Once attempts are exhausted or an
 explicit retry is required, resume normal inbox checks without resubmitting

@@ -173,7 +173,7 @@ discovery covers local and LAN addresses, including `.local` names.
 After linking, tap **Linked · Review connections** to see the number of
 computers and suggested offices. Expand **Show addresses** to check the
 hosts. **Later** dismisses the prompt without disabling automatic routing.
-You can return through **Connection details**. Tap **Verify all node identities**
+You can return through **Settings → Connection settings**. Tap **Verify all node identities**
 to check each listed computer and office before choosing a chat. Review
 the result beside each address. **Verified** confirms a signed response.
 Opening a chat checks mailbox permissions separately. **Check connection**
@@ -183,7 +183,7 @@ Only install a certificate after checking its fingerprint.
 To find nearby LAN offices, refresh contacts while your computer is on the
 same network as the offices. The computer must allow post offices, and the
 offices must have their LAN HTTPS listeners enabled.
-Open **Connection details → LAN certificates** from the contact list to
+Open **Settings → Connection settings → LAN certificates** to
 review certificates shared by your computers and suggested LAN offices.
 Hosts sharing one root appear together. Compare each fingerprint with the
 computer or administrator before installing. Skip working connections.
@@ -220,6 +220,14 @@ contacts with history and a usable signed identity. Hidden or deleted contacts
 are excluded from the desktop directory. **Chats** keeps the last local chat
 available separately. A saved list can be out of date while the desktop is
 unreachable. Refresh contacts after reconnecting.
+
+A private nickname belongs to your account. On an updated paired computer
+and phone, the contact list, search and chat title use the same nickname.
+Tap **…** in the chat to see the original profile name. Enter a **Private
+nickname** and tap **Save**, or clear the field and save to use the original
+name again. The computer must be reachable to confirm the change. If the
+nickname changed on another device, reopen the details to review it first.
+The other person never receives your nickname for them.
 
 ### First connection to a built-in LAN gateway
 
@@ -385,15 +393,16 @@ The account signing key and desktop login credentials stay on the native node.
 ### Send and receive text
 
 Open a recent conversation in **Chats**. To start another, tap the pencil
-beside the bottom tabs and search **Contacts** by name. Your computer supplies
+at the top right and search **Contacts** by profile name or nickname. Your computer supplies
 the contacts. If it is unreachable, the phone can reopen saved conversations.
 No device ID is needed. Inside a conversation, tap Back to show the tabs again.
 
 Open **Settings** to check forwarding nodes, view the paired computer or
-share the app link. To see the automatic route for a chat, open the connection
-bar inside that conversation.
+share the app link. Inside a conversation, tap **…** to view the profile,
+edit a nickname or **Check replies**.
 
-Search **Chats** by name or visible preview. Tap a greeting in an empty
+Search **Chats** by name or visible preview. Unsent text appears as a
+draft in the conversation preview. Reopen the conversation to keep writing. Tap a greeting in an empty
 chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
@@ -402,7 +411,7 @@ Swipe left on a message to quote it, or tap it to copy it or choose **Quote repl
 plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
-Tap the strip under the contact name to see **Forwarding nodes**.
+For troubleshooting, tap **… → Connection settings** to see **Forwarding nodes**.
 **Current** shows the sending route. **Connected** means a node can signal
 changes. The time in milliseconds measures a heartbeat round trip.
 The network label estimates
@@ -413,8 +422,9 @@ separately under the name.
 Back closes the panel first, then returns to **Chats**.
 Find device IDs and the option to link again under **Devices and pairing**.
 
-Type a message and tap **Send**. **Sent to computer** means your paired
-computer accepted the message for delivery. **Delivered** confirms receipt.
+Type a message and tap **Send**. **Sent · awaiting delivery** means a
+computer or office accepted the message. **Delivered** confirms receipt
+by the recipient.
 The other person replies in the usual conversation. Keep the chat open to
 check for replies. The chat shows the latest 32 messages. Tap **Earlier messages**
 when available to browse up to 256 older messages saved on this installation,
@@ -448,12 +458,12 @@ status while connected. You may still need to trust a LAN certificate.
 If you linked before automatic setup, tap **Verify all listed offices and
 route automatically** once to enable these checks.
 
-For offline custody, open **Connection details → Post-office access**.
+For offline custody, open **… → Connection settings → Post-office access**.
 While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
 Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
 An unavailable computer leaves the last verified list in place.
-Tap the route under the contact name, then **Set up automatic routing** if offered. Review the addresses suggested by
+Tap **Set up automatic routing** if offered. Review the addresses suggested by
 your paired computer. Verify all listed offices at once or tap **Connect**
 beside one address. This checks access for this chat and can submit a LAN
 mailbox request. An unavailable office does not remove working backups.
@@ -480,8 +490,8 @@ The private device name stays separate. If the phone has no saved account
 name after an update, it checks once with the paired computer while the
 office chat is open. Messages can still travel through the office while the
 computer is offline. After changing your account name, open
-a chat through **My PC** to refresh it. Putting the app in the background stops renewal. **Held by post office**
-means the office has a copy and delivery is still pending. If both people sent
+a chat through **My PC** to refresh it. Putting the app in the background stops renewal. An office can hold a
+copy while the message shows **Sent · awaiting delivery**. If both people sent
 before either received the first message, keep the chat open while it recovers.
 After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.

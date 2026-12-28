@@ -612,6 +612,7 @@ pub struct RuntimeEvents {
 /// before reopening its stores. Drop only requests best-effort cancellation.
 pub struct NodeRuntime {
     pub(crate) phone_link: Option<crate::browser_gateway::PhoneLink>,
+    pub(crate) phone_remarks: Option<Arc<dyn crate::browser_gateway::PhoneRemarks>>,
     pub(crate) phone_exclusions: Option<crate::browser_gateway::PhoneExclusions>,
     node: Arc<Node>,
     roster: Arc<Mutex<Roster>>,
@@ -1244,6 +1245,7 @@ impl NodeRuntime {
                 participant,
                 account_path: dir.join("account.keystore"),
                 phone_link: None,
+                phone_remarks: None,
                 phone_exclusions: None,
                 password: password.to_string(),
             })

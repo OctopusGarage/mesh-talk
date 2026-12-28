@@ -132,26 +132,20 @@
         <button
           class="icon"
           id="settings"
-          aria-label="Connection details"
+          aria-label="Settings"
+          aria-haspopup="dialog"
+          aria-controls="details"
           disabled
         >
           <svg><use href="#dots" /></svg>
         </button>
-        <div id="route-bar">
-          <button
-            id="forwarding"
-            aria-haspopup="dialog"
-            aria-controls="details"
-            hidden
-          >
-            <svg aria-hidden="true"><use href="#route-icon" /></svg
-            ><strong></strong><span></span
-            ><svg aria-hidden="true"><use href="#back" /></svg>
-          </button>
-          <button class="icon" id="refresh" aria-label="Check replies">
-            <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
-          </button>
-        </div>
+        <button id="new-chat" class="icon" hidden aria-label="New chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4L19 2l3 3-9 9-4 1Zm8-11 3 3"
+            />
+          </svg>
+        </button>
       </header>
       <aside id="update-banner" hidden aria-live="polite">
         <span id="update-note"></span>
@@ -362,9 +356,6 @@
           <button aria-pressed="false" data-scope="unread" data-zh="未读">
             Unread
           </button>
-          <button aria-pressed="false" data-scope="draft" data-zh="草稿">
-            Drafts
-          </button>
         </div>
         <p id="scope-empty" role="status" hidden></p>
         <h2 id="recent-heading" data-zh="最近聊天">Recent</h2>
@@ -397,21 +388,23 @@
           <summary data-zh="找不到电脑上的联系人？">
             Missing a contact from your computer?
           </summary>
-          <p data-zh="试试对方的原名。你在电脑上设置的备注只保存在电脑上。">
-            Search by profile name. Nicknames you set on your computer stay
-            there.
+          <p
+            data-zh="试试对方的原名或备注。与电脑连接时，同一账号的备注会自动同步。"
+          >
+            Search by profile name or nickname. Nicknames sync with your linked
+            computer when connected.
           </p>
           <p
             data-zh="手机只能列出有已验证设备的联系人。如果电脑上只剩聊天记录，请等对方和电脑都在线后，再刷新通讯录。"
           >
             Each contact needs a verified device. If your computer only has
-            their chat history, refresh contacts when both your computer and
-            the contact are online.
+            their chat history, refresh contacts when both your computer and the
+            contact are online.
           </p>
         </details>
       </section>
       <section id="preferences" class="setup" hidden>
-        <h2 data-zh="已配对电脑">Paired computer</h2>
+        <h2 data-zh="设备与连接">Devices and connections</h2>
         <div class="pref-group">
           <button data-detail="device-settings">
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -419,7 +412,7 @@
               <path d="M8 21h8m-4-3v3" />
             </svg>
             <span
-              ><strong id="computer-name" dir="auto"></strong
+              ><strong data-zh="我的电脑">My computer</strong
               ><small data-zh="设备信息与重新配对"
                 >Devices and pairing</small
               ></span
@@ -429,7 +422,12 @@
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <use href="#route-icon" />
             </svg>
-            <span data-zh="转发节点">Forwarding nodes</span>
+            <span
+              ><strong data-zh="连接与诊断">Connection settings</strong>
+              <small data-zh="自动切换 · 查看连接状态"
+                >Automatic switching and diagnostics</small
+              ></span
+            >
           </button>
         </div>
         <h2 data-zh="应用">App</h2>
@@ -509,13 +507,6 @@
             ><span data-common="settings.title" data-zh="设置">Settings</span>
           </button>
         </div>
-        <button id="new-chat" aria-label="New chat">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path
-              d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4L19 2l3 3-9 9-4 1Zm8-11 3 3"
-            />
-          </svg>
-        </button>
       </nav>
       <section id="chat" hidden>
         <div id="lookup" hidden>
@@ -662,215 +653,274 @@
     </dialog>
     <dialog id="details" aria-labelledby="details-title">
       <div class="bar">
-        <strong id="details-title" data-zh="连接详情">Connection details</strong
+        <strong id="details-title">Settings</strong
         ><button class="icon" id="close" aria-label="Close">
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
-      <section id="network-summary" hidden>
-        <h2 data-zh="同账号电脑与推荐邮局">
-          Your computers and suggested offices
-        </h2>
-        <p id="network-counts"></p>
-        <button id="verify-network" type="button" data-zh="验证全部节点身份">
-          Verify all node identities
-        </button>
-        <p id="network-result" role="status" hidden></p>
-        <details>
-          <summary data-zh="查看地址">Show addresses</summary>
-          <ul id="network-addresses"></ul>
-        </details>
-        <p
-          data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。"
-        >
-          Open a chat to check suggested offices. Only approved offices join
-          automatic routing.
-        </p>
-      </section>
-      <section id="network-trust" hidden>
-        <h2 data-zh="局域网证书">LAN certificates</h2>
-        <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
-          Install each verified certificate once. Skip devices that already
-          connect.
-        </p>
-        <div id="network-roots"></div>
-      </section>
-      <section id="nodes" hidden>
-        <h2 data-zh="转发节点">Forwarding nodes</h2>
-        <ul></ul>
-        <p
-          data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
-        >
-          The sending route is automatic. Connected nodes can signal changes.
-          Contact presence and delivery are shown separately.
-        </p>
-      </section>
-      <button
-        id="sync-access"
-        type="button"
-        data-zh="电脑同步授权"
-        aria-expanded="false"
-        aria-controls="grant-panel"
-        hidden
-      >
-        Computer sync access
-      </button>
-      <p id="history-sync" role="status" hidden></p>
-      <button id="setup-offices" hidden data-zh="离开电脑也能聊 · 设置自动选路">
-        Chat away from your PC · Set up automatic routing
-      </button>
-      <details id="office-settings" hidden>
-        <summary data-zh="邮局设置">Post-office access</summary>
-        <details id="alerts">
-          <summary data-zh="公网邮局提醒与通行密钥">
-            Public office alerts and passkeys
-          </summary>
-          <p
-            data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
-          >
-            Private alerts for this chat’s mailbox activity, including receipts.
-            A passkey protects notification setup on this device at this office.
-          </p>
-          <button data-op="status" data-zh="查看状态">Check status</button>
-          <button data-op="subscribe" data-zh="开启提醒">Enable alerts</button>
-          <button data-op="unsubscribe" data-zh="关闭提醒">Mute alerts</button>
-          <button data-op="test" data-zh="发送测试通知">Send test</button>
-          <button data-op="switch" data-zh="停用原邮局推送">
-            Stop previous push subscription
-          </button>
-          <button data-op="register" data-zh="添加邮局通行密钥">
-            Add office passkey
-          </button>
-          <button data-op="remove" data-zh="移除邮局通行密钥">
-            Remove office passkey
-          </button>
-          <p id="alert-status" role="status"></p>
-        </details>
-        <div id="hosted-office"></div>
-        <p id="route-status" role="status"></p>
-
-        <button
-          type="button"
-          id="refresh-offices"
-          data-zh="从我的电脑更新邮局列表"
-        >
-          Refresh offices from my PC
-        </button>
-        <p id="hint-status" role="status" hidden></p>
-        <div id="suggested-offices" hidden>
-          <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
-          <p
-            data-zh="已授权账号的邮局自动接入，无需逐个聊天申请。首次使用局域网邮局时，按提示信任证书。受限邮局可单独接入。应用在前台时共享在线状态。电脑恢复可用且通过验证后，手机可自动切回电脑。"
-          >
-            Offices that trust your account connect automatically across chats.
-            Follow certificate setup for LAN offices. Restricted offices can be
-            connected separately. Connected offices receive your presence while
-            the app is open. Your phone can automatically switch back to the computer once it is reachable and verified.
-          </p>
-          <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
-            Verify all listed offices and route automatically
-          </button>
-          <p id="setup-result" role="status" hidden></p>
-          <div id="office-options"></div>
+      <section id="chat-info" hidden>
+        <div id="chat-profile">
+          <span class="avatar" id="profile-avatar" aria-hidden="true"></span>
+          <strong id="profile-name" dir="auto"></strong>
         </div>
-
-        <label id="office-picker" hidden
-          ><span data-zh="已保存的邮局">Saved post office</span>
-          <select id="offices"></select>
-        </label>
-        <div id="office-actions" hidden>
-          <h3 data-zh="自动选路">Automatic routing</h3>
-          <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
-            Authorized nodes connect automatically. Each message uses one
-            sending route.
-          </p>
-
-          <button
-            id="use-backup"
-            hidden
-            type="button"
-            data-zh="将此邮局加入自动选路"
+        <form id="nickname-form">
+          <label for="nickname" data-zh="备注 · 仅自己可见"
+            >Private nickname</label
           >
-            Add this office to automatic routing
-          </button>
-
-          <h3 data-zh="手动收发">Manual transfer</h3>
-          <small id="transfer-host"></small>
-          <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
-            Deposit pending messages
-          </button>
-          <button id="pull-mail" data-zh="检查邮局回复" type="button">
-            Check post-office replies
-          </button>
-        </div>
-        <details id="manual-office">
-          <summary data-zh="手动添加邮局">Add an office manually</summary>
-          <form id="office-form">
-            <label
-              ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
-              <input
-                type="url"
-                id="office-url"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                placeholder="https://office.example"
-                required
-            /></label>
-            <label
-              ><span data-zh="邮局签名公钥">Post-office signing key</span>
-              <input
-                id="office-key"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                aria-describedby="key-hint"
-                pattern="[0-9a-f]{64}"
-                required
-            /></label>
-            <small
-              id="key-hint"
-              data-zh="从邮局管理员处获取 64 位小写十六进制公钥。"
-              >Use the 64 lowercase hex characters from the office
-              administrator.</small
+          <div>
+            <input
+              id="nickname"
+              dir="auto"
+              autocomplete="off"
+              maxlength="512"
+              enterkeyhint="done"
+            />
+            <button
+              class="primary"
+              id="save-nickname"
+              type="submit"
+              data-zh="保存"
+              disabled
             >
-            <button data-zh="验证并保存邮局">
-              Verify and save post office
+              Save
             </button>
-          </form>
-          <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
-            Show mailbox grant details
-          </button>
-          <button
-            id="history-grant"
-            data-zh="查看电脑同步邮箱授权信息"
-            type="button"
-          >
-            Show computer sync grant
-          </button>
-          <div id="grant-panel" hidden>
-            <small
-              id="grant-help"
-              hidden
-              data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
-              >This identifies your device and chat. Share only with a trusted
-              office administrator.</small
-            >
-            <textarea
-              id="grant-data"
-              readonly
-              hidden
-              aria-label="Mailbox grant details"
-            ></textarea>
-            <button id="copy-grant" type="button" data-zh="复制授权信息">
-              Copy grant
-            </button>
-            <small role="status" id="grant-result"></small>
           </div>
+          <small id="nickname-result" role="status"></small>
+        </form>
+        <div class="pref-group">
+          <button id="refresh" aria-label="Check replies">
+            <svg aria-hidden="true">
+              <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+            </svg>
+            <span data-zh="检查新消息">Check replies</span>
+          </button>
+          <button id="chat-connection">
+            <svg aria-hidden="true"><use href="#route-icon" /></svg>
+            <span data-zh="连接与诊断">Connection settings</span>
+          </button>
+        </div>
+      </section>
+      <div id="connections" hidden>
+        <div id="forwarding" hidden>
+          <svg aria-hidden="true"><use href="#route-icon" /></svg>
+          <strong></strong><span></span>
+        </div>
+        <p id="connection-issue"></p>
+        <section id="nodes" hidden>
+          <h2 data-zh="转发节点">Forwarding nodes</h2>
+          <ul></ul>
+          <p
+            data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
+          >
+            The sending route is automatic. Connected nodes can signal changes.
+            Contact presence and delivery are shown separately.
+          </p>
+        </section>
+        <button
+          id="sync-access"
+          type="button"
+          data-zh="电脑同步授权"
+          aria-expanded="false"
+          aria-controls="grant-panel"
+          hidden
+        >
+          Computer sync access
+        </button>
+        <p id="history-sync" role="status" hidden></p>
+        <button
+          id="setup-offices"
+          hidden
+          data-zh="离开电脑也能聊 · 设置自动选路"
+        >
+          Chat away from your PC · Set up automatic routing
+        </button>
+        <details id="office-settings" hidden>
+          <summary data-zh="邮局设置">Post-office access</summary>
+          <details id="alerts">
+            <summary data-zh="公网邮局提醒与通行密钥">
+              Public office alerts and passkeys
+            </summary>
+            <p
+              data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
+            >
+              Private alerts for this chat’s mailbox activity, including
+              receipts. A passkey protects notification setup on this device at
+              this office.
+            </p>
+            <button data-op="status" data-zh="查看状态">Check status</button>
+            <button data-op="subscribe" data-zh="开启提醒">
+              Enable alerts
+            </button>
+            <button data-op="unsubscribe" data-zh="关闭提醒">
+              Mute alerts
+            </button>
+            <button data-op="test" data-zh="发送测试通知">Send test</button>
+            <button data-op="switch" data-zh="停用原邮局推送">
+              Stop previous push subscription
+            </button>
+            <button data-op="register" data-zh="添加邮局通行密钥">
+              Add office passkey
+            </button>
+            <button data-op="remove" data-zh="移除邮局通行密钥">
+              Remove office passkey
+            </button>
+            <p id="alert-status" role="status"></p>
+          </details>
+          <div id="hosted-office"></div>
+          <p id="route-status" role="status"></p>
+
+          <button
+            type="button"
+            id="refresh-offices"
+            data-zh="从我的电脑更新邮局列表"
+          >
+            Refresh offices from my PC
+          </button>
+          <p id="hint-status" role="status" hidden></p>
+          <div id="suggested-offices" hidden>
+            <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
+            <p
+              data-zh="已授权账号的邮局自动接入，无需逐个聊天申请。首次使用局域网邮局时，按提示信任证书。受限邮局可单独接入。应用在前台时共享在线状态。电脑恢复可用且通过验证后，手机可自动切回电脑。"
+            >
+              Offices that trust your account connect automatically across
+              chats. Follow certificate setup for LAN offices. Restricted
+              offices can be connected separately. Connected offices receive
+              your presence while the app is open. Your phone can automatically
+              switch back to the computer once it is reachable and verified.
+            </p>
+            <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
+              Verify all listed offices and route automatically
+            </button>
+            <p id="setup-result" role="status" hidden></p>
+            <div id="office-options"></div>
+          </div>
+
+          <label id="office-picker" hidden
+            ><span data-zh="已保存的邮局">Saved post office</span>
+            <select id="offices"></select>
+          </label>
+          <div id="office-actions" hidden>
+            <h3 data-zh="自动选路">Automatic routing</h3>
+            <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
+              Authorized nodes connect automatically. Each message uses one
+              sending route.
+            </p>
+
+            <button
+              id="use-backup"
+              hidden
+              type="button"
+              data-zh="将此邮局加入自动选路"
+            >
+              Add this office to automatic routing
+            </button>
+
+            <h3 data-zh="手动收发">Manual transfer</h3>
+            <small id="transfer-host"></small>
+            <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+              Deposit pending messages
+            </button>
+            <button id="pull-mail" data-zh="检查邮局回复" type="button">
+              Check post-office replies
+            </button>
+          </div>
+          <details id="manual-office">
+            <summary data-zh="手动添加邮局">Add an office manually</summary>
+            <form id="office-form">
+              <label
+                ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
+                <input
+                  type="url"
+                  id="office-url"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  placeholder="https://office.example"
+                  required
+              /></label>
+              <label
+                ><span data-zh="邮局签名公钥">Post-office signing key</span>
+                <input
+                  id="office-key"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  aria-describedby="key-hint"
+                  pattern="[0-9a-f]{64}"
+                  required
+              /></label>
+              <small
+                id="key-hint"
+                data-zh="从邮局管理员处获取 64 位小写十六进制公钥。"
+                >Use the 64 lowercase hex characters from the office
+                administrator.</small
+              >
+              <button data-zh="验证并保存邮局">
+                Verify and save post office
+              </button>
+            </form>
+            <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
+              Show mailbox grant details
+            </button>
+            <button
+              id="history-grant"
+              data-zh="查看电脑同步邮箱授权信息"
+              type="button"
+            >
+              Show computer sync grant
+            </button>
+            <div id="grant-panel" hidden>
+              <small
+                id="grant-help"
+                hidden
+                data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
+                >This identifies your device and chat. Share only with a trusted
+                office administrator.</small
+              >
+              <textarea
+                id="grant-data"
+                readonly
+                hidden
+                aria-label="Mailbox grant details"
+              ></textarea>
+              <button id="copy-grant" type="button" data-zh="复制授权信息">
+                Copy grant
+              </button>
+              <small role="status" id="grant-result"></small>
+            </div>
+          </details>
+          <p role="status" id="office-status"></p>
+          <aside class="connection-guide" hidden id="office-guide"></aside>
         </details>
-        <p role="status" id="office-status"></p>
-        <aside class="connection-guide" hidden id="office-guide"></aside>
-      </details>
+        <section id="network-summary" hidden>
+          <h2 data-zh="同账号电脑与推荐邮局">
+            Your computers and suggested offices
+          </h2>
+          <p id="network-counts"></p>
+          <button id="verify-network" type="button" data-zh="验证全部节点身份">
+            Verify all node identities
+          </button>
+          <p id="network-result" role="status" hidden></p>
+          <details>
+            <summary data-zh="查看地址">Show addresses</summary>
+            <ul id="network-addresses"></ul>
+          </details>
+          <p
+            data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。"
+          >
+            Open a chat to check suggested offices. Only approved offices join
+            automatic routing.
+          </p>
+        </section>
+        <section id="network-trust" hidden>
+          <h2 data-zh="局域网证书">LAN certificates</h2>
+          <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
+            Install each verified certificate once. Skip devices that already
+            connect.
+          </p>
+          <div id="network-roots"></div>
+        </section>
+      </div>
       <section id="app-updates">
         <h2 data-zh="版本与离线资源">Updates and offline access</h2>
         <small id="app-build"></small>

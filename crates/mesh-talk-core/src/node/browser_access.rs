@@ -85,6 +85,7 @@ struct DirectoryDevice {
 type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
 
 pub struct BrowserAccess {
+    pub(crate) remarks: Option<Arc<dyn crate::browser_gateway::PhoneRemarks>>,
     pub(crate) exclusions: Option<crate::browser_gateway::PhoneExclusions>,
     offices: Vec<OfficeHint>,
     lan: lan::Discovery,
@@ -137,6 +138,7 @@ impl BrowserAccess {
                 }),
         );
         Self {
+            remarks: None,
             exclusions: None,
             lan: Default::default(),
             directory_offices: Mutex::new((offices.clone(), Default::default())),
@@ -459,14 +461,21 @@ impl BrowserAccess {
             .await;
         // Host policy can read disk. Do not hold grants, privacy or the
         // roster while waiting. A failed read must not reveal hidden rows.
-        let excluded = if let Some(read) = self.exclusions.clone() {
+        let (excluded, remarks) = if let Some(read) = self.exclusions.clone() {
+            let store = self.remarks.clone();
             let unavailable =
                 || super::NodeError::Authorization("phone directory unavailable".into());
             let node = self.node.clone();
             node.runtime_work
                 .admit()
                 .ok_or_else(unavailable)?
-                .spawn_blocking(move || read(&node))
+                .spawn_blocking(move || {
+                    let excluded = read(&node)?;
+                    // A locked or unavailable host withholds remarks. A missing
+                    // projection is different from an explicit removal.
+                    let remarks = store.and_then(|s| s.snapshot().ok());
+                    Ok::<_, String>((excluded, remarks))
+                })
                 .await
                 .map_err(|_| unavailable())?
                 .into_inner()
@@ -532,6 +541,36 @@ impl BrowserAccess {
         } else {
             None
         };
+        // Seal private remarks only for this phone, in verified page order.
+        // Never mix them into public peer announcements, office hints or logs.
+        let sealed_remarks = if let Some(remarks) = remarks {
+            let names: Vec<_> = proofs
+                .iter()
+                .map(|p| {
+                    p.account_id()
+                        .and_then(|id| remarks.get(&id))
+                        .filter(|alias| alias.len() <= 1024 && alias.chars().count() <= 256)
+                })
+                .collect();
+            let body = serde_json::json!([
+                "mesh-talk-phone-remarks-v1",
+                hex::encode(nonce),
+                proofs.iter().map(|p| &p.user_id).collect::<Vec<_>>(),
+                names
+            ]);
+            Some(hex::encode(
+                crate::dm::seal(
+                    &self.node.identity,
+                    &device.x25519_pub,
+                    body.to_string().as_bytes(),
+                )
+                .map_err(|_| {
+                    super::NodeError::Authorization("phone projection unavailable".into())
+                })?,
+            ))
+        } else {
+            None
+        };
         let records: Vec<_> = proofs
             .into_iter()
             .map(|proof| {
@@ -587,7 +626,7 @@ impl BrowserAccess {
         ]);
         let page_proof = self.node.identity.sign(page.to_string().as_bytes());
         Ok(
-            serde_json::json!({"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 

@@ -43,7 +43,7 @@
         "crates/mesh-talk-core/src/browser_gateway.rs"
       ],
       "rust": [
-        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "runtime_bootstrap::phone_tls::tests::", "contact_policy::deletion::tests::"]},
+        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "runtime_bootstrap::phone_tls::tests::", "contact_policy::deletion::tests::", "favorites::batch_tests::phone_remark"]},
         {
           "package": "mesh-talk-core",
           "filters": ["device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off", "invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "node::browser_access::lan::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
@@ -55,6 +55,10 @@
         "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
+          {
+            "name": "Only authorized phones can read sealed private nicknames for verified contacts or edit the same desktop account preferences. Reject hidden targets, stale edits and retired runtimes. Keep the signed profile searchable and diagnostics outside the chat.",
+            "reference": "docs/help/topics/link-devices.md#send-and-receive-text"
+          },
           {
             "name": "A fresh local announcement permits an authenticated LAN listener query only while relay policy allows it. A routed candidate or wrong-host root cannot become a LAN suggestion.",
             "reference": "docs/network/post-office-federation.md#provision-an-office"

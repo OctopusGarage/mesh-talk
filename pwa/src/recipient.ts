@@ -22,6 +22,7 @@ export function activeDesktop(binding: Binding): Binding {
     : binding;
 }
 interface ContactReply {
+  remarks?: unknown;
   next?: string | null;
   pageProof?: string;
   records: Announcement[];
@@ -42,12 +43,15 @@ export interface Announcement extends PublicDevice {
   avatar?: unknown;
 }
 export interface Contact extends Peer {
+  // Private to the linked account. Undefined is a legacy host, null a clear.
+  remark?: string | null;
   name: string;
   device: string;
   avatarRevision?: string;
   avatar?: string | null;
 }
 interface Directory {
+  remarks?: (string | null)[];
   next?: string | null;
   offices: unknown[];
   desktops: Gateway[];
@@ -371,19 +375,20 @@ export async function listContacts(
         .filter((p) => p.avatarRevision)
         .map((p) => [p.account, p.avatarRevision]),
     );
-    const { records, nonce, gateway, desktops, offices, next } = await lookup(
-      undefined,
-      Object.keys(avatars).length ? avatars : undefined,
-      after,
-      read && { ...read, source },
-    );
+    const { records, nonce, gateway, desktops, offices, next, remarks } =
+      await lookup(
+        undefined,
+        Object.keys(avatars).length ? avatars : undefined,
+        after,
+        read && { ...read, source },
+      );
     read?.guard();
     if (source && hex(gateway) !== source)
       throw Error("Desktop changed during directory refresh");
     source = hex(gateway);
     if (!Array.isArray(records) || records.length > 64)
       throw Error("Recipient identity mismatch");
-    for (const record of records) {
+    for (const [index, record] of records.entries()) {
       read?.guard();
       const peer = await verifyRecipient(record, record.user_id);
       const projection = utf8(
@@ -405,6 +410,8 @@ export async function listContacts(
         throw Error("Recipient signature verification failed");
       if (record.online === true) online.add(peer.account);
       const saved = known.get(peer.account);
+      if (remarks) peer.remark = remarks[index];
+      else if (saved?.remark !== undefined) peer.remark = saved.remark;
       if (saved?.avatarRevision)
         Object.assign(peer, {
           avatar: saved.avatar,
@@ -597,7 +604,7 @@ async function lookup(
   };
   read?.guard();
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
-  const { records, gateways, offices, gatewayProof, next, pageProof } =
+  const { records, gateways, offices, gatewayProof, next, pageProof, remarks } =
     await post(binding.gateway, "/v1/contacts", request).catch((error) => {
       read?.guard();
       // Older gateways reject a large revision map before consuming the nonce.
@@ -656,9 +663,48 @@ async function lookup(
       throw Error("Invalid desktop directory");
   }
   const desktops = parseDesktops(binding, gateways);
+  let names: (string | null)[] | undefined;
+  if (remarks != null) {
+    try {
+      if (
+        typeof remarks !== "string" ||
+        remarks.length > 256 * 1024 ||
+        !Array.isArray(records) ||
+        records.length > 64
+      )
+        throw Error();
+      const plain = await openCommand(
+        device,
+        binding.source,
+        unhex(remarks, remarks.length / 2),
+      );
+      const [tag, query, ids, values] = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(plain),
+      );
+      if (
+        tag !== "mesh-talk-phone-remarks-v1" ||
+        query !== hex(nonce) ||
+        JSON.stringify(ids) !== JSON.stringify(records.map((r) => r.user_id)) ||
+        !Array.isArray(values) ||
+        values.length !== records.length ||
+        values.some(
+          (value) =>
+            value !== null &&
+            (typeof value !== "string" ||
+              Array.from(value).length > 256 ||
+              utf8(value).length > 1024),
+        )
+      )
+        throw Error();
+      names = values;
+    } catch {
+      throw Error("Invalid desktop directory");
+    }
+  }
   return {
     desktops,
     offices,
+    remarks: names,
     records,
     next,
     nonce: Uint8Array.from(nonce),
@@ -668,7 +714,27 @@ async function lookup(
 
 import { sealCommand, openCommand } from "./receipt.js";
 const accountDomain = utf8("mesh-talk-phone-account-v1");
-export async function accountChat(
+export async function saveRemark(
+  peer: Contact,
+  owner: Binding,
+  value: string,
+  guard: () => void,
+) {
+  if (peer.remark === undefined) throw Error("Contact unavailable");
+  const { result } = await accountCommand(
+    peer,
+    undefined,
+    undefined,
+    owner,
+    undefined,
+    undefined,
+    guard,
+    { previous: peer.remark ?? "", value },
+  );
+  if (result.remarkSaved !== true) throw Error("Invalid desktop response");
+}
+
+async function accountCommand(
   peer: Pick<Contact, "device" | "account">,
   send?: SendText & { desktop: Gateway; beforeSubmit: () => Promise<void> },
   copies?: SentCopy[],
@@ -676,7 +742,8 @@ export async function accountChat(
   version?: string,
   previous?: HistoryRow[],
   guard?: () => void,
-): Promise<AccountReply> {
+  remark?: { previous: string; value: string },
+) {
   // Profile and history reads also cross the asynchronous signing boundary.
   // Sending and copying use their own durable submission policy.
   function beforeRequest() {
@@ -717,6 +784,7 @@ export async function accountChat(
         JSON.stringify({
           target: peer.device,
           account: peer.account,
+          remark,
           send: send && { id: send.id, text: send.text },
           copies,
           knownHistory,
@@ -765,12 +833,38 @@ export async function accountChat(
       throw Error();
     const result: Omit<AccountReply, "messages"> & {
       messages: (number | HistoryRow)[];
+      remarkSaved?: boolean;
     } = JSON.parse(
       new TextDecoder().decode(bytes.subarray(accountDomain.length)),
     );
+    if (result.nonce !== hex(nonce) || result.account !== peer.account)
+      throw Error();
+    return { result, knownHistory };
+  } catch {
+    throw Error("Invalid desktop response");
+  }
+}
+
+export async function accountChat(
+  peer: Pick<Contact, "device" | "account">,
+  send?: SendText & { desktop: Gateway; beforeSubmit: () => Promise<void> },
+  copies?: SentCopy[],
+  expectedBinding?: Binding,
+  version?: string,
+  previous?: HistoryRow[],
+  guard?: () => void,
+): Promise<AccountReply> {
+  const { result, knownHistory } = await accountCommand(
+    peer,
+    send,
+    copies,
+    expectedBinding,
+    version,
+    previous,
+    guard,
+  );
+  try {
     if (
-      result.nonce !== hex(nonce) ||
-      result.account !== peer.account ||
       typeof result.online !== "boolean" ||
       typeof result.delivered !== "boolean" ||
       !Array.isArray(result.messages) ||

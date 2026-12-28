@@ -2866,8 +2866,19 @@ invitation never invalidates a saved binding. A linked phone opens its last
 chat or a signed contact picker. The authenticated contacts request has its
 own signature domain and consumes a fresh challenge. Return at most one
 current native announcement per other eligible account, newest first, up to
-64, without IP addresses, saved aliases or history. A tap rechecks the exact
-device and account via the existing recipient lookup before opening a chat.
+64 per page, without IP addresses, saved aliases or history in the public
+identity. A tap rechecks the exact device and account via the existing
+recipient lookup before opening a chat.
+
+The paired desktop owns private contact nicknames. Return them separately,
+sealed to the authorized phone and bound to the challenge and ordered
+verified devices. The phone caches the projection in its encrypted directory.
+A nickname edit compares the previous value at the desktop before committing
+to the same account preferences used by the desktop UI. Preserve the signed
+profile name for verification and search. Never publish nicknames to contacts.
+Keep routine routing automatic. The PWA chat shows identity, conversation
+and delivery progress. Put node state and troubleshooting in connection
+settings, reachable from Settings and the chat details sheet.
 
 Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In

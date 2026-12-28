@@ -1100,6 +1100,13 @@ Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
 while idle. Verify selected candidate types and stopped tracks in the
 [phone call fixture](network/post-office-federation.md#foreground-phone-notifications).
 
+Use the phone directory request for private nicknames. A desktop reads
+at most one bounded favorites snapshot per page (8 MiB maximum) on the
+existing blocking lane. Return at most 64 names of 256 characters and
+1024 bytes each. Reuse the encrypted directory and the coalesced directory
+wake on change. No additional idle reader or timer. The enrollment fixture
+checks name lookup, edits, removal and no retained nodes after tab changes.
+
 On the phone, share identity restoration and a foreground database handle.
 Close idle borrowed connections on hide. No background polling is required.
 Scope queue queries to the account or conversation. Keep 32 visible messages

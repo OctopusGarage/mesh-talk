@@ -50,6 +50,7 @@ import { fingerprint, hex, unhex } from "./wire.js";
 import {
   GatewayError,
   accountChat,
+  saveRemark,
   findRecipient,
   legacyOfficeHints,
   listContacts,
@@ -190,7 +191,7 @@ function $(
     | "compatibility-refresh"
     | "compatibility-dismiss"
     | "settings"
-    | "forwarding"
+    | "save-nickname"
     | "refresh"
     | "later"
     | "upgrade"
@@ -237,7 +238,13 @@ function $(
     | "relink",
 ): HTMLElementTagNameMap["button"];
 function $(
-  id: "chat-search" | "query" | "office-url" | "office-key" | "public-address",
+  id:
+    | "nickname"
+    | "chat-search"
+    | "query"
+    | "office-url"
+    | "office-key"
+    | "public-address",
 ): HTMLElementTagNameMap["input"];
 function $(
   id: "invitation" | "message-text" | "selection" | "grant-data",
@@ -312,10 +319,10 @@ const labels = Object.entries({
   dock: "主导航",
   "new-chat": "发起聊天",
   return: "返回",
-  settings: "连接详情",
+  settings: "设置",
   close: "关闭",
   send: "发送",
-  refresh: "检查回复",
+  refresh: "检查新消息",
   "reload-contacts": "刷新联系人",
   "grant-data": "邮箱授权信息",
   "reply-list": "最近消息",
@@ -532,14 +539,13 @@ function selectRoot(index: number, reset = false) {
     if (i === index) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  $("destinations").style.setProperty("--tab", String(index));
   $("title").textContent = destinations[index].textContent.trim();
   $("preferences").hidden = index !== 2;
-  $("new-chat").hidden = index === 2;
-  $("choose").hidden =
-    $("reload-contacts").hidden =
-    $("settings").hidden =
-      index === 2;
+  $("new-chat").hidden = index !== 0;
+  $("choose").hidden = index === 2;
+  $("reload-contacts").hidden = index !== 1;
+  $("settings").hidden = true;
+  if (index !== 0) dismissWelcome();
   if (index === 2) {
     void navigator.storage
       ?.estimate?.()
@@ -556,7 +562,6 @@ function selectRoot(index: number, reset = false) {
           );
       })
       .catch(() => {});
-    $("computer-name").textContent = new URL(required(linked).gateway).host;
   } else {
     $("choose").classList.toggle("directory", index === 1);
     orderContacts();
@@ -584,9 +589,7 @@ for (const button of $("preferences").querySelectorAll<HTMLElement>(
 )) {
   button.onclick = () => {
     const target = $(required(button.dataset.detail));
-    openDetails(button);
-    if (target instanceof HTMLDetailsElement) target.open = true;
-    target.scrollIntoView({ block: "nearest" });
+    openDetails(button, target.id);
   };
 }
 let returning = false,
@@ -625,10 +628,16 @@ function show(next: string) {
   tools.enter(recipient && chatKey(recipient));
   updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
-  $("settings").hidden = false;
+  $("new-chat").hidden = true;
   $("dock").hidden = next !== "choose";
   $("preferences").hidden = true;
   const chatting = next === "chat";
+  $("settings").hidden = next === "choose";
+  $("settings").setAttribute(
+    "aria-label",
+    chatting ? t("More", "更多") : t("Settings", "设置"),
+  );
+  if (chatting) dismissWelcome();
   if (chatting && !recipient) throw Error("Choose a verified recipient first");
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
@@ -636,7 +645,7 @@ function show(next: string) {
   $("reload-contacts").hidden = next !== "choose";
   $("title").textContent =
     chatting && recipient
-      ? recipient.name
+      ? displayName(recipient)
       : next === "choose"
         ? t("Chats", "聊天")
         : "Mesh Talk";
@@ -659,7 +668,7 @@ function show(next: string) {
       $("avatar").textContent =
       required($("recent").querySelector<HTMLElement>(".avatar")).textContent =
         initial;
-    required($("recent").querySelector("strong")).textContent = recipient.name;
+    labelContact(required($("recent").querySelector("strong")), recipient);
     for (const avatar of [
       $("avatar"),
       $("empty-avatar"),
@@ -707,7 +716,7 @@ function connection(presence?: boolean | number) {
   panel.refresh();
   const remaining = typeof presence === "number" ? presence - Date.now() : 0;
   const label =
-    !navigator.onLine || presence === false
+    navigator.onLine && presence === false
       ? t("Offline", "离线")
       : presence === true || remaining > 0
         ? t("Online", "在线")
@@ -720,11 +729,50 @@ function connection(presence?: boolean | number) {
 // A connection notice shares the editor's layout. Measure before changing
 // its height, and never pull a reader out of search or older messages.
 function chatStatus(text: string) {
+  if (!text && $("connection-issue").textContent)
+    $("connection-issue").textContent = "";
   if (status.textContent === text) return;
   const follow = screen === "chat" && $("lookup").hidden && tools.nearEnd();
   status.textContent = text;
   if (follow) $("history").scrollTop = $("history").scrollHeight;
   if (screen === "chat") tools.update();
+}
+function chatProblem(error: unknown, queued = false) {
+  $("connection-issue").textContent = describe(error, !!officeRoute);
+  const code = httpStatus(error);
+  if (
+    error instanceof Error &&
+    /Invalid desktop response|identity changed/.test(error.message)
+  )
+    return t(
+      "Couldn’t verify the response. Check Chat details.",
+      "无法验证响应，请查看聊天详情。",
+    );
+  if (code === 403 || code === 401)
+    return t(
+      "Access denied. Check permissions in Chat details.",
+      "访问被拒绝，请在聊天详情中检查授权。",
+    );
+  if (code === 429)
+    return t("Please wait a minute before retrying.", "请稍等一分钟再试。");
+  if (
+    error instanceof ConnectionProblem ||
+    error instanceof GatewayError ||
+    code ||
+    (error instanceof Error && error.name === "TimeoutError")
+  )
+    return queued
+      ? t(
+          "Message saved. Delivery not confirmed.",
+          "消息已保存，尚未确认送达。",
+        )
+      : t(
+          "Couldn’t check new messages. Try again later.",
+          "暂时无法检查新消息，请稍后再试。",
+        );
+  const explanation = $("connection-issue").textContent;
+  $("connection-issue").textContent = "";
+  return explanation;
 }
 function gatewayProblem({ path, status }: GatewayError) {
   const sending = path === "/v1/submit" || path === "/v1/account-chat";
@@ -1132,7 +1180,8 @@ function clearTrust() {
 }
 async function showTrust() {
   clearTrust();
-  if (!linked || screen === "link" || !dialog.open) return;
+  if (!linked || screen === "link" || !dialog.open || $("connections").hidden)
+    return;
   const revision = trustRevision;
   const current = () => dialog.open && revision === trustRevision;
   const hints: Suggestion[] = shownHints ? JSON.parse(shownHints) : [];
@@ -1259,30 +1308,70 @@ async function showTrust() {
   }
   $("network-trust").hidden = !trustDownloads.length;
 }
-function openDetails(opener?: HTMLElement) {
+// Only the selected settings pane owns its checks. Opening the chat menu
+// must not fetch history, check assets or enumerate connection credentials.
+function detailPage(page: string) {
+  const linking = page === "link";
+  const network = page === "nodes";
+  $("chat-info").hidden = page !== "chat";
+  $("connections").hidden = !network;
+  $("app-updates").hidden = !linking && page !== "app-updates";
+  $("public-link").hidden = !linking && page !== "public-link";
+  $("device-settings").hidden = !(
+    linking ||
+    page === "device-settings" ||
+    (network && screen === "chat")
+  );
+  $("details-title").textContent =
+    page === "chat"
+      ? t("Chat details", "聊天详情")
+      : network
+        ? t("Connection settings", "连接与诊断")
+        : linking
+          ? t("Settings", "设置")
+          : required($(page).querySelector("summary, h2")).textContent;
+  if (page === "chat" && recipient) {
+    const icon = $("profile-avatar");
+    icon.textContent = $("avatar").textContent;
+    drawAvatar(icon, recipient);
+    $("profile-name").textContent = recipient.name;
+    $("nickname-form").hidden = recipient.remark === undefined;
+    $("nickname").value = recipient.remark ?? "";
+    $("nickname").placeholder = recipient.name;
+    $("nickname-result").textContent = "";
+    $("save-nickname").disabled = true;
+  }
+  if (network) {
+    showRoute();
+    panel.refresh();
+    void showTrust();
+    void checkSentCopy();
+    if (officeRoute && $("office-settings").open) void refreshSuggestions();
+  }
+  if (!$("app-updates").hidden)
+    dialog.dispatchEvent(new Event("check-offline"));
+  const target = document.getElementById(page);
+  if (target instanceof HTMLDetailsElement) target.open = true;
+  dialog.scrollTop = 0;
+}
+function openDetails(
+  opener?: HTMLElement,
+  page = screen === "chat" ? "chat" : screen === "link" ? "link" : "nodes",
+) {
   if (dialog.open || sending) return;
   clearTimeout(timer);
-  showRoute();
-  panel.refresh();
-  // WebKit taps may leave focus on the body. Let the native dialog
-  // remember the actual trigger without scrolling or retaining it ourselves.
   opener?.focus({ preventScroll: true });
   longPoll.reset();
   dialog.showModal();
-  void showTrust();
-  dialog.dispatchEvent(new Event("check-offline"));
-  void checkSentCopy();
-  if (officeRoute && $("office-settings").open) void refreshSuggestions();
-  dialog.scrollTop = 0;
+  detailPage(page);
   if (history.state?.view !== "details")
-    history.pushState({ view: "details" }, "");
+    history.pushState({ view: "details", page }, "");
 }
-$("settings").onclick = $("forwarding").onclick = (event) =>
-  openDetails(
-    event.currentTarget instanceof HTMLElement
-      ? event.currentTarget
-      : undefined,
-  );
+$("settings").onclick = () => openDetails($("settings"));
+$("chat-connection").onclick = () => {
+  detailPage("nodes");
+  $("close").focus({ preventScroll: true });
+};
 // The header is visible while the first device keys are still loading.
 $("settings").disabled = false;
 $("close").onclick = () => dialog.close();
@@ -1295,6 +1384,7 @@ dialog.onclose = () => {
   hideGrant();
   discoverAccountOffices();
   if (history.state?.view === "details") history.back();
+  if (directoryDue && !directoryTimer) flushDirectoryChange();
   schedule();
 };
 window.addEventListener("popstate", () => {
@@ -1324,7 +1414,8 @@ window.addEventListener("popstate", () => {
     history.pushState({ view: "chat" }, "");
     return;
   }
-  if (history.state?.view === "details") return openDetails();
+  if (history.state?.view === "details")
+    return openDetails(undefined, history.state.page);
   if (!linked || screen === "link") return;
   if (history.state?.view === "chat" && screen === "choose" && recipient)
     $("recent").click();
@@ -1599,7 +1690,7 @@ function orderContacts() {
     const a = required(contactPeers.get(left)),
       b = required(contactPeers.get(right));
     return names
-      ? names.compare(a.name.trim(), b.name.trim())
+      ? names.compare(displayName(a).trim(), displayName(b).trim())
       : (recents.get(chatKey(b))?.clock ?? 0) -
           (recents.get(chatKey(a))?.clock ?? 0);
   });
@@ -1719,6 +1810,26 @@ document.addEventListener("visibilitychange", scheduleLease);
 // current chat or interrupting a draft when a desktop reconnects.
 let directoryRead: object | undefined;
 let directoryDue = false;
+// A directory change may arrive while a sheet or the privacy gate is open.
+// Reuse the foreground reader without replacing a draft or starting a poll.
+function flushDirectoryChange() {
+  if (
+    !directoryDue ||
+    !linked ||
+    document.hidden ||
+    dialog.open ||
+    $("privacy-gate").open ||
+    !navigator.onLine
+  )
+    return;
+  if (active() && !directoryRead) {
+    directoryDue = false;
+    refreshNetworkDirectory();
+  } else if (screen === "choose" && !reloadContacts.disabled) {
+    directoryDue = false;
+    void loadContacts(true);
+  }
+}
 function refreshNetworkDirectory() {
   if (!linked || directoryRead || !active()) return;
   const binding = linked;
@@ -1756,9 +1867,15 @@ function refreshChatProfile(contacts: Contact[]) {
   const sameAvatar =
     current.avatarRevision === recipient.avatarRevision &&
     current.avatar === recipient.avatar;
-  if (sameAvatar && current.name === recipient.name) return;
+  if (
+    sameAvatar &&
+    current.name === recipient.name &&
+    current.remark === recipient.remark
+  )
+    return;
+  recipient.remark = current.remark;
   recipient.name = current.name;
-  $("title").textContent = current.name;
+  $("title").textContent = displayName(current);
   $("peer-details").textContent =
     current.name +
     t(" · Account ", " · 账号 ") +
@@ -1874,7 +1991,13 @@ async function applyDirectory(
   const priorHints = shownHints;
   await updateHints(offices);
   guard();
-  if (welcomePending && !dialog.open && (desktops.length || offices.length)) {
+  if (
+    welcomePending &&
+    screen === "choose" &&
+    rootIndex === 0 &&
+    !dialog.open &&
+    (desktops.length || offices.length)
+  ) {
     networkSummary(JSON.parse(shownHints ?? "[]"));
     $("network-welcome").hidden = false;
   }
@@ -1980,6 +2103,7 @@ async function loadContacts(background = false) {
           !!next &&
           peer.device === next.device &&
           peer.name === next.name &&
+          peer.remark === next.remark &&
           peer.avatarRevision === next.avatarRevision &&
           peer.avatar === next.avatar &&
           hex(peer.public.x25519_pub) === hex(next.public.x25519_pub)
@@ -1994,9 +2118,13 @@ async function loadContacts(background = false) {
       }
     }
     recent.toggleAttribute("data-listed", listed);
+    if (recipient && current && current.remark !== recipient.remark) {
+      recipient.remark = current.remark;
+      labelContact(required(recent.querySelector("strong")), recipient);
+    }
     if (recipient && listed && current && current.name !== recipient.name) {
       recipient.name = current.name;
-      required(recent.querySelector("strong")).textContent = current.name;
+      labelContact(required(recent.querySelector("strong")), current);
       const icon = required(recent.querySelector<HTMLElement>(".avatar"));
       icon.textContent =
         Array.from(current.name.trim())[0]?.toUpperCase() || "?";
@@ -2030,23 +2158,20 @@ async function loadContacts(background = false) {
           );
 
     if (fromOffice && contacts.length)
-      hint.textContent = t("Contacts from post office", "来自邮局的联系人");
+      hint.textContent = t("Saved contacts", "已保存的联系人");
     else if (cached && contacts.length)
-      hint.textContent = t(
-        "Computer offline · saved contacts",
-        "电脑离线 · 已保存的联系人",
-      );
+      hint.textContent = t("Saved contacts", "已保存的联系人");
     const rows = document.createDocumentFragment();
     const label = (name: string) =>
       name.trim().normalize("NFC").toLocaleLowerCase(locale);
     const counts = new Map<string, Set<string>>();
     for (const peer of recipient ? [recipient, ...peers] : peers) {
-      const key = label(peer.name);
+      const key = label(displayName(peer));
       if (!counts.has(key)) counts.set(key, new Set());
       counts.get(key)!.add(peer.account);
     }
     const ambiguous = (peer: Contact) =>
-      (counts.get(label(peer.name))?.size ?? 0) > 1;
+      (counts.get(label(displayName(peer)))?.size ?? 0) > 1;
     $("recent-suffix").textContent =
       recipient && ambiguous(recipient) ? recipient.account.slice(-6) : "";
     $("recent-suffix").hidden = !$("recent-suffix").textContent;
@@ -2061,8 +2186,7 @@ async function loadContacts(background = false) {
       drawAvatar(initial, peer);
       const name = document.createElement("strong");
       name.dir = "auto";
-      name.textContent =
-        peer.name.trim() || t("Unnamed contact", "未命名联系人");
+      labelContact(name, peer);
       const summary = document.createElement("div");
       summary.append(name);
       row.append(initial, summary);
@@ -2129,6 +2253,7 @@ async function selectRecipient(id: string, expected?: Contact) {
       (expected.account !== peer.account || expected.name !== peer.name)
     )
       throw Error("Recipient identity mismatch");
+    if (expected) peer.remark = expected.remark;
     if (expected?.avatarRevision)
       Object.assign(peer, {
         avatarRevision: expected.avatarRevision,
@@ -2334,6 +2459,74 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 
+// The desktop is the writer. Never replace a signed profile name, queue an
+// offline edit as delivered or overwrite a newer value from another device.
+function displayName(peer: Contact) {
+  return (
+    peer.remark || peer.name.trim() || t("Unnamed contact", "未命名联系人")
+  );
+}
+function labelContact(label: HTMLElement, peer: Contact) {
+  label.textContent = displayName(peer);
+  label.dataset.profile = peer.name;
+}
+const nickname = $("nickname");
+nickname.oninput = () => {
+  $("nickname-result").textContent = "";
+  $("save-nickname").disabled =
+    !recipient || nickname.value.trim() === (recipient.remark ?? "");
+};
+$("nickname-form").onsubmit = async (event) => {
+  event.preventDefault();
+  const peer = recipient,
+    owner = linked,
+    session = detailsSession;
+  if (!peer || !owner || nickname.readOnly || $("save-nickname").disabled)
+    return;
+  const value = nickname.value.trim();
+  if (Array.from(value).length > 256) {
+    $("nickname-result").textContent = t(
+      "Use up to 256 characters.",
+      "备注最多 256 个字符。",
+    );
+    return;
+  }
+  const current = () =>
+    recipient === peer &&
+    linked === owner &&
+    dialog.open &&
+    !$("chat-info").hidden &&
+    !document.hidden &&
+    !$("privacy-gate").open &&
+    detailsSession === session;
+  nickname.readOnly = $("save-nickname").disabled = true;
+  try {
+    await saveRemark(peer, owner, value, () => {
+      if (!current()) throw new DOMException("Inactive", "AbortError");
+    });
+    if (!current()) return;
+    peer.remark = value || null;
+    $("title").textContent = displayName(peer);
+    directoryDue = true;
+    dialog.close();
+  } catch (error) {
+    if (!current()) return;
+    directoryDue = true;
+    $("nickname-result").textContent =
+      httpStatus(error) === 409
+        ? t(
+            "Nickname changed on another device. Close and reopen to review it.",
+            "其他设备已修改备注。请关闭并重新打开详情核对。",
+          )
+        : t(
+            "Save not confirmed. Reconnect to your computer and try again.",
+            "未能确认保存。请连接电脑后重试。",
+          );
+    $("save-nickname").disabled = false;
+  } finally {
+    nickname.readOnly = false;
+  }
+};
 const drafts = new Map<string, string>();
 let recents = new Map<string, Recent>(),
   recentName: string | undefined,
@@ -2469,7 +2662,7 @@ function previewFor(peer: Contact) {
   const draft = drafts.get(chatKey(peer)),
     last = recents.get(chatKey(peer));
   return draft
-    ? t("Draft: ", "草稿：") + draft.slice(0, 120)
+    ? t("Draft: ", "[草稿] ") + draft.slice(0, 120)
     : last
       ? (last.own ? t("You: ", "我：") : "") + last.text
       : t("Resume chat", "继续上次对话");
@@ -2511,6 +2704,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
   }
   if (!restore) await localPreference("last-recipient", peer).catch(() => {});
   recipient = peer;
+  $("connection-issue").textContent = "";
   showRetry(work);
   delay = 5000;
   unopenedRecent = home ? peer : undefined;
@@ -2520,6 +2714,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
     void loadContacts();
     return;
   }
+  if (restore) directoryDue = true;
   show("chat");
   if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
   paint(required(rows), true, true);
@@ -2538,8 +2733,8 @@ function showRetry(work: Awaited<ReturnType<typeof pendingWork>>) {
   chatStatus(
     work === "route"
       ? t(
-          "Retry pending messages using their original route.",
-          "请切回原来的发送路径重试待发消息。",
+          "Message saved. Check connection settings before retrying.",
+          "消息已保存，请在聊天详情中检查连接后重试。",
         )
       : work === "manual"
         ? t(
@@ -2570,7 +2765,7 @@ function paint(rows: View, bottom = false, opening = false) {
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
   deliveredCopy = { peer: recipient, id: rows.lastDelivery };
-  if (changed && dialog.open) void checkSentCopy();
+  if (changed && dialog.open && !$("connections").hidden) void checkSentCopy();
   const history = $("history"),
     list = $("reply-list");
   const follow = bottom || tools.nearEnd();
@@ -2636,19 +2831,20 @@ function paint(rows: View, bottom = false, opening = false) {
         previousDay = day;
       }
     }
-    if (own) row.className = "own";
+    if (own) {
+      row.className = "own";
+      row.dataset.delivery = state;
+    }
     if (own && state === "delivered") row.classList.add("delivered");
     const delivery = !own
       ? ""
       : state === "delivered"
         ? t("Delivered", "已送达")
-        : state === "accepted"
-          ? t("Sent to computer", "已交给电脑")
-          : state === "held"
-            ? t("Held by post office", "邮局已暂存")
-            : sending
-              ? t("Sending…", "发送中…")
-              : t("Saved on this device", "待发送 · 已存本机");
+        : state === "accepted" || state === "held"
+          ? t("Sent · awaiting delivery", "已发出 · 等待送达")
+          : sending
+            ? t("Sending…", "发送中…")
+            : t("Saved on this device", "待发送 · 已存本机");
     if (time || delivery) {
       const note = document.createElement("small");
       const late =
@@ -3506,6 +3702,9 @@ async function renderReplies(
 }
 let notified = false;
 const dirty = new Map<string | undefined, Endpoint>();
+// Only the authenticated socket opening emits "ready". Pongs and stale
+// notifications from a previous conversation cannot promote a route.
+let desktopReadyEpoch: number | undefined;
 let gatewayTimer: number | undefined,
   gatewayNext = 0;
 let directoryTimer: number | undefined;
@@ -3752,8 +3951,7 @@ const listener = officeListener(
             : Math.max(1200, gatewayNext - performance.now()),
         );
     }
-    if (!office && event === "directory" && screen === "chat")
-      directoryDue = true;
+    if (!office && event === "directory") directoryDue = true;
     if (
       ((!office && event === "ready" && directoryDue) ||
         event === "directory" ||
@@ -3766,16 +3964,9 @@ const listener = officeListener(
     ) {
       directoryTimer = setTimeout(() => {
         directoryTimer = undefined;
-        if (
-          directoryDue &&
-          listener.ready(undefined) &&
-          active() &&
-          !directoryRead
-        ) {
-          directoryDue = false;
-          refreshNetworkDirectory();
-        }
-        if (
+        if (directoryDue && listener.ready(undefined)) {
+          flushDirectoryChange();
+        } else if (
           screen === "choose" &&
           !document.hidden &&
           !dialog.open &&
@@ -3788,6 +3979,8 @@ const listener = officeListener(
       }, 1200);
     }
     if (!recipient || event === "directory") return;
+    if (!office && event === "ready" && officeRoute && active())
+      desktopReadyEpoch = routeEpoch;
     if (office?.key === officeRoute?.key) longPoll.reset();
     invalidate(office);
   },
@@ -3795,6 +3988,8 @@ const listener = officeListener(
     if (!office && desktops.length) updateNodes(false);
     if (office && !ready && nearby.delete(office.key)) setBaseHints(baseHints);
     const dropped = panel.live(office, ready, rtt);
+    // A desktop may change nicknames while the phone is on another route.
+    if (dropped && !office) directoryDue = true;
     if (ready && office && office.key === officeRoute?.key) showCall();
     if (
       dropped &&
@@ -3928,6 +4123,8 @@ async function maintainLinks(
   showCall();
 }
 function suspendListener() {
+  directoryDue = !!linked;
+  desktopReadyEpoch = undefined;
   resumeTarget = undefined;
   clearTimeout(accountRetry);
   directoryRead = undefined;
@@ -3955,6 +4152,19 @@ function suspendListener() {
   directoryTimer = undefined;
   notified = false;
 }
+async function returnToComputer(rows: View) {
+  officeRoute = undefined;
+  nextProbe = Date.now() + 30000;
+  updateNodes();
+  longPoll.reset();
+  voice.reset();
+  routeEpoch++;
+  paint(rows);
+  connection(rows.presence);
+  await saveRoute();
+  scheduleLease();
+  if (!directoryTimer) flushDirectoryChange();
+}
 async function readStandby(target: Contact, via: Endpoint, epoch: number) {
   const guard = inboxGuard(target, via, epoch);
   for (const [id, office] of dirty) {
@@ -3963,6 +4173,8 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
     dirty.delete(id);
     if (!listener.ready(office)) continue;
     const observed = listener.desktopId();
+    const restored = !office && desktopReadyEpoch === epoch;
+    if (!office) desktopReadyEpoch = undefined;
     try {
       const rows = await panel.watch(office, () =>
         replies(target, true, office, false, false, undefined, guard, true),
@@ -3970,11 +4182,32 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
       guard();
       listener.result(office, true, observed);
       if (rows.more) invalidate(office);
+      // Reuse the signed conversation read that a returning computer already
+      // triggered. A socket handshake alone is never delivery or access proof.
+      if (
+        !office &&
+        via &&
+        backupOffice &&
+        retry.hidden &&
+        (restored ||
+          (Date.now() >= nextProbe &&
+            listener.cost(undefined) <= listener.cost(via) + 75))
+      ) {
+        nextProbe = Date.now() + 30000;
+        const pinned = await hasOfficeWork(target, via);
+        guard();
+        if (
+          !pinned &&
+          listener.ready(undefined) &&
+          listener.desktopId() === observed
+        )
+          return returnToComputer(rows);
+      }
       paint(rows);
       if (
         office &&
-        listener.ready(via) &&
         retry.hidden &&
+        listener.ready(via) &&
         Date.now() >= nextProbe &&
         listener.cost(office) + 75 < listener.cost(via) &&
         !(await hasOfficeWork(target, officeRoute))
@@ -4092,15 +4325,7 @@ async function restoreDesktop(
   }
   if (!current() || (await hasOfficeWork(target, officeRoute)) || !current())
     return;
-  officeRoute = undefined;
-  updateNodes();
-  longPoll.reset();
-  voice.reset();
-  routeEpoch++;
-  paint(rows);
-  connection();
-  await saveRoute();
-  scheduleLease();
+  await returnToComputer(rows);
 }
 async function check(now = false) {
   if (!recipient || !active() || reading || sending) return;
@@ -4110,16 +4335,22 @@ async function check(now = false) {
   const epoch = routeEpoch;
   const observed = listener.desktopId();
   const onlyStandby = !now && dirty.size && !dirty.has(via?.key);
-  dirty.delete(via?.key);
+  // Drain a returning desktop before waiting on a possibly stalled office.
+  // Keep the office notification until its own inbox has been read.
+  const returningPC =
+    !now &&
+    via &&
+    desktopReadyEpoch === epoch &&
+    dirty.has(undefined) &&
+    listener.ready(undefined);
+  if (!returningPC) dirty.delete(via?.key);
   notified = false;
   refresh.toggleAttribute("data-automatic", !now);
   reading = refresh.disabled = true;
   const last = $("reply-list").lastElementChild;
   try {
-    if (onlyStandby) {
+    if (onlyStandby || returningPC) {
       await readStandby(target, via, epoch);
-      if (via && listener.ready(undefined))
-        await restoreDesktop(target, via, epoch, false);
       return;
     }
     try {
@@ -4212,7 +4443,14 @@ async function check(now = false) {
         retry.hidden = false;
         recoveryStep = null;
       }
-      chatStatus(describe(error, !!officeRoute));
+      // An automatic repair can fail while a second path is coming up.
+      // Only interrupt a reader for a manual check or an actionable failure.
+      if (
+        now ||
+        !retry.hidden ||
+        !(error instanceof ConnectionProblem && !error.status)
+      )
+        chatStatus(chatProblem(error));
     }
     delay = 30000;
   } finally {
@@ -4345,6 +4583,7 @@ function resumeChat(now = false) {
   }
 }
 refresh.onclick = () => {
+  if (dialog.open) dialog.close();
   historyCheck = undefined;
   check(true);
 };
@@ -4377,7 +4616,6 @@ document.addEventListener("visibilitychange", () => {
   discoverAccountOffices();
 });
 window.addEventListener("offline", () => {
-  directoryDue = !!linked;
   discovery = undefined;
   suspendListener();
   historyCheck = undefined;
@@ -4448,7 +4686,6 @@ async function send(text?: string, automatic = false) {
   clearTimeout(timer);
   sending =
     $("return").disabled =
-    $("forwarding").disabled =
     $("send").disabled =
     $("settings").disabled =
       true;
@@ -4549,13 +4786,13 @@ async function send(text?: string, automatic = false) {
     if (await pendingWork(target, officeRoute))
       throw Error(
         t(
-          "Retry pending messages using their original route.",
-          "请切回原来的发送路径重试待发消息。",
+          "Message saved. Check connection settings before retrying.",
+          "消息已保存，请在聊天详情中检查连接后重试。",
         ),
       );
     delay = 5000;
   } catch (error) {
-    chatStatus(describe(error, !!officeRoute));
+    chatStatus(chatProblem(error, queued));
     if (!queued) rejectedEdit = status.textContent;
     retry.hidden = !queued;
     const transient = waitingForNetwork || temporaryDeliveryFailure(error);
@@ -4570,11 +4807,7 @@ async function send(text?: string, automatic = false) {
       );
   } finally {
     $("send").removeAttribute("aria-busy");
-    sending =
-      $("return").disabled =
-      $("forwarding").disabled =
-      $("settings").disabled =
-        false;
+    sending = $("return").disabled = $("settings").disabled = false;
     field.readOnly =
       $("discard").disabled =
       $("quote-message").disabled =
@@ -5017,6 +5250,7 @@ async function restore() {
           const current = directory?.contacts.find(
             (p) => p.account === peer.account,
           );
+          if (current) peer.remark = current.remark;
           if (current?.avatarRevision)
             Object.assign(peer, {
               avatar: current.avatar,
@@ -5079,12 +5313,9 @@ function changeLanguage() {
     if (hint.dataset.state === "ready" && hint.textContent)
       hint.textContent =
         hint.dataset.office === "true"
-          ? t("Contacts from post office", "来自邮局的联系人")
+          ? t("Saved contacts", "已保存的联系人")
           : hint.dataset.cached === "true"
-            ? t(
-                "Computer offline · saved contacts",
-                "电脑离线 · 已保存的联系人",
-              )
+            ? t("Saved contacts", "已保存的联系人")
             : t("Start a chat", "发起聊天");
     if (hint.dataset.state === "empty")
       hint.textContent = t(

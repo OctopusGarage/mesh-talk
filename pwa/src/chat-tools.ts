@@ -192,14 +192,13 @@ export function chatTools(
         String(button.dataset.scope === active),
       );
     const included = (row: Element) =>
-      active === "all" ||
-      (active === "draft"
-        ? row.classList.contains("draft")
-        : !!row.querySelector(".unread-count"));
+      active === "all" || !!row.querySelector(".unread-count");
     const matches = (row: Element) =>
       !term ||
       [...row.querySelectorAll(directory ? "strong" : "strong, small")].some(
-        (part) => part.textContent.toLocaleLowerCase().includes(term),
+        (part) =>
+          part.textContent.toLocaleLowerCase().includes(term) ||
+          part.getAttribute("data-profile")?.toLocaleLowerCase().includes(term),
       );
     // A fresh pairing offers the whole directory until the first chat opens.
     for (const row of contacts)
@@ -221,10 +220,7 @@ export function chatTools(
     empty.hidden =
       active === "all" || !ready || !missing || !$("recent").hidden;
     if (!empty.hidden)
-      empty.textContent =
-        active === "draft"
-          ? t("No drafts", "没有草稿")
-          : t("You’re all caught up", "暂无未读消息");
+      empty.textContent = t("You’re all caught up", "暂无未读消息");
     $("contact-hint").hidden =
       ready &&
       ((!!term && missing) ||

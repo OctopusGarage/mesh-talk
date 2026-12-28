@@ -6,6 +6,12 @@ import assert from "node:assert/strict";
 const captured = new Set();
 const failures = [];
 
+export async function openChatConnections(page) {
+  await page.locator("#settings").click();
+  await page.locator("#chat-connection").click();
+  await page.locator("#connections").waitFor();
+}
+
 export async function verifyPhoneAudit() {
   if (!process.env.PWA_A11Y_REPORT) return;
   const suite = JSON.parse(

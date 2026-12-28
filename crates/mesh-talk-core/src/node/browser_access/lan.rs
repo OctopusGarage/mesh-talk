@@ -363,6 +363,113 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_contacts_seal_private_remarks_and_reject_stale_or_hidden_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let desktop = node(&dir.path().join("desktop"), &owner);
+        desktop.set_post_office_enabled(true);
+        let phone = DeviceIdentity::generate();
+        desktop
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: phone.public(),
+                certificate: owner.certify(&phone.public().ed25519_pub),
+            })
+            .unwrap();
+        desktop.grant_phone(&phone.public()).unwrap();
+        let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        struct Store(std::sync::Mutex<std::collections::HashMap<String, String>>);
+        impl crate::browser_gateway::PhoneRemarks for Store {
+            fn snapshot(&self) -> Result<std::collections::HashMap<String, String>, String> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn replace(&self, account: &str, previous: &str, value: &str) -> Result<bool, String> {
+                let mut names = self.0.lock().unwrap();
+                if names.get(account).map(String::as_str) != Some(previous) {
+                    return Ok(false);
+                }
+                names.insert(account.into(), value.into());
+                Ok(true)
+            }
+            fn subscribe(&self) -> tokio::sync::watch::Receiver<()> {
+                tokio::sync::watch::channel(()).1
+            }
+        }
+        let contact = Account::generate();
+        let id = contact.account_id();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &contact, "Public", 1234);
+        desktop.roster.lock().unwrap().update(
+            &proof,
+            Ipv4Addr::LOCALHOST.into(),
+            &desktop.user_id(),
+        );
+        let store = Arc::new(Store(std::sync::Mutex::new(
+            [
+                (id.clone(), "My friend".to_string()),
+                ("unknown".to_string(), "Other".to_string()),
+            ]
+            .into(),
+        )));
+        access.remarks = Some(store.clone());
+        access.exclusions = Some(Arc::new(|_| Ok(Default::default())));
+        let gateway = desktop.identity.public();
+        let (nonce, _) = access.challenge(&[1; 32]).unwrap();
+        let sig = phone.sign(
+            &[
+                b"mesh-talk-browser-contacts-v1".as_slice(),
+                &gateway.ed25519_pub,
+                &nonce,
+            ]
+            .concat(),
+        );
+        let page = access
+            .contacts(&phone.public(), nonce, sig, &Default::default())
+            .await
+            .unwrap();
+        assert!(!page.to_string().contains("My friend"));
+        let sealed = hex::decode(page["remarks"].as_str().unwrap()).unwrap();
+        assert!(crate::dm::open(&peer, &gateway.x25519_pub, &sealed).is_err());
+        let body = crate::dm::open(&phone, &gateway.x25519_pub, &sealed).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!([
+                "mesh-talk-phone-remarks-v1",
+                hex::encode(nonce),
+                [proof.user_id],
+                ["My friend"]
+            ])
+        );
+        let edit = async |access: &BrowserAccess, previous: &str, value: &str| {
+            let domain = b"mesh-talk-phone-account-v1".as_slice();
+            let command = serde_json::json!({"account":id, "target":proof.user_id, "remark":{"previous":previous,"value":value}});
+            let sealed = crate::dm::seal(
+                &phone,
+                &gateway.x25519_pub,
+                &[domain, command.to_string().as_bytes()].concat(),
+            )
+            .unwrap();
+            let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+            let sig = phone.sign(&[domain, &gateway.ed25519_pub, &nonce, &sealed].concat());
+            access
+                .account_command(phone.public(), nonce, sealed, sig)
+                .await
+        };
+        edit(&access, "My friend", "New").await.unwrap();
+        assert!(matches!(
+            edit(&access, "My friend", "Old").await,
+            Err(crate::node::NodeError::RequestConflict)
+        ));
+        assert!(edit(&access, "New", &"a".repeat(257)).await.is_err());
+        let hidden = id.clone();
+        access.exclusions = Some(Arc::new(move |_| Ok([hidden.clone()].into())));
+        assert!(edit(&access, "New", "Hidden").await.is_err());
+        assert_eq!(store.0.lock().unwrap().get(&id).unwrap(), "New");
+    }
+
+    #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
         let dir = tempfile::tempdir().unwrap();
         let owner = Account::generate();

@@ -441,6 +441,7 @@ async fn desktop_events(
     let permit = SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let mut remarks = access.remarks.as_ref().map(|store| store.subscribe());
     let weak = Arc::downgrade(&access);
     let mut previous = *changes.borrow_and_update();
     Ok(ws
@@ -467,6 +468,12 @@ async fn desktop_events(
                             }
                             "changed"
                         },
+                        r = async {
+                            match remarks.as_mut() {
+                                Some(changes) => changes.changed().await,
+                                None => std::future::pending().await,
+                            }
+                        } => { if r.is_err() { break } "directory" },
                         r = roster.changed() => { if r.is_err() { break } "directory" },
                         _ = tokio::time::sleep(Duration::from_secs(30)) => ""
                     };
@@ -533,6 +540,15 @@ pub(crate) struct PhoneEndpoint {
     gateway: String,
     public_root: Option<Arc<[u8]>>,
 }
+/// The host owns the signed-in account's private contact preferences. Calls
+/// run on a blocking worker. Only the verified page subset leaves the node.
+pub trait PhoneRemarks: Send + Sync {
+    fn snapshot(&self) -> Result<std::collections::HashMap<String, String>, String>;
+    /// Compare against the displayed remark. A concurrent edit returns false.
+    fn replace(&self, account: &str, previous: &str, value: &str) -> Result<bool, String>;
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<()>;
+}
+
 pub(crate) type PhoneExclusions =
     Arc<dyn Fn(&Node) -> Result<std::collections::HashSet<String>, String> + Send + Sync>;
 
@@ -543,6 +559,11 @@ pub(crate) struct PhoneLink {
 }
 
 impl NodeRuntime {
+    /// Install the host preference owner before the phone listener starts.
+    pub fn set_phone_remarks(&mut self, store: impl PhoneRemarks + 'static) {
+        self.phone_remarks = Some(Arc::new(store));
+    }
+
     /// Before attachment the host can supply its local visibility projection.
     /// It only narrows the signed directory. It cannot grant messaging access.
     pub fn set_phone_contact_exclusions(
@@ -613,6 +634,7 @@ impl NodeRuntime {
             return Err("Invalid phone listener".into());
         }
         let exclusions = self.phone_exclusions.take();
+        let remarks = self.phone_remarks.take();
         let advertised = gateway.clone();
         let node = self.handle();
         let (ready, state) = tokio::sync::watch::channel(None);
@@ -631,6 +653,7 @@ impl NodeRuntime {
                 }
                 let mut access = BrowserAccess::prepare(node);
                 access.exclusions = exclusions;
+                access.remarks = remarks;
                 let access = Arc::new(access);
                 let router = router(access.clone(), origin);
                 if let Some((public_root, serve)) = prepare(router, stopped).await {

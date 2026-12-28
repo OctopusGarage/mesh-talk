@@ -90,11 +90,10 @@ code,
   font-size: 0.94rem;
 }
 /* Float above the scroller so passing rows remain visible through the lens. */
+/* A fixed row in the main flex column keeps content out from under the
+   home indicator. The compose action belongs to Chats, never a fourth tab. */
 main[data-view="choose"] {
-  --dock-space: calc(104px + env(safe-area-inset-bottom));
-}
-main[data-view="choose"] header {
-  padding-inline: max(16px, 4%);
+  --dock-space: 16px;
 }
 main[data-view="choose"] #brand {
   display: none;
@@ -105,79 +104,33 @@ main[data-view="choose"] #brand {
   scroll-padding-bottom: var(--dock-space);
 }
 #dock {
-  position: absolute;
-  z-index: 3;
-  inset-inline: max(12px, env(safe-area-inset-left))
-    max(12px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
-  display: flex;
-  gap: 10px;
-  margin: auto;
-  max-width: 410px;
-  align-items: center;
-}
-#destinations,
-#new-chat {
-  border-radius: 100px;
+  flex: none;
   background: var(--paper);
-  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-  box-shadow:
-    0 6px 24px #0829201a,
-    0 1px 4px #0829200c,
-    inset 0 1px 1px #ffffff70;
-}
-@supports (
-  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
-) {
-  @media not (prefers-reduced-transparency: reduce) {
-    #destinations,
-    #new-chat {
-      background: color-mix(in srgb, var(--paper) 80%, transparent);
-      -webkit-backdrop-filter: blur(22px) saturate(165%);
-      backdrop-filter: blur(22px) saturate(165%);
-    }
-  }
+  border-top: 1px solid var(--line);
+  padding: 4px max(8px, env(safe-area-inset-right))
+    max(4px, calc(env(safe-area-inset-bottom) - var(--keyboard-gap, 0px)))
+    max(8px, env(safe-area-inset-left));
 }
 #destinations {
-  flex: 1;
-  min-width: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  position: relative;
-  padding: 5px;
-  isolation: isolate;
-}
-#destinations::before {
-  content: "";
-  position: absolute;
-  inset: 5px auto 5px 5px;
-  width: calc((100% - 10px) / 3);
-  background: color-mix(in srgb, var(--soft) 83%, transparent);
-  border-radius: 100px;
-  transform: translateX(calc(var(--tab, 0) * 100%));
-  z-index: -1;
+  max-width: 560px;
+  margin-inline: auto;
 }
 #dock button {
   display: grid;
   place-items: center;
   align-content: center;
-  border-radius: 100px;
   padding: 0;
   min-height: 52px;
-  font-size: clamp(11px, 0.72rem, 14px);
+  font-size: clamp(12px, 0.75rem, 15px);
   line-height: 1.3;
-  letter-spacing: -0.02em;
-  gap: 2px;
-}
-#destinations button {
+  gap: 3px;
   color: var(--muted);
 }
 #destinations button[aria-current] {
   color: var(--accent);
   font-weight: 700;
-}
-#destinations button:active {
-  background: transparent;
 }
 #dock svg,
 .pref-group svg {
@@ -185,29 +138,6 @@ main[data-view="choose"] #brand {
 }
 #destinations [aria-current] svg {
   stroke-width: 2.25;
-}
-#new-chat {
-  width: 60px;
-  height: 60px;
-}
-#new-chat svg {
-  width: 25px;
-  height: 25px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #destinations::before {
-    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-}
-/* Reserve the compose slot when Settings hides the action. */
-#dock:has(#new-chat[hidden])::after {
-  content: "";
-  flex: 0 0 60px;
-}
-@media (max-width: 350px), (max-height: 420px) {
-  #dock:has(#new-chat[hidden])::after {
-    flex-basis: 52px;
-  }
 }
 #preferences {
   max-width: none;
@@ -273,38 +203,10 @@ main[data-view="choose"] #brand {
 #choose.directory #recent:not([hidden]) ~ #contacts {
   border-top: 1px solid var(--line);
 }
-@media (max-width: 350px) {
-  #dock {
-    gap: 6px;
-    inset-inline: 8px;
-  }
-  #dock button {
-    font-size: 11px;
-  }
-  #new-chat {
-    width: 52px;
-    height: 52px;
-  }
-}
-
-/* Keep the keyboard and narrow landscape layouts from covering all results. */
 @media (max-height: 420px) {
-  #dock {
-    bottom: max(5px, env(safe-area-inset-bottom));
-  }
   #dock button {
     min-height: 44px;
   }
-  #new-chat {
-    height: 52px;
-    width: 52px;
-  }
-}
-main:has(#chat-search:focus) #dock {
-  bottom: max(
-    6px,
-    calc(env(safe-area-inset-bottom) - var(--keyboard-gap, 0px))
-  );
 }
 #compose {
   border: 0;
@@ -540,12 +442,6 @@ main[data-view="choose"] #title {
   background-image: linear-gradient(155deg, #ffffff38, transparent 70%);
   box-shadow: inset 0 0 0 1px #08292009;
 }
-#dock #new-chat {
-  background: var(--accent);
-  color: var(--paper);
-  border-color: transparent;
-  box-shadow: 0 5px 14px #00685e30;
-}
 #destinations [aria-current] svg {
   fill: color-mix(in srgb, var(--accent) 13%, transparent);
 }
@@ -597,6 +493,7 @@ main:has(#preferences:not([hidden])) header {
   width: auto;
   flex: 1;
   padding-inline: 0;
+  margin-block: 0;
 }
 #preferences .language-row::after {
   flex: none;
@@ -654,7 +551,9 @@ main:has(#preferences:not([hidden])) header {
 }
 
 /* Shared surfaces for the inbox, conversation and sheets. */
-main[data-view="choose"],
+main[data-view="choose"] {
+  background: var(--bg);
+}
 main[data-view="link"] {
   background:
     radial-gradient(ellipse at 5% 0%, var(--soft), transparent 52%), var(--bg);
@@ -673,7 +572,11 @@ main[data-view="choose"] #title {
   font-size: clamp(1.75rem, 8.75vw, 2.25rem);
   letter-spacing: -0.055em;
 }
-main[data-view="choose"] header .icon,
+main[data-view="choose"] header #new-chat {
+  color: var(--paper);
+  background: var(--accent);
+}
+
 main[data-view="link"] #settings {
   background: var(--paper);
   box-shadow: 0 3px 10px #08292009;
@@ -804,18 +707,6 @@ main header #avatar {
   color: var(--accent);
   font-weight: 650;
 }
-#dock #new-chat {
-  box-shadow: 0 6px 18px #006b504a;
-}
-#dock #destinations:before {
-  background: var(--accent);
-}
-#dock #destinations [aria-current] {
-  color: var(--paper);
-}
-#dock #destinations [aria-current] svg {
-  fill: none;
-}
 #preferences h2 {
   margin: 14px 6px 8px;
 }
@@ -825,52 +716,17 @@ main header #avatar {
   overflow: hidden;
   border-radius: 23px;
 }
-#preferences [data-detail="device-settings"] {
-  background: linear-gradient(125deg, #073d36, #087861);
-  color: white;
-  min-height: 110px;
-  padding: 18px;
-  gap: 14px;
-}
-#preferences [data-detail="device-settings"] small {
-  color: #e6fff5;
-}
-#preferences [data-detail="device-settings"]::after {
-  border-color: white;
-}
-#preferences .pref-group [data-detail="device-settings"] svg {
-  background: #ffffff24;
-  color: white;
-  width: 32px;
-  height: 32px;
-}
-#preferences #computer-name {
-  font-size: 1.22rem;
-  line-height: 1.25;
-  margin-bottom: 4px;
-}
-#preferences .pref-group button:not([data-detail="device-settings"]) {
+#preferences .pref-group button {
   padding-block: 14px;
 }
 #chat,
 #history {
-  background-color: var(--bg);
-}
-#history {
-  background:
-    radial-gradient(ellipse at 100% 0%, var(--soft), transparent 80%),
-    radial-gradient(
-      ellipse at 0 90%,
-      color-mix(in srgb, var(--soft) 70%, var(--paper)),
-      transparent 65%
-    ),
-    var(--bg);
+  background: var(--bg);
 }
 #history #empty {
-  background: var(--paper);
-  border-radius: 30px;
-  padding: 24px 18px;
-  box-shadow: 0 10px 32px #0829200c;
+  background: transparent;
+  padding: 18px;
+  box-shadow: none;
 }
 #history #empty-avatar {
   width: 68px;
@@ -959,6 +815,7 @@ main header #avatar {
   grid-area: 1/2/3/3;
   background: var(--soft);
 }
+#details #office-settings,
 #details > details,
 #details > #app-updates {
   background: var(--paper);
@@ -967,9 +824,78 @@ main header #avatar {
   border: 0;
   margin-block: 10px;
 }
-#details #office-settings {
-  border: 0;
+#chat-profile {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
+#profile-avatar {
+  width: 68px;
+  height: 68px;
+  font-size: 1.65rem;
+}
+#nickname-form {
+  margin: 18px 0;
+  background: var(--paper);
+  padding: 14px;
+  border-radius: 18px;
+}
+#nickname-form label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+#nickname-form div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+#nickname-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 12px;
+  padding-inline: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: inherit;
+  font: inherit;
+}
+#nickname-form button {
+  width: auto;
+  margin: 0;
+}
+#details #chat-info .pref-group button {
+  margin: 0;
+  background: var(--paper);
+  color: inherit;
+  display: flex;
+  text-align: start;
+  padding: 14px;
+}
+#chat-info .pref-group button:active {
+  background: var(--soft);
+}
+#nickname-form label,
+#nickname-form input {
+  margin: 0;
+}
+#nickname-result:empty {
+  display: none;
+}
+#forwarding {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding: 14px;
+  border-radius: 16px;
+}
+#forwarding span {
+  margin-left: auto;
+}
+
 #message-actions #selection {
   background: var(--bg);
   border-radius: 18px;

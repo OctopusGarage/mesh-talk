@@ -943,7 +943,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "Unread filtering hides the draft, search temporarily reveals it and clearing restores the filter."
+        "assertion": "Only All and Unread appear with a draft in the row. Unread hides this read conversation, search reveals it and clearing restores the filter."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -978,7 +978,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "Compact route details open with no active animation under reduced motion."
+        "assertion": "The conversation hides routing controls. Chat details leads to diagnostics with no active animation under reduced motion."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -989,6 +989,7 @@
         "captures": [
           "chat",
           "chat-zh",
+          "chat-details",
           "routes",
           "settings-scaled"
         ],

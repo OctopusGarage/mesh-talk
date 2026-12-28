@@ -9345,6 +9345,18 @@ it.each(["held", "failed", "unfocused"])(
         deliveryRuntime: scope.runtime_id,
       });
       invoke.mockClear();
+      captured.current?.onPhoneRemarksChanged?.({
+        ...scope,
+        runtime_id: "retired",
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invoke).not.toHaveBeenCalled();
+      captured.current?.onPhoneRemarksChanged?.(scope);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(invoke).toHaveBeenCalledWith("get_favorites", {
+        owner: scope.owner,
+      });
+      invoke.mockClear();
       captured.current?.onRosterChanged({ ...scope, runtime_id: "retired" });
       await vi.advanceTimersByTimeAsync(0);
       expect(invoke).not.toHaveBeenCalled();

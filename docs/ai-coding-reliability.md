@@ -2865,6 +2865,11 @@ commits the verified receipt. Retire each copy only after its destination
 confirms import. Exercise eviction, restart and a lost acknowledgement in
 the [phone](../scripts/validation/pwa-phone-pair.mjs) and
 [office](../scripts/validation/pwa-native-office-fixture.mjs) fixtures.
+Keep notification health separate from request outcomes. A lost socket
+can still leave HTTPS usable. Require a failed request or a verified route
+improvement before switching, and preserve the submission owner after an
+ambiguous response. The [native office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+checks a lost custody response with notifications unavailable.
 Exercise failures both before and after custody. A verified contact receipt
 can wake the computer mailbox writer after commit. Replay only the matching
 checkpoint, without resending to the contact or acquiring the submission

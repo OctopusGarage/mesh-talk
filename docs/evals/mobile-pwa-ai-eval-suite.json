@@ -650,7 +650,7 @@
       "scenario": "Filter the inbox without losing context. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "An office reply updates the preview, unread badge and current filter without opening the chat. A local draft keeps its preview.",
-        "The local All, Unread and Drafts scopes include the recent row and work without history fetches.",
+        "Only All and Unread filter local rows without history fetches. Keep unsent drafts in the conversation preview, including the recent row.",
         "Search temporarily spans all scopes and clearing restores the previous scope. Contacts searches names independently.",
         "Selection has a programmatic state. Empty filtered results explain what happened."
       ],
@@ -675,13 +675,14 @@
       "min_score": 0.85,
       "scenario": "Compact chat navigation and sheets. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
-        "The header provides a back path, find, refresh and connection details. Narrow styles keep actionable targets.",
+        "The header provides back, find and chat details. Keep node status out of the conversation. Chat details offers the original name, a supported private nickname, reply check and connection settings. Narrow styles keep actionable targets.",
         "The contact identity and route state remain distinct. The settings page provides a path to paired devices and updates.",
         "Use a single restrained destination transition, preserve a static current destination for reduced motion and keep navigation targets stable."
       ],
       "captures": [
         "chat",
         "chat-zh",
+        "chat-details",
         "routes",
         "settings-scaled"
       ]

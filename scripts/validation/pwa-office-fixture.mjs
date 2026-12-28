@@ -1,5 +1,5 @@
 import { checkRuntime } from "../evals/pwa-runtime.mjs";
-import { capturePhone } from "./pwa-capture.mjs";
+import { capturePhone, openChatConnections } from "./pwa-capture.mjs";
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
 import { once } from "node:events";
@@ -427,7 +427,7 @@ async function verifyApplication(page, origin, grant, keys, tls, listen) {
 
 export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#compose:visible").waitFor();
-  await page.locator("#settings").click();
+  await openChatConnections(page);
   const access = page.locator("#sync-access");
   const bounds = await access.boundingBox();
   assert.ok(
@@ -702,16 +702,16 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     }
 
     await page
-      .locator("#reply-list li.own")
-      .filter({ hasText: "Held by post office" })
+      .locator('#reply-list li.own[data-delivery="held"]')
+      .filter({ hasText: "Sent · awaiting delivery" })
       .last()
       .waitFor();
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await worker.dispose();
     worker = native.endpoint.worker = start();
     await page.reload();
     await page.locator("#compose:visible").waitFor();
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page.locator("#office-settings > summary").click();
     await checkRuntime("MT-PWA-022", "browser_runtime", async () => {
       await page.getByText("Check post-office replies", { exact: true }).click();

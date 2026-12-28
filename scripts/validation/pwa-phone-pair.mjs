@@ -483,7 +483,7 @@ export async function phoneProfiles(browser, origin) {
       await first.reload();
       await first.locator("#message-text").fill("Waiting for the other phone");
       await first.locator("#send").click();
-      await first.getByText(/Held by post office/).waitFor();
+      await first.locator('#reply-list [data-delivery="held"]').filter({hasText: "Sent · awaiting delivery"}).first().waitFor();
       await second.context().setOffline(false);
       await second.reload();
       const incoming = second.getByText("Waiting for the other phone", {
@@ -529,4 +529,192 @@ export async function phoneProfiles(browser, origin) {
       await Promise.all(pages.map((p) => p.context().close()));
     },
   };
+}
+
+// Keep the native recipient proof. A disposable paired computer supplies the
+// private projection without changing the CLI gateway's host policy.
+export async function verifyPhoneRemarks(page) {
+  await page.evaluate(async () => {
+    const { listContacts, desktopSelector } = await import("./recipient.js");
+    const { openCommand, sealCommand } = await import("./receipt.js");
+    const { createExchangePair, utf8, hex, unhex, join } =
+      await import("./wire.js");
+    const original = window.fetch;
+    let records;
+    window.fetch = async (url, init) => {
+      const response = await original(url, init);
+      if (new URL(url).pathname === "/v1/contacts")
+        records = (await response.clone().json()).records;
+      return response;
+    };
+    await listContacts();
+    const signing = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const exchange = await createExchangePair();
+    const raw = async (pair) => [
+      ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    ];
+    const source = {
+      ed25519_pub: await raw(signing),
+      x25519_pub: await raw(exchange),
+    };
+    const gateway = "https://remarks.invalid";
+    desktopSelector(() => ({ gateway, source }));
+    const sign = async (data) =>
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign("Ed25519", signing.privateKey, data),
+        ),
+      );
+    const proof = (data) => sign(utf8(JSON.stringify(data)));
+    let value = "Desktop friend";
+    window.simulateDesktopRename = (next) => {
+      value = next;
+    };
+    window.fetch = async (url, init) => {
+      if (new URL(url).origin !== gateway) return original(url, init);
+      const body = JSON.parse(init.body);
+      const path = new URL(url).pathname;
+      if (path === "/v1/challenge") {
+        const nonce = crypto.getRandomValues(new Uint8Array(32));
+        const signature = await sign(
+          join(
+            utf8("mesh-talk-browser-challenge-v1"),
+            Uint8Array.from(body),
+            nonce,
+          ),
+        );
+        return Response.json({ nonce: [...nonce], signature });
+      }
+      const nonce = hex(body.nonce);
+      const seal = async (data) =>
+        hex(await sealCommand({ exchange }, body.device, data));
+      if (path === "/v1/contacts") {
+        const ids = records.map((row) => row.user_id);
+        const signed = await Promise.all(
+          records.map(async (row) => ({
+            ...row,
+            profileProof: await proof([
+              "mesh-talk-phone-profile-v1",
+              nonce,
+              row.user_id,
+              row.online,
+              row.avatarRevision,
+              row.avatar,
+            ]),
+          })),
+        );
+        const remarks = await seal(
+          utf8(
+            JSON.stringify([
+              "mesh-talk-phone-remarks-v1",
+              nonce,
+              ids,
+              records.map(() => value || null),
+            ]),
+          ),
+        );
+        return Response.json({
+          records: signed,
+          remarks,
+          gateways: [],
+          offices: [],
+          next: null,
+          gatewayProof: await proof([
+            "mesh-talk-phone-gateways-v2",
+            nonce,
+            [],
+            [],
+          ]),
+          pageProof: await proof([
+            "mesh-talk-phone-page-v1",
+            nonce,
+            null,
+            null,
+            ids,
+          ]),
+        });
+      }
+      if (path !== "/v1/account-chat")
+        return new Response(null, { status: 404 });
+      const prefix = utf8("mesh-talk-phone-account-v1");
+      const bytes = await openCommand(
+        { exchange },
+        body.device,
+        unhex(body.sealed, body.sealed.length / 2),
+      );
+      const request = JSON.parse(
+        new TextDecoder().decode(bytes.slice(prefix.length)),
+      );
+      const answer = {
+        nonce,
+        account: request.account,
+        online: true,
+        delivered: false,
+        messages: [],
+      };
+      if (request.remark) {
+        if (request.send || request.copies || request.remark.previous !== value)
+          return new Response(null, { status: 409 });
+        value = request.remark.value;
+        answer.remarkSaved = true;
+      }
+      return Response.json(
+        await seal(join(prefix, utf8(JSON.stringify(answer)))),
+      );
+    };
+  });
+  await page.locator("#return").click();
+  await page
+    .locator("#recent strong")
+    .filter({ hasText: "Desktop friend" })
+    .waitFor();
+  await page.locator("#recent").click();
+  const edit = async (name) => {
+    await page.locator("#settings").click();
+    assert.equal(
+      await page.locator("#profile-name").textContent(),
+      "Recipient",
+    );
+    await page.locator("#nickname").fill(name);
+    await page.locator("#save-nickname").click();
+    await page.waitForFunction(() => history.state?.view === "chat");
+  };
+  await page.locator("#settings").click();
+  await page.locator("#nickname").fill("Stale phone edit");
+  await page.evaluate(() => window.simulateDesktopRename("Updated elsewhere"));
+  await page.locator("#save-nickname").click();
+  await page
+    .locator("#nickname-result")
+    .filter({ hasText: "changed on another device" })
+    .waitFor();
+  assert.equal(
+    await page.locator("#nickname").inputValue(),
+    "Stale phone edit",
+  );
+  await page.locator("#close").click();
+  await page
+    .locator("#title")
+    .filter({ hasText: "Updated elsewhere" })
+    .waitFor();
+  await edit("Phone friend");
+  await page.locator("#return").click();
+  await page.locator("#people-tab").click();
+  for (const name of ["Phone friend", "Recipient"]) {
+    await page.locator("#chat-search").fill(name);
+    await page
+      .locator("#recent strong")
+      .filter({ hasText: "Phone friend" })
+      .waitFor();
+  }
+  await page.locator("#recent").click();
+  await edit("");
+  assert.equal(await page.locator("#title").textContent(), "Recipient");
+  await page.reload();
+  await page.locator("#compose:visible").waitFor();
+  console.log(
+    "Passed sealed desktop nickname, conflict recovery, phone edit, verified name search and removal.",
+  );
 }

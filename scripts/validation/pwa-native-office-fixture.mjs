@@ -1,5 +1,5 @@
 import { checkRuntime } from "../evals/pwa-runtime.mjs";
-import { capturePhone } from "./pwa-capture.mjs";
+import { capturePhone, openChatConnections } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -238,7 +238,7 @@ export async function verifyNativeOffice({
     while (!endpoint.subscribed && Date.now() < until)
       await new Promise((r) => setTimeout(r, 100));
     assert.ok(endpoint.subscribed, "authenticated phone WebSocket");
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     const phoneId = (await page.locator("#device-id").textContent()).trim();
     assert.match(phoneId, /^[a-f0-9]{32}$/);
     let sawPeer = false;
@@ -513,7 +513,7 @@ export async function verifyNativeOffice({
         throw error;
       });
     assert.equal(loseDeposit, false);
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page.locator("#offices").selectOption(key);
     await page.waitForFunction(
       (key) => document.querySelector("#office-key").value === key,
@@ -611,7 +611,7 @@ export async function verifyNativeOffice({
       await capturePhone(page, "inbox-reply");
       await page.locator("#recent").click();
       await sent.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
-      await page.locator("#settings").click();
+      await openChatConnections(page);
       if (!(await page.locator("#pull-mail").isVisible()))
         await page.locator("#office-settings > summary").click();
       console.log(
@@ -651,7 +651,7 @@ export async function verifyNativeOffice({
       "authenticated native subscription",
     );
     console.log("Passed public WSS and native", sockets ? "WSS" : "long poll");
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page
       .locator("#history-sync")
       .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
@@ -959,7 +959,7 @@ export async function verifyNativeOffice({
     await page.waitForFunction(
       () => !document.querySelector("#refresh").disabled,
     );
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page
       .locator("#history-sync")
       .filter({ hasText: "My PC has the last delivered post office message." })
@@ -975,7 +975,7 @@ export async function verifyNativeOffice({
     };
     page.on("request", observeRead);
     try {
-      await page.locator("#settings").click();
+      await openChatConnections(page);
       await page
         .locator("#history-sync")
         .filter({
@@ -1003,7 +1003,7 @@ export async function verifyNativeOffice({
     await page.waitForFunction(() => history.state?.view === "chat");
     await page.reload();
     await page.locator("#compose:visible").waitFor();
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page.locator("#office-settings > summary").click();
     assert.equal(
       await page.locator("#route-status").innerText(),
@@ -1148,7 +1148,7 @@ export async function verifyNativeOffice({
         deliveredP95Ms: p95(1),
       });
     }
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await checkRuntime("MT-PWA-021", "browser_runtime", async () => {
       await page
         .locator("#nodes li.current")
@@ -1304,7 +1304,7 @@ export async function verifyNativeOffice({
     });
     await page.reload();
     await page.locator("#compose:visible").waitFor();
-    await page.locator("#forwarding").click();
+    await openChatConnections(page);
     await page
       .locator("#nodes li.current")
       .getByText("Post office · Loopback")
@@ -1358,7 +1358,7 @@ export async function verifyNativeOffice({
         .querySelector("#nodes li.current strong")
         ?.textContent.includes("Same-account PC"),
     );
-    await page.locator("#forwarding").click();
+    await openChatConnections(page);
     await capturePhone(page, "use-desktop");
     if (!process.env.PWA_TEST_WATCH) {
       await page.waitForFunction(

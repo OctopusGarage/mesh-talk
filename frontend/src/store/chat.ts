@@ -1195,7 +1195,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       for (const f of list) map[f.id] = f;
       set({ favorites: map });
     } catch {
-      // favorites are local-only UI prefs; a load failure is non-fatal.
+      // Keep the last acknowledged preferences if the reread fails.
     }
   },
 
@@ -2053,6 +2053,11 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         }
         if (scope.owner === lease.owner) hintRecovery();
         if (matchesRuntime(scope)) wakeReception();
+      },
+      onPhoneRemarksChanged: (scope) => {
+        if (!matchesRuntime(scope)) return;
+        void get().loadFavorites();
+        notifySyncInvalidation({ owner: scope.owner, kind: "contacts" });
       },
       onRosterChanged: (scope) => {
         // These hints only update the roster presentation. Activation uses a
