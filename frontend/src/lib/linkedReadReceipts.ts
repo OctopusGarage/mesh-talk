@@ -1,5 +1,9 @@
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import {
+  readLinkedSyncPolicy,
+  type LinkedPolicyTrigger,
+} from "./linkedSyncPolicy";
+import {
   accountDocuments,
   type AccountDocumentKey,
   type AccountDocumentPage,
@@ -146,7 +150,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     drainedLedger = undefined;
     void flush();
   });
-  const poll = async () => {
+  const poll = async (readPolicy = () => readWithDeadline(ports.policy)) => {
     if (!current()) return;
     if (polling) {
       pollDirty = true;
@@ -159,7 +163,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     let more = false;
     try {
       enabled = false;
-      const policy = await readWithDeadline(ports.policy);
+      const policy = await readPolicy();
       if (!current()) return;
       enabled = policy.history;
       if (!enabled) {
@@ -254,13 +258,15 @@ export function startLinkedReadReceipts(owner: string): () => void {
     mark: (conversation, id) =>
       accountDocuments.markSeen(owner, accountId, conversation, id),
   });
-  const stopRecovery = startRecoveryRefresh(() => void sync.poll());
+  const observe = (trigger: LinkedPolicyTrigger) =>
+    sync.poll(() => readLinkedSyncPolicy(owner, accountId!, trigger));
+  const stopRecovery = startRecoveryRefresh(() => void observe("recovery"));
   const unsubscribe = subscribeSyncInvalidation((change) => {
     if (
       change.owner === owner &&
       (change.scope === "read_receipts" || isDocumentInvalidation(change))
     )
-      void sync.poll();
+      void observe(change);
   });
   void sync.poll();
   return () => {

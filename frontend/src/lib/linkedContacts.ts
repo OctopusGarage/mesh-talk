@@ -1,4 +1,8 @@
 import { startRecoveryRefresh } from "./recoveryRefresh";
+import {
+  readLinkedSyncPolicy,
+  type LinkedPolicyTrigger,
+} from "./linkedSyncPolicy";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { readWithDeadline } from "./readDeadline";
 import {
@@ -178,7 +182,7 @@ export function startLinkedContacts(owner: string): () => void {
     },
     (error) => console.warn("Could not save linked contact preference", error),
   );
-  const reconcile = async () => {
+  const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (polling) {
       dirty = true;
@@ -195,10 +199,9 @@ export function startLinkedContacts(owner: string): () => void {
         initial = await localValues(owner);
         if (!current()) return;
         baseline = initial.values;
+        trigger = undefined;
       }
-      const policy = await readWithDeadline(() =>
-        chat.getDeviceSyncPolicy(owner),
-      );
+      const policy = await readLinkedSyncPolicy(owner, accountId!, trigger);
       if (!current() || !policy.contacts) return;
       const [remote, snapshot] = await Promise.all([
         readWithDeadline(() => chat.getAccountPreferences("contacts", owner)),
@@ -308,10 +311,10 @@ export function startLinkedContacts(owner: string): () => void {
       change.owner === owner &&
       (isDocumentInvalidation(change) || change.kind === "contacts")
     )
-      void reconcile();
+      void reconcile(change);
   });
   void reconcile();
-  const stopRecovery = startRecoveryRefresh(() => void reconcile());
+  const stopRecovery = startRecoveryRefresh(() => void reconcile("recovery"));
   return () => {
     active = false;
     publisher.stop();

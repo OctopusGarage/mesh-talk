@@ -4797,6 +4797,12 @@ stop with their exact runtime authority. Invalidations carry host owner, account
 device and domain; locked sessions suppress emission and frontend consumers reject
 retired scopes. Boot/unlock and periodic reconciliation repair missed notifications.
 
+Linked readers ready during the same notification or recovery dispatch share
+one device-policy read, deadline and admission slot for that runtime and account.
+Retire the shared reference at the microtask boundary. Later notifications,
+deferred initialization, retries and explicit settings reads fetch fresh policy.
+Each reader independently checks its lifetime before using the result.
+
 The bounded reception bridge preserves eight fixed invalidation domains
 covering state, roster, delivery, files, documents, sync status, read receipts
 and private delivery. Private delivery and file progress leave channel custody
