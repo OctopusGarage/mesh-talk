@@ -254,6 +254,13 @@ by that lookup can have up to 15 children already checked in the same run.
 Reapply parent acceptance in order before admitting any child.
 `participant_network_modern_page_keeps_parent_and_authority_fences` requires
 two read guards for eight eligible rows and one for an unreachable run.
+Group eight to sixteen ordinary headers into one parent statement. For
+eight or more reachable IDs, issue one historical permission statement.
+Both plans drive exact key searches from at most sixteen input slots and
+skip unused slots. The parent query stops after seventeen results so
+an extra edge cannot disappear at the limit. Keep scalar queries for
+shorter inputs and for resumable or receipt-specific work. Check statement
+runs and query plans separately from guard counts and physical disk reads.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise

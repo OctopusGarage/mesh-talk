@@ -3637,6 +3637,9 @@ In a non-closing Modern run, use one source check for the bounded set of
 historical event permissions. Match the exact event ID and retain live device
 checks for each row. Discard all answers on return. Closing views retain
 individual ancestry checks.
+Index parent and permission results by input position within the current
+run. An absent permission denies that slot. A missing or extra parent
+relative to any header invalidates the page before policy evaluation.
 Requested exports and receiver range preparation validate the view on entry
 before checking readiness. A nested preparation step in that same synchronous
 turn compares the validated observation with the resulting state and checks

@@ -38,6 +38,19 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 pub(crate) const MAX_RANK_RUN: usize = 32;
 pub(crate) const MAX_MESSAGE_RUN: usize = 16;
 
+// Drive exact index seeks from at most 16 slots. SQL row order need not
+// match rank order. A second edge for any slot invalidates the whole page.
+const _: () = assert!(MAX_MESSAGE_RUN == 16);
+const RUN_PARENTS_SQL: &str = "WITH input(slot,child) AS (VALUES
+    (0,?3),(1,?4),(2,?5),(3,?6),(4,?7),(5,?8),(6,?9),(7,?10),
+    (8,?11),(9,?12),(10,?13),(11,?14),(12,?15),(13,?16),(14,?17),(15,?18))
+    SELECT input.slot,p.parent,EXISTS(
+      SELECT 1 FROM participant_work.participant_sync_rows a
+      WHERE a.view=CAST(?2 AS BLOB) AND a.id=p.parent)
+    FROM input CROSS JOIN retained_event_parents p
+    WHERE input.child IS NOT NULL AND p.domain=CAST(?1 AS BLOB) AND p.child=input.child
+    LIMIT 17";
+
 pub(crate) struct SelectionRow {
     pub header: EventHeader,
     pub rank: i64,
@@ -291,6 +304,44 @@ impl EventRepository {
             // Membership on disk is stable under this guard. Only the caller
             // can decide whether a preceding message passes live policy.
             self.require_selection_on(c, selection)?;
+            // Keep small runs on the scalar plan to avoid padding and
+            // scanning a full slot table for a short suffix.
+            if run.len() >= 8 {
+                let mut args = [None; MAX_MESSAGE_RUN + 2];
+                args[0] = Some(self.domain.0.as_slice());
+                args[1] = Some(selection.id.as_slice());
+                for (slot, (header, _)) in args[2..].iter_mut().zip(&run) {
+                    *slot = Some(header.id.as_bytes().as_slice());
+                }
+                let mut stmt = c.prepare_cached(RUN_PARENTS_SQL)?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+                while let Some(row) = rows.next()? {
+                    let (_, step) = run
+                        .get_mut(row.get::<_, usize>(0)?)
+                        .ok_or(LogError::StaleCursor)?;
+                    if step.is_some() {
+                        return Err(LogError::StaleCursor);
+                    }
+                    let id = EventId::new(blob(row, 1)?);
+                    *step = Some(ParentStep {
+                        after: Some(id),
+                        examined: 1,
+                        closed: row.get::<_, bool>(2)? || pending.iter().any(|r| r.header.id == id),
+                        complete: true,
+                    });
+                }
+                for (header, step) in &mut run {
+                    let step = step.get_or_insert_with(|| ParentStep {
+                        closed: true,
+                        complete: true,
+                        ..Default::default()
+                    });
+                    if step.examined != header.parent_count {
+                        return Err(LogError::StaleCursor);
+                    }
+                }
+                return Ok(run);
+            }
             let mut stmt = c.prepare_cached(parents_sql(false))?;
             for (header, parents) in &mut run {
                 let mut step = ParentStep {
@@ -798,8 +849,9 @@ fn selection_lookup_plans_reuse_indexed_statements() {
         order::CausalOrder,
         tests::{database, event},
     };
+    use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::{eventlog::EventKind, identity::device::DeviceIdentity};
-    use rusqlite::StatementStatus::RePrepare;
+    use rusqlite::StatementStatus::{RePrepare, Run};
     let directory = tempfile::tempdir().unwrap();
     let db = database(&directory);
     let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
@@ -888,4 +940,115 @@ fn selection_lookup_plans_reuse_indexed_statements() {
         Ok(())
     })
     .unwrap();
+
+    let view = repo.open_view(&conv).unwrap();
+    let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+    let read = |width, pending: &[SelectionRow]| {
+        repo.selection_rank_and_parents(
+            &view,
+            job,
+            (0, true, width),
+            &selection,
+            (pending, width),
+            |_| false,
+        )
+    };
+    let runs = || {
+        db.read(|c| Ok(c.prepare_cached(RUN_PARENTS_SQL)?.get_status(Run)))
+            .unwrap()
+    };
+    for (width, expected) in [(7, 0), (8, 1), (16, 2)] {
+        let page = read(width, &[]).unwrap();
+        assert_eq!(page.len(), width);
+        assert_eq!(runs(), expected);
+        for (i, (header, step)) in page.iter().enumerate() {
+            assert_eq!(header.id, ids[i]);
+            let step = step.as_ref().unwrap();
+            assert!(step.complete);
+            assert_eq!(step.closed, i == 0);
+            assert_eq!(step.examined, usize::from(i != 0));
+            assert_eq!(step.after, i.checked_sub(1).map(|n| ids[n]));
+        }
+    }
+    db.read(|c| {
+        let mut args = [None; MAX_MESSAGE_RUN + 2];
+        args[0] = Some(repo.domain.0.as_slice());
+        args[1] = Some(selection.id.as_slice());
+        for (slot, id) in args[2..].iter_mut().zip(&ids) {
+            *slot = Some(id.as_bytes().as_slice());
+        }
+        let mut plan = c.prepare(&format!("EXPLAIN QUERY PLAN {RUN_PARENTS_SQL}"))?;
+        let details = plan
+            .query_map(rusqlite::params_from_iter(args), |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" ");
+        assert!(
+            details.contains("SEARCH p ")
+                && details.contains("child=?")
+                && details.contains("SEARCH a ")
+                && details.contains("id=?")
+                && !details.contains("TEMP B-TREE"),
+            "{details}"
+        );
+        assert_eq!(c.prepare_cached(RUN_PARENTS_SQL)?.get_status(RePrepare), 0);
+        Ok(())
+    })
+    .unwrap();
+    let root = [SelectionRow {
+        header: repo
+            .selection_rank_header(&view, job, 0, true)
+            .unwrap()
+            .unwrap(),
+        rank: 0,
+        candidate: true,
+        selected: true,
+        own: false,
+        receipt: false,
+    }];
+    let closed = |pending: &[SelectionRow]| {
+        let page = read(8, pending).unwrap();
+        assert!(!page[2].1.as_ref().unwrap().closed);
+        page[1].1.as_ref().unwrap().closed
+    };
+    assert!(closed(&root));
+    assert!(!closed(&[]));
+    repo.save_selection_batch(&selection, &view, &root, b"progress")
+        .unwrap();
+    assert!(closed(&[]));
+
+    // A second edge for one slot must never stand in for a missing edge
+    // elsewhere, even when the total number of returned rows is unchanged.
+    db.transaction(|c| {
+        let domain = repo.domain.0.as_slice();
+        let child = ids[15].as_bytes().as_slice();
+        assert_eq!(
+            c.execute(
+                "DELETE FROM retained_event_parents WHERE domain=?1 AND child=?2",
+                params![domain, child]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(read(16, &[]), Err(LogError::StaleCursor)));
+    db.transaction(|c| {
+        assert_eq!(
+            c.execute(
+                "INSERT INTO retained_event_parents(domain,child,parent,child_commit)
+            SELECT domain,child,?3,child_commit FROM retained_event_parents
+            WHERE domain=?1 AND child=?2",
+                params![
+                    repo.domain.0.as_slice(),
+                    ids[6].as_bytes().as_slice(),
+                    ids[0].as_bytes().as_slice()
+                ]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(read(8, &[]), Err(LogError::StaleCursor)));
+    assert!(matches!(read(16, &[]), Err(LogError::StaleCursor)));
 }

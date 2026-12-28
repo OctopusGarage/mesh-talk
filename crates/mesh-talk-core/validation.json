@@ -4909,6 +4909,10 @@
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {
+            "name": "Ordinary runs of eight to sixteen headers share one parent statement. Eight or more reachable historical candidates share one permission statement. Indexed results preserve gaps, repeated identities, per-slot edge counts, current selection membership and live authority.",
+            "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
+          },
+          {
             "name": "Peer-known IDs skip export membership SQL and body hydration while preserving current view/owner validation, examined-row accounting and cursor progression; unknown IDs retain fresh outgoing authorization. Fixed hot revision SQL queries reuse bounded compiled statements without caching values, preserving fresh source/control/destructive revisions and corruption errors. Opening or validating a network view reads the conversation epoch together with lifecycle under the same connection guard, executes scope/retirement checks once and combines current capability metadata with indexed control existence; it preserves owner/epoch precedence, retiring/corrupt rejection and capability escalation, and never reuses authority across operations or replaces final live session checks. Real Guarded default-progress quiet rounds use fingerprint-only exchange despite unrelated appends, and a shared append requires reconciliation.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },

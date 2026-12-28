@@ -1729,10 +1729,26 @@ mod parking_tests {
             projection.authorized_page(ids).unwrap(),
             [None, None, Some(accepted)]
         );
+        // Duplicate IDs keep their original slots across gaps, denied
+        // rows and absent facts, even when the query returns a sparse set.
+        let mixed: [Option<EventId>; 16] = std::array::from_fn(|i| match i % 4 {
+            0 => Some(denied),
+            1 => None,
+            2 => Some(accepted),
+            _ => Some(EventId::new([0x5a; 32])),
+        });
+        assert_eq!(
+            projection.authorized_page(mixed).unwrap(),
+            mixed.map(|id| id.filter(|value| *value == accepted))
+        );
         node.append_event(channel, EventKind::Message, vec![4])
             .unwrap();
         assert!(matches!(
             projection.authorized_page(ids),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            projection.authorized_page(mixed),
             Err(LogError::StaleCursor)
         ));
     }

@@ -3431,6 +3431,10 @@ Share immutable membership facts only within one bounded selection step.
 Check parent acceptance in order even if a child's fact is already available.
 Test a rejected parent and a changed source with
 `participant_network_modern_page_keeps_parent_and_authority_fences`.
+When grouping indexed lookups, bind the input position and validate each
+slot independently. Equal total counts can hide an extra edge in one slot
+and a missing edge in another. Exercise both defects and the switch between
+scalar and grouped execution in `selection_lookup_plans_reuse_indexed_statements`.
 Adjacent checks may coincide only when no effect or suspension intervenes.
 Exercise withdrawal both during a reply and across a yield before reusing
 an admission check, as in the private file history continuation tests.

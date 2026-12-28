@@ -10,6 +10,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
 
 const DOMAIN: &[u8; 16] = b"MeshPartEventsV1";
+
+// Index by the caller's slot so repeated IDs and unreachable gaps keep their
+// exact positions. Only this job's positive facts may populate the result.
+const AUTHORIZED_RUN_SQL: &str = "WITH input(slot,event) AS (VALUES
+    (0,?3),(1,?4),(2,?5),(3,?6),(4,?7),(5,?8),(6,?9),(7,?10),
+    (8,?11),(9,?12),(10,?13),(11,?14),(12,?15),(13,?16),(14,?17),(15,?18))
+    SELECT input.slot FROM input CROSS JOIN channel_event_authority a
+    WHERE input.event IS NOT NULL AND a.job=CAST(?1 AS BLOB)
+    AND a.channel=CAST(?2 AS BLOB) AND a.event=input.event AND a.allowed=1";
 const SCHEMA: &str = "
 CREATE TABLE channel_projection_work(
  job BLOB NOT NULL CHECK(length(job)=16),channel BLOB NOT NULL CHECK(length(channel)=32),
@@ -231,6 +240,28 @@ impl ProjectionFacts {
     ) -> Result<[Option<EventId>; N], LogError> {
         self.profile.database().read(|c| {
             self.guard_on(c)?;
+            const { assert!(N <= 16) };
+            if N >= 8 && events.iter().flatten().count() >= 8 {
+                let mut args = [None; 18];
+                args[0] = Some(self.job.as_slice());
+                args[1] = Some(self.channel.as_bytes().as_slice());
+                for (slot, event) in args[2..].iter_mut().zip(&events) {
+                    *slot = event.as_ref().map(|id| id.as_bytes().as_slice());
+                }
+                let mut allowed = [None; N];
+                let mut stmt = c.prepare_cached(AUTHORIZED_RUN_SQL)?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+                while let Some(row) = rows.next()? {
+                    let index: usize = row.get(0)?;
+                    let event = events
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| invalid("invalid authority slot"))?;
+                    allowed[index] = Some(event);
+                }
+                return Ok(allowed);
+            }
             let mut lookup = c.prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM channel_event_authority
                  WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)
