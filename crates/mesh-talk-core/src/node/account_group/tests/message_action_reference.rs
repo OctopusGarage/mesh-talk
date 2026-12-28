@@ -217,21 +217,32 @@ pub(super) async fn accept_reference_control_page(
     }
 }
 
+pub(super) fn reference_control_announcement(source: &Node, port: u16) -> Announce {
+    // Reuse the proof the host will actually present during Noise. A new
+    // display name would replace the cached proof on first authentication.
+    let configured = source
+        .privacy
+        .state
+        .read()
+        .unwrap()
+        .as_ref()
+        .filter(|state| state.own.tcp_port == port)
+        .map(|state| state.own.clone());
+    // Some inbound-only fixtures provide a separate listener.
+    configured.unwrap_or_else(|| source.signed_announce("Reference action control", port))
+}
+
 fn reference_control_peer(
     target: &Node,
     source: &Node,
     address: std::net::SocketAddr,
 ) -> crate::discovery::roster::PeerRecord {
-    target.roster.lock().unwrap().update(
-        &Announce::new_with_account(
-            &source.identity,
-            &source.account,
-            "Reference action control",
-            address.port(),
-        ),
-        address.ip(),
-        &target.user_id(),
-    );
+    let announcement = reference_control_announcement(source, address.port());
+    target
+        .roster
+        .lock()
+        .unwrap()
+        .update(&announcement, address.ip(), &target.user_id());
     let peer = target.routing_peer(&source.user_id()).unwrap();
     assert_eq!(peer.public, source.identity.public());
     assert!(target.certified_sibling(&peer.public));
@@ -365,11 +376,13 @@ pub(super) struct ColdReferenceTrace<'a> {
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
     control: Arc<Mutex<std::collections::VecDeque<String>>>,
+    wake_acknowledged: Arc<std::sync::atomic::AtomicBool>,
 }
 impl<'a> ColdReferenceTrace<'a> {
     pub(super) fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let wake_acknowledged = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
         let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
@@ -377,7 +390,18 @@ impl<'a> ColdReferenceTrace<'a> {
             let previous = previous.clone();
             let events = events.clone();
             let control = control.clone();
+            let wake_acknowledged = wake_acknowledged.clone();
             move |peer, event| {
+                // The sender emits this only after checking the echoed epoch
+                // and revision. Keep it independent of the bounded page trace.
+                if peer == exact
+                    && event
+                        .strip_prefix("wake_send_ack revision=")
+                        .and_then(|r| r.parse::<u64>().ok())
+                        .is_some_and(|r| r > 0)
+                {
+                    wake_acknowledged.store(true, std::sync::atomic::Ordering::Release);
+                }
                 if peer == exact && event.starts_with("page_") && event.contains("scope=Control") {
                     let mut pages = control.lock().unwrap();
                     if pages.len() == 16 {
@@ -412,7 +436,13 @@ impl<'a> ColdReferenceTrace<'a> {
             installed,
             events,
             control,
+            wake_acknowledged,
         }
+    }
+
+    pub(super) fn wake_acknowledged(&self) -> bool {
+        self.wake_acknowledged
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 }
 impl Drop for ColdReferenceTrace<'_> {
@@ -428,7 +458,10 @@ impl Drop for ColdReferenceTrace<'_> {
         let events = self.events.lock().unwrap().clone();
         if std::thread::panicking() {
             let pages = self.control.lock().unwrap().clone();
-            eprintln!("cold Control pages: {pages:?}");
+            eprintln!(
+                "cold Control pages: {pages:?}, wake_acknowledged={}",
+                self.wake_acknowledged()
+            );
         }
         eprintln!("cold reference Control phases: {events:?}");
     }
@@ -1868,6 +1901,62 @@ async fn reference_member_reacts_over_noise_with_private_projection_and_history_
 #[tokio::test]
 async fn reference_member_recall_pins_original_author_over_ready_sibling_with_history_off() {
     reference_message_action(true).await;
+}
+
+#[tokio::test]
+async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    link(&source, &target);
+    link(&target, &source);
+    let address: std::net::SocketAddr = "127.0.0.1:45001".parse().unwrap();
+    let announced = source.signed_announce("Configured host", address.port());
+    source
+        .configure_privacy(
+            &dir.path().join("source"),
+            "pw",
+            &announced,
+            Arc::new(crate::discovery::DiscoveryVisibility::default()),
+        )
+        .unwrap();
+    configure(&target, &dir.path().join("target"), 9);
+    let peer = reference_control_peer(&target, &source, address);
+    target.cached_peer_snapshot_async().await.unwrap();
+    let revision = || {
+        target
+            .privacy
+            .state
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .proofs
+            .revision()
+    };
+    let cached = revision();
+    target
+        .remember_peer(&peer.public, Some(&announced), address.ip())
+        .unwrap();
+    assert_eq!(
+        revision(),
+        cached,
+        "authentication must not rewrite the discovery proof"
+    );
+    let alternate = reference_control_announcement(&source, 45002);
+    assert!(alternate.verify() && alternate.tcp_port == 45002 && alternate.public() == peer.public);
+
+    let trace = ColdReferenceTrace::install(&target, &source);
+    let other = DeviceIdentity::generate().public();
+    target.trace_account_client(&other, || "wake_send_ack revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_send_begin revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_received revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=0".into());
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=invalid".into());
+    assert!(!trace.wake_acknowledged());
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
+    assert!(trace.wake_acknowledged());
 }
 
 #[tokio::test]

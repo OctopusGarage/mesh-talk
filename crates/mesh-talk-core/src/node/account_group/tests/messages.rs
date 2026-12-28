@@ -452,11 +452,14 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     for left in [&source, &reference, &external] {
         for (right, address) in [&source, &reference, &external].into_iter().zip(&addresses) {
             if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Send fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
+                let announcement = super::message_action_reference::reference_control_announcement(
+                    right,
+                    address.port(),
                 );
+                left.roster
+                    .lock()
+                    .unwrap()
+                    .update(&announcement, address.ip(), &left.user_id());
             }
         }
         // Finish the signed roster write before the first Control exchange.
@@ -547,11 +550,16 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            super::has_account_group_operation_support(
-                &reference,
-                &source,
-                Some(AccountGroupOperationKind::Text),
-            ) && super::has_account_group_operation_support(&source, &reference, None)
+            // A successful pull does not prove that the requester's startup
+            // Wake was acknowledged. Observe its existing worker before
+            // admission, except when this fixture deliberately gates it.
+            (held_cold_control || forward.wake_acknowledged())
+                && super::has_account_group_operation_support(
+                    &reference,
+                    &source,
+                    Some(AccountGroupOperationKind::Text),
+                )
+                && super::has_account_group_operation_support(&source, &reference, None)
         }),
         pull_group_control(&reference, &source, addresses[0], group),
     )

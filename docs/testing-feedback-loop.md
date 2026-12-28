@@ -1248,7 +1248,14 @@ directions inside that budget before observing readiness; a passive wait there
 would have no producer to satisfy it. No extra warmup exchange is added.
 
 Reference Text/Sticker, owner rename and private policy/dissolve scenarios use the
-same ordering. Keep role-bootstrap protocol tests and deliberate capability-refusal
+same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
+observe the requester's existing startup WakeAck from the selected executor
+alongside both capabilities. Keep the held cold case's delayed publisher.
+`cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
+checks proof stability and rejects another peer's acknowledgement, a send
+attempt and a receiver notification. The live hosts retain the original
+post-admission deadline and receive no extra Wake or pull.
+Keep role-bootstrap protocol tests and deliberate capability-refusal
 cases focused on their original acceptance boundary rather than warming them.
 First public-fanout fault arrival also belongs to the cold owner: canonical
 publication-order tests still inspect the exact committed result and signed
