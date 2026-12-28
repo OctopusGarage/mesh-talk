@@ -1341,6 +1341,10 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             None,
             "unreadable positive evidence is unknown, never zero confirmed copies"
         );
+        assert_eq!(
+            source.channel_custody_counts(channel, &[event]).unwrap(),
+            vec![(None, None)]
+        );
         let peer = source.routing_peer(&holder.user_id()).unwrap();
         source
             .recheck_channel_custody_peer(channel, event, &peer)
@@ -1358,6 +1362,47 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             source.channel_custody_count(channel, event).unwrap(),
             Some(1)
         );
+        // A relay fault cannot erase a verified member. Repeated IDs and
+        // separate queries must each see current bytes and signed negatives.
+        let relay = DeviceIdentity::generate().public();
+        let relay_key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: event.to_hex(),
+            holder: format!("relay:{}", relay.user_id()),
+        };
+        let publish = |held| {
+            source
+                .publish_channel_custody(channel, event, &relay, held, false, true)
+                .unwrap();
+        };
+        publish(true);
+        let relay_head = source.account_document_meta(&relay_key).unwrap();
+        let counts = || {
+            source
+                .channel_custody_counts(channel, &[event, event])
+                .unwrap()
+        };
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(relay_head.content_hash);
+        assert_eq!(counts(), vec![(Some(1), None); 2]);
+        assert_eq!(
+            source
+                .channel_post_office_custody_count(channel, event)
+                .unwrap(),
+            None
+        );
+        publish(true);
+        assert_eq!(
+            source.account_document_meta(&relay_key).unwrap(),
+            relay_head
+        );
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        publish(false);
+        assert_eq!(counts(), vec![(Some(1), Some(0)); 2]);
         source.runtime_work.close();
         source.runtime_work.drain().await;
         *source.account_documents.lock().unwrap() = AccountDocumentStore::open(

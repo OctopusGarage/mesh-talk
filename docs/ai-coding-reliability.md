@@ -3652,6 +3652,10 @@ wakes receive repair nor shortens its sparse deadline.
 
 Batch limits do not bound repeated expensive validation within each row. Trace
 the complete consumer path, including helpers that repeat another public query.
+Project related columns from the same row observation. Count journal queries
+and body reads at the full batch entry point. Check partial failures separately
+for each column, including a readable member with a missing relay witness in
+`unreadable_channel_custody_blob_is_repaired_without_version_churn`.
 Request-local reuse may retain intrinsic certificate verification under a bounded
 complete cryptographic key; it must not retain mutable membership, holder bindings,
 document availability or final counts. Verify actual crypto invocation counts and

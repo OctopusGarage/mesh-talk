@@ -1498,6 +1498,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    during open only. Excess distinct blobs take normal reads. Exercise 32
    observations sharing one blob, missing bytes and repair with
    `custody_reopen_shares_verified_bytes_but_not_live_readability`.
+   For a live status batch, read the local held-peer journal once per
+   eligible message and each positive witness once per row. Three rows
+   with one member and one post office each require three journal lookups
+   and six body reads in
+   `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
+   Repeat the work for duplicate IDs to observe intervening changes.
+   These counts concern logical reads, independent of OS paging.
    For background and interactive group access, read each current control
    head once per decision, even when its decoded representation is cached.
    `group_control_repeated_access_reuses_intrinsic_validation` checks nine

@@ -1006,6 +1006,15 @@ leave the pending ID and expired hint due for the next drain. The duplicate
 does not renew the pause, acknowledge delivery or fail the rest of the batch.
 First attempts, changed evidence and capacity limits retain normal admission.
 
+## Observe each channel custody status row once
+
+A display row needs one local peer lookup and one read of each positive
+signed witness. Derive member and post-office counts together before
+discarding that row. Repeat IDs must observe current storage and membership.
+A missing relay witness leaves a positive verified member count usable
+while the post-office count remains unknown. See the
+[group custody contract](network-design-reference.md#d-group-creation-distribution-and-member-recovery).
+
 ## Separate private delivery progress from group custody reads
 
 A private retry used to cause signed message reads for every loaded outgoing

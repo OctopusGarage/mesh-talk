@@ -1204,7 +1204,14 @@ struct CustodyCertificateKey {
     signature: [u8; 64],
 }
 
-type ChannelCustodyCounts = Vec<(Option<usize>, Option<usize>)>;
+type ChannelCustodyRow = (Option<usize>, Option<usize>);
+type ChannelCustodyCounts = Vec<ChannelCustodyRow>;
+
+struct CustodyWitnesses {
+    principals: HashSet<String>,
+    unreadable: bool,
+    post_offices: Option<usize>,
+}
 
 enum CustodyWitnessUse<'a> {
     Exact,
@@ -4570,37 +4577,19 @@ impl Node {
         channel: ConversationId,
         id: EventId,
     ) -> Result<Option<usize>, NodeError> {
-        self.channel_custody_count_with_verifier(
-            channel,
-            id,
-            &mut CustodyCertificateVerifier::default(),
-        )
+        Ok(self
+            .channel_custody_row(channel, id, &mut CustodyCertificateVerifier::default())?
+            .0)
     }
 
-    fn channel_custody_count_with_verifier(
+    // Both counts describe the same row. Only the intrinsic certificate verifier
+    // can survive into the next display row, even if the ID is repeated.
+    fn channel_custody_row(
         &self,
         channel: ConversationId,
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
-    ) -> Result<Option<usize>, NodeError> {
-        self.channel_custody_count_using(channel, id, || {
-            let (principals, unreadable) = self
-                .confirmed_channel_custody_principals_with_verifier(
-                    channel,
-                    id,
-                    verifier,
-                    CustodyWitnessUse::Exact,
-                )?;
-            Ok((principals.len(), unreadable))
-        })
-    }
-
-    fn channel_custody_count_using(
-        &self,
-        channel: ConversationId,
-        id: EventId,
-        witness_count: impl FnOnce() -> Result<(usize, bool), NodeError>,
-    ) -> Result<Option<usize>, NodeError> {
+    ) -> Result<ChannelCustodyRow, NodeError> {
         let physical_member = {
             let book = self.channels.lock().expect("channels mutex");
             book.state(&channel)
@@ -4637,17 +4626,15 @@ impl Node {
                 .entry(id)?
                 .is_some_and(|row| row.conversation == channel && own_devices.contains(&row.from))
         {
-            return Ok(None);
+            return Ok((None, None));
         }
         let observations = self.channel_custody_observations(channel, id);
         if !physical_member {
-            // Account-private history and signed negatives can establish zero
-            // observed external copies without installing a physical grant.
-            // Positive holder qualification still needs the existing public
-            // membership view; never turn an unresolved positive into zero.
-            let (confirmed, _) =
-                self.effective_channel_custody_observations(channel, id, CustodyWitnessUse::Exact)?;
-            return Ok((!observations.is_empty()
+            // Only signed negatives and an empty effective journal can establish
+            // zero for account-private history without a physical grant.
+            let confirmed =
+                self.effective_channel_custody_peers(id, &observations, CustodyWitnessUse::Exact)?;
+            let zero = (!observations.is_empty()
                 && observations.iter().all(|meta| meta.tombstone)
                 && confirmed.is_empty()
                 && self.account_group_access(channel).is_ok_and(|access| {
@@ -4656,13 +4643,23 @@ impl Node {
                         super::AccountGroupRole::Owner | super::AccountGroupRole::Member
                     )
                 }))
-            .then_some(0));
+            .then_some(0);
+            return Ok((zero, zero));
         }
         if !own_local && observations.is_empty() {
-            return Ok(None);
+            return Ok((None, None));
         }
-        let (count, unreadable) = witness_count()?;
-        Ok((count != 0 || !unreadable).then_some(count))
+        let witnesses = self.channel_custody_witnesses(
+            channel,
+            id,
+            &observations,
+            verifier,
+            CustodyWitnessUse::Exact,
+        )?;
+        if witnesses.principals.is_empty() && witnesses.unreadable {
+            return Ok((None, None));
+        }
+        Ok((Some(witnesses.principals.len()), witnesses.post_offices))
     }
 
     /// One verified principal rule owns display, retry budgets and recheck peers.
@@ -4732,19 +4729,12 @@ impl Node {
         members
     }
 
-    fn effective_channel_custody_observations(
+    fn effective_channel_custody_peers(
         &self,
-        channel: ConversationId,
         id: EventId,
+        observations: &[super::account_documents::AccountDocumentMeta],
         purpose: CustodyWitnessUse<'_>,
-    ) -> Result<
-        (
-            HashSet<String>,
-            Vec<super::account_documents::AccountDocumentMeta>,
-        ),
-        NodeError,
-    > {
-        let observations = self.channel_custody_observations(channel, id);
+    ) -> Result<HashSet<String>, NodeError> {
         let mut confirmed = {
             let store = self.channel_custody.lock().expect("custody mutex");
             match purpose {
@@ -4752,7 +4742,7 @@ impl Node {
                 CustodyWitnessUse::MemberRepair(page) => store.repair_peers(page, id)?,
             }
         };
-        for meta in &observations {
+        for meta in observations {
             if let super::account_documents::AccountDocumentKey::ChannelCustody { holder, .. } =
                 &meta.key
             {
@@ -4763,19 +4753,19 @@ impl Node {
                 }
             }
         }
-        Ok((confirmed, observations))
+        Ok(confirmed)
     }
 
-    fn confirmed_channel_custody_principals_with_verifier(
+    fn channel_custody_witnesses(
         &self,
         channel: ConversationId,
         id: EventId,
+        observations: &[super::account_documents::AccountDocumentMeta],
         verifier: &mut CustodyCertificateVerifier,
         purpose: CustodyWitnessUse<'_>,
-    ) -> Result<(HashSet<String>, bool), NodeError> {
+    ) -> Result<CustodyWitnesses, NodeError> {
         let repair = matches!(purpose, CustodyWitnessUse::MemberRepair(_));
-        let (confirmed, observations) =
-            self.effective_channel_custody_observations(channel, id, purpose)?;
+        let confirmed = self.effective_channel_custody_peers(id, observations, purpose)?;
         let members = self
             .channels
             .lock()
@@ -4805,6 +4795,18 @@ impl Node {
             })
             .collect();
         let unreadable = bindings.values().any(Option::is_none);
+        // A relay can have only a local journal entry. Count it after applying
+        // signed negatives, but keep an unreadable positive relay unknown.
+        let post_offices = (!repair
+            && !bindings
+                .iter()
+                .any(|(holder, binding)| holder.starts_with("relay:") && binding.is_none()))
+        .then(|| {
+            confirmed
+                .iter()
+                .filter(|peer| peer.starts_with("relay:"))
+                .count()
+        });
         let principals = confirmed
             .into_iter()
             .filter_map(|device| {
@@ -4819,7 +4821,11 @@ impl Node {
                 self.channel_custody_member_principal(channel, member, None)
             })
             .collect();
-        Ok((principals, unreadable))
+        Ok(CustodyWitnesses {
+            principals,
+            unreadable,
+            post_offices,
+        })
     }
 
     /// Observe at most 256 message rows in input order, preserving unknown counts.
@@ -4840,13 +4846,7 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 "custody_batch_before_row".into()
             });
-            let members = self.channel_custody_count_with_verifier(channel, *id, &mut verifier)?;
-            let post_offices = if members.is_some() {
-                self.channel_post_office_custody_count_with_verifier(channel, *id, &mut verifier)?
-            } else {
-                None
-            };
-            counts.push((members, post_offices));
+            counts.push(self.channel_custody_row(channel, *id, &mut verifier)?);
         }
         Ok(counts)
     }
@@ -4858,34 +4858,9 @@ impl Node {
         channel: ConversationId,
         id: EventId,
     ) -> Result<Option<usize>, NodeError> {
-        if self.channel_custody_count(channel, id)?.is_none() {
-            return Ok(None);
-        }
-        self.channel_post_office_custody_count_with_verifier(
-            channel,
-            id,
-            &mut CustodyCertificateVerifier::default(),
-        )
-    }
-
-    fn channel_post_office_custody_count_with_verifier(
-        &self,
-        channel: ConversationId,
-        id: EventId,
-        verifier: &mut CustodyCertificateVerifier,
-    ) -> Result<Option<usize>, NodeError> {
-        let (confirmed, observations) =
-            self.effective_channel_custody_observations(channel, id, CustodyWitnessUse::Exact)?;
-        let unreadable = observations.iter().any(|meta| !meta.tombstone && matches!(&meta.key, super::account_documents::AccountDocumentKey::ChannelCustody { holder, .. } if holder.starts_with("relay:")) && self.channel_custody_holder_binding_with_verifier(&meta.key, verifier).is_none());
-        if unreadable {
-            return Ok(None);
-        }
-        Ok(Some(
-            confirmed
-                .iter()
-                .filter(|peer| peer.starts_with("relay:"))
-                .count(),
-        ))
+        Ok(self
+            .channel_custody_row(channel, id, &mut CustodyCertificateVerifier::default())?
+            .1)
     }
 
     async fn sync_and_confirm_custody(
@@ -5079,9 +5054,9 @@ impl Node {
                 return Ok(());
             };
             let cycle = advance_custody_cursor(channel, (lamport, event_id), after, cycles);
-            let (confirmed, _) = self.effective_channel_custody_observations(
-                channel,
+            let confirmed = self.effective_channel_custody_peers(
                 event_id,
+                &self.channel_custody_observations(channel, event_id),
                 CustodyWitnessUse::Exact,
             )?;
             let members = self.channel_custody_repair_members(channel);
@@ -5357,24 +5332,27 @@ impl Node {
                 covered |= reached;
                 let event_id = key.1;
                 let (report_first, report_cycle) = custody_retry_order(cycle);
-                if !report_peers.is_empty()
-                    && missing_report.is_none()
-                    && self
-                        .channel_custody_observations(channel, event_id)
-                        .is_empty()
-                {
+                let need_report = !report_peers.is_empty() && missing_report.is_none();
+                if !need_report && reachable_members.is_empty() {
+                    continue;
+                }
+                let observations = self.channel_custody_observations(channel, event_id);
+                if need_report && observations.is_empty() {
                     missing_report = select_custody_peer(report_peers.clone(), cycle)
                         .map(|peer| (channel, event_id, peer));
                 }
                 if reachable_members.is_empty() {
                     continue;
                 }
-                let (principals, _) = self.confirmed_channel_custody_principals_with_verifier(
-                    channel,
-                    event_id,
-                    &mut verifier,
-                    CustodyWitnessUse::MemberRepair(&mut peer_page),
-                )?;
+                let principals = self
+                    .channel_custody_witnesses(
+                        channel,
+                        event_id,
+                        &observations,
+                        &mut verifier,
+                        CustodyWitnessUse::MemberRepair(&mut peer_page),
+                    )?
+                    .principals;
                 let peers: Vec<_> = reachable_members
                     .iter()
                     .filter(|(principal, _)| !principals.contains(principal))
@@ -10354,10 +10332,22 @@ mod fanout_tests {
                 .unwrap()
                 .body_read_counts()
         };
-        let before_reads = body_reads();
         let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
         let before_witnesses = witness_reads();
         let peer_reads = || node.channel_custody.lock().unwrap().peer_reads.get();
+        let before_peers = peer_reads();
+        assert_eq!(
+            node.channel_custody_counts(channel, &ids).unwrap(),
+            vec![(Some(1), Some(1)); ids.len()]
+        );
+        assert_eq!(peer_reads() - before_peers, ids.len());
+        assert_eq!(
+            witness_reads() - before_witnesses,
+            2 * ids.len(),
+            "one read each for the member and post office on every display row"
+        );
+        let before_reads = body_reads();
+        let before_witnesses = witness_reads();
         let database = node.storage.database();
         // Shadow only this fixture's local lookup. A failed page cannot move
         // the cursor or certify a quiet sweep. New demand can retry the same keys.

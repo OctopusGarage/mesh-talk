@@ -1713,7 +1713,11 @@ to an owned head on each read and never retained in this memo. This cache never
 supplies current membership authority.
 
 The desktop's channel-copy status query admits at most 256 message IDs. The core
-computes member and post-office counts together and may reuse intrinsic device
+derives both counts from one held-peer lookup and one read per positive
+signed witness for each eligible row. An unreadable relay leaves the
+post-office count unknown. A positive member count can still stand, while
+a zero with unreadable evidence remains unknown. Repeated IDs take fresh
+observations. The core may reuse intrinsic device
 certificate verification within that request, retaining at most 256 complete
 fixed-size certificate keys. The request drops this state on completion or error;
 it does not persist permission decisions. Each observation still reads its current
