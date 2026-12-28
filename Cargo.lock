@@ -3870,7 +3870,6 @@ dependencies = [
  "windows",
  "x509-parser",
  "xcap",
- "zbus 5.19.0+mesh.1",
  "zbus 6.9.0",
  "zeroize",
  "zstd",
@@ -4176,7 +4175,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 5.19.0+mesh.1",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -6961,7 +6960,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "url",
- "zbus 5.19.0+mesh.1",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -6983,7 +6982,7 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "windows",
- "zbus 5.19.0+mesh.1",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -6999,7 +6998,7 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.61.2",
- "zbus 5.19.0+mesh.1",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -8940,7 +8939,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0+mesh.1"
+version = "5.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -8966,7 +8967,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.3",
- "zbus_macros 5.19.0",
+ "zbus_macros 5.19.1",
  "zbus_names",
  "zvariant",
 ]
@@ -9000,9 +9001,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate 3.4.0",
  "proc-macro2",
