@@ -1890,6 +1890,84 @@ mod tests {
         (node, peer, relay, office, conversation, expected)
     }
 
+    #[tokio::test]
+    async fn stale_file_completion_does_not_rewind_replacement_progress() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        let root = tempfile::tempdir().unwrap();
+        let original = tempfile::tempdir().unwrap();
+        let replacement = tempfile::tempdir().unwrap();
+        let (node, peer, relay, mut office, conversation, expected) =
+            publication_fixture(root.path(), original.path());
+        // Finish A. Interrupt B twice, first keeping the owner hot, then
+        // displacing it. Finish B and check the newly saved completion.
+        for turn in 0..5 {
+            let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+            if turn == 1 {
+                office = IndexedPostOffice::open_with_lease(
+                    ProfileStorageLease::acquire(replacement.path()).unwrap(),
+                    &replacement.path().join("relay.log"),
+                    "pw",
+                    DeviceIdentity::generate(),
+                )
+                .unwrap();
+                // Bind first_seen before cancellation. A later transition from
+                // an empty store cannot be attributed to a disconnected writer.
+                let first = node.log.lock().unwrap().get(&expected[0]).unwrap().unwrap();
+                office.ingest(mailbox.wrap(&first).unwrap()).unwrap();
+            }
+            let mut progress = OpaqueMailboxProgress::new_file_dispatch(
+                &relay.public(),
+                &peer,
+                conversation,
+                mailbox,
+                None,
+            );
+            let (mut channel, server) = connection(&node, office.clone(), &relay).await;
+            let interrupt = matches!(turn, 1 | 2);
+            let done = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let done = node
+                        .advance_incremental_mailbox(
+                            &mut channel,
+                            &mut progress,
+                            &|| true,
+                            RoundObservation::None,
+                        )
+                        .await
+                        .unwrap()
+                        .expect("incremental relay");
+                    if done || (interrupt && progress.uploaded().len() >= 3) {
+                        break done;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(done, !interrupt);
+            let rows: Vec<_> = progress.uploaded().iter().map(|pair| pair.0).collect();
+            let wanted = match turn {
+                0 => &expected[..],
+                1 => &expected[..3],
+                2 => &expected[3..6],
+                3 => &expected[6..],
+                _ => &expected[..0],
+            };
+            assert_eq!(rows, wanted, "turn {turn}");
+            assert_eq!(state(&progress).receipt.completed.is_some(), done);
+            drop(progress);
+            drop(channel);
+            let probes = server.await.unwrap();
+            // B already holds the first row. Every missing row costs one
+            // existence check and one independent confirmation after upload.
+            if turn > 0 {
+                assert_eq!(probes, [5, 6, 6, 0][turn - 1], "turn {turn}");
+            }
+            if turn == 2 {
+                node.displace_history_uploads_for_test();
+            }
+        }
+    }
+
     async fn interrupted_upload(scenario: Interruption) {
         let file_dispatch = matches!(
             scenario,

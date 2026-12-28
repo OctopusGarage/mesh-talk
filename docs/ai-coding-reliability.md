@@ -3266,6 +3266,12 @@ Stagger selection and probe expiry. When reconnecting discards an unfinished
 page, test the cost of selecting its suffix again. Preserve active grants,
 zero-row confirmations and the refused attempt's original deadline.
 
+Test a stale durable completion alongside newer unfinished work. Disconnect
+twice on the replacement, once with the owner hot and once across eviction.
+Validate the cursor against its own source before resuming, and keep the
+old proof out of the new result. Exercise
+`stale_file_completion_does_not_rewind_replacement_progress`.
+
 When one item uses a shared history, keep the requested item separate from
 previously acknowledged neighbors. Re-evaluate selection on an authority
 change. Interrupt after one neighbor, complete on a new stream and evict

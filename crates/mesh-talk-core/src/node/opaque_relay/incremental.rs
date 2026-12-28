@@ -3035,37 +3035,46 @@ impl Node {
                         && old.store_uuid == remote.store_uuid
                         && old.epoch == remote.epoch
                 });
-            let changed = state(p)
+            let stale_completion = state(p)
                 .receipt
                 .completed
                 .as_ref()
-                .is_some_and(|completed| !completed.accepts(&remote, floor))
-                || state(p)
-                    .remote
-                    .as_ref()
-                    .is_some_and(|old| *old != remote && !own_creation);
-            // A new file transfer stream may resume an unfinished rank page
-            // only on the same relay history, at or beyond its observed floor.
-            let file_history_changed = if p.intent == MailboxIntent::FileDispatch {
+                .is_some_and(|completed| !completed.accepts(&remote, floor));
+            let reset = !own_creation
+                && (page.reset || state(p).remote.as_ref().is_some_and(|old| *old != remote));
+            let mut invalidate = stale_completion || reset;
+            if p.intent == MailboxIntent::FileDispatch {
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
-                let changed = entry.file_dispatch_remote.as_ref().is_some_and(
-                    |(prior, (upper, revision))| {
-                        (prior != &remote && !own_creation)
-                            || floor.0 < *upper
-                            || floor.1 < *revision
-                    },
-                );
-                entry.file_dispatch_remote = Some((remote.clone(), floor));
-                changed
-            } else {
-                false
-            };
+                let previous = entry.file_dispatch_remote.replace((remote.clone(), floor));
+                let changed = previous.as_ref().is_some_and(|(prior, (upper, revision))| {
+                    (prior != &remote && !own_creation) || floor.0 < *upper || floor.1 < *revision
+                });
+                invalidate |= changed;
+                // Until a replacement finishes, the saved receipt can still name
+                // the old store. Independently qualify an interrupted cursor on
+                // the first delta. The view and order are checked again at use.
+                let keep_prefix = state(p).remote.is_none()
+                    && previous.is_some()
+                    && !reset
+                    && !changed
+                    && !entry.complete
+                    && (entry.has_history_cursor() || entry.displaced_prefix.is_some());
+                if invalidate && !keep_prefix {
+                    entry.rank = -1;
+                    entry.displaced_prefix = None;
+                    entry.pending_dispatch = None;
+                    entry.last = None;
+                    entry.complete = false;
+                }
+            } else if p.intent == MailboxIntent::Duplex && invalidate {
+                let mut entry = state(p).lease.0.lock().expect("upload entry");
+                entry.rank = -1;
+                entry.complete = false;
+            }
             // The relay owns a bounded buffer. Its retirement invalidates receive
             // progress, not the sender's already accepted publication work. An
             // explicit target still requires fresh custody in confirmation.rs.
-            if p.intent != MailboxIntent::HistoryPublication
-                && (changed || file_history_changed || (page.reset && !own_creation))
-            {
+            if p.intent != MailboxIntent::HistoryPublication && invalidate {
                 if state(p).receipt.completed.is_some() {
                     self.observe_completion_work(p, reason::COMPLETION_REMOTE_CLEARED);
                 }
@@ -3074,15 +3083,6 @@ impl Node {
                 active.receipt.sparse = None;
                 active.sparse = None;
                 active.pending_ranks.clear();
-                let mut entry = state(p).lease.0.lock().expect("upload entry");
-                entry.rank = -1;
-                if p.intent == MailboxIntent::FileDispatch {
-                    entry.displaced_prefix = None;
-                    entry.pending_dispatch = None;
-                    entry.last = None;
-                }
-                entry.complete = false;
-                drop(entry);
                 state_mut(p).history_checked = false;
                 state_mut(p).history_done = false;
                 self.remember_history_page(p);

@@ -3224,6 +3224,12 @@ acknowledged neighbors from either stream and still check the requested
 manifest. Replacing the store under the same key must recover all three.
 Exercise this in
 `file_dispatch_sends_only_the_requested_manifest_identity`.
+When an old store's completion survives a replacement, check the interrupted
+cursor against its own store, mailbox, epoch, first-seen marker and both
+progress floors. For nine selected rows on the replacement require three
+successive disjoint runs of three across a reconnect and a view eviction,
+then zero history probes on the completed retry. Exercise
+`stale_file_completion_does_not_rewind_replacement_progress`.
 Replaying an identical sent scope changes neither durable nor runtime
 revision in `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.
 These limits concern repeat probes and invalidations. A changed authorization
