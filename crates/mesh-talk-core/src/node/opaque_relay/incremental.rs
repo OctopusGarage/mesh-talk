@@ -3669,16 +3669,12 @@ impl Node {
         current: &F,
     ) -> Result<(), session::SessionError> {
         self.validate_history_probe(p, current)?;
-        use crate::storage::work_summary::{Activity, DbOwner, activity};
+        use crate::storage::work_summary::{Activity, activity};
         activity(match p.intent {
             MailboxIntent::Duplex => Activity::DuplexProbe,
-            MailboxIntent::HistoryPublication
-                if p.control_history.is_some()
-                    && !matches!(DbOwner::current(), DbOwner::Account | DbOwner::Profile) =>
-            {
-                Activity::ReplayProbe
+            MailboxIntent::HistoryPublication => {
+                Activity::publication_probe(p.control_history.is_some())
             }
-            MailboxIntent::HistoryPublication => Activity::PublicationProbe,
             MailboxIntent::FileDispatch => p.file_probe_activity(),
         });
         self.observe_history_custody_probe(

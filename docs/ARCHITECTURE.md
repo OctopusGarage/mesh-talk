@@ -3200,7 +3200,14 @@ Continuation pages do not start a sweep. `probe_replay` is the subset of
 `probe_publication` admitted for modern group control recovery.
 `probe_account` is the disjoint subset for account-task history publications,
 including journal recovery with a confirmation target. Both are already
-included in the publication total.
+included in the publication total. The sparse `probe_account_budgeted`
+subset counts account publications carrying the recovery history budget.
+It contributes once to `probe_account`. On builds with this counter, their
+difference measures account probes outside that budget. It cannot establish
+a live user action. Window boundaries need not align with the rolling
+allowance and observer contention can lose samples. Older logs cannot
+distinguish these paths. No extra event, identifier or database read is
+needed for this classification.
 These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`

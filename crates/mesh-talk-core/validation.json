@@ -4971,6 +4971,10 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
+            "name": "Budgeted account probes are a sparse subset of account publications. One admission updates one bucket. Account, replay, profile and overall counts reconcile across window resets and saturation without another observation.",
+            "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
             "name": "Cold publication rejections contribute exactly one fixed reason to the existing aggregate without an additional lookup, callback or key. Stale epoch, source and session evidence remain distinct from unreadable envelopes, invalid bodies and structural failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
