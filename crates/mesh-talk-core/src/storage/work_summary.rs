@@ -852,6 +852,10 @@ impl fmt::Display for Summary {
             ),
             ("consent_pruned", w.work[Activity::ConsentPruned as usize]),
             ("consent_evicted", w.work[Activity::ConsentEvicted as usize]),
+            (
+                "consent_rechecked",
+                w.work[Activity::ConsentRechecked as usize],
+            ),
             ("probe_file_dm", w.work[Activity::FileDmProbe as usize]),
             (
                 "probe_file_chunks",
@@ -1258,6 +1262,7 @@ pub(crate) enum Activity {
     ConsentUnscoped,
     ConsentPruned,
     ConsentEvicted,
+    ConsentRechecked,
     AccountFanoutComplete,
     AccountFanoutMore,
     AccountFanoutLimited,
@@ -1929,9 +1934,10 @@ mod tests {
         w.work[Activity::ConsentUnscoped as usize] = 10;
         w.record_activity(Activity::ConsentPruned, 11);
         w.record_activity(Activity::ConsentEvicted, 12);
+        w.record_activity(Activity::ConsentRechecked, 13);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("consent_hit=1 consent_main_changed=2 consent_policy_changed=3"));
-        assert!(text.contains("consent_pruned=11 consent_evicted=12"));
+        assert!(text.contains("consent_pruned=11 consent_evicted=12 consent_rechecked=13"));
         assert!(
             text.contains("consent_remote_changed=4 consent_floor_changed=5 consent_expired=6")
         );
@@ -1940,9 +1946,12 @@ mod tests {
         ));
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(!quiet.contains("consent_"));
-        w.work[Activity::ConsentHit as usize..=Activity::ConsentEvicted as usize].fill(u64::MAX);
+        w.work[Activity::ConsentHit as usize..=Activity::ConsentRechecked as usize].fill(u64::MAX);
         let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
-        let extra = format!(" consent_pruned={0} consent_evicted={0}", u64::MAX);
+        let extra = format!(
+            " consent_pruned={0} consent_evicted={0} consent_rechecked={0}",
+            u64::MAX
+        );
         assert_eq!(saturated.len(), quiet.len() + 397 + extra.len());
         assert!(saturated.len() < 1024);
     }

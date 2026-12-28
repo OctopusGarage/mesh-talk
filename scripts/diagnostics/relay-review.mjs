@@ -271,6 +271,7 @@ const counters = [
   "consent_prepare_moved",
   "consent_pruned",
   "consent_evicted",
+  "consent_rechecked",
   "cpu_ms",
   "host_window_ms",
   "disk_write_bytes",

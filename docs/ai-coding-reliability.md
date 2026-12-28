@@ -2080,6 +2080,12 @@ testing repeated work. The mailbox regression
 authenticated connection after both losses. It checks that a still-qualified
 publication skips history and a changed source resumes selection. A scheduling
 hint must never advance a receive cursor or substitute for custody evidence.
+Test local freshness independently of remote changes. Advance a mailbox
+while its local producer stays fixed, then change the decision during a
+negative HAVE. Check the exact probes and local reads, absence of stale
+uploads and the original expiry. See
+`duplex_control_miss_rechecks_a_replaced_consent_before_upload` and
+`quiet_consent_recheck_updates_only_the_live_confirmation_without_renewing_it`.
 Exercise mixed capacity as well as complete exhaustion. Alternate two keys
 through the last primary slot, clear the runtime owner and count replay on
 the next authenticated requests. See

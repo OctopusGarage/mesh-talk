@@ -3890,11 +3890,25 @@ sweep has one more pending offer than there are replaceable entries.
 Eviction re-enables preparation only.
 Match the full relay/recipient/mailbox/intent key, local producer fingerprint,
 store UUID, conversation, physical epoch and first-seen identity. The upper
-uses relay-domain ordinals. Admission and confirmed controls require the same
-mailbox revision and a nondecreasing upper. Only NoControlDue on an established
-mailbox also permits both values to advance from the original check. An append
-cannot create a local decision or first publication. A delta reset bypasses
-hints during discovery. The fingerprint includes certificate and runtime
+uses relay-domain ordinals. Admission and skipping HAVE for a confirmed
+control require the same mailbox revision and a nondecreasing upper.
+Only NoControlDue on an established mailbox also permits skipping all work
+when both values advance. An append cannot create a local decision or
+first publication. A delta reset disables reuse for the entire offer page.
+
+When both values advance on an established mailbox, a confirmed head offer
+can nominate its previous inner ID and exact wrapper for a durable HAVE.
+Check the unchanged local producer and binding again at dequeue. This
+probe carries no decision body. A positive reply under the same source
+and binding moves only that entry's remote floor. Match its IDs, prior
+floor and original check time again after the wait. Leave the local
+five-minute deadline and sibling floors unchanged. On a negative reply,
+reopen and authorize the exact current signed event before sending.
+Drop superseded selections. Missing evidence, rollback, expiry or replacement
+restore ordinary preparation. External files and elapsed time remain
+subject to the original finite local recheck interval.
+
+The fingerprint includes certificate and runtime
 policy generations. An owner-qualified runtime work clock observes the current profile's MAIN file
 version and non-reset dirty-page write count under its exclusive connection
 mutex. Default writes, including legacy mutations through read closures, remain

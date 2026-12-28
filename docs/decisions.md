@@ -885,6 +885,11 @@ release the connection before scalar decoding and integrity checks.
 Mailbox growth can affect custody of a confirmed control. It cannot publish
 a pending local decision. Keep the original expiry for unpublished pending
 offers across appends while the local producer and mailbox binding match.
+For an established mailbox that advances, probe the exact previously
+confirmed wrapper before reopening the local offer. A positive HAVE can
+advance only that offer's remote observation. Keep the original five-minute
+local check deadline. A missing wrapper requires a live signed selection
+before upload.
 
 Use dispersed eviction ranks when confirmed offers fill the quiet consent
 cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard

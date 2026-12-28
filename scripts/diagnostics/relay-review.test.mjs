@@ -320,7 +320,7 @@ const desktop = (time, details) =>
   `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 cpu_ms=300 skipped_windows=0 window_ms=30000 sql=[calls=40 rows=0 pages=0 us=45 max_us=9] overflow=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ipc=0 history_checks=3 db_mailbox=[calls=30 rows=0 pages=0 us=35 max_us=8 wait_us=0 wait_max_us=0] db_other=[calls=10 rows=0 pages=0 us=10 max_us=9 wait_us=0 wait_max_us=0] ${details}`;
 
 test("desktop consent comparison weights complete windows and separates mailbox guards", () => {
-  const first = desktop("12:00:30", "consent_hit=8 consent_absent=3 consent_floor_changed=5 consent_learned=2 drain_watch_changed=1 by_task=[other=1 ipc=7]");
+  const first = desktop("12:00:30", "consent_hit=8 consent_absent=3 consent_floor_changed=5 consent_learned=2 consent_rechecked=4 drain_watch_changed=1 by_task=[other=1 ipc=7]");
   const longer = desktop("12:01:30", "consent_floor_changed=1 consent_main_changed=4 consent_policy_changed=5 consent_remote_changed=6 consent_expired=2 consent_prepare_moved=3 consent_unscoped=1 consent_private=77")
     .replace("host_window_ms=30000", "host_window_ms=60000")
     .replace(" window_ms=30000", " window_ms=50000");
@@ -337,6 +337,7 @@ test("desktop consent comparison weights complete windows and separates mailbox 
   assert.equal(totals.consent_expired, 2);
   assert.equal(totals.consent_absent, 3);
   assert.equal(totals.consent_learned, 2);
+  assert.equal(totals.consent_rechecked, 4);
   assert.equal(totals.consent_prepare_moved, 3);
   assert.equal(totals.consent_unscoped, 1);
   assert.equal(totals.consent_private, undefined);

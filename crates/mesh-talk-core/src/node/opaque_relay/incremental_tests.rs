@@ -389,8 +389,12 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         MailboxIntent::Duplex,
     )
     .await;
-    assert_eq!(super::super::file_consent::offered_observations::count(), 1);
-    assert!(probes.contains(&(mailbox.id(), mailbox.wrap(&fresh).unwrap().id, true)));
+    assert_eq!(super::super::file_consent::offered_observations::count(), 0);
+    let confirmed = (mailbox.id(), mailbox.wrap(&fresh).unwrap().id, true);
+    assert_eq!(
+        probes.iter().filter(|&&probe| probe == confirmed).count(),
+        1
+    );
     node.set_post_office_permissions(true, true);
 
     // Restore a quiet hint for the direct-request check below.
@@ -799,8 +803,8 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             "unrelated relay traffic must not rewrite local selection or checkpoint progress"
         );
 
-        // Growth in A itself is a different input and must retain the fresh
-        // per-offer checks, even though its existing controls are still present.
+        // Growth in A requires real custody probes. Local source and
+        // authorization inputs remain unchanged during these probes.
         let same_inner = Event::new(
             &sender,
             conversation,
@@ -821,9 +825,9 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             .mailbox_delta_page(&mailbox.id(), None, 64)
             .unwrap()
             .cursor;
-        assert!(same.revision > after.revision);
+        assert!(same.revision > after.revision && same.after > after.after);
         super::super::file_consent::offered_observations::reset();
-        counted_scope_exchange(
+        let (_, probes, _) = recorded_scope_exchange(
             &node,
             office.clone(),
             &relay,
@@ -831,12 +835,35 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             conversation,
             true,
             None,
+            MailboxIntent::Duplex,
         )
         .await;
-        assert!(
-            super::super::file_consent::offered_observations::count() > 0,
-            "same-mailbox append must retain fresh consent preparation"
-        );
+        assert_eq!(super::super::file_consent::offered_observations::count(), 0);
+        for control in &expected {
+            let confirmed = (mailbox.id(), mailbox.wrap(control).unwrap().id, true);
+            assert_eq!(
+                probes.iter().filter(|&&probe| probe == confirmed).count(),
+                1
+            );
+        }
+        // A positive probe moves the offer's floor once. Later exchanges
+        // with that same revision need neither local preparation nor HAVE.
+        let (_, repeated, _) = recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            conversation,
+            true,
+            None,
+            MailboxIntent::Duplex,
+        )
+        .await;
+        for control in &expected {
+            let outer = mailbox.wrap(control).unwrap().id;
+            assert!(!repeated.iter().any(|&(_, id, _)| id == outer));
+        }
+        assert_eq!(super::super::file_consent::offered_observations::count(), 0);
     }
     let replacement_directory = tempfile::tempdir().unwrap();
     let replacement_office = IndexedPostOffice::open_with_lease(

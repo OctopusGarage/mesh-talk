@@ -3337,9 +3337,18 @@ Require zero context reads during settled rotation of six empty scopes in
 `incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
 Check policy changes during preparation and a page with all hints present in
 `incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`.
-After an append to that mailbox, require one fresh preparation and custody
-probe for the confirmed control and zero preparations for the seven unpublished
-pending offers. Check expiry across 64 appends in
+After an append to that established mailbox, require one actual custody
+probe for the confirmed control, with zero local offer preparations on
+a positive reply and zero for the seven unpublished pending offers. Check
+all eight previously confirmed wrappers in
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet`.
+Allow two IDs and a remote floor per live confirmation within the 512-offer
+limit. Keep no bodies. Check replacement during a wait, independent floors
+and the original five-minute deadline in
+`quiet_consent_recheck_updates_only_the_live_confirmation_without_renewing_it`
+and `duplex_control_miss_rechecks_a_replaced_consent_before_upload`.
+Count successful in-place floor updates as `consent_rechecked`, separate
+from fresh admissions and discovery misses. Check expiry across 64 appends in
 `quiet_consent_mailbox_append_only_preserves_unpublished_pending_work`.
 
 When diagnosing repeated consent work, separate lookups from removals.
