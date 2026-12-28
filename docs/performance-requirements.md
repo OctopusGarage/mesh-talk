@@ -2839,6 +2839,9 @@ failure policy. Completion alone removes that group's pending control work.
 For metadata wakes retain at most one active page of 32 group IDs and one
 page of subsequent changes. Retire the selected IDs when the page finishes.
 A single metadata wake after settling must dispatch only the named group.
+Consume at most 256 notifications per wake. The `control_metadata_` tests
+require one dispatch per distinct group in a queued burst, a second pass for
+a change during preparation and one broad repair on lag or a 33rd group.
 `accept_owner_metadata_replays_one_group_without_postponing_full_repair`
 checks dispatch counts through the original five-minute deadline.
 `control_metadata_keeps_unrelated_retry_and_broadens_on_lag` covers the

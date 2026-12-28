@@ -1594,7 +1594,10 @@ impl Node {
             delivery_observations: Mutex::new(Default::default()),
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),
-            channel_changes: tokio::sync::broadcast::channel(256).0,
+            channel_changes: tokio::sync::broadcast::channel(
+                super::channels::CHANNEL_CHANGE_CAPACITY,
+            )
+            .0,
             channel_recovery_retries: Mutex::new(super::channels::recovery_retries()),
             channel_recovery_pending: Mutex::default(),
             join_history_work: Mutex::new(Default::default()),

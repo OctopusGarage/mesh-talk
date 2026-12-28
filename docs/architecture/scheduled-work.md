@@ -110,7 +110,10 @@ next recipient after a failed route. Carry no
 completed-member mask into a new account attempt. A newer journal revision
 resets the starting position and the delay while retaining the shared limit.
 
-A channel metadata notification identifies one group. Collect changed IDs
+A channel metadata notification identifies one group. Before scheduling,
+drain at most one broadcast buffer and deduplicate its IDs. On lag or
+overflow, resubscribe before requesting full replay so changes during
+preparation remain visible. Collect changed IDs
 separately from failed controls, service them after the active cursor retires
 and revalidate each group at dispatch. Keep the existing quiet deadline and
 any earlier retry for other groups. When the metadata receiver lags, a

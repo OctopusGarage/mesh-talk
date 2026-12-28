@@ -365,7 +365,11 @@ When several wake sources consume one snapshot, classify the changes before
 advancing it. Exercise both wake orders with unrelated and relevant inputs,
 including a shared change during cooldown. See `direct_control_routes_`.
 Keep an immediately eligible metadata notification independent of the
-concurrent route's retry clock. For candidate discovery, test an unrelated
+concurrent route's retry clock. For a broadcast of invalidations, test
+duplicates already queued and a fresh change to that same key during work.
+Drain only a bounded backlog before the read and retain later signals
+(`control_metadata_coalesces_backlog_and_keeps_changes_during_preparation`).
+For candidate discovery, test an unrelated
 address through qualification before expiring successful comparisons.
 Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`.
 Include the actual persistence path in these tests. A directory-wide

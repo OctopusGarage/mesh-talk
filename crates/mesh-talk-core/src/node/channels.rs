@@ -892,6 +892,7 @@ impl ChannelControlReplay {
 }
 
 const CONTROL_WAKE_GROUPS: usize = 32;
+pub(super) const CHANNEL_CHANGE_CAPACITY: usize = 256;
 
 enum ControlRouteScope {
     Full,
@@ -1034,23 +1035,52 @@ impl ChannelControlInputs {
         replay.at = now;
     }
 
+    // Coalesce at most one broadcast buffer before starting a sweep. A
+    // continuous producer cannot hold this owner or hide later changes.
+    fn collect_metadata(&mut self, first: ConversationId) -> bool {
+        use tokio::sync::broadcast::error::TryRecvError;
+        for index in 0..CHANNEL_CHANGE_CAPACITY {
+            let channel = if index == 0 {
+                first
+            } else {
+                match self.metadata.try_recv() {
+                    Ok(channel) => channel,
+                    Err(TryRecvError::Lagged(_)) => return false,
+                    Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                }
+            };
+            if self.changed_groups.len() == CONTROL_WAKE_GROUPS
+                && !self.changed_groups.contains(channel.as_bytes())
+            {
+                return false;
+            }
+            self.changed_groups.insert(*channel.as_bytes());
+        }
+        true
+    }
+
     async fn changed(&mut self, node: &Node, retrying: bool) -> Option<bool> {
         use super::work_observation::reason;
         let roster_due = self.roster_wake.deadline();
-        let mut group = None;
+        let mut scoped_metadata = false;
         let (force, cause, counter) = tokio::select! {
             _ = async {
                 if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
                 else { std::future::pending::<()>().await }
             } => return Some(self.roster_wake.release(retrying, tokio::time::Instant::now(), &mut self.changed_groups)),
 
-            change = self.metadata.recv() => match change {
-                Ok(channel) => {
-                    group = Some(channel);
-                    (true, "metadata", reason::REPLAY_METADATA_INPUT)
+            change = self.metadata.recv() => {
+                scoped_metadata = match change {
+                    Ok(channel) => self.collect_metadata(channel),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => false,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                };
+                if !scoped_metadata {
+                    // The upcoming full cut covers the entire backlog. Never
+                    // discard a notification at the end of a running sweep.
+                    self.metadata = self.metadata.resubscribe();
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata", reason::REPLAY_METADATA_INPUT),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                (true, "metadata", reason::REPLAY_METADATA_INPUT)
             },
             change = self.network.changed() => { change.ok()?; (true, "network", reason::REPLAY_NETWORK_INPUT) },
             change = self.roster.changed() => { change.ok()?; (false, "roster", reason::REPLAY_ROSTER_INPUT) },
@@ -1079,20 +1109,11 @@ impl ChannelControlInputs {
         self.input = input;
         // Metadata stays immediately eligible even when it observes a direct
         // route change first. Only the route scope belongs to roster cooldown.
-        let scoped_metadata = group.filter(|channel| {
-            !global
-                && (self.changed_groups.len() < CONTROL_WAKE_GROUPS
-                    || self.changed_groups.contains(channel.as_bytes()))
-        });
-        if let Some(channel) = scoped_metadata {
-            self.changed_groups.insert(*channel.as_bytes());
-            if direct_changes.is_empty() {
-                return Some(false);
-            }
+        if scoped_metadata && !global && direct_changes.is_empty() {
+            return Some(false);
         }
         // Network changes, lag and metadata overflow still force a full turn.
-        let direct_only =
-            (!force || scoped_metadata.is_some()) && !global && !direct_changes.is_empty();
+        let direct_only = (!force || scoped_metadata) && !global && !direct_changes.is_empty();
         // A shared cache invalidation is consumed here even if the roster
         // woke first. Its follow-up maintenance signal sees an empty suffix.
         let roster_only = counter == reason::REPLAY_ROSTER_INPUT && !shared_cache_changed;
@@ -8583,6 +8604,89 @@ mod fanout_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn control_metadata_coalesces_backlog_and_keeps_changes_during_preparation() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let mut groups = [
+            node.create_channel("one", Vec::new()).await.unwrap(),
+            node.create_channel("two", Vec::new()).await.unwrap(),
+        ];
+        groups.sort_by_key(|id| *id.as_bytes());
+        let [first, second] = groups;
+        for group in groups {
+            node.await_channel_metadata_owned(group).await.unwrap();
+        }
+        let probe = control_retry_probe(&node);
+        let mut inputs = ChannelControlInputs::new(&node);
+        let mut replay = ChannelControlReplay::new();
+        let due = tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
+        replay.quiet = true;
+        replay.at = due;
+        for group in [first, first, second] {
+            node.channel_changes.send(group).unwrap();
+        }
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        assert!(inputs.metadata.is_empty());
+        inputs.apply_changes(&mut replay, false);
+        assert_eq!(
+            replay.selected_groups,
+            BTreeSet::from(groups.map(|id| *id.as_bytes()))
+        );
+
+        // Invalidate the first group while its current metadata is being installed.
+        let updates = node.channel_changes.clone();
+        *node.channel_metadata_install_test_hook.lock().unwrap() = Some(Box::new(move || {
+            updates.send(first).unwrap();
+        }));
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert!(replay.active && !inputs.metadata.is_empty());
+        inputs.maintenance.mark_unchanged();
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        inputs.apply_changes(&mut replay, false);
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert!(!replay.active);
+        inputs.apply_changes(&mut replay, false);
+        assert_eq!(replay.selected_groups, BTreeSet::from([*first.as_bytes()]));
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert!(replay.quiet && replay.at == due);
+        let counts = probe.per_group.lock().unwrap();
+        assert_eq!(counts.get(&format!("{first:?}")), Some(&2));
+        assert_eq!(counts.get(&format!("{second:?}")), Some(&1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_metadata_overflow_replaces_backlog_with_one_full_sweep() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let mut inputs = ChannelControlInputs::new(&node);
+        let mut replay = ChannelControlReplay::new();
+        for index in 0..CONTROL_WAKE_GROUPS {
+            node.channel_changes
+                .send(ConversationId::new([index as u8; 32]))
+                .unwrap();
+        }
+        let duplicate = ConversationId::new([0; 32]);
+        node.channel_changes.send(duplicate).unwrap();
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        assert_eq!(inputs.changed_groups.len(), CONTROL_WAKE_GROUPS);
+        assert!(inputs.metadata.is_empty());
+
+        replay.quiet = true;
+        replay.at = tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
+        for group in [ConversationId::new([255; 32]), duplicate] {
+            node.channel_changes.send(group).unwrap();
+        }
+        assert_eq!(inputs.changed(&node, false).await, Some(true));
+        assert!(inputs.metadata.is_empty());
+        inputs.apply_changes(&mut replay, true);
+        assert!(inputs.changed_groups.is_empty());
+        assert!(!replay.quiet && !replay.retrying && replay.at == tokio::time::Instant::now());
+        node.channel_changes.send(duplicate).unwrap();
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        assert_eq!(inputs.changed_groups, BTreeSet::from([[0; 32]]));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn control_metadata_keeps_unrelated_retry_and_broadens_on_lag() {
         let dir = tempfile::tempdir().unwrap();
         let node = control_retry_node(dir.path());
@@ -8616,6 +8720,7 @@ mod fanout_tests {
         }
         let full = inputs.changed(&node, true).await.unwrap();
         assert!(full);
+        assert!(inputs.metadata.is_empty());
         inputs.apply_changes(&mut replay, full);
         assert!(replay.resweep && inputs.changed_groups.is_empty());
     }
