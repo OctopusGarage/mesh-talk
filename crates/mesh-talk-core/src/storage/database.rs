@@ -24,6 +24,13 @@ pub(crate) use work_clock::WorkStamp;
 mod page_observation;
 pub(crate) use page_observation::snapshot as observe_page_writes;
 
+#[cfg(test)]
+pub(crate) fn cache_misses_for_test(c: &Connection, work: impl FnOnce()) -> u64 {
+    let sample = page_observation::CacheSample::read(c).unwrap();
+    work();
+    sample.delta(c).unwrap().1
+}
+
 // Part of the on-disk key format; prevents SQLCipher raw-key syntax bypass.
 const PASSPHRASE_DOMAIN: &str = "mesh-talk:profile-indexed-database:v1:";
 const APPLICATION_ID: i64 = 0x4d544442;

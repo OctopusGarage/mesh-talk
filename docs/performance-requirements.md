@@ -1817,6 +1817,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
+   For 16 cold wrapper keys, use adjacent rowids only as hints. Check both
+   endpoints and verify each key within the same snapshot. Fall back to
+   the unique index for holes or mismatches. A cold page of consecutive
+   rows with scattered keys must incur at most half the indexed lookup's
+   pager misses on the 4,096-row fixture, without scans, sorting or an
+   automatic index. Check `dense_wrapper_page_avoids_scattered_index_leaves`
+   and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
+   Measure disordered pages separately. They still require exact seeks.
    For runtime session progress, keep at most 128 confirmed comparisons per
    open receive cache. After cleanup and the first exact confirmation, a
    repeat within the same source and TEMP progress generations adds zero

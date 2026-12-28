@@ -58,6 +58,46 @@ pub(super) struct WrapperReads {
     queries: usize,
 }
 
+fn wrapper_page_sql(full: bool) -> &'static str {
+    use std::sync::LazyLock;
+    static SLOTS: LazyLock<String> = LazyLock::new(|| {
+        (0..WRAPPER_PAGE_IDS)
+            .map(|index| format!("({index},?)"))
+            .collect::<Vec<_>>()
+            .join(",")
+    });
+    // Keep wanted outermost. Partial pages bind NULL for cached or unused slots.
+    static INDEXED: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "WITH wanted(pos,k) AS (VALUES {slots})
+             SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w
+             WHERE wanted.k IS NOT NULL AND w.key=wanted.k",
+            slots = *SLOTS,
+        )
+    });
+    // History uploads often insert a whole page in order. Check both endpoints
+    // once before trying adjacent rowids. Even a matching span can contain
+    // unrelated rows. Validate every key and fall back to its exact index seek
+    // on a mismatch or hole, within the same statement and read snapshot.
+    static FULL: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "WITH wanted(pos,k) AS (VALUES {slots})
+             SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w NOT INDEXED
+             WHERE w.sequence=coalesce(
+               (SELECT p.sequence FROM opaque_wrapper_ids p NOT INDEXED
+                WHERE p.sequence=(SELECT a.sequence FROM opaque_wrapper_ids a
+                  WHERE a.key=?1 AND a.sequence+{last}=
+                    (SELECT sequence FROM opaque_wrapper_ids WHERE key=?{count}))+wanted.pos
+                  AND p.key=wanted.k),
+               (SELECT sequence FROM opaque_wrapper_ids WHERE key=wanted.k))",
+            slots = *SLOTS,
+            count = WRAPPER_PAGE_IDS,
+            last = WRAPPER_PAGE_IDS - 1,
+        )
+    });
+    if full { &FULL } else { &INDEXED }
+}
+
 impl WrapperReads {
     fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
         // This profile has one leased writer. TEMP session traffic and
@@ -102,20 +142,7 @@ impl WrapperReads {
                 c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
             values[index] = WRAPPERS.read_value(&mut query, keys[index])?;
         } else {
-            // Keep the bounded input outermost. A single indexed join preserves
-            // duplicate positions and skips cached slots (bound as NULL).
-            static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-                let slots = (0..WRAPPER_PAGE_IDS)
-                    .map(|index| format!("({index},?)"))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                format!(
-                    "WITH wanted(pos,k) AS (VALUES {slots})
-                    SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w
-                    WHERE wanted.k IS NOT NULL AND w.key=wanted.k"
-                )
-            });
-            let mut query = c.prepare_cached(&SQL)?;
+            let mut query = c.prepare_cached(wrapper_page_sql(misses == WRAPPER_PAGE_IDS))?;
             let mut rows = query.query(rusqlite::params_from_iter(missing))?;
             while let Some(row) = rows.next()? {
                 let index = usize::from(row.get::<_, u8>(1)?);
@@ -1004,6 +1031,120 @@ mod tests {
                 .get_wrapper_hint_page(&vec![vec![1]; WRAPPER_PAGE_IDS + 1])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn full_wrapper_page_checks_every_key_before_reusing_or_publishing() {
+        let root = tempfile::tempdir().unwrap();
+        let c = Connection::open(root.path().join("wrappers.db")).unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        let keys = (0..WRAPPER_PAGE_IDS as u8)
+            .map(|n| vec![n])
+            .collect::<Vec<_>>();
+        for key in &keys {
+            c.execute(
+                "INSERT INTO opaque_wrapper_ids(key,value) VALUES(?1,?1)",
+                [key],
+            )
+            .unwrap();
+        }
+        let mut page = keys.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        let mut reads = WrapperReads::default();
+        c.execute(
+            "UPDATE opaque_wrapper_ids SET value='bad' WHERE key=?1",
+            [page.last().unwrap()],
+        )
+        .unwrap();
+        assert!(reads.select(&c, &page).is_err());
+        assert!(reads.entries.is_empty() && reads.previous.is_empty());
+        c.execute("UPDATE opaque_wrapper_ids SET value=key", [])
+            .unwrap();
+        // Endpoints still line up. One unrelated neighbor is malformed and
+        // another is gone. Neither is evidence about the requested keys.
+        c.execute(
+            "UPDATE opaque_wrapper_ids SET value='bad' WHERE key=?1",
+            [page[3]],
+        )
+        .unwrap();
+        c.execute("DELETE FROM opaque_wrapper_ids WHERE key=?1", [page[4]])
+            .unwrap();
+        page.swap(1, 2);
+        page[3] = page[2];
+        let mut expected = page
+            .iter()
+            .map(|key| Some(key.to_vec()))
+            .collect::<Vec<_>>();
+        expected[4] = None;
+        for _ in 0..2 {
+            assert_eq!(reads.select(&c, &page).unwrap(), expected);
+        }
+        assert_eq!(reads.queries, 2);
+        assert!(reads.entries.contains_key(page[4]));
+        page.reverse();
+        expected.reverse();
+        for i in [0, WRAPPER_PAGE_IDS - 1] {
+            let mut missing = page.clone();
+            missing[i] = b"missing";
+            let mut result = expected.clone();
+            result[i] = None;
+            assert_eq!(
+                WrapperReads::default().select(&c, &missing).unwrap(),
+                result
+            );
+        }
+        assert_eq!(WrapperReads::default().select(&c, &page).unwrap(), expected);
+    }
+
+    #[test]
+    fn dense_wrapper_page_avoids_scattered_index_leaves() {
+        use rusqlite::StatementStatus;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("wrappers.db");
+        let mut c = Connection::open(&path).unwrap();
+        c.execute_batch("PRAGMA page_size=4096").unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        // Adjacent rowids, well-separated 64-byte keys in the unique index.
+        let keys = (0..4096u32)
+            .map(|n| {
+                let mut key = vec![0; 64];
+                key[..4].copy_from_slice(&((n * 251) % 4096).to_be_bytes());
+                key
+            })
+            .collect::<Vec<_>>();
+        let tx = c.transaction().unwrap();
+        {
+            let mut put = tx
+                .prepare("INSERT INTO opaque_wrapper_ids(key,value) VALUES(?1,?1)")
+                .unwrap();
+            for key in &keys {
+                put.execute([key]).unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        drop(c);
+        let page = &keys[128..128 + WRAPPER_PAGE_IDS];
+        let measure = |full| {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA mmap_size=0").unwrap();
+            let mut query = c.prepare(wrapper_page_sql(full)).unwrap();
+            assert_eq!(query.parameter_count(), WRAPPER_PAGE_IDS);
+            let misses = crate::storage::database::cache_misses_for_test(&c, || {
+                let mut rows = query.query(rusqlite::params_from_iter(page)).unwrap();
+                let mut found = vec![None; page.len()];
+                while let Some(row) = rows.next().unwrap() {
+                    let index = usize::from(row.get::<_, u8>(1).unwrap());
+                    found[index] = Some(WRAPPERS.checked_value(row).unwrap());
+                }
+                assert!(found.iter().map(Option::as_ref).eq(page.iter().map(Some)));
+            });
+            assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
+            assert_eq!(query.get_status(StatementStatus::Sort), 0);
+            assert_eq!(query.get_status(StatementStatus::AutoIndex), 0);
+            misses
+        };
+        let indexed = measure(false);
+        let dense = measure(true);
+        assert!(dense * 2 <= indexed && indexed > 0, "{dense} vs {indexed}");
     }
 
     #[test]
