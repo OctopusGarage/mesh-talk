@@ -49,8 +49,8 @@ pub(super) struct ControlScope {
 }
 impl ControlScope {
     fn accepts_remote_floor(&self, current: &Self) -> bool {
-        // The upper is the relay domain's commit cut, not this mailbox's
-        // revision. Unrelated appends may advance it without changing this mailbox.
+        // The upper uses a domain-wide ordinal. Only this mailbox's
+        // revision describes its content. Keep confirmation and admission exact.
         self.floor.0 >= 0
             && self.floor.0 <= current.floor.0
             && self.floor.1 >= 0
@@ -82,6 +82,22 @@ struct QuietConsent {
 }
 
 impl QuietConsent {
+    // The caller checked the exact local producer, offer and remote binding.
+    // A remote append cannot create a local decision or a first publication.
+    // It can change the evidence needed for a previously sent control.
+    fn accepts_lookup_floor(&self, current: &ControlScope) -> bool {
+        if self.scope.accepts_remote_floor(current) {
+            return true;
+        }
+        let (upper, revision) = self.scope.floor;
+        self.kind == QuietConsentKind::NoControlDue
+            && self.scope.remote.first_seen.is_some()
+            && upper >= 0
+            && revision >= 0
+            && upper < current.floor.0
+            && revision < current.floor.1
+    }
+
     fn elapsed_at(&self, now: Instant) -> Duration {
         let elapsed = now.saturating_duration_since(self.checked);
         #[cfg(test)]
@@ -130,7 +146,7 @@ impl QuietConsentCache {
             reason::CONSENT_POLICY_CHANGED
         } else if hint.scope.remote != scope.remote {
             reason::CONSENT_REMOTE_CHANGED
-        } else if !hint.scope.accepts_remote_floor(scope) {
+        } else if !hint.accepts_lookup_floor(scope) {
             reason::CONSENT_FLOOR_CHANGED
         } else if hint.elapsed_at(now) >= QUIET_CONSENT_TTL {
             reason::CONSENT_EXPIRED
@@ -139,11 +155,7 @@ impl QuietConsentCache {
         }
     }
     fn contains(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> bool {
-        self.entries.iter().any(|hint| {
-            hint.offer == *offer
-                && hint.scope.permits_reuse(scope)
-                && hint.elapsed_at(now) < QUIET_CONSENT_TTL
-        })
+        self.observed_reason(scope, offer, now) == reason::CONSENT_HIT
     }
 
     // Shared scopes never escape this cache. The last offer releases the
@@ -383,6 +395,7 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         current: &F,
         observe: RoundObservation<'_>,
+        reset: bool,
     ) -> Result<Option<tokio::time::Instant>, session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin,
@@ -391,7 +404,7 @@ impl Node {
         let control_deadline = observe.start_preparation(DrainPhase::Control);
         let mut pending = Vec::new();
         let Some((selected, event)) =
-            self.next_incremental_control(p, current, observe, &mut pending)?
+            self.next_incremental_control(p, current, observe, reset, &mut pending)?
         else {
             #[cfg(test)]
             if !pending.is_empty() {
@@ -463,6 +476,7 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         current: &F,
         observe: RoundObservation<'_>,
+        reset: bool,
         pending: &mut Vec<Offer>,
     ) -> Result<Option<(SelectedOpaqueControl, Event)>, LogError> {
         if state(p).controls.is_none() {
@@ -518,7 +532,10 @@ impl Node {
                     // in remember_control_results before learning any outcome.
                     if !offers.is_empty() {
                         let scope = self.consent_control_scope(p)?;
-                        queue.offers = self.unsettled_consent_offers(scope.as_ref(), offers);
+                        // Even a rollback to a previously seen floor must run discovery
+                        // cold. Fresh results can still be learned after the normal fence.
+                        queue.offers = self
+                            .unsettled_consent_offers(scope.as_ref().filter(|_| !reset), offers);
                         state_mut(p).control_scope = scope;
                     }
                 }
@@ -988,7 +1005,7 @@ mod tests {
                 ..scope.clone()
             },
             ControlScope {
-                floor: (7, 8),
+                floor: (6, 8),
                 ..scope.clone()
             },
             ControlScope {
@@ -1004,7 +1021,51 @@ mod tests {
     }
 
     #[test]
-    fn quiet_consent_accepts_only_monotonic_global_upper_with_exact_mailbox_revision() {
+    fn quiet_consent_mailbox_append_only_preserves_unpublished_pending_work() {
+        let prior = scope();
+        let mut cache = QuietConsentCache::default();
+        let now = Instant::now();
+        let pending = (ConversationId::new([8; 32]), EventId::new([9; 32]));
+        let confirmed = (pending.0, EventId::new([10; 32]));
+        assert!(cache.remember_outcome(&prior, pending, now, QuietConsentKind::NoControlDue));
+        assert!(cache.remember(&prior, confirmed, now));
+        let mut current = prior.clone();
+        for step in 1..=64 {
+            current.floor = (prior.floor.0 + 3 * step, prior.floor.1 + step);
+            let time = now + Duration::from_secs(step as u64);
+            assert!(
+                !prior.permits_reuse(&current),
+                "admission still requires the exact revision"
+            );
+            assert!(cache.contains(&current, &pending, time));
+            assert_eq!(
+                cache.observed_reason(&current, &pending, time),
+                reason::CONSENT_HIT
+            );
+            assert!(!cache.contains(&current, &confirmed, time));
+            assert_eq!(
+                cache.observed_reason(&current, &confirmed, time),
+                reason::CONSENT_FLOOR_CHANGED
+            );
+        }
+        assert_eq!(
+            cache.observed_reason(&current, &pending, now + QUIET_CONSENT_TTL),
+            reason::CONSENT_EXPIRED
+        );
+        let mut replaced = current.clone();
+        replaced.remote.epoch += 1;
+        assert!(!cache.contains(&replaced, &pending, now));
+        current.source = [0; 32];
+        assert!(!cache.contains(&current, &pending, now));
+        let mut unbound = prior.clone();
+        unbound.remote.first_seen = None;
+        assert!(cache.remember_outcome(&unbound, pending, now, QuietConsentKind::NoControlDue));
+        unbound.floor = (7, 8);
+        assert!(!cache.contains(&unbound, &pending, now));
+    }
+
+    #[test]
+    fn quiet_consent_scope_and_time_fences_survive_mailbox_growth() {
         for kind in [QuietConsentKind::Confirmed, QuietConsentKind::NoControlDue] {
             let mut cache = QuietConsentCache::default();
             let prior = scope();
@@ -1027,7 +1088,7 @@ mod tests {
                     ..prior.clone()
                 },
                 ControlScope {
-                    floor: (prior.floor.0 + 1, prior.floor.1 + 1),
+                    floor: (prior.floor.0, prior.floor.1 + 1),
                     ..prior.clone()
                 },
                 ControlScope {

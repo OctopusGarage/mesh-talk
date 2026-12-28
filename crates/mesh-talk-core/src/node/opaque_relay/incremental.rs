@@ -3094,6 +3094,9 @@ impl Node {
             }));
             return Ok(Some(false));
         }
+        // Control discovery runs once, possibly after the receive page was
+        // consumed. Preserve its reset for this step without retaining IDs.
+        let mut reset_controls = false;
         if !state(p).remote_done && state(p).page.is_none() {
             observe.phase(DrainPhase::Delta);
             // A send-only probe observes the current finite upper, never an old
@@ -3111,6 +3114,7 @@ impl Node {
             if receiving != self.incremental_receive_allowed(p) {
                 return Err(LogError::StaleCursor.into());
             }
+            reset_controls = page.reset;
             let remote = RemoteBinding::from(&page.cursor);
             let floor = page
                 .cursor
@@ -3330,7 +3334,7 @@ impl Node {
             state_mut(p).retry = Some(VecDeque::new());
         }
         let mut local_deadline = self
-            .advance_incremental_control(channel, p, current, observe)
+            .advance_incremental_control(channel, p, current, observe, reset_controls)
             .await?;
         // A drain has no conversation. Its history step is local and the
         // control deadline covers the remaining receipt work. A conversation

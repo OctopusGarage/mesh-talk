@@ -3192,6 +3192,10 @@ Require zero context reads during settled rotation of six empty scopes in
 `incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
 Check policy changes during preparation and a page with all hints present in
 `incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`.
+After an append to that mailbox, require one fresh preparation and custody
+probe for the confirmed control and zero preparations for the seven unpublished
+pending offers. Check expiry across 64 appends in
+`quiet_consent_mailbox_append_only_preserves_unpublished_pending_work`.
 
 When diagnosing repeated consent work, separate lookups from removals.
 Compare `consent_absent` with expiry cleanup (`consent_pruned`) and

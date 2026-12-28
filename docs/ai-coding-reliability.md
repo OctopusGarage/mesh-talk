@@ -1446,13 +1446,13 @@ expensive observations under sustained input. Exercise spaced notifications
 and eventual delivery without another wake, as in
 `account_maintenance_paces_followup_without_sliding_under_churn` in
 [the channel owner](../crates/mesh-talk-core/src/node/channels.rs).
-A domain-wide paging upper is not a mailbox revision. Unrelated mailbox appends
-must not invalidate settled work when its exact mailbox binding/revision and
-local source remain unchanged; retain rollback rejection and the original
-expiry deadline. The real send-only eight-offer regression in the same mailbox
-owner advances another mailbox through a genuine encrypted relay append, while
-same-mailbox growth restores preparation. Trace classification must use the
-same predicate as ordinary scheduling because it can govern actual work.
+Separate a domain-wide paging ordinal from a mailbox revision. Invalidate
+work according to what the remote change can affect. The send-only mailbox
+regressions cover another mailbox growing and a real append to the same one.
+The latter requires a fresh custody check for a confirmed control. An unchanged
+local offer still awaiting its first decision and publication can stay quiet.
+Preserve reset handling, the original expiry and a single predicate for
+diagnostic classification and ordinary scheduling.
 
 Do not interpret an unavailable dependency or a generic stale-cursor error as
 proof of finite preparation progress. Preserve an explicit finite-preparation

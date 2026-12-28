@@ -338,6 +338,61 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
             expected
         );
     }
+    // Freeze local receive mutations so this real append changes only the
+    // remote mailbox. Seven unpublished offers and one confirmed refusal
+    // share the same author and discovery page.
+    node.set_post_office_permissions(true, false);
+    for _ in 0..2 {
+        counted_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            conversation,
+            true,
+            None,
+        )
+        .await;
+    }
+    let before = office
+        .mailbox_delta_page(&mailbox.id(), None, 64)
+        .unwrap()
+        .cursor;
+    assert!(before.first_seen.is_some());
+    let extra = Event::new(
+        &sender,
+        conversation,
+        99,
+        vec![],
+        99,
+        1,
+        EventKind::Message,
+        crate::dm::seal(&sender, &node.identity.public().x25519_pub, b"same mailbox").unwrap(),
+    );
+    let mut writer = office.clone();
+    NetworkSyncStore::ingest(&mut writer, mailbox.wrap(&extra).unwrap()).unwrap();
+    let after = office
+        .mailbox_delta_page(&mailbox.id(), None, 64)
+        .unwrap()
+        .cursor;
+    assert!(before.accepts(&after));
+    assert!(before.revision < after.revision && before.after < after.after);
+    super::super::file_consent::offered_observations::reset();
+    let (_, probes, _) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &sender.public(),
+        conversation,
+        true,
+        None,
+        MailboxIntent::Duplex,
+    )
+    .await;
+    assert_eq!(super::super::file_consent::offered_observations::count(), 1);
+    assert!(probes.contains(&(mailbox.id(), mailbox.wrap(&fresh).unwrap().id, true)));
+    node.set_post_office_permissions(true, true);
+
     // Restore a quiet hint for the direct-request check below.
     counted_scope_exchange(
         &node,

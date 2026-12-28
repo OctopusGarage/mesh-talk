@@ -3273,7 +3273,8 @@ For each bounded consent offer lookup, `consent_hit` and `consent_absent`
 distinguish a usable hint from an unknown offer. Other outcomes are
 `consent_main_changed`, `consent_policy_changed`, `consent_remote_changed`,
 `consent_floor_changed` and `consent_expired`. `consent_unscoped` counts
-offers without a qualified lookup scope. `consent_learned` and
+offers without a qualified lookup scope, including discovery after an
+explicit delta reset. `consent_learned` and
 `consent_prepare_moved` report confirmation outcomes separately from
 lookups. The sparse desktop totals `consent_pruned` and `consent_evicted`
 count expired entries removed during admission and live entries displaced

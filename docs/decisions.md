@@ -841,6 +841,10 @@ the file book's existing revision checks. Only a short first page proves
 completeness. Read one bounded manifest snapshot under the owner check and
 release the connection before scalar decoding and integrity checks.
 
+Mailbox growth can affect custody of a confirmed control. It cannot publish
+a pending local decision. Keep the original expiry for unpublished pending
+offers across appends while the local producer and mailbox binding match.
+
 Use dispersed eviction ranks when confirmed offers fill the quiet consent
 cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
 each next offer before reuse. Keep the same expiry and authorization fences.

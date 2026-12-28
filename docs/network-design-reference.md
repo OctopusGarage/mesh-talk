@@ -3862,13 +3862,13 @@ Use an independent rank sequence scaled to the number of eligible
 NoControlDue entries when reclaiming one. Keep expiry order even when a
 sweep has one more pending offer than there are replaceable entries.
 Eviction re-enables preparation only.
-Each hint matches the full relay/recipient/mailbox/intent scope, a conservative
-local producer fingerprint and the exact freshly observed remote binding and
-mailbox revision. The window upper is a relay-domain commit cut: unrelated
-mailboxes may advance it while this mailbox is unchanged. Reuse permits only a
-nondecreasing upper with the same mailbox revision, store UUID, conversation,
-physical epoch and first-seen identity. An upper rollback, mailbox append,
-deletion/reset or replacement restores normal preparation. The fingerprint includes relevant certificate and runtime
+Match the full relay/recipient/mailbox/intent key, local producer fingerprint,
+store UUID, conversation, physical epoch and first-seen identity. The upper
+uses relay-domain ordinals. Admission and confirmed controls require the same
+mailbox revision and a nondecreasing upper. Only NoControlDue on an established
+mailbox also permits both values to advance from the original check. An append
+cannot create a local decision or first publication. A delta reset bypasses
+hints during discovery. The fingerprint includes certificate and runtime
 policy generations. An owner-qualified runtime work clock observes the current profile's MAIN file
 version and non-reset dirty-page write count under its exclusive connection
 mutex. Default writes, including legacy mutations through read closures, remain
@@ -3920,8 +3920,8 @@ scope recapture or cache admission; no I/O runs under the cache guard.
 NoControlDue is neither consent nor custody evidence. Reads never renew either
 variant's five-minute expiry, which bounds fallback rechecks of external files
 and time conditions when no invalidation event is available.
-Local mutations, remote replacement or revision changes immediately restore
-normal preparation and current send checks. Hints contain no event bodies and
+Local mutations and remote replacement restore normal preparation.
+Always check current send permission. Hints contain no event bodies and
 never skip the rotating offer selector, so later unseen offers retain their turn.
 Legacy exchanges and the three-second receive cadence remain unchanged.
 A broad source invalidation wakes an already owned mailbox scope. An empty
