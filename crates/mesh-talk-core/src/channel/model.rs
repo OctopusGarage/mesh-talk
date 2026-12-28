@@ -263,17 +263,33 @@ impl ChannelState {
     pub(crate) fn member_account_id(&self, user_id: &str) -> Option<&str> {
         self.account_members.get(user_id).map(String::as_str)
     }
+    /// Derive an ID only after matching the full device. Every item already
+    /// belongs to the current roster, including any visible pending invites.
+    pub(crate) fn roster_entries_matching(
+        &self,
+        candidate: impl Fn(&PublicIdentity) -> bool,
+    ) -> impl Iterator<Item = (&PublicIdentity, String, bool)> {
+        self.members
+            .iter()
+            .filter(move |member| candidate(member))
+            .map(|member| {
+                let id = member.user_id();
+                let accepted = self.accepted_members.contains(&id);
+                (member, id, accepted)
+            })
+    }
+
+    /// Recovery requires acceptance in both legacy and account groups.
+    pub(crate) fn accepted_roster(&self) -> impl Iterator<Item = (&PublicIdentity, String)> {
+        self.roster_entries_matching(|_| true)
+            .filter_map(|(member, id, accepted)| accepted.then_some((member, id)))
+    }
+
     /// Only current, accepted devices can extend repair to another device
     /// of their account. Older acceptance facts can outlive a roster change.
     pub(crate) fn accepted_member_accounts(&self) -> impl Iterator<Item = &str> {
-        self.members.iter().filter_map(|member| {
-            let id = member.user_id();
-            if self.accepted_members.contains(&id) {
-                self.member_account_id(&id)
-            } else {
-                None
-            }
-        })
+        self.accepted_roster()
+            .filter_map(|(_, id)| self.member_account_id(&id))
     }
 
     /// Scan accepted bindings once. Pending invites may already be visible
@@ -1090,6 +1106,40 @@ mod tests {
         let own = owner.public();
         let others = |member: &PublicIdentity| member != &own;
         state.mark_invited(&invited.user_id());
+        let check_roster = |state: &ChannelState| {
+            let expected = state
+                .members()
+                .iter()
+                .filter(|member| others(member))
+                .map(|member| {
+                    let id = member.user_id();
+                    let accepted = state.is_accepted_member(&id);
+                    (member, id, accepted)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                state.roster_entries_matching(others).collect::<Vec<_>>(),
+                expected
+            );
+            let accepted = state
+                .accepted_roster()
+                .map(|(member, _)| member)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                accepted,
+                state
+                    .members()
+                    .iter()
+                    .filter(|member| state.is_accepted_member(&member.user_id()))
+                    .collect::<Vec<_>>()
+            );
+        };
+        check_roster(&state);
+        assert!(
+            !state
+                .accepted_roster()
+                .any(|(member, _)| member == &invited.public())
+        );
         assert_eq!(
             state.recipient_members_matching(others),
             vec![peer.public(), invited.public()],
@@ -1110,6 +1160,7 @@ mod tests {
         );
         assert!(state.accepted_member_accounts().any(|a| a == "peer"));
         assert!(!state.accepted_member_accounts().any(|a| a == "invited"));
+        check_roster(&state);
         state.accept_invite(&invited.user_id(), EventId::new([7; 32]));
         assert_eq!(
             state.recipient_members_matching(others),
@@ -1121,13 +1172,16 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(state.accepted_member_accounts().any(|a| a == "invited"));
+        check_roster(&state);
         assert!(state.leave_member(&peer.user_id()));
         assert!(!state.accepted_member_accounts().any(|a| a == "peer"));
+        check_roster(&state);
         assert_eq!(
             state.recipient_members_matching(others),
             vec![invited.public()]
         );
         state.apply_meta(meta("group", &[&owner], 3));
+        check_roster(&state);
         assert_eq!(
             state.accepted_member_accounts().collect::<Vec<_>>(),
             vec!["owner"]

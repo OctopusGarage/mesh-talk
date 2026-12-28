@@ -413,15 +413,9 @@ impl ChannelBook {
             dissolved: state.is_dissolved(),
             pending: state.pending_invite(),
             members: state
-                .members()
-                .iter()
-                .map(|member| {
-                    let id = member.user_id();
-                    (
-                        member.clone(),
-                        state.is_accepted_member(&id),
-                        self.replica_enabled(channel, &id),
-                    )
+                .roster_entries_matching(|_| true)
+                .map(|(member, id, accepted)| {
+                    (member.clone(), accepted, self.replica_enabled(channel, &id))
                 })
                 .collect(),
         })

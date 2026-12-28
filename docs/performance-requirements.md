@@ -368,6 +368,12 @@ While iterating the roster, check account acceptance directly in its
 accepted set. Derive at most one ID per matching device and never rescan
 the roster for each member. Preserve order and legacy invitation behavior
 with `recipient_filter_preserves_roster_order_and_account_acceptance`.
+Use the same single pass for channel information, group presence and
+recovery. Derive each matching device ID once and look up its acceptance
+in the current roster. Information snapshots include pending device rows.
+Recovery excludes them even in legacy groups. A targeted retry filters by
+both device keys before deriving IDs. Check the roster regression above and
+`early_retry_only_contacts_the_failed_member_of_a_mixed_group`.
 
 Resolve the remaining candidates in one shared membership pass.
 With no eligible peers, read no current group states.

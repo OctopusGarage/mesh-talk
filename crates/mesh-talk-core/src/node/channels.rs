@@ -1649,45 +1649,32 @@ impl Node {
         ),
         NodeError,
     > {
+        let accepted_devices = |state: &ChannelState| {
+            state
+                .accepted_roster()
+                .map(|(member, _)| member.clone())
+                .collect::<Vec<_>>()
+        };
         let members = {
             let book = self.channels.lock().expect("channels mutex not poisoned");
             if let Some(state) = book.state(&channel)
                 && state.owner_account_id().is_some()
             {
                 let accounts = state
-                    .members()
-                    .iter()
-                    .filter(|member| state.is_accepted_member(&member.user_id()))
-                    .filter_map(|member| {
-                        state
-                            .member_account_id(&member.user_id())
-                            .map(str::to_owned)
-                    })
+                    .accepted_member_accounts()
+                    .map(str::to_owned)
                     .collect();
                 return Ok((accounts, std::collections::BTreeSet::new()));
             }
-            book.state(&channel).map(|state| {
-                state
-                    .members()
-                    .iter()
-                    .filter(|member| state.is_accepted_member(&member.user_id()))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
+            book.state(&channel).map(accepted_devices)
         };
         let members = match members {
             Some(members) => members,
             None => self
                 .account_group_projection(channel)?
                 .state
-                .map(|state| {
-                    state
-                        .members()
-                        .iter()
-                        .filter(|member| state.is_accepted_member(&member.user_id()))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                })
+                .as_ref()
+                .map(accepted_devices)
                 .unwrap_or_default(),
         };
         Ok(self.project_channel_member_accounts(&members))
@@ -1838,13 +1825,8 @@ impl Node {
                 continue;
             }
             let accepted_accounts: HashSet<&str> = state
-                .members()
-                .iter()
-                .filter_map(|member| {
-                    let id = member.user_id();
-                    if !state.is_accepted_member(&id) {
-                        return None;
-                    }
+                .accepted_roster()
+                .filter_map(|(member, id)| {
                     if id == me {
                         Some(own_account.as_str())
                     } else {
@@ -1939,10 +1921,8 @@ impl Node {
         state.pending_invite()
             && !state.is_dissolved()
             && state.is_member(me)
-            && state.members().iter().any(|member| {
-                let id = member.user_id();
+            && state.accepted_roster().any(|(member, id)| {
                 id != me
-                    && state.is_accepted_member(&id)
                     && peers.get(&id).is_some_and(|peer| {
                         peer.public == *member
                             && !peer.post_office
@@ -6395,14 +6375,13 @@ impl Node {
                 return None;
             }
             state
-                .members()
-                .iter()
-                .filter(|member| {
+                .roster_entries_matching(|member| {
                     retry_members.is_none_or(|peers| peers.contains(member))
-                        && state.is_accepted_member(&member.user_id())
-                        && (reconcile_controls || book.replica_enabled(channel, &member.user_id()))
                 })
-                .cloned()
+                .filter(|(_, id, accepted)| {
+                    *accepted && (reconcile_controls || book.replica_enabled(channel, id))
+                })
+                .map(|(member, _, _)| member.clone())
                 .collect::<Vec<_>>()
         };
         // Only a targeted continuation carries member IDs without control
