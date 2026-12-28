@@ -632,6 +632,8 @@ For outgoing consent controls, reuse a membership projection only within one
 synchronous page and only when the next manifest independently proves the same
 current channel source. A sender or channel ID alone cannot establish this.
 Never carry that projection into a transfer attempt or past a network wait.
+Read the local suppression and recall marks with the offer's visibility
+under the same profile guard. A withdrawn offer needs no state restoration.
 
 ## Bind published membership rows to the publication revision
 

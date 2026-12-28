@@ -129,7 +129,9 @@ in one read of the current profile. Keep both indexed point predicates live
 during custody retries and original chunk export. Retain no result across
 checks and schedule no idle or startup work. Exercise both marks and a
 different host in `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
-Eight warm custody checks must use at most 120 database read guards and
+For a group offer, read these marks and current visibility under one
+profile guard. A withdrawn offer must decode zero channel states.
+Eight warm custody checks must use at most 112 database read guards and
 still read all eight manifest bodies in
 `group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
 

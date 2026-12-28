@@ -3649,8 +3649,8 @@ async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_ma
         MANIFEST_DECODES.get() - decodes
     );
     assert!(
-        READ_GUARDS.get() - guards <= 120,
-        "eight warm grants must share the two local mark checks"
+        READ_GUARDS.get() - guards <= 112,
+        "eight warm grants must share withdrawal and visibility reads"
     );
     assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
     assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
@@ -3752,8 +3752,24 @@ async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
                 .unwrap()
         );
         assert_eq!(READ_GUARDS.get() - guards, 1);
+        let guards = READ_GUARDS.get();
+        assert!(
+            node.visible_group_file_offer(job.channel, job.manifest)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
         assert!(node.group_file_custody_current(&job, &attempt));
         mark(job.channel);
+        let states = node.channel_checkpoints.state_hydrations();
+        let guards = READ_GUARDS.get();
+        assert!(
+            node.visible_group_file_offer(job.channel, job.manifest)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
+        assert_eq!(node.channel_checkpoints.state_hydrations(), states);
         assert!(
             node.file_offer_withdrawn(job.channel, job.manifest)
                 .unwrap()

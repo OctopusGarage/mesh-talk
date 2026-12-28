@@ -345,47 +345,52 @@ impl ChannelCheckpointStore {
         channel: ConversationId,
         event: EventId,
     ) -> Result<bool, LogError> {
-        Ok(self.visible_content(channel, event)?.visible)
+        self.profile
+            .database()
+            .read(|c| Ok(self.visible_content_on(c, channel, event)?.visible))
     }
 
-    pub(in crate::node) fn visible_local_state(
+    pub(in crate::node) fn visible_local_state_on(
         &self,
+        c: &Connection,
         channel: ConversationId,
         event: EventId,
     ) -> Result<Option<(ChannelState, ChannelSource)>, LogError> {
-        Ok(self.visible_content(channel, event)?.local_state)
+        Ok(self.visible_content_on(c, channel, event)?.local_state)
     }
 
-    fn visible_content(
+    fn visible_content_on(
         &self,
+        c: &Connection,
         channel: ConversationId,
         event: EventId,
     ) -> Result<ContentVisibility, LogError> {
-        self.profile.database().read(|c| {
-            let source = match self.history_read_scope_on(c, channel)? {
-                HistoryReadScope::Unrestricted => return Ok(ContentVisibility {
+        let source = match self.history_read_scope_on(c, channel)? {
+            HistoryReadScope::Unrestricted => {
+                return Ok(ContentVisibility {
                     visible: true,
                     local_state: None,
-                }),
-                HistoryReadScope::Blocked => return Err(LogError::StaleCursor),
-                HistoryReadScope::Current(source) => source,
-            };
-            let mut statement = c.prepare_cached(
-                "SELECT state,known_local FROM channel_current
+                });
+            }
+            HistoryReadScope::Blocked => return Err(LogError::StaleCursor),
+            HistoryReadScope::Current(source) => source,
+        };
+        let mut statement = c.prepare_cached(
+            "SELECT state,known_local FROM channel_current
                  WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)",
-            )?;
-            let (bytes, known_local): (Vec<u8>, bool) = statement.query_row(
-                params![channel.as_bytes().as_slice(), self.account.as_slice()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            #[cfg(test)]
-            STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
-            let state = ChannelState::decode_current(&bytes)
-                .map_err(|error| invalid(&error.to_string()))?;
-            let visible = if state.pending_invite() {
-                false
-            } else if let Some(accept) = state.accepted_event_id() {
-                c.prepare_cached(
+        )?;
+        let (bytes, known_local): (Vec<u8>, bool) = statement.query_row(
+            params![channel.as_bytes().as_slice(), self.account.as_slice()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        #[cfg(test)]
+        STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
+        let state =
+            ChannelState::decode_current(&bytes).map_err(|error| invalid(&error.to_string()))?;
+        let visible = if state.pending_invite() {
+            false
+        } else if let Some(accept) = state.accepted_event_id() {
+            c.prepare_cached(
                     "SELECT EXISTS(SELECT 1 FROM channel_event_authority
                      WHERE job=?1 AND channel=?2 AND event=?3 AND accept_root=?4 AND after_accept=1)",
                 )?.query_row(
@@ -393,13 +398,12 @@ impl ChannelCheckpointStore {
                             event.as_bytes().as_slice(), accept.as_bytes().as_slice()],
                     |row| row.get(0),
                 )?
-            } else {
-                true
-            };
-            Ok(ContentVisibility {
-                visible,
-                local_state: (visible && known_local).then_some((state, source)),
-            })
+        } else {
+            true
+        };
+        Ok(ContentVisibility {
+            visible,
+            local_state: (visible && known_local).then_some((state, source)),
         })
     }
 

@@ -732,14 +732,39 @@ impl Node {
         host: ConversationId,
         manifest: EventId,
     ) -> Result<bool, LogError> {
-        self.storage.database().read(|c| {
-            Ok(c.prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM transcript_suppression WHERE conversation=?1 AND id=?2)
+        self.storage
+            .database()
+            .read(|c| Self::file_offer_withdrawn_on(c, host, manifest))
+    }
+
+    fn file_offer_withdrawn_on(
+        c: &rusqlite::Connection,
+        host: ConversationId,
+        manifest: EventId,
+    ) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM transcript_suppression WHERE conversation=?1 AND id=?2)
                      OR EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?2)",
-            )?.query_row(
-                rusqlite::params![host.as_bytes().as_slice(), manifest.as_bytes().as_slice()],
-                |row| row.get(0),
-            )?)
+        )?
+        .query_row(
+            rusqlite::params![host.as_bytes().as_slice(), manifest.as_bytes().as_slice()],
+            |row| row.get(0),
+        )?)
+    }
+
+    // Keep local withdrawal and visibility on the same profile guard.
+    // A withdrawn offer exits before decoding any channel state.
+    fn visible_group_file_offer(
+        &self,
+        host: ConversationId,
+        manifest: EventId,
+    ) -> Result<Option<(crate::channel::ChannelState, ChannelSource)>, LogError> {
+        self.storage.database().read(|c| {
+            if Self::file_offer_withdrawn_on(c, host, manifest)? {
+                return Ok(None);
+            }
+            self.channel_checkpoints
+                .visible_local_state_on(c, host, manifest)
         })
     }
 
@@ -901,17 +926,13 @@ impl Node {
                 return Ok(None);
             }
         }
-        if self.file_offer_withdrawn(row.conversation, manifest)? {
-            return Ok(None);
-        }
         let proof = self.historical_author(&peer.ed25519_pub);
         {
             // The checkpoint validates the exact signed canonical generation;
             // display membership may still precede an unapplied leave/transfer.
             let log = self.log.lock().expect("log lock");
-            let Some((state, source)) = self
-                .channel_checkpoints
-                .visible_local_state(row.conversation, manifest)?
+            let Some((state, source)) =
+                self.visible_group_file_offer(row.conversation, manifest)?
             else {
                 return Ok(None);
             };
