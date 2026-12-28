@@ -160,6 +160,15 @@ build with profilers and extra tracing disabled.
 3. Prefer event-driven invalidation, coalescing at the owner and bounded repair through the existing scheduler. Preserve fair progress, cancellation and prompt recovery on fresh evidence. Check that first-choice work starts without a redundant timer and that background work leaves capacity for both sending and receiving. Measure queue pressure before changing socket limits.
 4. For repeated reads, compare versions at the authoritative owner. Bound retained entries and bytes, define eviction and test source, scope, membership and permission changes. Reuse prepared SQL with fresh bindings. Verify unchanged work with operation counts and changed work with real results. For shared mechanisms follow the [SDK boundary](../../architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) and verify the consumer actually uses the candidate SDK.
 
+For desktop mailbox bursts, feed one build's retained host logs oldest first
+to `node scripts/diagnostics/relay-review.mjs client`. Compare the two
+`consentWindows` groups only where the build supports the counters.
+Report excluded windows and gaps. For each nonempty group use
+`1000 × mailboxGuards / workMs` for mailbox database operations per second
+and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
+checks, consent misses and independent visibility and disk traces before
+attributing a spike. A guard may execute several statements.
+
 ### Finish or resume
 
 Report comparable before/after windows, focused test commands and results,

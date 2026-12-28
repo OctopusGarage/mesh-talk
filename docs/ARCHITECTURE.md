@@ -3282,6 +3282,15 @@ admission add neither. A later absent lookup cannot identify the earlier
 removal. These counts cannot establish recipient delivery. No new query,
 per-offer log, identifying field or independent timer is allowed.
 
+The offline `relay-review.mjs client` report groups complete desktop windows
+by the presence of `consent_floor_changed`. A change can mean a different
+mailbox revision or a regressing upper bound. Multiple offers may observe
+one change. The comparison excludes skipped or dropped observations, recorded
+IPC and file custody probes. It requires CPU time, both durations and matching
+SQL and per-owner guard totals. Site overflow affects rankings only.
+The absence of a sparse counter is meaningful only on a build that emits it.
+These groups cannot establish inactivity, causality or physical I/O.
+
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`
 checkout. A changed binding (`changed`) can be `ineligible`, fail a resume

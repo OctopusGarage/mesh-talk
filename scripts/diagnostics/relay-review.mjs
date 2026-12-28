@@ -242,17 +242,94 @@ const counters = [
   "file_clear_reset",
   "file_clear_cursor",
   "file_clear_kept",
+  "consent_hit",
+  "consent_absent",
+  "consent_main_changed",
+  "consent_policy_changed",
+  "consent_remote_changed",
+  "consent_floor_changed",
+  "consent_expired",
+  "consent_unscoped",
+  "consent_learned",
+  "consent_prepare_moved",
   "consent_pruned",
   "consent_evicted",
   "cpu_ms",
   "host_window_ms",
   "disk_write_bytes",
 ];
+// Compare observations offline. An offer invalidation is neither a remote
+// mutation count nor evidence that the user was idle. Keep both clock owners.
+function windowTotals() {
+  return {
+    windows: 0, hostMs: 0, workMs: 0, cpuMs: 0,
+    guards: 0, mailboxGuards: 0, floorChanges: 0,
+    watchChanges: 0, historyChecks: 0,
+  };
+}
+
+function compareConsent(groups, f, details, costs) {
+  if (f.skipped_windows || f.dropped) {
+    groups.loss++;
+    return;
+  }
+  if (f.ipc > 0 || f.probe_file > 0) {
+    groups.activity++;
+    return;
+  }
+  // A sparse counter can be absent. A present but invalid value is not zero.
+  const sparse = ["probe_file", "consent_floor_changed", "drain_watch_changed"];
+  if (
+    !["ipc", "cpu_ms", "window_ms", "history_checks"].every((k) => Number.isSafeInteger(f[k])) ||
+    !f.host_window_ms || !f.window_ms ||
+    sparse.some((k) => details.includes(" " + k + "=") && !Number.isSafeInteger(f[k]))
+  ) {
+    groups.incomplete++;
+    return;
+  }
+  // Site rankings are truncated. Only compare the complete owner breakdown
+  // against the aggregate guard count. No owner strings enter the export.
+  let sum = 0;
+  const calls = new Map();
+  for (const [, name, body] of costs) {
+    const count = Number(body.match(/^calls=(\d+)(?: |$)/)?.[1]);
+    if (!Number.isSafeInteger(count) || calls.has(name)) {
+      groups.incomplete++;
+      return;
+    }
+    calls.set(name, count);
+    if (name !== "sql") sum += count;
+  }
+  if (sum !== calls.get("sql")) {
+    groups.incomplete++;
+    return;
+  }
+  const bucket = f.consent_floor_changed
+    ? groups.withFloorChange
+    : groups.withoutFloorChange;
+  bucket.windows++;
+  bucket.hostMs += f.host_window_ms;
+  bucket.workMs += f.window_ms;
+  bucket.cpuMs += f.cpu_ms;
+  bucket.guards += sum;
+  bucket.mailboxGuards += calls.get("db_mailbox") ?? 0;
+  bucket.floorChanges += f.consent_floor_changed ?? 0;
+  bucket.watchChanges += f.drain_watch_changed ?? 0;
+  bucket.historyChecks += f.history_checks;
+}
+
 export function client(lines, after = "") {
   const totals = Object.fromEntries(counters.map((k) => [k, 0]));
   const seen = new Set();
   const result = {
     duplicates: 0,
+    consentWindows: {
+      withFloorChange: windowTotals(),
+      withoutFloorChange: windowTotals(),
+      incomplete: 0,
+      activity: 0,
+      loss: 0,
+    },
     missingCpu: 0,
     missingDisk: 0,
     first: null,
@@ -283,8 +360,12 @@ export function client(lines, after = "") {
         Number(line.match(/\bwait_ms=(\d+)/)?.[1] ?? 0),
       );
     }
-    if (!line.includes("[mesh_talk::host_work] host_work_v1 ")) continue;
-    const f = fields(line);
+    const marker = "[mesh_talk::host_work] host_work_v1 ";
+    const offset = line.indexOf(marker);
+    if (offset < 0) continue;
+    const summary = line.slice(offset + marker.length);
+    const details = summary.replace(/\[[^\[\]]*\]/g, "");
+    const f = fields(details);
     if (
       ![
         "host_window_ms",
@@ -307,6 +388,10 @@ export function client(lines, after = "") {
     result.first ??= end;
     result.last = end;
     result.windows++;
+    compareConsent(
+      result.consentWindows, f, details,
+      summary.matchAll(/(?:^| )(sql|db_[a-z_]+)=\[([^\[\]]*)\](?= |$)/g),
+    );
     if (!Number.isSafeInteger(f.cpu_ms)) result.missingCpu++;
     if (!Number.isSafeInteger(f.disk_write_bytes)) result.missingDisk++;
     for (const k of counters) if (Number.isSafeInteger(f[k])) totals[k] += f[k];

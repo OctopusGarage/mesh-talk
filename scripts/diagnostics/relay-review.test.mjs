@@ -267,3 +267,61 @@ test("group failures keep legacy totals distinct from phase and retry evidence",
   assert.equal(totals.group_dial_busy, 5);
   assert.equal(totals.group_dial_deferred, 7);
 });
+
+const desktop = (time, details) =>
+  `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 cpu_ms=300 skipped_windows=0 window_ms=30000 sql=[calls=40 rows=0 pages=0 us=45 max_us=9] overflow=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ipc=0 history_checks=3 db_mailbox=[calls=30 rows=0 pages=0 us=35 max_us=8 wait_us=0 wait_max_us=0] db_other=[calls=10 rows=0 pages=0 us=10 max_us=9 wait_us=0 wait_max_us=0] ${details}`;
+
+test("desktop consent comparison weights complete windows and separates mailbox guards", () => {
+  const first = desktop("12:00:30", "consent_hit=8 consent_absent=3 consent_floor_changed=5 consent_learned=2 drain_watch_changed=1 by_task=[other=1 ipc=7]");
+  const longer = desktop("12:01:30", "consent_floor_changed=1 consent_main_changed=4 consent_policy_changed=5 consent_remote_changed=6 consent_expired=2 consent_prepare_moved=3 consent_unscoped=1 consent_private=77")
+    .replace("host_window_ms=30000", "host_window_ms=60000")
+    .replace(" window_ms=30000", " window_ms=50000");
+  const { totals, consentWindows, duplicates } = client([
+    first, first, longer,
+    desktop("12:02:00", "consent_hit=2").replace("db_mailbox=", "db_delivery="),
+  ]);
+  assert.equal(duplicates, 1);
+  assert.equal(totals.consent_hit, 10);
+  assert.equal(totals.consent_floor_changed, 6);
+  assert.equal(totals.consent_main_changed, 4);
+  assert.equal(totals.consent_policy_changed, 5);
+  assert.equal(totals.consent_remote_changed, 6);
+  assert.equal(totals.consent_expired, 2);
+  assert.equal(totals.consent_absent, 3);
+  assert.equal(totals.consent_learned, 2);
+  assert.equal(totals.consent_prepare_moved, 3);
+  assert.equal(totals.consent_unscoped, 1);
+  assert.equal(totals.consent_private, undefined);
+  assert.deepEqual(consentWindows.withFloorChange, {
+    windows: 2, hostMs: 90000, workMs: 80000, cpuMs: 600,
+    guards: 80, mailboxGuards: 60, floorChanges: 6,
+    watchChanges: 1, historyChecks: 6,
+  });
+  assert.equal(consentWindows.withoutFloorChange.windows, 1);
+  assert.equal(consentWindows.withoutFloorChange.mailboxGuards, 0);
+  assert.equal(consentWindows.withoutFloorChange.guards, 40);
+  assert.ok(!JSON.stringify(consentWindows).includes("private"));
+});
+
+test("loss, activity and missing desktop evidence cannot look like a quiet mailbox", () => {
+  const row = desktop("12:00:30", "consent_floor_changed=2");
+  const { windows, consentWindows } = client([
+    row.replace("dropped=0", "dropped=1"),
+    row.replace("skipped_windows=0", "skipped_windows=1"),
+    row.replace("ipc=0", "ipc=2"),
+    row + " probe_file=1",
+    row.replace("cpu_ms=300", "cpu_ms=unknown"),
+    row.replace("sql=[calls=40", "sql=[calls=41"),
+    row.replace("db_mailbox=", "db_other="),
+    row.replace("ipc=0", ""),
+    row.replace("consent_floor_changed=2", "consent_floor_changed=unknown"),
+    row.replace("consent_floor_changed=2", "consent_floor_changed=-1"),
+    row.replace("db_mailbox=[calls=30", "db_mailbox=[calls=oops"),
+  ]);
+  assert.equal(windows, 11);
+  assert.equal(consentWindows.loss, 2);
+  assert.equal(consentWindows.activity, 2);
+  assert.equal(consentWindows.incomplete, 7);
+  assert.equal(consentWindows.withFloorChange.windows, 0);
+  assert.equal(consentWindows.withoutFloorChange.windows, 0);
+});
