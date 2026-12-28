@@ -596,15 +596,38 @@ impl fmt::Display for Summary {
             ),
             (
                 "budget_cursor_empty",
-                w.work[Activity::BudgetCursorEmpty as usize],
+                w.work[Activity::BudgetCursorEmpty as usize]
+                    .saturating_add(w.work[Activity::BudgetAccountEmpty as usize]),
             ),
             (
                 "budget_cursor_kept",
-                w.work[Activity::BudgetCursorKept as usize],
+                w.work[Activity::BudgetCursorKept as usize]
+                    .saturating_add(w.work[Activity::BudgetAccountKept as usize]),
             ),
             (
                 "budget_cursor_reset",
-                w.work[Activity::BudgetCursorReset as usize],
+                w.work[Activity::BudgetCursorReset as usize]
+                    .saturating_add(w.work[Activity::BudgetAccountReset as usize]),
+            ),
+            (
+                "budget_account_empty",
+                w.work[Activity::BudgetAccountEmpty as usize],
+            ),
+            (
+                "budget_account_kept",
+                w.work[Activity::BudgetAccountKept as usize],
+            ),
+            (
+                "budget_account_reset",
+                w.work[Activity::BudgetAccountReset as usize],
+            ),
+            (
+                "budget_account_advanced",
+                w.work[Activity::BudgetAccountAdvanced as usize],
+            ),
+            (
+                "budget_account_finished",
+                w.work[Activity::BudgetAccountFinished as usize],
             ),
             (
                 "range_source_ids",
@@ -1083,6 +1106,11 @@ pub(crate) enum Activity {
     BudgetCursorEmpty,
     BudgetCursorKept,
     BudgetCursorReset,
+    BudgetAccountEmpty,
+    BudgetAccountKept,
+    BudgetAccountReset,
+    BudgetAccountAdvanced,
+    BudgetAccountFinished,
     RangeSourceIds,
     RangeReceiverIds,
     RangeStarts,
@@ -1175,11 +1203,26 @@ pub(crate) enum Activity {
 }
 impl Activity {
     pub(crate) fn budget_cursor(had_cursor: bool, kept_cursor: bool) -> Self {
-        match (had_cursor, kept_cursor) {
-            (_, true) => Self::BudgetCursorKept,
-            (true, false) => Self::BudgetCursorReset,
-            (false, false) => Self::BudgetCursorEmpty,
+        // Store the subset instead of updating two counters across a window boundary.
+        match (DbOwner::current(), had_cursor, kept_cursor) {
+            (DbOwner::Account, _, true) => Self::BudgetAccountKept,
+            (DbOwner::Account, true, false) => Self::BudgetAccountReset,
+            (DbOwner::Account, false, false) => Self::BudgetAccountEmpty,
+            (_, _, true) => Self::BudgetCursorKept,
+            (_, true, false) => Self::BudgetCursorReset,
+            (_, false, false) => Self::BudgetCursorEmpty,
         }
+    }
+
+    pub(crate) fn account_page_progress(advanced: bool, complete: bool) -> Option<Self> {
+        if !advanced || DbOwner::current() != DbOwner::Account {
+            return None;
+        }
+        Some(if complete {
+            Self::BudgetAccountFinished
+        } else {
+            Self::BudgetAccountAdvanced
+        })
     }
 
     // One bucket per admission. Reconstruct the parent counts at formatting
@@ -1583,9 +1626,31 @@ mod tests {
         w.record_activity(Activity::ViewReused, 1);
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(!quiet.contains("budget_cursor_"));
+        assert!(!quiet.contains("budget_account_"));
+        DbOwner::Account.run(|| {
+            w.record_activity(Activity::budget_cursor(false, false), 4);
+            w.record_activity(Activity::budget_cursor(true, true), 5);
+            w.record_activity(Activity::budget_cursor(true, false), 6);
+            assert!(Activity::account_page_progress(false, true).is_none());
+            w.record_activity(Activity::account_page_progress(true, false).unwrap(), 7);
+            w.record_activity(Activity::account_page_progress(true, true).unwrap(), 8);
+        });
+        DbOwner::Control.run(|| {
+            w.record_activity(Activity::budget_cursor(true, true), 3);
+            assert!(Activity::account_page_progress(true, false).is_none());
+        });
+        let mixed = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert!(mixed.contains("budget_cursor_empty=4 budget_cursor_kept=8 budget_cursor_reset=6"));
+        assert!(
+            mixed.contains("budget_account_empty=4 budget_account_kept=5 budget_account_reset=6")
+        );
+        assert!(mixed.contains("budget_account_advanced=7 budget_account_finished=8"));
         let n = u64::MAX;
         w.work[Activity::BudgetCursorEmpty as usize..=Activity::BudgetCursorReset as usize].fill(n);
-        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        w.record_activity(Activity::BudgetAccountKept, 1);
+        let saturated = w.take_due(now + INTERVAL * 4).unwrap().to_string();
+        assert!(!saturated.contains("budget_account_advanced="));
+        assert!(!saturated.contains("budget_account_finished="));
         let fields =
             format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
         assert!(saturated.contains(&fields));

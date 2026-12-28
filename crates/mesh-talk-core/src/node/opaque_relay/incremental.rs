@@ -3816,7 +3816,7 @@ impl Node {
             self.remember_history_page(p);
             let after = state(p).history_after;
             let complete = state(p).history_complete;
-            let manifest_ranks = {
+            let (manifest_ranks, advanced) = {
                 let mut e = state(p).lease.0.lock().expect("upload entry");
                 let advanced = after > e.rank || (complete && !e.complete);
                 e.rank = after;
@@ -3825,14 +3825,21 @@ impl Node {
                 e.note_progress(advanced, generation, std::time::Instant::now());
                 // The resumed page omitted the already accepted prefix. Use
                 // the exclusive owner's bounded evidence for the whole cut.
-                if complete && p.private_manifest_target().is_some() {
+                let ranks = if complete && p.private_manifest_target().is_some() {
                     e.pending_dispatch
                         .as_ref()
                         .and_then(|pending| pending.sparse.clone())
                 } else {
                     None
-                }
+                };
+                (ranks, advanced)
             };
+            if p.intent == MailboxIntent::HistoryPublication && p.control_history.is_some() {
+                use crate::storage::work_summary::{Activity, activity};
+                if let Some(progress) = Activity::account_page_progress(advanced, complete) {
+                    activity(progress);
+                }
+            }
             if let Some(ranks) = manifest_ranks {
                 state_mut(p).sparse = Some(ranks);
             }

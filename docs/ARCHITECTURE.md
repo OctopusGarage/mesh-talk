@@ -3248,6 +3248,16 @@ finished checkouts. An empty slot can follow eviction. A reset can be required
 by an authority change. Neither proves a repeated probe. Record counts only,
 without retaining identifiers or reading storage for diagnostics.
 
+The `budget_account_empty`, `budget_account_kept` and `budget_account_reset`
+counts are the account fanout subset of the corresponding `budget_cursor_`
+counts. Each checkout contributes to one bucket. For budgeted account
+history pages, `budget_account_advanced` counts a forward rank change on a
+nonterminal page. `budget_account_finished` counts progress reaching the end,
+including an empty final page. These counters use existing local progress
+after releasing the upload entry. They can span windows and include the
+same work after invalidation. Neither ranks nor identities are logged.
+Page progress cannot establish unique messages or recipient delivery.
+
 These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
