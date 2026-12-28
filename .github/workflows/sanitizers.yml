@@ -15,6 +15,7 @@ on:
   merge_group:
     types: [checks_requested]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main]
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
@@ -43,6 +44,7 @@ concurrency:
 
 jobs:
   scope:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -50,6 +52,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      limits: ${{ steps.scope.outputs.limits }}
       full: ${{ steps.scope.outputs.full }}
       source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
     steps:
@@ -61,6 +64,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: auto
+          capacity: true
       - id: evidence
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
         continue-on-error: true
@@ -181,6 +185,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').asan || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
@@ -229,9 +234,9 @@ jobs:
           if-no-files-found: error
 
   asan:
-    name: ASan + LeakSanitizer (core)
+    name: ASan + LeakSanitizer (core)${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [cohort, shards, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     env:
       MESH_ASAN_TOOLCHAIN: ${{ needs.cohort.outputs.toolchain }}

@@ -766,6 +766,59 @@ removing the existing veto from newer failed or pending required checks.
 [Quality gates](quality-gates.md) owns
 acceptance and [updates](updates.md) owns publication requirements.
 
+## Pull request admission and capacity
+
+Use a draft against `main` while iterating. Each push checks the exact PR merge,
+including whitespace, ownership and the existing source, dependency, secret,
+CodeQL and mutation runner checks. Health runs its portable and source checks
+for the selected scope. Full-scope drafts run frontend unit coverage locally on
+the runner without publishing it to Codecov. An external draft with only proven
+unowned prose can omit this unit job. Mixed changes, unusual file modes and
+validation owners still need it. Keep the existing
+[scoped acceptance rules](#documentation-only-pr-scope) for merge candidates.
+
+Opening a ready PR or marking a draft ready starts the platform, backend, UI
+and sanitizer workflows on the current merge. Each subsequent update replaces
+older runs for that PR. Browser workers wait for successful scope, Health and
+unit results on full PRs. Returning to draft cancels superseded product work.
+A skipped job can count as a passing required check. Give deferred collectors
+distinct draft names and skip reusable calls before their protected children
+exist. Require fresh protected execution on promotion even without a new commit.
+Keep `dev`, merge groups, protected pushes and publication outside draft rules.
+
+Require repository-level approval for all external contributors. Review the
+incoming diff, especially workflow and dependency changes, before allowing
+execution. Run fork code only on isolated GitHub-hosted runners with read-only
+repository access. Never execute that code through `pull_request_target` or
+give it publication credentials. Forks retain full provider verification on
+promotion, including documentation edits. A draft summary, label, contributor
+run or cache hit cannot authorize a merge.
+
+The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
+workers in each full PR matrix. All original partitions, evidence validators,
+timeouts, fail-fast policy and coverage thresholds remain in force.
+
+| Observed repository work | Windows | ASan | Remaining macOS | Linux Chromium |
+| --- | ---: | ---: | ---: | ---: |
+| Only this PR head | 5 | 5 | 3 | 4 |
+| Other work or one other PR head | 3 | 3 | 2 | 2 |
+| Main or maintenance push, release, merge group, multiple other PR heads or unknown capacity | 2 | 2 | 1 | 2 |
+
+Each matrix-owning scope reads queued and in-progress runs once in parallel,
+with a shared five-second deadline and at most 100 results per state. Missing
+access, partial results and external forks select the smallest limits. The
+repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
+These snapshots cannot reserve organization slots or preempt running work.
+Keep main, Nightly and Stable independent of PR concurrency groups. Compare
+runner minutes, queue time, time to first failure and completion by platform
+before changing widths. Count reruns and cancelled work separately.
+
+Use the same verified NUL-delimited Git inventory for macOS admission. Core
+crate changes require both the Host and the remaining workspace. A failed Git
+read blocks admission. Unknown filenames, empty deltas and forks retain both
+lanes. Verify changes with the [queue checks](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+and the scope, capacity and workflow regressions.
+
 ## Bound parallelism and preserve isolation
 
 Run independent checks in parallel, but inspect each `needs` edge before removing
@@ -783,7 +836,7 @@ faster result does not prove that disk placement caused a prior failure. Preserv
 durability, ordering and deadlines while qualifying the new hosted environment.
 
 Full Chromium uses five Linux partitions, eight macOS and four Windows.
-Linux admits five concurrent single-worker jobs. The additional runner repeats
+Linux admits up to five concurrent single-worker jobs. The additional runner repeats
 installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
 isolated browser context, per-test trace and the complete core or extended

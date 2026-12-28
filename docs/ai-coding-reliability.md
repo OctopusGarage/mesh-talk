@@ -5064,7 +5064,11 @@ upstream failures. An unconditional collector can retain a cancelled candidate
 and block its replacement in the concurrency group. The
 [CI maintenance guide](ci-maintenance.md) owns this scheduling rule;
 [merge-queue regressions](../scripts/diagnostics/merge-queue.test.mjs) exercise
-eligibility after failure and ineligibility after cancellation. Follow the
+eligibility after failure and ineligibility after cancellation. A skipped job
+may satisfy a required check. Defer work under a distinct draft name and test
+promotion, conversion back to draft and reruns of the same commit. Validate
+the [protected apps and queue suites](../scripts/diagnostics/required-checks.test.mjs)
+against the actual queue head. Follow the
 [validation protocol](testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
 and keep unresolved native, cross-platform and stress obligations explicit.
 

@@ -241,3 +241,4 @@ jobs:
           cargo machete
           shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/*
           actionlint
+          node --test scripts/ci/pr-capacity.test.mjs scripts/diagnostics/{merge-queue,required-checks}.test.mjs

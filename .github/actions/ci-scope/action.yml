@@ -1,6 +1,12 @@
 name: Verify CI scope
 description: Revalidate scoped acceptance eligibility against the actual checked-out PR merge.
 inputs:
+  ui_limit:
+    description: Existing repository ceiling for Linux Chromium concurrency.
+    default: ''
+  capacity:
+    description: Read bounded PR scheduling hints only in matrix-owning scope jobs.
+    default: 'false'
   full:
     description: Expected selection; true conservatively runs everything, false must be independently proved, auto selects.
     default: 'true'
@@ -8,6 +14,18 @@ inputs:
     description: The selector must have succeeded; missing or failed selection never permits skipped work.
     default: success
 outputs:
+  draft_prose:
+    description: Unowned prose proven for draft feedback only.
+    value: ${{ steps.scope.outputs.draft_prose }}
+  macos_required:
+    description: Whether the checked PR merge requires the native Host.
+    value: ${{ steps.scope.outputs.macos_required }}
+  macos_remaining_required:
+    description: Whether the checked PR merge requires the remaining workspace.
+    value: ${{ steps.scope.outputs.macos_remaining_required }}
+  limits:
+    description: Parallelism by matrix. Empty outside full PR execution.
+    value: ${{ steps.capacity.outputs.limits }}
   profile:
     description: Independently validated full, docs, version-only, gitleaks, help or frontend acceptance.
     value: ${{ steps.scope.outputs.profile }}
@@ -27,3 +45,12 @@ runs:
         EXPECTED_FULL: ${{ inputs.full }}
         UPSTREAM_RESULT: ${{ inputs.upstream_result }}
       run: node scripts/ci/docs-scope.mjs --expected-full "$EXPECTED_FULL" --upstream-result "$UPSTREAM_RESULT"
+    - id: capacity
+      if: inputs.capacity == 'true' && inputs.full == 'auto' && steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.event.pull_request.draft)
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GH_TOKEN: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.token || '' }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        UI_LINUX_MAX_PARALLEL: ${{ inputs.ui_limit }}
+      run: node scripts/ci/pr-capacity.mjs

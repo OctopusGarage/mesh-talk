@@ -88,8 +88,8 @@ test("linux browser burst keeps bounded admission", () => {
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.ok(job("linux").includes("vars.UI_LINUX_SHARDS || '[1,2,3,4,5]'"));
   assert.ok(job("linux").includes("fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 5"));
-  assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 5 \}\}/, "linux shard admission is tunable via variable");
-  assert.match(job("linux"), /needs: \[scope\]/);
+  assert.match(job("linux"), /max_parallel: \$\{\{ fromJSON\(needs\.scope\.outputs\.limits \|\| '\{\}'\)\.chromium \|\| vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 5 \}\}/, "linux shard admission is tunable via variable");
+  assert.match(job("linux"), /needs: \[scope, health, unit-coverage\]/);
 });
 
 test("HTML reports require all platform-specific same-run shards", () => {

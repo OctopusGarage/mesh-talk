@@ -2381,19 +2381,26 @@ future selection is sound.
 
 ## Merge queues and required merge checks
 
-Required Actions workflows accept `merge_group: checks_requested`, including
-actual base/head dependency review. This prepares them for a queue without
-changing strict branch protection or enabling a queue. Check GitHub plan support,
-required external CodeQL/Codecov statuses, candidate SHA/evidence semantics and
-actual hosted completion before activation. Workflows cancel superseded candidate
-work where safe; publication/release operations retain their own policies.
+All eight protected Actions workflows accept `merge_group: checks_requested`.
+Validate the repository, queue ref and checked-out head against the event and
+compare its base and head for dependency review. Run the full selection for
+the combined commit. The [draft policy](ci-maintenance.md#pull-request-admission-and-capacity)
+and provider-specific prose shortcuts do not apply to merge groups.
 
-Protected platform/browser/native and health checks remain required before merge.
-Fast PR publication does not change workflow triggers, required checks or branch
-protection. Queueing protects combined changes against the latest base; it can
-add verification work and does not itself make tests faster. Keep agent tasks
-small, identify owner/acceptance commands before edits, and validate the combined
-diff after integration.
+Keep strict app-bound protection on `main`. Qualify a queue with one build and
+one entry at a time, squash merges and only successful candidates. Verify a
+real hosted group from a trusted checkout using
+`node scripts/ci/verify-merge-group.mjs MERGE_GROUP_SHA`, replacing the argument
+with the full queue SHA. This read-only check requires every protected context
+including CodeQL and Codecov on that SHA and the expected successful Actions
+suites. Investigate missing, skipped or mismatched evidence before rollout.
+Never remove a required check to accommodate a provider. Retain the current
+protected PR path until the pilot passes. Measure additional builds and queue
+latency before raising concurrency.
+
+After squash, check the [main result reuse rules](development/pr-merge-flow.md#post-merge-test-results).
+A queue check does not replace the existing PR provenance proof. Run fresh
+work whenever that proof fails. Publication still needs exact main results.
 
 ## Fast PR creation and optional full local preparation
 
@@ -2408,6 +2415,12 @@ arguments, whitespace, structural standards and repository hygiene. It does not
 start Docker, SSH, browser suites or full health. Required hosted checks run
 after publication and must all pass before merge. Local results do not replace
 those checks.
+
+To run the same checks locally or on a fork without opening a PR, use
+`./scripts/create-pr.sh --check-only --`. It rejects publication options and
+prints the verified candidate and base commits after the final clean-tree
+check. When publishing with a separate client, match both commits again and
+repeat validation if either changed.
 
 To finish comprehensive local validation before creating a PR, opt in:
 

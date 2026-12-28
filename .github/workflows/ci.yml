@@ -6,6 +6,7 @@ on:
   push:
     branches: [main, "maintenance/v*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "0 6 * * 1" # Preserve the former weekly full-health Rust run.
   workflow_dispatch:
@@ -32,6 +33,7 @@ env:
 
 jobs:
   scope:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -39,11 +41,12 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      limits: ${{ steps.scope.outputs.limits }}
       full: ${{ steps.scope.outputs.full }}
       profile: ${{ steps.scope.outputs.profile }}
       macos_source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
-      macos_required: ${{ steps.macos_scope.outputs.required || 'true' }}
-      macos_remaining_required: ${{ steps.macos_scope.outputs.remaining_required || 'true' }}
+      macos_required: ${{ steps.scope.outputs.macos_required || 'true' }}
+      macos_remaining_required: ${{ steps.scope.outputs.macos_remaining_required || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,32 +56,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: auto
-      - id: macos_scope
-        shell: bash
-        run: |
-          set -euo pipefail
-          required=true
-          remaining_required=true
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            base="$(jq -r '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH")"
-            if [[ -z "$base" ]]; then
-              echo "Missing pull_request.base.sha in event payload" >&2
-              exit 1
-            fi
-            required=false
-            remaining_required=false
-            while IFS= read -r file; do
-              [[ -z "$file" ]] && continue
-              if [[ "$file" =~ ^(src-tauri/|crates/|Cargo.toml$|Cargo.lock$|\.cargo/|scripts/ci/|\.github/workflows/ci\.yml$|\.github/workflows/windows-workspace\.yml$|\.github/workflows/e2e-ui\.yml$) ]]; then
-                required=true
-              fi
-              if [[ "$file" =~ ^(scripts/ci/windows-coverage\.mjs|scripts/ci/macos-remaining-cli\.test\.mjs|scripts/diagnostics/windows-coverage\.test\.mjs|scripts/diagnostics/ci-latency\.test\.mjs|scripts/diagnostics/(main-first-failure|pr-first-failure|verified-main-results)\.test\.mjs|\.github/workflows/ci\.yml$|Cargo.toml$|Cargo.lock$|\.cargo/) ]]; then
-                remaining_required=true
-              fi
-            done < <(git diff --name-only --no-renames "$base" "$GITHUB_SHA")
-          fi
-          echo "required=$required" >> "$GITHUB_OUTPUT"
-          echo "remaining_required=$remaining_required" >> "$GITHUB_OUTPUT"
+          capacity: true
       - id: macos_inputs
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
         continue-on-error: true
@@ -158,6 +136,7 @@ jobs:
   # Start alongside classification so npm never serializes the Rust archives
   # behind another platform. Only the checked-out merge may select reduced work.
   frontend:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     name: Shared workspace frontend
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -214,7 +193,7 @@ jobs:
 
   checks:
     name: Linux native archive producer
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, verified-workspace, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -581,9 +560,11 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: cargo test --workspace --doc --locked
 
+  # A skipped job can satisfy branch protection. Deferred jobs must never
+  # publish a protected context for the draft SHA, even on a late rerun.
   checks-linux:
-    name: checks (ubuntu-latest)
-    if: ${{ !cancelled() }}
+    name: checks (ubuntu-latest)${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality]
     permissions:
       contents: read
@@ -957,6 +938,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').macos || 4 }}
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -1003,8 +985,8 @@ jobs:
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
 
   checks-macos:
-    name: checks (macos-latest)
-    if: ${{ !cancelled() }}
+    name: checks (macos-latest)${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, macos-native, macos-remaining-build, macos-remaining-tests]
     permissions:
       actions: read
@@ -1141,16 +1123,18 @@ jobs:
           test "$CONSUMERS_RESULT" = skipped
 
   windows:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, verified-workspace, frontend]
     uses: ./.github/workflows/windows-workspace.yml
     with:
+      max_parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').windows || 8 }}
       frontend_artifact: ${{ needs.frontend.outputs.artifact }}
       verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
-    secrets: inherit
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   candidate:
     name: Full Rust CI candidate

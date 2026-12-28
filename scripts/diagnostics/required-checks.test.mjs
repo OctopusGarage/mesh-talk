@@ -123,3 +123,45 @@ test("every unchanged release check has one authoritative top-level workflow own
   assert.equal(releaseSourceWorkflows.scan, ".github/workflows/gitleaks.yml");
   assert.equal(releaseSourceWorkflows["Analyze (rust)"], ".github/workflows/codeql.yml");
 });
+
+test("queue qualification needs the protected apps and successful queue suites at one SHA", async () => {
+  const { requireMergeGroupEvidence } = await import("../ci/required-checks.mjs");
+  const head = "a".repeat(40);
+  const names = [
+    ...releaseSourceChecks, "ASan + LeakSanitizer (core)", "Full Linux UI regression",
+    "Playwright UI E2E", "Chromium portable evidence", "WebKit portable evidence", "mutants", "review",
+    "health / Source and supply-chain checks", "health / Portable checks (portable-a)",
+    "Backend core (backend-a)", "Backend core (backend-b)",
+    ...["native-a", "native-b", "native-c"].map(lane => "native-core / Native UI checks (" + lane + ")"),
+  ];
+  const policy = { strict: true, checks: [
+    ...names.map(context => ({ context, app_id: 15368 })),
+    { context: "codecov/patch", app_id: 254 }, { context: "CodeQL", app_id: 57789 },
+  ] };
+  assert.equal(policy.checks.length, 31);
+  const checks = policy.checks.map(({ context, app_id }, i) => ({
+    head_sha: head, id: i + 1, name: context, app: { id: app_id }, status: "completed", conclusion: "success",
+    check_suite: { id: /^checks |^windows /u.test(context) ? 1
+      : /^(Backend core|native-core)/u.test(context) ? 2
+      : /^Analyze /u.test(context) ? 4
+      : ({ review: 5, scan: 6, mutants: 7, "ASan + LeakSanitizer (core)": 8 })[context] ?? 3 },
+  }));
+  const runs = ["ci", "e2e-backend", "e2e-ui", "codeql", "dependency-review", "gitleaks", "mutants", "sanitizers"]
+    .map((workflow, i) => ({ id: i + 1, check_suite_id: i + 1, event: "merge_group", head_sha: head, head_branch: "gh-readonly-queue/main/pr-3",
+      path: ".github/workflows/" + workflow + ".yml", status: "completed", conclusion: "success" }));
+  const verify = overrides => requireMergeGroupEvidence({ head, policy, runs, checks, ...overrides });
+  verify({});
+  for (const bad of [
+    { ...policy, strict: false }, { ...policy, checks: policy.checks.slice(1) },
+    { ...policy, checks: [...policy.checks, { context: "new gate", app_id: 15368 }] },
+    { ...policy, checks: policy.checks.map(entry => ({ ...entry, app_id: 15368 })) },
+  ]) assert.throws(() => verify({ policy: bad }));
+  for (const delta of [{ event: "pull_request" }, { check_suite_id: 202 }, { head_sha: "b".repeat(40) }, { head_branch: "main" },
+    { status: "in_progress" }, { conclusion: "cancelled" }, { path: "unknown" }])
+    assert.throws(() => verify({ runs: [{ ...runs[0], ...delta }, ...runs.slice(1)] }));
+  assert.throws(() => verify({ runs: [...runs, { ...runs[0], id: 100, conclusion: "failure" }] }));
+  for (const patch of [{ status: "in_progress" }, { conclusion: "skipped" }, { conclusion: "neutral" },
+    { conclusion: "failure" }, { head_sha: "b".repeat(40) }, { app: { id: 15368 } }])
+    assert.throws(() => verify({ checks: [...checks.slice(0, -1), { ...checks.at(-1), ...patch }] }));
+  assert.throws(() => verify({ checks: [...checks, { ...checks.at(-2), id: 101, conclusion: "failure" }] }));
+});

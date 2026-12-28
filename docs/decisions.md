@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate draft feedback from merge evidence
+
+[PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
+security checks on drafts and defers platform matrices until review. Deferred
+jobs cannot claim protected names. Runner pressure controls parallelism only.
+[Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+need complete verification of their own commit before enabling a queue.
+
 ## Preserve interrupted Control priority across local deferral
 
 The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
