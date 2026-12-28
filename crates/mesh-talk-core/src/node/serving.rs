@@ -6,8 +6,7 @@ use crate::eventlog::LogError;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::conversation::account_conversation_id;
 use crate::node::session::{
-    Served, SessionError, request_legacy_turn_paged, request_range_round_paged,
-    serve_wire_bytes_paged as serve_wire_bytes,
+    Served, SessionError, request_legacy_turn_paged, request_range_round_paged, serve_inbound_frame,
 };
 use crate::transport::SecureChannel;
 use std::sync::Arc;
@@ -1438,7 +1437,7 @@ impl Node {
             }
             return;
         }
-        // The first frame may be a Request, which makes serve_wire_bytes await the peer's
+        // The first frame may be a Request, which makes the responder await the peer's
         // streamed have-chunks — so it needs the same idle timeout as the loop, or a peer that
         // sends one Request then stalls would pin this task (and its connection permit) forever.
         let mut range_state = super::session::range_sync::Service::default();
@@ -1447,39 +1446,16 @@ impl Node {
             let _ = self.serve_direct_attachment(&mut channel, &first).await;
             return;
         }
-        let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-            if let Some(result) = Box::pin(super::session::linear_file::serve(
-                &mut channel,
-                &store,
-                &first,
-            ))
-            .await?
-            {
-                return Ok(result);
-            }
-            if let Some(result) = Box::pin(super::session::recent_history::serve(
-                &mut channel,
-                &store,
-                &mut recent_state,
-                &first,
-            ))
-            .await?
-            {
-                return Ok(result);
-            }
-            if let Some(result) = Box::pin(super::session::range_sync::serve(
+        let result = tokio::time::timeout(
+            SERVE_IDLE_TIMEOUT,
+            serve_inbound_frame(
                 &mut channel,
                 &store,
                 &mut range_state,
+                &mut recent_state,
                 &first,
-            ))
-            .await?
-            {
-                Ok(result)
-            } else {
-                serve_wire_bytes(&mut channel, &store, &first).await
-            }
-        })
+            ),
+        )
         .await;
         self.dispatch_received_sync_work(&store);
         if !matches!(result, Ok(Ok(Served::Handled(_conversation)))) {
@@ -1510,43 +1486,20 @@ impl Node {
                 let _ = self.serve_direct_attachment(&mut channel, &bytes).await;
                 break;
             }
-            let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                #[cfg(test)]
-                if let Some(tag) = bytes.get(..4) {
-                    frame_tag.copy_from_slice(tag);
-                }
-                if let Some(result) = Box::pin(super::session::linear_file::serve(
-                    &mut channel,
-                    &store,
-                    &bytes,
-                ))
-                .await?
-                {
-                    return Ok(result);
-                }
-                if let Some(result) = Box::pin(super::session::recent_history::serve(
-                    &mut channel,
-                    &store,
-                    &mut recent_state,
-                    &bytes,
-                ))
-                .await?
-                {
-                    return Ok(result);
-                }
-                if let Some(result) = Box::pin(super::session::range_sync::serve(
+            #[cfg(test)]
+            if let Some(tag) = bytes.get(..4) {
+                frame_tag.copy_from_slice(tag);
+            }
+            let result = tokio::time::timeout(
+                SERVE_IDLE_TIMEOUT,
+                serve_inbound_frame(
                     &mut channel,
                     &store,
                     &mut range_state,
+                    &mut recent_state,
                     &bytes,
-                ))
-                .await?
-                {
-                    Ok(result)
-                } else {
-                    serve_wire_bytes(&mut channel, &store, &bytes).await
-                }
-            })
+                ),
+            )
             .await;
             self.dispatch_received_sync_work(&store);
             if !matches!(result, Ok(Ok(Served::Handled(_conversation)))) {

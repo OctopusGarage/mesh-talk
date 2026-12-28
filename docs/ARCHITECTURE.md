@@ -3379,6 +3379,17 @@ and wake loops, `profile` publication and compaction, and `expiry` expiry work.
 `group_file` covers its separate group attachment discovery and retry loop.
 Both previously contributed to `other`. File work initiated by a mailbox
 drain, incoming session or another caller keeps that initiator's label.
+Four sparse counters partition a subset of `db_inbound` calls by the
+initiating frame tag. `inbound_have` counts exact storage probes,
+`inbound_request` ordinary history requests, `inbound_probe` fingerprint
+requests including capability negotiation, and `inbound_chunk` signed
+chunk requests and availability checks. Each counts database guards while
+the responder polls that frame. Malformed frames can reach a handler and
+one request can acquire many guards. Keep the counters separate from
+request counts and delivery evidence. Do not add them to owner totals.
+Other frames, work dispatched after the response and separately spawned
+tasks retain their existing owner counts without a frame label.
+
 The innermost instrumented future owns the operation. Tracked runtime children
 capture the owner when wrapped, including blocking work. Unscoped operations
 and work spawned without propagation fall under `other`. Owner totals include

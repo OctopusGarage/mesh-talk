@@ -23,25 +23,40 @@ fn file_marker() -> [u8; 32] {
     Sha256::digest(b"mesh-talk-file-range-batch-v1-capability").into()
 }
 
-fn probe(bytes: &[u8]) -> Option<ConversationId> {
-    match decode(bytes).ok()? {
-        SyncWire::FpRequest(r)
-        | SyncWire::FpRequestV2(r)
+struct RangeProbe {
+    conversation: ConversationId,
+    ordered: bool,
+    file_batch: bool,
+}
+
+fn probe(bytes: &[u8]) -> Option<RangeProbe> {
+    if InboundFrame::classify(bytes) != InboundFrame::Fingerprint {
+        return None;
+    }
+    let (request, base) = match decode(bytes).ok()? {
+        SyncWire::FpRequest(r) => (r, true),
+        SyncWire::FpRequestV2(r)
         | SyncWire::FpRequestV3(r)
         | SyncWire::FpRequestV4(r)
-        | SyncWire::FpRequestV5(r)
-            if r.fingerprint == marker()
-                || r.fingerprint == file_marker()
-                || r.fingerprint
-                    == <[u8; 32]>::from(Sha256::digest(
-                        b"mesh-talk-range-profile-v1-capability",
-                    )) =>
-        {
-            Some(r.conversation)
-        }
-        _ => None,
+        | SyncWire::FpRequestV5(r) => (r, false),
+        _ => return None,
+    };
+    let ordered = request.fingerprint == marker();
+    let file_batch = !ordered && request.fingerprint == file_marker();
+    if !ordered
+        && !file_batch
+        && request.fingerprint
+            != <[u8; 32]>::from(Sha256::digest(b"mesh-talk-range-profile-v1-capability"))
+    {
+        return None;
     }
+    Some(RangeProbe {
+        conversation: request.conversation,
+        ordered: base && (ordered || file_batch),
+        file_batch: base && file_batch,
+    })
 }
+
 pub(in crate::node) struct Service<V> {
     view: Option<(ConversationId, V)>,
     token: Option<[u8; 32]>,
@@ -68,6 +83,10 @@ impl<V> Default for Service<V> {
     }
 }
 impl<V> Service<V> {
+    pub(super) fn has_view(&self) -> bool {
+        self.view.is_some()
+    }
+
     pub(in crate::node) fn retire<S: NetworkSyncStore<View = V>>(&mut self, store: &Mutex<S>) {
         if let Some((_, view)) = self.view.take() {
             drop(store.lock().expect("store lock").retain_range_view(view));
@@ -96,11 +115,12 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     state: &mut Service<S::View>,
     bytes: &[u8],
 ) -> Result<Option<Served>, SessionError> {
-    if let Ok(SyncWire::DurableHaveRequest {
-        conversation,
-        event_id,
-    }) = decode(bytes)
-        && let Some((scope, view)) = &state.view
+    if let Some((scope, view)) = &state.view
+        && InboundFrame::classify(bytes) == InboundFrame::DurableHave
+        && let Ok(SyncWire::DurableHaveRequest {
+            conversation,
+            event_id,
+        }) = decode(bytes)
         && *scope == conversation
     {
         let stored = {
@@ -124,13 +144,11 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             .await?;
         return Ok(Some(Served::Handled(conversation)));
     }
-    let open = probe(bytes);
-    if open.is_some() {
-        state.file_batch =
-            matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == file_marker());
-        state.ordered = state.file_batch
-            || matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == marker());
-    }
+    let open = probe(bytes).map(|request| {
+        state.file_batch = request.file_batch;
+        state.ordered = request.ordered;
+        request.conversation
+    });
     let batch_request = bytes.starts_with(b"MRT2");
     let range = batch_request
         || bytes.starts_with(b"MRT1")
@@ -1199,6 +1217,38 @@ mod production_tests {
         identity::{account::Account, device::DeviceIdentity},
     };
     use std::sync::Arc;
+    #[test]
+    fn range_probe_preserves_versioned_capability_flags_and_strict_decoding() {
+        let conversation = ConversationId::new([4; 32]);
+        let legacy: [u8; 32] = Sha256::digest(b"mesh-talk-range-profile-v1-capability").into();
+        for fingerprint in [legacy, marker(), file_marker(), [0; 32]] {
+            let r = FpRequest {
+                conversation,
+                fingerprint,
+            };
+            for (base, wire) in [
+                (true, SyncWire::FpRequest(r.clone())),
+                (false, SyncWire::FpRequestV2(r.clone())),
+                (false, SyncWire::FpRequestV3(r.clone())),
+                (false, SyncWire::FpRequestV4(r.clone())),
+                (false, SyncWire::FpRequestV5(r)),
+            ] {
+                let mut bytes = encode(&wire).unwrap();
+                assert_eq!(InboundFrame::classify(&bytes), InboundFrame::Fingerprint);
+                if fingerprint == [0; 32] {
+                    assert!(probe(&bytes).is_none());
+                } else {
+                    let admitted = probe(&bytes).unwrap();
+                    assert_eq!(admitted.conversation, conversation);
+                    assert_eq!(admitted.ordered, base && fingerprint != legacy);
+                    assert_eq!(admitted.file_batch, base && fingerprint == file_marker());
+                }
+                bytes.push(0);
+                assert!(probe(&bytes).is_none());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn file_batch_downgrades_to_range_and_rejects_invalid_fragment_lengths() {
         let dir = tempfile::tempdir().unwrap();
@@ -1931,10 +1981,15 @@ mod custody_readiness_tests {
                 request_durable_have(&mut client, conversation, id),
                 async move {
                     let bytes = server.recv().await?;
-                    match serve(&mut server, serving_store, range_state, &bytes).await? {
-                        Some(served) => Ok::<_, SessionError>(served),
-                        None => serve_wire_bytes_paged(&mut server, serving_store, &bytes).await,
-                    }
+                    let mut recent = recent_history::Service::default();
+                    serve_inbound_frame(
+                        &mut server,
+                        serving_store,
+                        range_state,
+                        &mut recent,
+                        &bytes,
+                    )
+                    .await
                 }
             )
         })

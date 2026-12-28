@@ -432,6 +432,56 @@ where
     serve_wire_backend(channel, &LegacyCollectingNetworkAdapter(store), bytes).await
 }
 
+type InboundView<'a> = <super::privacy_sync::GuardedSyncStore<'a> as NetworkSyncStore>::View;
+
+/// Use the same routing and accounting on the first frame and every follow-up.
+/// Regular sync messages never need speculative decoding by extension handlers.
+pub(in crate::node) async fn serve_inbound_frame<'a, IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<super::privacy_sync::GuardedSyncStore<'a>>,
+    range: &mut range_sync::Service<InboundView<'a>>,
+    recent: &mut recent_history::Service<InboundView<'a>>,
+    bytes: &[u8],
+) -> Result<Served, SessionError> {
+    use crate::storage::work_summary::{self, Activity};
+    let frame = InboundFrame::classify(bytes);
+    let activity = match frame {
+        InboundFrame::DurableHave => Some(Activity::InboundHave),
+        InboundFrame::HistoryRequest => Some(Activity::InboundRequest),
+        InboundFrame::SignedChunk => Some(Activity::InboundChunk),
+        InboundFrame::Fingerprint => Some(Activity::InboundProbe),
+        InboundFrame::Ordinary | InboundFrame::Extension => None,
+    };
+    let serve = async {
+        if frame == InboundFrame::Fingerprint
+            && let Some(result) = Box::pin(linear_file::serve(channel, store, bytes)).await?
+        {
+            return Ok(result);
+        }
+        if matches!(frame, InboundFrame::Fingerprint | InboundFrame::Extension)
+            && let Some(result) =
+                Box::pin(recent_history::serve(channel, store, recent, bytes)).await?
+        {
+            return Ok(result);
+        }
+        if (matches!(frame, InboundFrame::Fingerprint | InboundFrame::Extension)
+            || (frame == InboundFrame::DurableHave && range.has_view()))
+            && let Some(result) = Box::pin(range_sync::serve(channel, store, range, bytes)).await?
+        {
+            return Ok(result);
+        }
+        serve_wire_bytes_paged(channel, store, bytes).await
+    };
+    if let Some(counter) = activity
+        && work_summary::is_installed()
+        && work_summary::DbOwner::current() == work_summary::DbOwner::Inbound
+    {
+        work_summary::inbound_scope(counter, serve).await
+    } else {
+        serve.await
+    }
+}
+
 async fn serve_wire_backend<B: SessionBackend>(
     channel: &mut impl ReconciliationSession,
     backend: &B,
@@ -545,6 +595,44 @@ mod tests {
     use crate::identity::device::DeviceIdentity;
 
     #[test]
+    fn inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data() {
+        let conversation = conv();
+        let request = SyncRequest {
+            conversation,
+            have: vec![EventId::new([1; 32]); 128],
+        };
+        for wire in [
+            SyncWire::Request(request.clone()),
+            SyncWire::RequestV2(request.clone()),
+            SyncWire::RequestV3(request.clone()),
+            SyncWire::RequestV4(request.clone()),
+            SyncWire::RequestV5(request),
+        ] {
+            let mut bytes = encode(&wire).unwrap();
+            assert_eq!(InboundFrame::classify(&bytes), InboundFrame::HistoryRequest);
+            bytes.push(0);
+            assert!(decode(&bytes).is_err());
+        }
+        let event_id = EventId::new([3; 32]);
+        let have = encode(&SyncWire::DurableHaveRequest {
+            conversation,
+            event_id,
+        })
+        .unwrap();
+        assert_eq!(InboundFrame::classify(&have), InboundFrame::DurableHave);
+        let reply = encode(&SyncWire::DurableHaveResponse {
+            conversation,
+            event_id,
+            stored: true,
+        })
+        .unwrap();
+        assert_eq!(InboundFrame::classify(&reply), InboundFrame::Ordinary);
+        for bytes in [&b"MRV1"[..], b"MHQ1", b"MRT2", &have[..3]] {
+            assert_eq!(InboundFrame::classify(bytes), InboundFrame::Extension);
+        }
+    }
+
+    #[test]
     fn signed_attachment_frames_preserve_the_app_wire_tags() {
         let file = ConversationId::new([7; 32]);
         let author = crate::eventlog::Author::from_ed25519([8; 32]);
@@ -555,6 +643,18 @@ mod tests {
         .unwrap();
         assert_eq!(&legacy[..4], &31_u32.to_le_bytes());
         assert!(attachment_variant(&legacy).is_none());
+        assert_eq!(InboundFrame::classify(&legacy), InboundFrame::Ordinary);
+        let availability = encode_attachment(&AttachmentWire::SignedChunkAvailabilityRequest {
+            file,
+            author,
+            start: 1,
+            count: 4,
+        })
+        .unwrap();
+        assert_eq!(
+            InboundFrame::classify(&availability),
+            InboundFrame::SignedChunk
+        );
 
         let request = AttachmentWire::SignedChunkRequest {
             file,
@@ -563,6 +663,7 @@ mod tests {
         };
         let mut frame = encode_attachment(&request).unwrap();
         assert_eq!(&frame[..4], &32_u32.to_le_bytes());
+        assert_eq!(InboundFrame::classify(&frame), InboundFrame::SignedChunk);
         assert!(matches!(
             decode_attachment(&frame).unwrap(),
             AttachmentWire::SignedChunkRequest { index: 9, .. }

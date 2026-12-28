@@ -466,6 +466,14 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+## Route sync frames before decoding optional probes
+
+Both the opening request and subsequent sync frames use the same dispatcher.
+The frozen tag narrows the set of handlers. A regular request, follow-up
+or attachment must reach its normal decoder without speculative decoding
+by unrelated history services. A live range can still serve a matching
+custody probe. The selected handler owns full decoding and authorization.
+
 ## Reuse exact session progress only for duplicate writes
 
 A session-only hint lives in TEMP. A MAIN pager stamp cannot detect its

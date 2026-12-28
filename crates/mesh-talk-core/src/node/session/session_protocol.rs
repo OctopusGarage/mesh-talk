@@ -11,6 +11,37 @@ pub(in crate::node) fn decode(bytes: &[u8]) -> Result<SyncWire, SessionError> {
     legacy_wire::decode(bytes).map_err(SessionError::Serialization)
 }
 
+/// The frozen fixint tag only selects candidate handlers. The selected protocol
+/// still decodes the complete authenticated frame and rejects trailing data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboundFrame {
+    Fingerprint,
+    DurableHave,
+    HistoryRequest,
+    SignedChunk,
+    Ordinary,
+    Extension,
+}
+
+impl InboundFrame {
+    pub(super) fn classify(bytes: &[u8]) -> Self {
+        let Some(tag) = bytes.first_chunk::<4>() else {
+            return Self::Extension;
+        };
+        match u32::from_le_bytes(*tag) {
+            5 | 11 | 17 | 20 | 29 => Self::Fingerprint,
+            7 => Self::DurableHave,
+            0 | 12 | 18 | 21 | 30 => Self::HistoryRequest,
+            tag if tag < ATTACHMENT_WIRE_BASE => Self::Ordinary,
+            _ => match attachment_variant(bytes) {
+                Some(0 | 2) => Self::SignedChunk,
+                Some(_) => Self::Ordinary,
+                None => Self::Extension,
+            },
+        }
+    }
+}
+
 // These app-owned discriminants immediately follow the frozen legacy SDK tags.
 const ATTACHMENT_WIRE_BASE: u32 = 32;
 

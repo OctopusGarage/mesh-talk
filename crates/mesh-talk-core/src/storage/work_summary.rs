@@ -137,6 +137,17 @@ const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
 ];
 
 tokio::task_local! { static OWNER: DbOwner; }
+// Only the synchronous database calls in this request future are classified.
+// Spawned work retains normal owner accounting and cannot inherit a stale frame.
+tokio::task_local! { static INBOUND_COUNTER: usize; }
+
+pub(crate) fn inbound_scope<F: std::future::Future>(
+    counter: Activity,
+    operation: F,
+) -> impl std::future::Future<Output = F::Output> {
+    INBOUND_COUNTER.scope(counter as usize, operation)
+}
+
 impl DbOwner {
     pub(crate) fn current() -> Self {
         OWNER.try_with(|owner| *owner).unwrap_or_default()
@@ -210,7 +221,14 @@ impl Window {
         }
     }
     fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64, wait_us: u64) {
-        let index = DbOwner::current() as usize;
+        let owner = DbOwner::current();
+        if owner == DbOwner::Inbound {
+            // One subset of the existing guard total. No second collector lock.
+            let _ = INBOUND_COUNTER.try_with(|&counter| {
+                self.work[counter] = self.work[counter].saturating_add(1);
+            });
+        }
+        let index = owner as usize;
         let owner = &mut self.owners[index];
         owner.cost.add(rows, pages.unwrap_or_default(), us);
         owner.wait_us = owner.wait_us.saturating_add(wait_us);
@@ -735,6 +753,10 @@ impl fmt::Display for Summary {
                 "file_history_skipped",
                 w.work[Activity::FileHistorySkipped as usize],
             ),
+            ("inbound_have", w.work[Activity::InboundHave as usize]),
+            ("inbound_request", w.work[Activity::InboundRequest as usize]),
+            ("inbound_chunk", w.work[Activity::InboundChunk as usize]),
+            ("inbound_probe", w.work[Activity::InboundProbe as usize]),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -1057,6 +1079,10 @@ pub(crate) enum Activity {
     FileHistoryRemoteChanged,
     FileHistoryCleared,
     FileHistorySkipped,
+    InboundHave,
+    InboundRequest,
+    InboundChunk,
+    InboundProbe,
 }
 impl Activity {
     pub(crate) fn budget_cursor(had_cursor: bool, kept_cursor: bool) -> Self {
@@ -1091,7 +1117,7 @@ impl Activity {
         }
     }
 }
-const ACTIVITY_COUNT: usize = Activity::FileHistorySkipped as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::InboundProbe as usize + 1;
 /// Observe one successful participant SQL page, never the keys or digests.
 pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
     if let Some(collector) = COLLECTOR.get() {
@@ -1569,6 +1595,52 @@ mod tests {
         // Nine sparse fields add 377 bytes. Existing totals add another 286.
         assert_eq!(saturated.len(), quiet.len() + 663);
         assert!(saturated.len() < 1024);
+    }
+
+    #[tokio::test]
+    async fn inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        let site = Site {
+            file: "/private/lookup.rs",
+            line: 7,
+        };
+        DbOwner::Inbound
+            .scope(async {
+                for counter in [
+                    Activity::InboundHave,
+                    Activity::InboundRequest,
+                    Activity::InboundChunk,
+                    Activity::InboundProbe,
+                ] {
+                    inbound_scope(counter, async {
+                        tokio::task::yield_now().await;
+                        window.record(site, 0, Some(0), 1, 0);
+                        DbOwner::Mailbox.run(|| window.record(site, 0, Some(0), 1, 0));
+                    })
+                    .await;
+                }
+                window.record(site, 0, Some(0), 1, 0);
+            })
+            .await;
+        let summary = window.take_due(now + INTERVAL).unwrap();
+        let text = summary.to_string();
+        assert!(text.contains("inbound_have=1 inbound_request=1 inbound_chunk=1 inbound_probe=1"));
+        assert!(text.contains("db_inbound=[calls=5 "));
+        assert!(text.contains("db_mailbox=[calls=4 "));
+        let (pages, omitted) = summary.site_details();
+        assert_eq!(pages, ["lookup.rs:7,inbound=5,mailbox=4;"]);
+        assert_eq!(omitted, 0);
+        let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains("inbound_"));
+        window.work[Activity::InboundHave as usize..=Activity::InboundProbe as usize]
+            .fill(u64::MAX);
+        let saturated = window.take_due(now + 3 * INTERVAL).unwrap().to_string();
+        let expected = format!(
+            " inbound_have={0} inbound_request={0} inbound_chunk={0} inbound_probe={0}",
+            u64::MAX
+        );
+        assert_eq!(saturated.len(), quiet.len() + expected.len());
     }
 
     #[test]

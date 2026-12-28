@@ -3068,6 +3068,15 @@ observer certificates across pages of 32, 32 and one. This keeps cold selection 
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
 
+For inbound sync, skip unrelated extension decoders on ordinary frames.
+Preserve the original range and file capability flags across all five
+fingerprint versions. Check
+`inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data`,
+`range_probe_preserves_versioned_capability_flags_and_strict_decoding` and
+`inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals`.
+Keep each frame breakdown inside the existing work window. Record no
+payloads, peer identifiers or extra database queries.
+
 When diagnosing repeated consent work, separate lookups from removals.
 Compare `consent_absent` with expiry cleanup (`consent_pruned`) and
 capacity removals (`consent_evicted`) across consecutive windows. Keep
