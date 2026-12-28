@@ -600,6 +600,10 @@ impl EncryptedDatabase {
             return Err(invalid("database connection faulted; reopen required"));
         }
         let measurement = waiting.map(super::work_summary::Measurement::acquired);
+        let cache_before = measurement
+            .as_ref()
+            .filter(|m| m.observe_pager())
+            .and_then(|_| page_observation::CacheSample::read(&connection));
         #[cfg(test)]
         observations::READ_GUARDS.set(observations::READ_GUARDS.get() + 1);
         let before = connection.total_changes();
@@ -609,6 +613,7 @@ impl EncryptedDatabase {
         if changed {
             self.source_epoch.fetch_add(1, Ordering::Release);
         }
+        let cache = cache_before.and_then(|before| before.delta(&connection));
         let release = measurement
             .as_ref()
             .map(super::work_summary::Measurement::releasing);
@@ -620,7 +625,7 @@ impl EncryptedDatabase {
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
         }
         if let (Some(measurement), Some(release)) = (measurement, release) {
-            measurement.finish(rows, (!changed).then_some(0), None, release);
+            measurement.finish(rows, (!changed).then_some(0), None, release, cache);
         }
         result
     }
@@ -799,6 +804,10 @@ impl EncryptedDatabase {
             return Err(invalid("database connection faulted; reopen required"));
         }
         let measurement = waiting.map(super::work_summary::Measurement::acquired);
+        let cache_before = measurement
+            .as_ref()
+            .filter(|m| m.observe_pager())
+            .and_then(|_| page_observation::CacheSample::read(&connection));
         let pages_before = measurement
             .as_ref()
             .and_then(|_| Self::pager_writes(&connection).ok().flatten());
@@ -861,6 +870,7 @@ impl EncryptedDatabase {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
                     // Observation/logging never retain the durable connection owner.
+                    let cache = cache_before.and_then(|before| before.delta(&connection));
                     let release = measurement
                         .as_ref()
                         .map(super::work_summary::Measurement::releasing);
@@ -870,7 +880,7 @@ impl EncryptedDatabase {
                             .send_modify(|revision| *revision = revision.wrapping_add(1));
                     }
                     if let (Some(measurement), Some(release)) = (measurement, release) {
-                        measurement.finish(rows, pages, commit, release);
+                        measurement.finish(rows, pages, commit, release, cache);
                     }
                     if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(

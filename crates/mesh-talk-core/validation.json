@@ -4789,6 +4789,7 @@
         "crates/mesh-talk-core/src/eventlog/repository/selection/preparation.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/storage/database/page_observation.rs",
         "crates/mesh-talk-core/src/storage/database.rs",
         "crates/mesh-talk-core/src/storage/work_summary.rs",
         "crates/mesh-talk-core/src/storage/database/work_clock.rs",

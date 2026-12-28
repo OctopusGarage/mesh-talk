@@ -3401,6 +3401,18 @@ overflow and saturated owner counters. Contention losses remain separate.
 Do not add the overlapping rankings. No paths, query text or user data enter
 the breakdown. Default launches retain the ordinary summary.
 
+The same opt-in window budget enables two non-resetting SQLite cache
+counter samples per guard. Read the following fields after `site_calls`
+on part zero of `host_sites_v1`. `pager_measured` counts guards with two valid
+samples. `pager_quiet` counts the subset with neither hits nor misses.
+`pager_hits` and `pager_misses` sum connection-wide page cache activity,
+including scratch work. `pager_site` ranks up to three retained sites by
+misses. Optional `slow_hits` and `slow_misses` belong to the same operation
+as `slow_hold`. Ignore missing or decreasing counters and check coverage
+against `sql.calls`. These are neither SQL statement counts nor physical
+read bytes. A quiet guard can execute SQL, and a pager miss can hit the OS
+cache. No statement tracing, page eviction or extra connection is required.
+
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,

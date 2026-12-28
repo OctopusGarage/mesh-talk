@@ -16,6 +16,7 @@ const SLOW_HOLD: Duration = Duration::from_millis(100);
 static COLLECTOR: OnceLock<Collector> = OnceLock::new();
 
 struct Collector {
+    detail_windows: Option<&'static AtomicU64>,
     window: Mutex<Window>,
     dropped: AtomicU64,
     emit: fn(Summary),
@@ -24,7 +25,14 @@ struct Collector {
 /// Install once from the desktop logger. Other hosts remain disabled.
 /// The callback receives only fixed counters and static source sites.
 pub fn install(emit: fn(Summary)) {
+    install_with_site_budget(emit, None);
+}
+
+/// The desktop owns and decrements its optional site-detail budget. Sampling
+/// uses that same switch without installing a callback or taking another lock.
+pub fn install_with_site_budget(emit: fn(Summary), detail_windows: Option<&'static AtomicU64>) {
     COLLECTOR.get_or_init(|| Collector {
+        detail_windows,
         window: Mutex::new(Window::new(Instant::now())),
         dropped: AtomicU64::new(0),
         emit,
@@ -174,6 +182,7 @@ struct OwnerCost {
 
 #[derive(Default)]
 struct SiteCost {
+    misses: u64,
     cost: Cost,
     calls: [u32; OWNER_NAMES.len()],
 }
@@ -185,11 +194,21 @@ struct SlowHold {
     wait_us: u64,
     held_us: u64,
     thread_cpu_us: Option<u64>,
+    cache: Option<(u64, u64)>,
     commit_us: Option<u64>,
     release_us: u64,
 }
 
+#[derive(Default)]
+struct PagerActivity {
+    measured: u64,
+    quiet: u64,
+    hits: u64,
+    misses: u64,
+}
+
 struct Window {
+    pager: PagerActivity,
     slow_hold: Option<SlowHold>,
     owners: [OwnerCost; OWNER_NAMES.len()],
     started: Instant,
@@ -207,6 +226,7 @@ impl Window {
     fn new(started: Instant) -> Self {
         Self {
             slow_hold: None,
+            pager: Default::default(),
             owners: Default::default(),
             started,
             sites: Default::default(),
@@ -246,6 +266,21 @@ impl Window {
             self.overflow = self.overflow.saturating_add(1);
         }
     }
+    // Record after the ordinary guard so overflow cannot create a new site.
+    fn record_pager(&mut self, site: Site, (hits, misses): (u64, u64)) {
+        self.pager.measured = self.pager.measured.saturating_add(1);
+        self.pager.hits = self.pager.hits.saturating_add(hits);
+        self.pager.misses = self.pager.misses.saturating_add(misses);
+        if hits == 0 && misses == 0 {
+            self.pager.quiet = self.pager.quiet.saturating_add(1);
+        }
+        if misses != 0
+            && let Some(entry) = self.sites.get_mut(&site)
+        {
+            entry.misses = entry.misses.saturating_add(misses);
+        }
+    }
+
     fn observe_hold(&mut self, sample: SlowHold) {
         self.longest_commit_us = self
             .longest_commit_us
@@ -280,6 +315,35 @@ pub struct Summary {
     dropped: u64,
 }
 impl Summary {
+    /// Bounded local diagnostics. Missing or reset counters never count as
+    /// quiet guards. Rank actual pager misses independently of calls and time.
+    pub fn pager_details(&self) -> String {
+        use std::fmt::Write;
+        let p = &self.window.pager;
+        let mut out = format!(
+            "pager_measured={} pager_quiet={} pager_hits={} pager_misses={}",
+            p.measured, p.quiet, p.hits, p.misses
+        );
+        if let Some((hits, misses)) = self.window.slow_hold.as_ref().and_then(|h| h.cache) {
+            write!(out, " slow_hits={hits} slow_misses={misses}").expect("string write");
+        }
+        if p.misses != 0 {
+            let mut sites: Vec<_> = self
+                .window
+                .sites
+                .iter()
+                .filter(|(_, entry)| entry.misses != 0)
+                .collect();
+            sites.sort_unstable_by_key(|(site, entry)| {
+                (std::cmp::Reverse(entry.misses), site.file, site.line)
+            });
+            for (site, entry) in sites.into_iter().take(3) {
+                write!(out, " pager_site=[{site} n={}]", entry.misses).expect("string write");
+            }
+        }
+        out
+    }
+
     /// Opt in on a detached window only. No work is added to database callbacks.
     pub fn site_details(&self) -> (Vec<String>, u64) {
         // The desktop sink caps each record at 8 KiB including its prefix.
@@ -1383,6 +1447,7 @@ fn thread_cpu() -> Option<Duration> {
 }
 
 pub(super) struct Measurement {
+    observe_pager: bool,
     site: Site,
     start: Instant,
     wait_us: u64,
@@ -1393,9 +1458,12 @@ impl Measurement {
     pub(super) fn begin() -> Option<Self> {
         #[cfg(test)]
         LAST_SITE.set(Some(Location::caller()));
-        COLLECTOR.get()?;
+        let collector = COLLECTOR.get()?;
         let location = Location::caller();
         Some(Self {
+            observe_pager: collector
+                .detail_windows
+                .is_some_and(|n| n.load(Ordering::Relaxed) != 0),
             site: Site {
                 file: location.file(),
                 line: location.line(),
@@ -1404,6 +1472,9 @@ impl Measurement {
             wait_us: 0,
             cpu_start: None,
         })
+    }
+    pub(super) fn observe_pager(&self) -> bool {
+        self.observe_pager
     }
     pub(super) fn acquired(mut self) -> Self {
         let acquired = Instant::now();
@@ -1430,6 +1501,7 @@ impl Measurement {
         pages: Option<u64>,
         commit: Option<Duration>,
         (release, thread_cpu_us): (Instant, Option<u64>),
+        cache: Option<(u64, u64)>,
     ) {
         let end = Instant::now();
         let us = end
@@ -1453,10 +1525,14 @@ impl Measurement {
                     wait_us: self.wait_us,
                     held_us,
                     thread_cpu_us,
+                    cache,
                     commit_us,
                     release_us,
                 });
                 w.record(self.site, rows, pages, us, self.wait_us);
+                if let Some(cache) = cache {
+                    w.record_pager(self.site, cache);
+                }
             });
         }
     }
@@ -1486,6 +1562,7 @@ mod tests {
     #[test]
     fn slow_hold_cpu_clock_excludes_queue_time_and_omits_unavailable_samples() {
         let mut m = Measurement {
+            observe_pager: false,
             site: Site {
                 file: "test.rs",
                 line: 1,
@@ -1507,6 +1584,46 @@ mod tests {
     }
 
     #[test]
+    fn pager_details_keep_cache_activity_separate_from_call_frequency() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let site = Site {
+            file: "/private/sync.rs",
+            line: 1,
+        };
+        for n in 0..10 {
+            w.record(site, 0, Some(0), 1, 0);
+            if n != 0 {
+                w.record_pager(site, (0, 0));
+            }
+        }
+        for line in 2..=5 {
+            let cold = Site { line, ..site };
+            w.record(cold, 0, Some(0), 1, 0);
+            w.record_pager(cold, (1, u64::from(line)));
+        }
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let details = summary.pager_details();
+        assert_eq!(
+            details,
+            "pager_measured=13 pager_quiet=9 pager_hits=4 pager_misses=14 pager_site=[sync.rs:5 n=5] pager_site=[sync.rs:4 n=4] pager_site=[sync.rs:3 n=3]"
+        );
+        assert!(summary.to_string().contains("frequent=[sync.rs:1 n=10]"));
+        assert!(!summary.to_string().contains("pager_site"));
+        assert!(
+            summary
+                .site_details()
+                .0
+                .iter()
+                .all(|row| row.len() + details.len() < 7 * 1024)
+        );
+        assert_eq!(
+            w.take_due(now + 2 * INTERVAL).unwrap().pager_details(),
+            "pager_measured=0 pager_quiet=0 pager_hits=0 pager_misses=0"
+        );
+    }
+
+    #[test]
     fn slow_hold_keeps_one_operation_together_and_resets() {
         let now = Instant::now();
         let mut w = Window::new(now);
@@ -1519,6 +1636,7 @@ mod tests {
             wait_us: line.into(),
             held_us,
             thread_cpu_us: (line != 5).then_some(u64::from(line) * 100),
+            cache: (line != 5).then_some((u64::from(line), 1)),
             commit_us,
             release_us,
         };
@@ -1528,7 +1646,13 @@ mod tests {
         assert!(w.slow_hold.is_some());
         w.observe_hold(sample(3, 200_000, Some(10), 3));
         w.observe_hold(sample(4, 150_000, Some(120_000), 800_000));
-        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        assert!(
+            summary
+                .pager_details()
+                .contains("slow_hits=3 slow_misses=1")
+        );
+        let text = summary.to_string();
         assert!(text.contains(
             "slow_hold=[sync.rs:3 owner=mailbox wait_us=3 held_us=200000 thread_cpu_us=300 commit_us=10 release_us=3]"
         ));
@@ -1536,7 +1660,9 @@ mod tests {
         assert!(!text.contains("private"));
         assert!(w.slow_hold.is_none());
         w.observe_hold(sample(5, 110_000, None, 4));
-        let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        let summary = w.take_due(now + 2 * INTERVAL).unwrap();
+        assert!(!summary.pager_details().contains("slow_hits"));
+        let text = summary.to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
     }
 

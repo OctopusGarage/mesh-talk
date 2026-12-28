@@ -2652,6 +2652,14 @@ text, parameters and message content. IPC diagnostics count registered dispatch
 attempts by bounded command name, without arguments or results; they do not prove
 command completion or CPU attribution. Keep their collector and output disabled
 by default, and emit after releasing observation guards without adding a timer.
+During the [opt-in site breakdown](ARCHITECTURE.md#operational-logging-and-diagnostic-exports),
+sample existing connection counters under the guard and report only after
+release. Use at most four scalar status calls per measured guard and none
+outside the site budget. Preserve the normal rankings, the 1,024-site bound
+and observer loss accounting. Check cold and warm reads with
+`pager_writes_distinguish_committed_updates_from_reads_and_noops` and
+ranking and resets with `pager_details_keep_cache_activity_separate_from_call_frequency`.
+
 Operational logging performs no idle sweep. Desktop retention uses two ordered archives
 plus the active volume, and diagnostic reads consume at most 64 KiB of input across
 those files. Desktop records are capped at 8 KiB and a failed write retains only a counter.
