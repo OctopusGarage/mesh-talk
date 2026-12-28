@@ -499,6 +499,62 @@ async fn lagged_group_metadata_subscription_repairs_file_recovery() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint() {
+    use crate::discovery::Announce;
+    use futures_util::FutureExt;
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path());
+    let _ = node.file_pull_notify.notified().now_or_never();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "peer", 12345);
+    let ip = "127.0.0.1".parse().unwrap();
+    node.roster
+        .lock()
+        .unwrap()
+        .update(&proof, ip, &node.user_id());
+    let mut network = node.network_changes.subscribe();
+    let mut roster = node.subscribe_roster_changes();
+    let mut repairs = node.roster.lock().unwrap().subscribe_direct_repairs();
+    let mut available = node.subscribe_sibling_availability();
+    let mut channels = node.subscribe_channel_changes();
+    let mut peers = node.file_pull_peers();
+    let authenticate = |port| {
+        node.roster
+            .lock()
+            .unwrap()
+            .mark_authenticated(&proof.public(), std::net::SocketAddr::new(ip, port));
+    };
+
+    // Force the repair-first ordering when both notifications are ready.
+    authenticate(12346);
+    assert!(roster.has_changed().unwrap());
+    assert!(matches!(repairs.changed().now_or_never(), Some(Ok(()))));
+    node.capture_file_repair(&mut roster, &mut peers);
+    assert!(!roster.has_changed().unwrap());
+    // Even a late observation of the same endpoint must not schedule a pull.
+    node.roster.lock().unwrap().publish_observation();
+    let waiting = node.wait_for_file_pull(
+        &mut network,
+        &mut roster,
+        &mut available,
+        &mut channels,
+        &mut peers,
+        Duration::from_secs(300),
+    );
+    tokio::pin!(waiting);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), &mut waiting)
+            .await
+            .is_err()
+    );
+
+    // A different endpoint still matters inside the repair cooldown.
+    authenticate(12347);
+    assert!(!repairs.has_changed().unwrap());
+    assert!(waiting.await);
+}
+
 #[tokio::test]
 async fn route_change_during_file_work_survives_until_the_next_wait() {
     use crate::discovery::Announce;

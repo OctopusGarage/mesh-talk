@@ -1395,6 +1395,10 @@ the file generation before the consent read and carry it across completion.
 A changed generation or failed observation must force fresh evidence.
 `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`
 checks the read boundary, deadline, refusal and new endpoint.
+When two signals describe one route transition, exercise both arrival
+orders. Capture what the next pass covers before work starts and preserve
+changes during that pass. Exercise the repair-first order with
+`file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint`.
 For clean file continuations, remove the scheduling hint before worker
 handoff. Verify that unchanged reservations skip redundant reads while
 the worker still observes refusal. Cover the scheduler with

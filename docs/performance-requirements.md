@@ -1845,6 +1845,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    always begin with a fresh observation. This adds no idle work.
    Exercise `file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`.
    See `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`.
+   Require one file receive and media pass for a direct repair and the
+   matching endpoint observation. A different endpoint inside the cooldown
+   must wake a new pass. Exercise
+   `file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint`
+   and `route_change_during_file_work_survives_until_the_next_wait`.
    Delivery recovery validates the installed outbox against the device and
    account once per replay. Qualify new message and receipt rows on insertion
    and pending journal intents on each recovery. Repeated idle recovery must

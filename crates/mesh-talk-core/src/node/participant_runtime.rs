@@ -76,6 +76,19 @@ impl Node {
         snapshot
     }
 
+    pub(super) fn capture_file_repair(
+        &self,
+        roster: &mut tokio::sync::watch::Receiver<u64>,
+        peers: &mut Vec<FilePullPeer>,
+    ) {
+        // A new authenticated endpoint can signal repair before publishing
+        // its roster change. Mark first, then snapshot under the roster lock:
+        // the upcoming pull covers that route, while later changes stay armed.
+        roster.mark_unchanged();
+        *peers = self.file_pull_peers();
+        activity(Activity::ReceiveRepair);
+    }
+
     pub(super) async fn wait_for_file_pull(
         &self,
         network: &mut tokio::sync::watch::Receiver<u64>,
@@ -200,7 +213,10 @@ impl Node {
             }
             let (wait, pending) = node.file_pull_schedule(delay, fresh);
             let changed = tokio::select! {
-                _ = repairs.changed(), if pending => { activity(Activity::ReceiveRepair); true },
+                _ = repairs.changed(), if pending => {
+                    node.capture_file_repair(&mut roster, &mut peers);
+                    true
+                },
                 changed = node.wait_for_file_pull(
                     &mut network,
                     &mut roster,
