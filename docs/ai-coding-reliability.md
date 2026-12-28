@@ -4373,6 +4373,11 @@ deadline with `interrupted_control_keeps_resume_priority_only_through_local_defe
 Also compare the admitted protocol version, continuation and both digests.
 Local capacity failures carry no evidence about remote capabilities. Exercise
 the next authenticated page with `control_admission_preserves_negotiated_scope_and_both_digests`.
+Exercise both sides of a cross-peer interruption. Refuse the replacement's
+first admission after its Wake hint is consumed. Check eligibility and ordering
+at the shared deadline and let the interrupted peer progress under sustained
+pressure. See `deferred_wake_replacement_precedes_only_its_interrupted_peer_on_the_first_retry`.
+Keep the real queued Control test's validated partial page and live resume.
 A cross-source cancellation request can lose to the exact child's successful final poll.
 Preserve its terminal result in either event order and require actual child
 retirement before readiness. Same-source replacement still

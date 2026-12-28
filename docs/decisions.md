@@ -62,6 +62,13 @@ for the entire legacy cooldown. Keep one bounded retry on the dedicated
 [Directory cursor](performance-requirements.md#bound-recovery-after-scoped-changes).
 Mixed-version probes retain their existing fallback order.
 
+## Preserve the replacement turn across local admission pressure
+
+A sibling Wake can interrupt a read just as other lanes occupy the sender's
+sockets. The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+ties the interrupted resume to the replacement's first short retry. Repeated
+capacity refusals must leave the interrupted peer free to progress.
+
 ## Distinguish Wake acknowledgement from Control eligibility
 
 An authenticated Wake can arrive while the requester is still cooling down.

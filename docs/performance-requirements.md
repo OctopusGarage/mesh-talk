@@ -107,6 +107,12 @@ v7. On the next eligible turn, verify that the first admitted request uses
 v7 with the saved cursor and both digests. Local pressure requires no extra
 capability round trip, worker or idle timer. Keep the original retry schedule.
 
+For a cross-peer [Control replacement](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+verify that only the interrupted background resume shares the first 250 ms
+deadline. A second refusal must leave that peer eligible during the longer
+backoff. Check that explicit selection can still proceed and that the
+replacement state retires on admission, remote failure or identity loss.
+
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must
 not regain a spent live admission. Test repeated local contention through

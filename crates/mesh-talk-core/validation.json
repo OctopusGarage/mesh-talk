@@ -807,6 +807,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
+            "deferred_wake_replacement_precedes_only_its_interrupted_peer_on_the_first_retry",
+            "wake_replacement_retires_on_remote_failure_or_identity_loss",
             "interrupted_control_keeps_resume_priority_only_through_local_deferral",
             "control_admission_preserves_negotiated_scope_and_both_digests",
             "removing_one_control_peer_clears_only_its_deferred_resume",
@@ -1097,6 +1099,10 @@
           },
           {
             "name": "Comparison-start immutable demand and consumed authenticated Wake evidence travel with queued checkpoints, owned rollback and paired swaps. New demand starts a separate fresh comparison before an old queued suffix. A genuine follow-up can reuse a completed comparison slot while retaining the exact unfinished comparison as background; both-partial checkpoints, unchanged demand, refused refresh, cooldowns and full-identity cleanup preserve their existing contracts.",
+            "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
+          },
+          {
+            "name": "A cross-peer Wake replacement retains priority through local admission pressure. Only the exact interrupted resume can wait for the first short retry. Further backoff leaves that resume eligible. Explicit local selection outranks the replacement and identity loss retires the handoff.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

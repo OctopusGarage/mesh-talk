@@ -52,7 +52,7 @@ struct AccountFileRecallContext {
 
 mod archive;
 mod document_comparisons;
-use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons};
+use document_comparisons::{ControlInputs, DocumentComparisons};
 mod attachment_selection;
 mod availability;
 mod fanout;
@@ -3083,7 +3083,6 @@ impl Node {
         let mut document_selected_at_dispatch: HashMap<tokio::task::Id, ControlDemand> =
             HashMap::new();
         let mut same_source_preemptions = HashSet::new();
-        let mut foreground_next = None;
         let mut document_queues: [VecDeque<(DocumentPeer, PeerRecord)>; DOCUMENT_WORKERS] =
             std::array::from_fn(|_| VecDeque::new());
         let mut document_active: HashSet<DocumentPeer> = HashSet::new();
@@ -3364,7 +3363,7 @@ impl Node {
             let control_queue = &mut document_queues[DocumentLane::Control.index()];
             let ready = |key: &DocumentPeer| {
                 comparisons
-                    .deadline(key)
+                    .dispatch_deadline(key, &selected)
                     .is_none_or(|at| at <= std::time::Instant::now())
             };
             #[cfg(test)]
@@ -3420,8 +3419,8 @@ impl Node {
                 {
                     if fresh_same_source {
                         same_source_preemptions.insert(*task);
-                    } else if !selected_waiting {
-                        foreground_next = wake_waiting;
+                    } else if !selected_waiting && let Some(sender) = wake_waiting {
+                        comparisons.replace_for_wake(sender, key);
                     }
                     #[cfg(test)]
                     self.trace_account_client(&key.public(), || {
@@ -3453,12 +3452,9 @@ impl Node {
                 }
             }
             control_queue.make_contiguous().sort_by_key(|(key, _)| {
-                control_queue_priority(
+                comparisons.control_priority(
+                    key,
                     selected.contains(&key.identity()),
-                    foreground_next == Some(key.identity())
-                        || comparisons.credit(key) == Some(ControlPairCredit::Prefix),
-                    comparisons.resume_pending(key)
-                        || comparisons.credit(key) == Some(ControlPairCredit::Resume),
                     hints.iter().position(|hint| hint.public == key.public()),
                 )
             });
@@ -3473,7 +3469,7 @@ impl Node {
                 }
                 let Some((key, peer)) = take_ready_mandatory_peer(
                     &mut document_queues[lane.index()],
-                    |key| comparisons.deadline(key),
+                    |key| comparisons.dispatch_deadline(key, &selected),
                     std::time::Instant::now(),
                 ) else {
                     continue;
@@ -3495,24 +3491,20 @@ impl Node {
                     return;
                 };
                 let owner = key.clone();
+                let replacement = comparisons.replacement_pending(&key);
                 #[cfg(test)]
                 let control_origin = (
                     comparisons.resume_pending(&key) || comparisons.resuming_background(&key),
-                    foreground_next == Some(key.identity()),
+                    replacement,
                 );
                 let protected = key.lane == DocumentLane::Control
-                    && (control_turn_protected(
-                        comparisons.resume_pending(&key),
-                        foreground_next == Some(key.identity()),
-                    ) || comparisons.credit(&key).is_some()
+                    && (control_turn_protected(comparisons.resume_pending(&key), replacement)
+                        || comparisons.credit(&key).is_some()
                         || selected.contains(&key.identity()));
-                if key.lane == DocumentLane::Control {
-                    if foreground_next == Some(key.identity()) {
-                        foreground_next = None;
-                    }
-                    if let Some(hint) = hints.iter().find(|hint| hint.public == key.public()) {
-                        self.consume_control_wake(hint);
-                    }
+                if key.lane == DocumentLane::Control
+                    && let Some(hint) = hints.iter().find(|hint| hint.public == key.public())
+                {
+                    self.consume_control_wake(hint);
                 }
                 #[cfg(test)]
                 if key.lane == DocumentLane::Control {
@@ -3768,7 +3760,7 @@ impl Node {
                 .filter(|lane| !document_active.iter().any(|key| key.lane == *lane))
                 .filter_map(|lane| {
                     mandatory_retry_deadline(&document_queues[lane.index()], |key| {
-                        comparisons.deadline(key)
+                        comparisons.dispatch_deadline(key, &selected)
                     })
                 })
                 .min();
@@ -4392,7 +4384,6 @@ impl Node {
                 comparisons = DocumentComparisons::default();
                 document_selected_at_dispatch.clear();
                 same_source_preemptions.clear();
-                foreground_next = None;
                 self.clear_control_wakes();
                 document_active.clear();
                 for queue in &mut document_queues {
@@ -4432,10 +4423,6 @@ impl Node {
                     .collect();
                 comparisons.retain(&document_identities);
                 document_statuses.retain(|key, _| document_identities.contains(&key.identity()));
-                if foreground_next.is_some_and(|identity| !document_identities.contains(&identity))
-                {
-                    foreground_next = None;
-                }
                 sibling_attachments.retain(|id, _| certified.contains(id));
                 queue.retain(|(id, _)| certified.contains(id));
                 for queue in &mut document_queues {

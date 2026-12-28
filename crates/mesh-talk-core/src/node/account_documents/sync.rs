@@ -389,6 +389,14 @@ impl DocumentSyncCursor {
         self.admission_deferrals != 0
     }
 
+    pub(in crate::node) fn first_control_admission_retry(&self) -> Option<Instant> {
+        if self.scope == DocumentSyncScope::Control && self.admission_deferrals == 1 {
+            self.retry_at
+        } else {
+            None
+        }
+    }
+
     pub(in crate::node) fn close_retry_spent(&self) -> bool {
         self.page_close_retried
     }
@@ -2206,19 +2214,8 @@ mod group_control_tests {
             .authentication_admission(target.peer_endpoint_key(peer.addr, &peer.public))
             .await
             .unwrap();
-        let mut cursor = DocumentSyncCursor::control();
-        let before = Instant::now();
-        let error = target
-            .pull_account_documents_page(peer, &mut cursor)
-            .await
-            .unwrap_err();
-        assert!(super::super::super::account_sync::local_sync_capacity_busy(
-            &error
-        ));
-        let delay = Duration::from_millis(250);
-        assert!((before + delay..=Instant::now() + delay).contains(&cursor.retry_at.unwrap()));
-        assert!(!cursor.begin_refresh());
         let mut cursors = [
+            DocumentSyncCursor::control(),
             DocumentSyncCursor::directory(),
             DocumentSyncCursor::optional(),
         ];
@@ -2242,6 +2239,11 @@ mod group_control_tests {
                 let delay = Duration::from_millis(millis);
                 let deadline = cursor.retry_at.unwrap();
                 assert!((before + delay..=Instant::now() + delay).contains(&deadline));
+                let first_control = cursor.scope == DocumentSyncScope::Control && millis == 250;
+                assert_eq!(
+                    cursor.first_control_admission_retry(),
+                    first_control.then_some(deadline)
+                );
                 assert_eq!(cursor.domain, domain);
                 assert_eq!(cursor.digests[domain], [7; 32]);
                 assert!(!cursor.begin_refresh());
@@ -2257,6 +2259,7 @@ mod group_control_tests {
                 .await
                 .unwrap();
             assert!(!cursor.admission_deferred());
+            assert_eq!(cursor.first_control_admission_retry(), None);
             assert!(cursor.page_completed);
         }
         fixture.stop_provider().await;

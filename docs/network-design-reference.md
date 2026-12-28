@@ -2561,6 +2561,16 @@ original resume page and an active locally selected executor remain protected.
 The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
+If an authenticated Wake from B interrupts A, consuming the hint at dispatch
+does not spend B's replacement turn. The Control owner retains one entry per
+replacement sender, keyed by full device identity. When local admission
+defers B, only A's saved resume waits for B's first 250 ms retry. Both use
+the existing cursor deadline. Explicit local selection still wins and other
+ready peers can run. Repeated contention keeps B protected when eligible
+without extending A's wait into the five-second backoff. An admitted attempt,
+including remote failure, consumes that protection. Losing either identity
+or changing policy clears the entry. No socket or worker waits on the entry.
+
 For an unpaired interrupted read, local admission deferral preserves its
 resume priority until the next eligible attempt. Local pressure before
 exchange also preserves the negotiated Control version, the exact role or
