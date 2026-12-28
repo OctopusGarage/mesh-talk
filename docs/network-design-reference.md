@@ -3555,8 +3555,13 @@ The account operation queue has an independent window of the same size
 shared by both workers. Apply it to background publication on both mailbox
 generations, including when the latest committed message still needs a
 custody check. Only the matching, unexpired live request bypasses this
-history window. Preserve the final exact confirmation and the original
-fanout revision across local refusals. The account queue retains a starting
+history window. Use the original 15-second deadline across preparation and
+all relay recipients. On expiry stop polling that publication, release the
+unfinished connection and defer the revision to budgeted recovery. Let
+direct delivery finish independently. Previously acknowledged work keeps
+its ordinary validity checks. Local expiry proves neither custody nor peer
+failure. Preserve the final exact confirmation and the original fanout
+revision across local refusals. The account queue retains a starting
 recipient index only while pending. It never infers custody from that index.
 
 The runtime profile publisher uses the peer's device DM for relay fallback.

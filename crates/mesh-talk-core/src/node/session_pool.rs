@@ -49,6 +49,12 @@ pub(super) fn is_live_chat() -> bool {
         .unwrap_or(false)
 }
 
+/// Keep an expired deadline visible to work that must yield at the end of
+/// the initiating request, even if it first runs after priority has lapsed.
+pub(super) fn live_chat_deadline() -> Option<Instant> {
+    LIVE_CHAT.try_with(|deadline| *deadline).ok().flatten()
+}
+
 const MAX_CONFERENCE_CONTROLS: usize = 16;
 pub(super) const MAX_WATCH_CONNECTIONS: usize = 4;
 pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - INCOMING;

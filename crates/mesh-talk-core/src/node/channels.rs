@@ -5874,19 +5874,33 @@ impl Node {
                     if !replicate_to_post_office {
                         return;
                     }
-                    let result = self
-                        .replicate_to_post_office_targets_observing(
-                            channel,
-                            members
-                                .iter()
-                                .filter(|member| member.user_id() != me)
-                                .cloned()
-                                .collect(),
-                            confirming,
-                            Some(&failed),
-                            replay,
-                        )
-                        .await;
+                    let recipients: Vec<_> = members
+                        .iter()
+                        .filter(|member| member.user_id() != me)
+                        .cloned()
+                        .collect();
+                    if recipients.is_empty() {
+                        return;
+                    }
+                    let mut publish = std::pin::pin!(self.replicate_to_post_office_targets_observing(
+                        channel, recipients, confirming, Some(&failed), replay,
+                    ));
+                    // Only the initiating account request bypasses the history
+                    // budget. Yield its unfinished relay work to the same journal
+                    // revision without cancelling direct delivery or blaming a peer.
+                    let result = if confirming.is_some() && replay.is_none()
+                        && let Some(until) = super::session_pool::live_chat_deadline()
+                    {
+                        let Some(result) = super::route_timing::poll_before(
+                            until.into(), publish.as_mut(),
+                        ).await else {
+                            deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        };
+                        result
+                    } else {
+                        publish.await
+                    };
                     // Local exhaustion leaves work pending without blaming this office.
                     if matches!(result, Err(super::session::SessionError::ResourceUnavailable))
                         && replay.is_some_and(|targets| targets.history.refused_at().is_some()) {
@@ -6427,6 +6441,114 @@ impl Node {
 #[cfg(test)]
 mod fanout_tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn live_channel_relay_yields_a_stalled_publication_at_the_request_deadline() {
+        use crate::node::session_pool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let members = [DeviceIdentity::generate().public()];
+        let group = ConversationId::new([1; 32]);
+        let event = Some(EventId::new([2; 32]));
+        let office = Announce::new_post_office(&DeviceIdentity::generate(), "office", 12345);
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, office.tcp_port));
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&office, addr.ip(), &node.user_id());
+        let key = node.peer_endpoint_key(addr, &office.public());
+        let owner = node
+            .sessions
+            .authentication_admission(key.clone())
+            .await
+            .unwrap();
+        let before = node.sessions.test_capacity_snapshot();
+        // No route to the member. Only the office can hold this turn open.
+        let publish =
+            || node.distribute_channel_targets_outcome(group, &members, None, true, event, None);
+        let until = tokio::time::Instant::now() + Duration::from_secs(1);
+        let mut live = Box::pin(session_pool::live_chat_until(until.into_std(), publish()));
+        assert!(futures_util::poll!(&mut live).is_pending());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let std::task::Poll::Ready(outcome) = futures_util::poll!(&mut live) else {
+            panic!("live relay kept polling outside its request");
+        };
+        assert_eq!(outcome.progress(), FanoutProgress::Deferred);
+        assert!(!outcome.failed);
+        assert_eq!(node.sessions.test_capacity_snapshot(), before);
+        drop(owner);
+        assert!(node.sessions.authentication_admission(key).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_channel_relay_expiry_preserves_direct_work_and_budgeted_recovery() {
+        use crate::node::session_pool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let member = Announce::new(&DeviceIdentity::generate(), "member", 12345);
+        let members = [member.public()];
+        let group = ConversationId::new([1; 32]);
+        let event = Some(EventId::new([2; 32]));
+        let expired = tokio::time::Instant::now().into_std();
+        session_pool::live_chat_until(expired, async {
+            // Even a ready publication must not start after preparation used
+            // the whole window. A recovery with the same event uses its budget.
+            let outcome = node
+                .distribute_channel_targets_outcome(group, &members, None, true, event, None)
+                .await;
+            assert_eq!(outcome.progress(), FanoutProgress::Deferred);
+            assert!(!outcome.failed);
+            let recovery = ControlReplayTargets::account_turn(&Default::default(), 0);
+            let retry = node
+                .distribute_channel_targets_outcome(
+                    group,
+                    &members,
+                    None,
+                    true,
+                    event,
+                    Some(&recovery),
+                )
+                .await;
+            assert_eq!(retry.progress(), FanoutProgress::Complete);
+            assert_eq!(recovery.next_account_relay(), Some(1));
+
+            // A fresh attempt shares the window but must discover its own
+            // refusal before advancing to the first recipient.
+            recovery.history.exhaust_selection_for_test();
+            let blocked = ControlReplayTargets::account_turn(&recovery.history, 0);
+            assert!(blocked.history.refused_at().is_none());
+            let refused = node
+                .distribute_channel_targets_outcome(
+                    group,
+                    &members,
+                    None,
+                    true,
+                    event,
+                    Some(&blocked),
+                )
+                .await;
+            assert_eq!(refused.progress(), FanoutProgress::Deferred);
+            assert!(!refused.failed);
+            assert!(blocked.history.refused_at().is_some());
+            assert_eq!(blocked.next_account_relay(), None);
+
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, member.tcp_port));
+            node.roster
+                .lock()
+                .unwrap()
+                .update(&member, addr.ip(), &node.user_id());
+            let key = node.peer_endpoint_key(addr, &member.public());
+            let _owner = node.sessions.authentication_admission(key).await.unwrap();
+            let mut direct = Box::pin(
+                node.distribute_channel_targets_outcome(group, &members, None, true, event, None),
+            );
+            assert!(futures_util::poll!(&mut direct).is_pending());
+        })
+        .await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn live_channel_relay_serializes_only_matching_mailboxes_before_dial() {
         use futures_util::FutureExt;
