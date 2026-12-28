@@ -3266,8 +3266,12 @@ distinguish a usable hint from an unknown offer. Other outcomes are
 `consent_floor_changed` and `consent_expired`. `consent_unscoped` counts
 offers without a qualified lookup scope. `consent_learned` and
 `consent_prepare_moved` report confirmation outcomes separately from
-lookups. They cannot establish recipient delivery. No new query, per-offer
-log, identifying field or independent timer is allowed.
+lookups. The sparse desktop totals `consent_pruned` and `consent_evicted`
+count expired entries removed during admission and live entries displaced
+by capacity pressure respectively. Replacing the same key and declining
+admission add neither. A later absent lookup cannot identify the earlier
+removal. These counts cannot establish recipient delivery. No new query,
+per-offer log, identifying field or independent timer is allowed.
 
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`

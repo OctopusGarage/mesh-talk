@@ -700,6 +700,8 @@ impl fmt::Display for Summary {
                 "consent_unscoped",
                 w.work[Activity::ConsentUnscoped as usize],
             ),
+            ("consent_pruned", w.work[Activity::ConsentPruned as usize]),
+            ("consent_evicted", w.work[Activity::ConsentEvicted as usize]),
             ("probe_file_dm", w.work[Activity::FileDmProbe as usize]),
             (
                 "probe_file_chunks",
@@ -1037,6 +1039,8 @@ pub(crate) enum Activity {
     ConsentLearned,
     ConsentPrepareMoved,
     ConsentUnscoped,
+    ConsentPruned,
+    ConsentEvicted,
     AccountFanoutComplete,
     AccountFanoutMore,
     AccountFanoutLimited,
@@ -1125,6 +1129,18 @@ impl Window {
         if !more {
             add(Activity::RangeEnds, 1);
         }
+    }
+}
+
+/// Count actual removals separately from subsequent lookups of missing keys.
+pub(crate) fn consent_removals(pruned: u64, evicted: u64) {
+    if (pruned != 0 || evicted != 0)
+        && let Some(collector) = COLLECTOR.get()
+    {
+        collector.update(|w| {
+            w.record_activity(Activity::ConsentPruned, pruned);
+            w.record_activity(Activity::ConsentEvicted, evicted);
+        });
     }
 }
 
@@ -1435,8 +1451,11 @@ mod tests {
         w.work[Activity::ConsentLearned as usize] = 8;
         w.work[Activity::ConsentPrepareMoved as usize] = 9;
         w.work[Activity::ConsentUnscoped as usize] = 10;
+        w.record_activity(Activity::ConsentPruned, 11);
+        w.record_activity(Activity::ConsentEvicted, 12);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("consent_hit=1 consent_main_changed=2 consent_policy_changed=3"));
+        assert!(text.contains("consent_pruned=11 consent_evicted=12"));
         assert!(
             text.contains("consent_remote_changed=4 consent_floor_changed=5 consent_expired=6")
         );
@@ -1445,9 +1464,10 @@ mod tests {
         ));
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(!quiet.contains("consent_"));
-        w.work[Activity::ConsentHit as usize..=Activity::ConsentUnscoped as usize].fill(u64::MAX);
+        w.work[Activity::ConsentHit as usize..=Activity::ConsentEvicted as usize].fill(u64::MAX);
         let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
-        assert_eq!(saturated.len(), quiet.len() + 397);
+        let extra = format!(" consent_pruned={0} consent_evicted={0}", u64::MAX);
+        assert_eq!(saturated.len(), quiet.len() + 397 + extra.len());
         assert!(saturated.len() < 1024);
     }
 

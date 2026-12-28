@@ -3043,6 +3043,12 @@ observer certificates across pages of 32, 32 and one. This keeps cold selection 
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
 
+When diagnosing repeated consent work, separate lookups from removals.
+Compare `consent_absent` with expiry cleanup (`consent_pruned`) and
+capacity removals (`consent_evicted`) across consecutive windows. Keep
+these counts sparse and bounded in
+`consent_hint_counts_are_sparse_bounded_and_reset_with_the_window`.
+
 For consent hints, rotate 256, 257, 320, 512, 513, 640 and 1,024 offers
 across eight exact scopes in
 `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`.

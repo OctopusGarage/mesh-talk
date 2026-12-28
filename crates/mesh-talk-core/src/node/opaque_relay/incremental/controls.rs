@@ -96,6 +96,9 @@ pub(super) struct QuietConsentCache {
     scope_bytes: usize,
     victim: usize,
     pending_victim: usize,
+    // Detached once per admission batch, before observing outside the lock.
+    pruned: u64,
+    evicted: u64,
 }
 
 impl QuietConsentCache {
@@ -180,6 +183,7 @@ impl QuietConsentCache {
             .is_some_and(|hint| hint.elapsed_at(now) >= QUIET_CONSENT_TTL)
         {
             self.remove(0);
+            self.pruned = self.pruned.saturating_add(1);
         }
         // Reserve the exact scope before removing its last offer. A newer
         // upper can qualify a lookup, but must never replace the original
@@ -231,6 +235,7 @@ impl QuietConsentCache {
             } else {
                 return false;
             }
+            self.evicted = self.evicted.saturating_add(1);
         }
         self.scope_bytes += cost;
         self.entries.push_back(QuietConsent {
@@ -588,7 +593,10 @@ impl Node {
                     QuietConsentKind::NoControlDue,
                 );
             }
+            let pruned = std::mem::take(&mut cache.quiet_consents.pruned);
+            let evicted = std::mem::take(&mut cache.quiet_consents.evicted);
             drop(cache);
+            crate::storage::work_summary::consent_removals(pruned, evicted);
             if remembered {
                 self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
             }
@@ -1093,6 +1101,7 @@ mod tests {
         }
         assert_eq!(cache.entries.len(), MAX_QUIET_CONSENTS);
         assert!(!cache.contains(&scope, &offer, now));
+        assert_eq!((cache.pruned, cache.evicted), (0, 1));
         cache.remember(
             &ControlScope {
                 key: vec![0; MAX_SCOPE_BYTES + 1],
@@ -1156,6 +1165,7 @@ mod tests {
         }
         assert!(!cache.contains(&large(0), &offer, now));
         let charged = cache.scope_bytes;
+        assert_eq!((cache.pruned, cache.evicted), (0, 1));
         assert!(!cache.remember(&large(limit + 1), offer, now));
         assert_eq!((cache.len(), cache.scope_bytes), (limit, charged));
         for i in 1..=limit {
@@ -1164,8 +1174,11 @@ mod tests {
         // The same scope is reusable even at the byte bound.
         assert!(cache.remember(&large(1), (offer.0, EventId::new([10; 32])), now));
         assert_eq!(cache.scope_bytes, charged);
+        assert_eq!((cache.pruned, cache.evicted), (0, 1));
+        let expired = cache.len() as u64;
         assert!(cache.remember(&large(limit + 1), offer, now + QUIET_CONSENT_TTL));
         assert_eq!(cache.len(), 1);
+        assert_eq!((cache.pruned, cache.evicted), (expired, 1));
     }
 
     #[test]
