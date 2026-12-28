@@ -207,11 +207,9 @@ function hasFreshLocalEvidence(devices: PresenceInfo["devices"]): boolean {
   );
 }
 
-/** Age each source independently, including during IPC failure or silence. */
-export function agePresence(
-  snapshot: PresenceMap,
-  elapsed: number,
-): PresenceMap {
+// Intermediate snapshots need current evidence, but recovery confirmation
+// can still change who counts as online before publication.
+function ageRows(snapshot: PresenceMap, elapsed: number): PresenceMap {
   const next: PresenceMap = {};
   for (const [key, value] of Object.entries(snapshot)) {
     const devices = value.devices
@@ -260,8 +258,10 @@ export function agePresence(
               (value.connection_weak ||
                 (value.online && devices?.length === 0)),
           }),
-      // The host owns topology tolerance; legacy snapshots retain their short lease.
+      // Groups have counts, never person-level status. The host owns topology
+      // tolerance and legacy snapshots retain their short lease.
       online:
+        !value.member_keys &&
         value.online &&
         (value.online_expires_in_secs != null
           ? value.online_expires_in_secs > elapsed
@@ -275,12 +275,22 @@ export function agePresence(
       ...(devices ? { devices } : {}),
     };
   }
+  return next;
+}
+
+/** Age each source independently, including during IPC failure or silence. */
+export function agePresence(
+  snapshot: PresenceMap,
+  elapsed: number,
+): PresenceMap {
+  const next = ageRows(snapshot, elapsed);
   for (const value of Object.values(next)) {
     if (value.member_keys) {
-      value.online = false; // Groups have counts, never person-level status.
-      value.online_count = value.member_keys.filter(
-        (key) => next[key]?.online,
-      ).length;
+      let online = 0;
+      for (const key of value.member_keys) {
+        if (next[key]?.online) online++;
+      }
+      value.online_count = online;
     }
   }
   return next;
@@ -370,7 +380,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
         .then(() => {
           if (!current()) return;
           const now = Math.floor(Date.now() / 1000);
-          const merged = age();
+          const merged = ageRows(baseline, baselineAge());
           for (const [id, at] of journal.entries) {
             if (merged[id]?.last_seen_secs == null) {
               merged[id] = {
@@ -402,15 +412,12 @@ export const usePresence = create<PresenceState>((set, get) => ({
     >();
     let baselineAt = performance.now();
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const age = () =>
-      agePresence(
-        baseline,
-        Math.max(0, (performance.now() - baselineAt) / 1000),
-      );
+    const baselineAge = () =>
+      Math.max(0, (performance.now() - baselineAt) / 1000);
     const publishAge = () => {
       if (current()) {
         const previous = get().map;
-        const map = reconcile(previous, age());
+        const map = reconcile(previous, agePresence(baseline, baselineAge()));
         if (map !== previous) set({ map });
         scheduleExpiry();
       }
@@ -420,7 +427,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
     const scheduleExpiry = () => {
       clearTimeout(expiryTimer);
       if (!current()) return;
-      const elapsed = Math.max(0, (performance.now() - baselineAt) / 1000);
+      const elapsed = baselineAge();
       let next = Infinity;
       const consider = (deadline: number) => {
         if (deadline > elapsed) next = Math.min(next, deadline - elapsed);
@@ -518,22 +525,16 @@ export const usePresence = create<PresenceState>((set, get) => ({
           return;
         }
         if (delta?.groups !== undefined && pollId > lastGroupsApplied) {
-          const previousGroupKeys = new Set(Object.keys(groups));
+          const previousGroups = groups;
           groups = delta.groups;
           groupsRevision = delta.groups_revision;
           lastGroupsApplied = pollId;
           if (pollId <= lastApplied) {
-            baseline = agePresence(
-              {
-                ...Object.fromEntries(
-                  Object.entries(age()).filter(
-                    ([key]) => !previousGroupKeys.has(key),
-                  ),
-                ),
-                ...groups,
-              },
-              0,
-            );
+            // A late group reply can still replace metadata. Keep the newer
+            // people at their current age and count them only at publication.
+            const people = ageRows(baseline, baselineAge());
+            for (const key of Object.keys(previousGroups)) delete people[key];
+            baseline = ageRows({ ...people, ...groups }, 0);
             baselineAt = performance.now();
             publishAge();
           }
@@ -546,7 +547,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
           return;
         }
         if (current() && pollId > lastApplied) {
-          const old = age();
+          const old = ageRows(baseline, baselineAge());
           if (journal && scope) {
             const now = Math.floor(Date.now() / 1000);
             const latency = Math.max(
@@ -590,7 +591,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
               };
             }
           }
-          const aged = agePresence(
+          const aged = ageRows(
             next,
             Math.max(0, (performance.now() - requested) / 1000),
           );

@@ -1063,40 +1063,138 @@ it("retains delta group metadata, recomputes counts, and honors full withdrawal"
   }
 });
 
-it("late full withdrawal removes incomplete groups while retaining fresher people", async () => {
+it("counts retained group members once per roster result and once at expiry", async () => {
   const revision = "a".repeat(64);
-  let complete!: (value: unknown) => void;
-  getPresence
-    .mockResolvedValueOnce({
-      people: {},
-      groups: { partial: { online: false, last_seen_secs: null } },
-      groups_revision: revision,
-    })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    )
-    .mockResolvedValueOnce({
-      people: { fresh: { online: true, last_seen_secs: 0 } },
-      groups_revision: revision,
-    });
+  const keys = Array.from({ length: 256 }, (_, i) => `member-${i}`);
+  let visits = 0;
+  const members = new Proxy(keys, {
+    get(target, key, receiver) {
+      // Equality checks serialize the row separately from counting its members.
+      if (key === "toJSON") return () => target;
+      if (typeof key === "string" && /^\d+$/.test(key)) visits++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const filter = vi.spyOn(members, "filter");
+  getPresence.mockResolvedValue({
+    people: {},
+    groups: {
+      team: { online: false, last_seen_secs: null, member_keys: members },
+    },
+    groups_revision: revision,
+  });
+  groupsIfChanged.mockResolvedValue({ unchanged: true });
   setPushStateSupport("alice");
   const stop = usePresence.getState().start();
   try {
     await vi.advanceTimersByTimeAsync(0);
-    notifySyncInvalidation({ owner: "alice", kind: "roster" });
-    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    const first = usePresence.getState().map.team;
+    expect(first.online_count).toBe(0);
+    visits = 0;
+    filter.mockClear();
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "roster",
+      rosterObservation: createRosterObservation("alice", async () => ({
+        identity: { owner: "alice", account_id: "self", device_id: "device" },
+        peers: [],
+        people: {
+          "member-1": {
+            online: true,
+            last_seen_secs: 0,
+            online_expires_in_secs: 1,
+          },
+        },
+      })),
+    });
     await vi.advanceTimersByTimeAsync(0);
-    complete({ people: {}, groups: {}, groups_revision: "b".repeat(64) });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(usePresence.getState().map.partial).toBeUndefined();
-    expect(usePresence.getState().map.fresh.online).toBe(true);
+    const renewed = usePresence.getState().map.team;
+    expect(renewed.online_count).toBe(1);
+    expect(first.online_count).toBe(0);
+    expect({ visits, filters: filter.mock.calls.length }).toEqual({
+      visits: keys.length,
+      filters: 0,
+    });
+    visits = 0;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(usePresence.getState().map.team.online_count).toBe(0);
+    expect(renewed.online_count).toBe(1);
+    expect(visits).toBe(keys.length);
+    expect(filter).not.toHaveBeenCalled();
+    expect(groupsIfChanged).toHaveBeenCalledExactlyOnceWith("alice", revision);
+    expect(getPresence).toHaveBeenCalledOnce();
   } finally {
+    filter.mockRestore();
     stop();
   }
 });
+
+it.each([true, false])(
+  "late full withdrawal removes incomplete groups while retaining fresher people (replacement: %s)",
+  async (replacement) => {
+    const revision = "a".repeat(64);
+    let complete!: (value: unknown) => void;
+    getPresence
+      .mockResolvedValueOnce({
+        people: {},
+        groups: { partial: { online: false, last_seen_secs: null } },
+        groups_revision: revision,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        people: {
+          fresh: { online: true, last_seen_secs: 0, online_expires_in_secs: 2 },
+        },
+        groups_revision: revision,
+      })
+      .mockResolvedValue({ people: {}, groups_revision: "b".repeat(64) });
+    setPushStateSupport("alice");
+    const stop = usePresence.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(750);
+      complete({
+        people: {},
+        groups: replacement
+          ? {
+              team: {
+                online: false,
+                last_seen_secs: null,
+                member_keys: ["fresh", "absent"],
+                online_count: 0,
+              },
+            }
+          : {},
+        groups_revision: "b".repeat(64),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(usePresence.getState().map.partial).toBeUndefined();
+      expect(usePresence.getState().map.fresh.online).toBe(true);
+      expect(usePresence.getState().map.team?.online_count).toBe(
+        replacement ? 1 : undefined,
+      );
+      await vi.advanceTimersByTimeAsync(1249);
+      expect(usePresence.getState().map.fresh.online).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(usePresence.getState().map.fresh.online).toBe(false);
+      expect(usePresence.getState().map.team?.online_count).toBe(
+        replacement ? 0 : undefined,
+      );
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getPresence).toHaveBeenLastCalledWith("b".repeat(64));
+    } finally {
+      stop();
+    }
+  },
+);
 
 it("forces group repair on the sparse recovery refresh and rejects cancelled owners", async () => {
   let complete!: (value: unknown) => void;

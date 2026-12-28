@@ -2305,6 +2305,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    reduced motion. Start zero sidebar preview reads while hidden or minimized.
    Reconcile each accepted presence snapshot in one pass. Renew deadlines
    without notifying subscribers when the displayed state is unchanged.
+   Count online members once after applying all evidence to a group
+   snapshot. Avoid temporary arrays of online members. Check a 256-member
+   group, late metadata, expiry and replacement in
+   `frontend/src/store/presence.test.ts`.
    Verify expiry, failure recovery and restoration with the
    [sidebar bounds](decisions.md#show-online-contacts-first-in-the-sidebar).
 
