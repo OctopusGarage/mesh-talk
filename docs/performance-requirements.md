@@ -2084,6 +2084,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    must wake a new pass. Exercise
    `file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint`
    and `route_change_during_file_work_survives_until_the_next_wait`.
+   A duplicate installed file card must check erasure and binding without
+   enumerating pending journal entries. For new cards, count distinct
+   pending reservations only if the transaction count could fill capacity.
+   A pending reservation still needs installation. Exercise
+   `duplicate_group_file_reservation_does_not_resync_confirmed_outbox` and
+   `incoming_file_wal_reserves_completion_and_erase_exactly_once_at_tight_cap`.
    Delivery recovery validates the installed outbox against the device and
    account once per replay. Qualify new message and receipt rows on insertion
    and pending journal intents on each recovery. Repeated idle recovery must

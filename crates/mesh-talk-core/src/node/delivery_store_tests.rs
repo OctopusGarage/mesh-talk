@@ -65,6 +65,15 @@ fn incoming_file_wal_reserves_completion_and_erase_exactly_once_at_tight_cap() {
             file: card.clone(),
         })
         .unwrap();
+    assert!(!store.check_file_slot(&card).unwrap());
+    assert_eq!(store.pending_file_scans.get(), 0);
+    // At capacity only the ID already reserved by the WAL can install.
+    store.limits.completed_receipts = 1;
+    assert!(!store.check_file_slot(&card).unwrap());
+    let mut unrelated = card.clone();
+    unrelated.id = EventId::new([81; 32]);
+    assert!(store.check_file_slot(&unrelated).is_err());
+    assert_eq!(store.pending_file_scans.get(), 2);
     drop(store);
     let mut store = DeliveryStore::open_with_limits(dir.path(), "pw", limits).unwrap();
     let mut log = PersistentEventLog::open(&dir.path().join("events"), "pw").unwrap();
@@ -2984,10 +2993,13 @@ fn duplicate_group_file_reservation_does_not_resync_confirmed_outbox() {
     store.retain_incoming_group_file(card.clone()).unwrap();
     let records = store.outbox_records;
     let validations = store.record_validations.get();
+    store.limits.completed_receipts = 1;
+    let scans = store.pending_file_scans.get();
     sync_observations::reset();
     for _ in 0..4 {
         store.retain_incoming_group_file(card.clone()).unwrap();
     }
+    assert_eq!(store.pending_file_scans.get(), scans);
     assert_eq!(store.outbox_records, records);
     assert_eq!(
         store.record_validations.get(),

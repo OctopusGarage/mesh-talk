@@ -792,6 +792,8 @@ pub(crate) struct DeliveryStore {
     outbox_owner_scans: usize,
     #[cfg(test)]
     record_validations: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pending_file_scans: std::cell::Cell<usize>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1223,6 +1225,8 @@ impl DeliveryStore {
             outbox_owner_scans: 0,
             #[cfg(test)]
             record_validations: std::cell::Cell::new(0),
+            #[cfg(test)]
+            pending_file_scans: std::cell::Cell::new(0),
         };
         for record in records {
             store.validate_record(&record)?;
@@ -2249,11 +2253,9 @@ impl DeliveryStore {
         if !file.destinations.is_empty() || file.completion_binding.is_none() {
             return Err(invalid("invalid incoming group file reservation"));
         }
-        self.check_file_slot(&file)?;
-        // Installed cards were authenticated before durable acceptance (or on
-        // reopen). Exact equality reuses only immutable evidence; the live
-        // erasure/capacity checks above and pending durability retry stay active.
-        if self.files.get(&file.id) == Some(&file) {
+        // An exact installed binding already owns its slot. Keep the live
+        // erasure check and retry any outstanding durability work.
+        if self.check_file_slot(&file)? {
             return self.outbox.sync();
         }
         self.install_record(OutboxRecord::FileCard(file))
@@ -2453,7 +2455,25 @@ impl DeliveryStore {
         self.install_record(OutboxRecord::RetireFileDestination(id, original))
     }
 
-    fn check_file_slot(&self, file: &FileCard) -> Result<(), LogError> {
+    /// Returns true only for an identical installed card. A pending
+    /// reservation consumes capacity but still needs installation.
+    fn check_file_slot(&self, file: &FileCard) -> Result<bool, LogError> {
+        let rejected = || invalid("file card capacity or binding rejected");
+        if self.file_erased(file.conversation, file.id) {
+            return Err(rejected());
+        }
+        if let Some(existing) = self.files.get(&file.id) {
+            return (existing == file).then_some(true).ok_or_else(rejected);
+        }
+        // Each pending transaction can reserve at most one distinct file.
+        // Only count those IDs exactly when the upper bound reaches the limit.
+        let occupied = self.files.len().saturating_add(self.erased_files.len());
+        if occupied.saturating_add(self.pending.len()) < self.limits.completed_receipts {
+            return Ok(false);
+        }
+        #[cfg(test)]
+        self.pending_file_scans
+            .set(self.pending_file_scans.get() + 1);
         let pending_slots = self
             .pending
             .iter()
@@ -2467,23 +2487,12 @@ impl DeliveryStore {
                 _ => None,
             })
             .collect::<HashSet<_>>();
-        if self.file_erased(file.conversation, file.id)
-            || (self
-                .files
-                .get(&file.id)
-                .is_some_and(|existing| existing != file))
-            || (!self.files.contains_key(&file.id)
-                && !pending_slots.contains(&file.id)
-                && self
-                    .files
-                    .len()
-                    .saturating_add(self.erased_files.len())
-                    .saturating_add(pending_slots.len())
-                    >= self.limits.completed_receipts)
+        if !pending_slots.contains(&file.id)
+            && occupied.saturating_add(pending_slots.len()) >= self.limits.completed_receipts
         {
-            return Err(invalid("file card capacity or binding rejected"));
+            return Err(rejected());
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(in crate::node) fn remember_staged_chain(
