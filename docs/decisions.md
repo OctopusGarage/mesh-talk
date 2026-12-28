@@ -385,6 +385,9 @@ result across network operations. Read the policy generation and latest
 explicit action under one current owner guard per offer.
 Revalidate the generation when replacing a publication.
 Keep each database admission observable.
+Retain one negative completion lookup for the exact manifest and committed
+source. Recheck the source barrier and participant owner on every step.
+Read a positive completion from the current unique signed control every time.
 See [performance requirements](performance-requirements.md).
 
 ## Separate legacy custody migration from live holder checks

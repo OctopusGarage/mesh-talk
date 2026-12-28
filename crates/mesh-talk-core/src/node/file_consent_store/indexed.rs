@@ -36,6 +36,8 @@ const REMOTE_DECISION_SQL: &str = "SELECT decision,direct_override FROM file_con
                  WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
                  AND NOT EXISTS (SELECT 1 FROM file_consent_received
                      WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)";
+const UNIQUE_RECIPIENT_SQL: &str = "SELECT recipient FROM file_consent_received
+    WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) ORDER BY recipient LIMIT 2";
 const OFFER_SCAN_RUNTIME_LIMIT: usize = 512;
 const OFFER_SCAN_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -269,6 +271,7 @@ pub(crate) struct IndexedFileConsentStore {
     offer_scans: HashMap<[u8; 32], OfferScanProgress>,
     verified_controls: RefCell<VerifiedControls>,
     last_remote: std::cell::Cell<Option<RemoteDecisionRead>>,
+    last_incomplete: std::cell::Cell<Option<(CommittedSource, EventId)>>,
     #[cfg(test)]
     fail_writes: bool,
     #[cfg(test)]
@@ -530,6 +533,7 @@ impl IndexedFileConsentStore {
             offer_scans: HashMap::new(),
             verified_controls: RefCell::default(),
             last_remote: Default::default(),
+            last_incomplete: Default::default(),
             #[cfg(test)]
             fail_writes: false,
             #[cfg(test)]
@@ -546,6 +550,7 @@ impl IndexedFileConsentStore {
     }
     fn capture(&mut self, migration: bool) -> Result<(), LogError> {
         self.last_remote.set(None);
+        self.last_incomplete.set(None);
         self.owner = self.source.profile().database().transaction(|c| {
             let account = active_on(c)?;
             initialize_on(c, &account.account_id())?;
@@ -739,7 +744,7 @@ impl IndexedFileConsentStore {
         account: &str,
         id: EventId,
     ) -> Result<Option<[u8; 32]>, LogError> {
-        let mut statement=c.prepare_cached("SELECT recipient FROM file_consent_received WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) ORDER BY recipient LIMIT 2")?;
+        let mut statement = c.prepare_cached(UNIQUE_RECIPIENT_SQL)?;
         let mut rows = statement.query(params![account, id.as_bytes().as_slice()])?;
         let first = rows
             .next()?
@@ -978,22 +983,53 @@ impl IndexedFileConsentStore {
             Ok((decisions, None))
         })
     }
-    pub(crate) fn unique_received_decision(
+    fn unique_received_on(
         &self,
+        c: &Connection,
+        account: &str,
         id: EventId,
     ) -> Result<Option<(Event, Decision)>, LogError> {
+        match Self::unique_recipient_on(c, account, id)? {
+            Some(recipient) => self.received_decoded_on(c, account, id, &recipient),
+            None => Ok(None),
+        }
+    }
+
+    // File delivery takes many steps while waiting for the same recipient.
+    // Reuse only absence of a unique completion, never a positive receipt.
+    pub(in crate::node) fn received_completion(
+        &self,
+        id: EventId,
+    ) -> Result<Option<Decision>, LogError> {
+        let previous = self.last_incomplete.take();
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c| {
-            let account = self.check_on(c)?.namespace();
-            match Self::unique_recipient_on(c, &account, id)? {
-                Some(recipient) => self.received_decoded_on(c, &account, id, &recipient),
-                None => Ok(None),
+        let database = self.source.profile().database();
+        database.read(|c| {
+            let owner = self.check_on(c)?;
+            let key = database.committed_source_on(c)?.map(|source| (source, id));
+            if key.is_some() && previous == key {
+                self.last_incomplete.set(key);
+                return Ok(None);
             }
+            let completed = self
+                .unique_received_on(c, &owner.namespace(), id)?
+                .map(|(_, decision)| decision)
+                .filter(|decision| decision.completion.is_some());
+            if completed.is_none() {
+                self.last_incomplete.set(key);
+            }
+            Ok(completed)
         })
     }
     #[cfg(test)]
     pub(crate) fn received_control(&self, id: EventId) -> Result<Option<Event>, LogError> {
-        Ok(self.unique_received_decision(id)?.map(|(event, _)| event))
+        self.source.check_barrier()?;
+        self.source.profile().database().read(|c| {
+            let account = self.check_on(c)?.namespace();
+            Ok(self
+                .unique_received_on(c, &account, id)?
+                .map(|(event, _)| event))
+        })
     }
     #[cfg(test)]
     pub(crate) fn received_control_for(
@@ -2343,12 +2379,18 @@ mod tests {
             a.remote_decision(payload.manifest).unwrap(),
             Some(ReceiveDecision::Accepted)
         );
+        assert!(a.received_completion(payload.manifest).unwrap().is_none());
         let first = Account::from_secret_bytes([89; 32]);
         let second = Account::generate();
         participant::prepare_adoption(profile.database(), &first.public(), &second.public())
             .unwrap();
         participant::finish_adoption(profile.database(), &second.public()).unwrap();
         let mut b = IndexedFileConsentStore::from_profile(profile.clone(), &path, "pw").unwrap();
+        assert!(matches!(
+            a.received_completion(payload.manifest),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(a.last_incomplete.get().is_none());
         assert!(matches!(
             a.remote_decision(payload.manifest),
             Err(LogError::StaleCursor)
@@ -2569,6 +2611,75 @@ mod tests {
         assert!(store.admission_page(&manifests, &[]).unwrap().is_empty());
         assert!(store.admission_page(&manifests[..2], &peers).is_err());
         assert_eq!(READ_GUARDS.get(), before);
+    }
+
+    #[test]
+    fn file_completion_reuses_only_an_unchanged_negative_lookup() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("controls");
+        let store = IndexedFileConsentStore::open(&path, "pw").unwrap();
+        let profile = store.source.profile().clone();
+        let mut writer =
+            IndexedFileConsentStore::from_profile(profile.clone(), &path, "pw").unwrap();
+        let recipient = DeviceIdentity::generate();
+        let mut decision = payload(&recipient, 5);
+        let manifest = decision.manifest;
+        let steps = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(UNIQUE_RECIPIENT_SQL)?
+                        .get_status(rusqlite::StatementStatus::VmStep))
+                })
+                .unwrap()
+        };
+        let check_negative = || {
+            let cold = steps();
+            assert!(store.received_completion(manifest).unwrap().is_none());
+            let warm = steps();
+            assert!(warm > cold);
+            let guards = READ_GUARDS.get();
+            for _ in 0..64 {
+                assert!(store.received_completion(manifest).unwrap().is_none());
+            }
+            assert_eq!(READ_GUARDS.get() - guards, 64, "owner checks remain live");
+            assert_eq!(steps(), warm, "repeated recipient selection");
+        };
+        check_negative();
+        assert!(
+            store
+                .received_completion(EventId::new([99; 32]))
+                .unwrap()
+                .is_none()
+        );
+        check_negative();
+        writer
+            .receive_control(decision.event(&recipient, 1).unwrap())
+            .unwrap();
+        check_negative();
+        let barrier = std::fs::read(&path).unwrap();
+        std::fs::write(&path, vec![0; barrier.len()]).unwrap();
+        assert!(store.received_completion(manifest).is_err());
+        assert!(store.last_incomplete.get().is_none());
+        std::fs::write(&path, barrier).unwrap();
+        check_negative();
+        decision.completion = Some(EventId::new([3; 32]));
+        writer
+            .receive_control(decision.event(&recipient, 2).unwrap())
+            .unwrap();
+        for _ in 0..2 {
+            let before = steps();
+            let current = store.received_completion(manifest).unwrap().unwrap();
+            assert_eq!(current.completion, decision.completion);
+            assert!(steps() > before, "never cache a positive receipt");
+        }
+        let other = DeviceIdentity::generate();
+        decision.recipient = other.public();
+        writer
+            .receive_control(decision.event(&other, 1).unwrap())
+            .unwrap();
+        check_negative();
     }
 
     #[test]

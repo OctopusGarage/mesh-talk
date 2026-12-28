@@ -4034,6 +4034,7 @@
             "node::delivery_runtime_tests::consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects",
             "node::opaque_relay::",
             "relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers",
+            "file_completion_reuses_only_an_unchanged_negative_lookup",
             "file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
             "private_file_history_continuation_rechecks_consent_after_yield_before_io",

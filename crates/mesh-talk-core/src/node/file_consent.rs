@@ -754,8 +754,8 @@ impl Node {
             .file_consent
             .lock()
             .expect("file consent lock not poisoned")
-            .unique_received_decision(binding.event_id)?;
-        Ok(control.as_ref().is_some_and(|(_, payload)| {
+            .received_completion(binding.event_id)?;
+        Ok(control.as_ref().is_some_and(|payload| {
             payload.file == file.file_conversation
                 && payload.manifest == binding.event_id
                 && payload.sender == self.identity.public()

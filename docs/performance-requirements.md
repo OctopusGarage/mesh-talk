@@ -1944,6 +1944,15 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    decisions, 64 unchanged checks require zero additional decision statement
    VM steps. The guard count remains unchanged. See
    `relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
+   For file completion, retain at most one manifest and committed source
+   without a unique completion. Keep the publication barrier and owner check
+   on each step. A different manifest, write, recapture, read failure or
+   unknown version requires fresh selection. Keep no event body or positive
+   completion. Across 64 unchanged negative reads, require 64 checked guards
+   and zero extra recipient selection VM steps. Exercise new signed evidence,
+   ambiguity, barrier replacement and account changes in
+   `file_completion_reuses_only_an_unchanged_negative_lookup` and
+   `indexed_file_consent_adoption_preserves_prior_work_and_fences_old_handles`.
    During a clean transfer, keep at most one optional file generation per
    admitted destination between steps. Compare current eligibility and the
    complete retry route set before reuse. Require zero scheduler decision
