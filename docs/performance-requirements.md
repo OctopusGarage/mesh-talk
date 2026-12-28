@@ -390,6 +390,16 @@ Compare `drain_watch_paced`, `drain_watch_covered`, `drain_delta` and mailbox
 callbacks over complete desktop windows. Record added receive latency
 separately from the reduction in preparation work.
 
+On disconnect from a negotiated watch, keep the next ordinary full pass.
+A successful replacement can avoid the remaining repeated full passes
+during the 30-second cooldown. Spend at most one existing receive interval
+rearming, with no extra timer, worker, scope map or startup work. Drop partial
+coverage on interruption and clear recovery on cancellation. Exercise
+`disconnected_watch_requires_full_coverage_and_one_valid_reply_before_reuse`
+and `modern_relay_receive_rearms_after_disconnect_and_catches_gap_arrival`.
+Measure watch errors and full passes separately. Aggregate errors alone
+cannot identify retryable disconnects or establish disk savings.
+
 ### Message time disclosure
 
 Use the existing 256-ID account status projection and at most eight verified

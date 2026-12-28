@@ -14753,15 +14753,28 @@ async fn owned_read_failure_relay_consent_aborts_before_successful_empty_export(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modern_relay_receive_stays_quiet_and_wakes_for_arrival_and_local_policy() {
-    modern_relay_receive_fixture(false).await;
+    modern_relay_receive_fixture(ReceiveScenario::Quiet).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modern_relay_receive_preserves_original_observation_across_connection_replacement() {
-    modern_relay_receive_fixture(true).await;
+    modern_relay_receive_fixture(ReceiveScenario::RearmGap).await;
 }
 
-async fn modern_relay_receive_fixture(rearm_gap: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modern_relay_receive_rearms_after_disconnect_and_catches_gap_arrival() {
+    modern_relay_receive_fixture(ReceiveScenario::Disconnect).await;
+}
+
+enum ReceiveScenario {
+    Quiet,
+    RearmGap,
+    Disconnect,
+}
+
+async fn modern_relay_receive_fixture(scenario: ReceiveScenario) {
+    let rearm_gap = !matches!(scenario, ReceiveScenario::Quiet);
+    let disconnect = matches!(scenario, ReceiveScenario::Disconnect);
     use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
     use crate::storage::profile::ProfileStorageLease;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14804,10 +14817,13 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     .unwrap();
     let endpoint = IndexedRelayEndpoint::new(office.clone(), None, None);
     let keys = relay.secret_bytes();
+    let cut = Arc::new(tokio::sync::Notify::new());
+    let disconnect_server = cut.clone();
     let server = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
+                _ = disconnect_server.notified() => connections.abort_all(),
                 accepted = listener.accept() => {
                     let (stream, _) = accepted.unwrap();
                     let endpoint = endpoint.clone();
@@ -14864,13 +14880,20 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let prepared = prepared.clone();
         let deltas = deltas.clone();
-        let injected = std::sync::atomic::AtomicBool::new(false);
+        let rearms = AtomicUsize::new(0);
         move |_, phase| {
-            if phase == "watch_delta selected=1 total=2" {
+            if phase == "watch_delta selected=1 total=2"
+                || (disconnect && phase == "watch_delta selected=1 total=1")
+            {
                 deltas.fetch_add(1, Ordering::SeqCst);
             }
+            // Close the established watch at the relay. Inject only after
+            // the subsequent full receive has finished, before its new WAIT.
+            if disconnect && phase == "mailbox_watch_armed" && rearms.load(Ordering::SeqCst) == 1 {
+                cut.notify_one();
+            }
             if phase == "mailbox_watch_rearming"
-                && !injected.swap(true, Ordering::SeqCst)
+                && rearms.fetch_add(1, Ordering::SeqCst) == usize::from(disconnect)
                 && let Some((_, event)) = &gap_event
             {
                 use crate::eventlog::sync::network::NetworkSyncStore;
@@ -14896,6 +14919,12 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
             .unwrap();
         assert_eq!(message.message_id, Some(id));
         assert_eq!(message.text.as_slice(), b"arrived between drain and rearm");
+        if disconnect {
+            assert!(
+                deltas.load(Ordering::SeqCst) > 0,
+                "the replacement WAIT must schedule the arrival before another ordinary poll"
+            );
+        }
         worker.abort();
         let _ = worker.await;
         server.abort();

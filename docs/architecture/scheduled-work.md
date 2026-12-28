@@ -270,7 +270,10 @@ Healthy sessions have no additional periodic work.
 
 The [participant mailbox watch](../../crates/mesh-talk-core/src/node/serving/mailbox_watch.rs)
 owns local repair coalescing and the short delay for repeated remote
-notifications. Keep both within its cancellation lifetime. Follow the
+notifications. Keep both within its cancellation lifetime. A retryable
+watch disconnect may use the existing ordinary receive delay after a full
+pass for one replacement. Keep the next receive deadline anchored to the
+full pass. Follow the
 [receive deadlines](../network-design-reference.md#event-driven-participant-mailbox-receive).
 
 | Work | Existing entry point or reference | When to use it |

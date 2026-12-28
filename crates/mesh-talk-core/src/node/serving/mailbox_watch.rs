@@ -20,11 +20,29 @@ struct Observation {
     source: u64,
     repair_at: tokio::time::Instant,
     changed: Option<u64>,
+    // A socket loss permits one rearm after ordinary receive. Only a
+    // validated WAIT response restores this opportunity on that observation.
+    recovering: bool,
 }
 
 impl Observation {
     fn matches(&self, peers: &[DrainPeer], federated: bool) -> bool {
         self.federated == federated && self.peers == peers
+    }
+
+    fn after_disconnect(mut self: Box<Self>, error: &SessionError) -> Option<Box<Self>> {
+        if self.recovering || !super::super::session_pool::retryable_sync_error(error) {
+            return None;
+        }
+        // Keep the last validated predicate to cover arrivals during the
+        // replacement pass. The old peer subset cannot establish coverage.
+        self.changed = None;
+        self.recovering = true;
+        Some(self)
+    }
+
+    fn can_resume(&self, source: u64, now: tokio::time::Instant) -> bool {
+        !self.recovering || (self.source == source && now < self.repair_at)
     }
 
     // The session already validated token count, order and conversation IDs.
@@ -61,6 +79,7 @@ impl Observation {
             }
             _ => None,
         };
+        self.recovering = false;
         self.tokens = next;
         change
     }
@@ -84,8 +103,10 @@ enum Completion {
         result: Option<bool>,
         watch: Option<Watch>,
         retry_watch: Option<Duration>,
+        fallback_completed: Option<tokio::time::Instant>,
     },
-    Watch(Option<Box<Observation>>),
+    Watch(Box<Observation>),
+    WatchLost(Option<Box<Observation>>),
     Repair,
 }
 
@@ -235,9 +256,10 @@ impl Node {
         // A partial scope cannot establish quietness. Drain current peers now
         // and let the existing drain deadline revisit missing authority.
         if pending
-            || observed
-                .as_ref()
-                .is_some_and(|state| !state.matches(&peers, federated))
+            || observed.as_ref().is_some_and(|state| {
+                !state.matches(&peers, federated)
+                    || !state.can_resume(source, tokio::time::Instant::now())
+            })
         {
             observed = None;
         }
@@ -247,6 +269,7 @@ impl Node {
                 result: None,
                 watch: None,
                 retry_watch: None,
+                fallback_completed: None,
             };
         }
         let mut retry_watch = None;
@@ -279,6 +302,7 @@ impl Node {
                             source,
                             repair_at: tokio::time::Instant::now() + WATCH_REPAIR,
                             changed: None,
+                            recovering: false,
                         }));
                     }
                     Ok(Ok((None, channel))) => {
@@ -333,10 +357,12 @@ impl Node {
                     result: Some(false),
                     watch: None,
                     retry_watch: Some(Duration::from_secs(30)),
+                    fallback_completed: None,
                 };
             }
         }
         let mut watch = None;
+        let mut fallback_completed = None;
         if let Some(mut state) = observed {
             if changed.is_none() {
                 state.source = source;
@@ -345,7 +371,16 @@ impl Node {
             }
             #[cfg(test)]
             self.trace_account_client(&po.public, || "mailbox_watch_rearming".into());
-            let rearmed = tokio::time::timeout(self.mailbox_exchange_budget(&po), async {
+            // Spend the ordinary receive delay on rearming. A failed dial
+            // must not start another delay after consuming that interval.
+            let now = tokio::time::Instant::now();
+            let deadline = if state.recovering {
+                fallback_completed = Some(now);
+                now + POST_OFFICE_DRAIN_INTERVAL
+            } else {
+                now + self.mailbox_exchange_budget(&po)
+            };
+            let rearmed = tokio::time::timeout_at(deadline, async {
                 let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
                 if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
                     return Err(SessionError::ResourceUnavailable);
@@ -356,6 +391,8 @@ impl Node {
             match rearmed {
                 Ok(Ok(current)) => {
                     self.observe_mailbox_work(work::RECEIVE_REARM_OK, None);
+                    #[cfg(test)]
+                    self.trace_account_client(&po.public, || "mailbox_watch_armed".into());
                     watch = Some(current);
                 }
                 _ => {
@@ -369,6 +406,7 @@ impl Node {
             result: Some(true),
             watch,
             retry_watch,
+            fallback_completed,
         }
     }
 
@@ -418,10 +456,12 @@ impl Node {
                         .iter()
                         .position(|(k, _)| k == &key)
                         .map(|i| ready.swap_remove(i).1);
-                    let try_watch = candidates
+                    let has_watch_slot = candidates
                         .iter()
                         .take(super::super::session_pool::MAX_WATCH_CONNECTIONS)
-                        .any(|candidate| self.drain_key(candidate) == key)
+                        .any(|candidate| self.drain_key(candidate) == key);
+                    let watch = watch.filter(|state| !state.recovering || has_watch_slot);
+                    let try_watch = has_watch_slot
                         && !retry_watch
                             .iter()
                             .any(|(k, at)| k == &key && *at > tokio::time::Instant::now());
@@ -461,14 +501,14 @@ impl Node {
                             watching.retain(|k| k != &key);
                             cancellations.retain(|attempt| attempt.key != key);
                             match result {
-                                Ok(Completion::Drain { result, mut watch, retry_watch: delay }) => {
+                                Ok(Completion::Drain { result, mut watch, retry_watch: delay, fallback_completed }) => {
                                     let follow_up = dirty.contains(&key);
                                     dirty.retain(|k| k != &key);
                                     if follow_up {
                                         self.observe_mailbox_work(work::RECEIVE_DRAIN_DIRTY, None);
                                         watch = None;
                                     }
-                                    schedule.completed(key.clone(), result, follow_up, tokio::time::Instant::now());
+                                    schedule.completed(key.clone(), result, follow_up, fallback_completed.unwrap_or_else(tokio::time::Instant::now));
                                     if let Some(delay) = delay {
                                         retry_watch.retain(|(k,_)| k != &key);
                                         retry_watch.push((key.clone(), tokio::time::Instant::now()+delay));
@@ -505,12 +545,16 @@ impl Node {
                                                         if change == Some(WatchChange::Repeat) {
                                                             node.pace_watch_delta(&state, armed_at).await;
                                                         }
-                                                        Completion::Watch(Some(state))
+                                                        Completion::Watch(state)
                                                     },
                                                     Err(_) if state.changed.is_some() => Completion::Repair,
-                                                    _ => {
+                                                    failure => {
                                                         node.observe_mailbox_work(work::RECEIVE_WAIT_ERROR, None);
-                                                        Completion::Watch(None)
+                                                        let previous = match failure {
+                                                            Ok(Err(error)) => state.after_disconnect(&error),
+                                                            _ => None,
+                                                        };
+                                                        Completion::WatchLost(previous)
                                                     },
                                                 }
                                             };
@@ -524,12 +568,20 @@ impl Node {
                                 }
                                 Ok(Completion::Watch(watch)) => {
                                     schedule.due.retain(|(k,_)| k != &key);
-                                    if let Some(watch) = watch { ready.push((key, watch)); }
-                                    else {
-                                        retry_watch.retain(|(k,_)| k != &key);
-                                        retry_watch.push((key.clone(), tokio::time::Instant::now()+Duration::from_secs(30)));
-                                        schedule.completed(key, Some(false), false, tokio::time::Instant::now());
+                                    ready.push((key, watch));
+                                }
+                                Ok(Completion::WatchLost(previous)) => {
+                                    let now = tokio::time::Instant::now();
+                                    // No early wake or extra OBSERVE. Use the next scheduled full
+                                    // receive, at most once per existing capability cooldown.
+                                    if let Some(state) = previous
+                                        && !retry_watch.iter().any(|(k, at)| k == &key && *at > now)
+                                    {
+                                        ready.push((key.clone(), state));
                                     }
+                                    retry_watch.retain(|(k,_)| k != &key);
+                                    retry_watch.push((key.clone(), now + Duration::from_secs(30)));
+                                    schedule.completed(key, Some(false), false, now);
                                 }
                                 Err(_) => {
                                     if was_watching { self.observe_mailbox_work(work::RECEIVE_WATCH_ABORT, None); }
@@ -643,6 +695,7 @@ mod tests {
             source: 5,
             repair_at: now + WATCH_REPAIR,
             changed: None,
+            recovering: false,
         };
         assert!(state.matches(&peers, true));
         assert!(!state.matches(&peers, false));
@@ -687,6 +740,64 @@ mod tests {
             vec![63]
         );
         assert_eq!(selected_turns(250..257, 257, None).count(), 7);
+    }
+
+    #[test]
+    fn disconnected_watch_requires_full_coverage_and_one_valid_reply_before_reuse() {
+        use std::io::ErrorKind;
+        let now = tokio::time::Instant::now();
+        let fresh = || {
+            Box::new(Observation {
+                peers: vec![DrainPeer {
+                    public: DeviceIdentity::generate().public(),
+                    history_only: false,
+                }],
+                federated: false,
+                owners: vec![0],
+                tokens: vec![MailboxWatchToken {
+                    store_uuid: [1; 16],
+                    conversation: ConversationId::new([2; 32]),
+                    epoch: 1,
+                    first_seen: Some(1),
+                    revision: 1,
+                }],
+                source: 5,
+                repair_at: now + WATCH_REPAIR,
+                changed: Some(1),
+                recovering: false,
+            })
+        };
+        let io = |kind: ErrorKind| {
+            SessionError::Transport(crate::transport::TransportError::Io(kind.into()))
+        };
+        for error in [
+            SessionError::ResourceUnavailable,
+            SessionError::UnexpectedMessage,
+            SessionError::Transport(crate::transport::TransportError::AdmissionDenied),
+            io(ErrorKind::InvalidData),
+            io(ErrorKind::TimedOut),
+        ] {
+            assert!(fresh().after_disconnect(&error).is_none());
+        }
+        let eof = io(ErrorKind::UnexpectedEof);
+        let prior = fresh();
+        let tokens = prior.tokens.clone();
+        let state = prior.after_disconnect(&eof).unwrap();
+        assert!(state.can_resume(5, now));
+        assert!(!state.can_resume(6, now));
+        assert!(!state.can_resume(5, now + WATCH_REPAIR));
+        assert_eq!(state.tokens, tokens);
+        assert_eq!(state.changed_peers(5, now), None);
+        assert!(state.after_disconnect(&eof).is_none());
+
+        let mut state = fresh()
+            .after_disconnect(&io(ErrorKind::ConnectionReset))
+            .unwrap();
+        let mut arrived = state.tokens.clone();
+        arrived[0].revision += 1;
+        assert_eq!(state.advance(arrived), Some(WatchChange::Revision));
+        assert_eq!(state.changed_peers(5, now), Some(1));
+        assert!(state.after_disconnect(&eof).is_some());
     }
 
     #[test]
@@ -773,6 +884,7 @@ mod tests {
             source: epoch,
             repair_at: start + WATCH_REPAIR,
             changed: None,
+            recovering: false,
         });
         let mut next = state.tokens.clone();
         next[0].revision = 2;

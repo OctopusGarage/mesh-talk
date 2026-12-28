@@ -1336,7 +1336,11 @@ that observation until all captured work is handled. A notification invalidates
 quietness; it must not cancel valid unrelated work or acknowledge delivery. Keep
 one coalesced follow-up for changes during a drain. Observation tokens may outlive
 a connection: do not hold an idle socket across many individually bounded steps
-whose aggregate exceeds its between-request deadline. The
+whose aggregate exceeds its between-request deadline. After a lost wait, reset
+the subset and recheck coverage before rearming on the old predicate.
+Charge replacement time against the fallback delay. In the disconnect
+loopback, require the arrival to trigger a watch delta so a later fallback
+poll cannot satisfy the test by itself. The
 [receive owner](../crates/mesh-talk-core/src/node/serving/mailbox_watch.rs) and
 [loopback receive regressions](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
 cover quiet preparation, prompt arrival and local policy invalidation; the

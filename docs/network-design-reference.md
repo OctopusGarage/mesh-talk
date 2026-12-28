@@ -3567,6 +3567,18 @@ peers keep their existing three-second completion-based cadence. A failed watch
 falls back to bounded ordinary receive while capability retry is deferred; only
 explicit unsupported responses receive the longer compatibility retry delay.
 
+A transport disconnect during WAIT on a negotiated watch keeps one chance to
+rearm after the next scheduled **full** receive. Discard the socket and delta
+mask. Keep the last validated tokens only for the same live source, ordered
+peers, roles and federation mode within the original repair deadline. A known
+watch slot and a complete receive are required. Reauthenticate on a fresh
+socket and compare against the pre-receive tokens so arrivals during recovery
+remain visible. Spend at most the ordinary three-second delay on rearm.
+Failure leaves the next ordinary receive due from full receive completion.
+Allow one such attempt per 30-second cooldown and require a valid WAIT reply
+before another attempt on that observation. Busy, malformed, truncated,
+denied and timed-out requests retain ordinary fallback.
+
 ### Incremental opaque mailbox synchronization
 
 When bridge discovery is enabled and the exact recipient has only relay routes,

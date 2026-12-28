@@ -1630,6 +1630,9 @@ A dial waiting for socket capacity suppresses speculative route fanout. Once
 that budget expires, only already-started attempts may still win. Local
 contention cannot penalize a relay. A pending group projection
 blocks its own authority and prevents a partial watch from declaring quiet.
+After a [watch disconnect](network-design-reference.md#event-driven-participant-mailbox-receive),
+use the next ordinary full pass for one bounded rearm. Keep the original
+predicate across the gap and preserve the fallback deadline.
 
 ## Acquire Mac chat media only on demand
 
