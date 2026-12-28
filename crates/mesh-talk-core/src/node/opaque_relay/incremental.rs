@@ -431,7 +431,7 @@ impl UploadCache {
 /// from selection, permission and relay custody, which are always checked live.
 #[derive(Default)]
 struct HistoryWrappers {
-    pairs: std::collections::HashMap<(ConversationId, EventId), (EventId, WrapperShape)>,
+    pairs: std::collections::HashMap<(ConversationId, EventId), HistoryWrapper>,
     order: VecDeque<(ConversationId, EventId)>,
 }
 
@@ -442,25 +442,44 @@ enum WrapperShape {
     Segmented { tail: EventId },
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct HistoryWrapper {
+    outer: EventId,
+    shape: WrapperShape,
+    // A signed hint was read or accepted during this FIFO entry's lifetime.
+    // This is never evidence of current storage, selection or custody.
+    hint_recorded: bool,
+}
+
 impl HistoryWrappers {
     // Six bounded upload/receive owners can interleave their scans. Keep a
     // shared FIFO rather than reserving memory for inactive owners.
     const CAPACITY: usize = (MAX_VIEWS + MAX_RECEIVE_OWNERS) * 2048;
 
-    fn remember(&mut self, mailbox: ConversationId, inner: EventId, outer: EventId) {
+    fn remember(
+        &mut self,
+        mailbox: ConversationId,
+        inner: EventId,
+        outer: EventId,
+    ) -> &mut HistoryWrapper {
         let key = (mailbox, inner);
-        if let Some(pair) = self.pairs.get_mut(&key) {
-            if pair.0 != outer {
-                *pair = (outer, WrapperShape::Unknown);
-            }
-        } else {
-            self.pairs.insert(key, (outer, WrapperShape::Unknown));
-            self.order.push_back(key);
-            if self.order.len() > Self::CAPACITY {
-                let oldest = self.order.pop_front().expect("overflowing wrapper cache");
-                self.pairs.remove(&oldest);
-            }
+        let fresh = || HistoryWrapper {
+            outer,
+            shape: WrapperShape::Unknown,
+            hint_recorded: false,
+        };
+        if self.order.len() == Self::CAPACITY && !self.pairs.contains_key(&key) {
+            let oldest = self.order.pop_front().expect("full wrapper cache");
+            self.pairs.remove(&oldest);
         }
+        let pair = self.pairs.entry(key).or_insert_with(|| {
+            self.order.push_back(key);
+            fresh()
+        });
+        if pair.outer != outer {
+            *pair = fresh();
+        }
+        pair
     }
 }
 
@@ -487,7 +506,11 @@ fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded
     assert!(!hints.pairs.contains_key(&(mailbox, first)));
     assert_eq!(
         hints.pairs.get(&(other, first)),
-        Some(&(first, WrapperShape::Unknown))
+        Some(&HistoryWrapper {
+            outer: first,
+            shape: WrapperShape::Unknown,
+            hint_recorded: false
+        })
     );
 }
 
@@ -1465,13 +1488,13 @@ impl Node {
             .history_wrappers
             .pairs
             .get(&(mailbox, inner))
-            .map(|pair| pair.0);
+            .map(|pair| pair.outer);
         if warm.is_some() {
             return warm;
         }
         // Release the upload owner before the optional signed storage lookup.
         let outer = self.cached_wrapper_id(mailbox, inner)?;
-        self.remember_upload_wrapper(mailbox, inner, outer);
+        self.remember_authenticated_wrapper(mailbox, inner, outer);
         Some(outer)
     }
 
@@ -1489,14 +1512,16 @@ impl Node {
             let cache = self.opaque_upload_cache.lock().expect("upload cache");
             ids.iter()
                 .map(|&inner| {
-                    let outer = cache.history_wrappers.pairs.get(&(mailbox, inner)).map(
-                        |&(outer, shape)| {
-                            if shape == WrapperShape::Unknown {
+                    let outer = cache
+                        .history_wrappers
+                        .pairs
+                        .get(&(mailbox, inner))
+                        .map(|pair| {
+                            if pair.shape == WrapperShape::Unknown {
                                 unknown.push(inner);
                             }
-                            outer
-                        },
-                    );
+                            pair.outer
+                        });
                     (inner, outer)
                 })
                 .collect()
@@ -1518,10 +1543,10 @@ impl Node {
                     if header.encoded_bytes <= MAX_INNER_BYTES
                         && let Some(pair) =
                             cache.history_wrappers.pairs.get_mut(&(mailbox, header.id))
-                        && pair.1 == WrapperShape::Unknown
-                        && page.contains(&(header.id, Some(pair.0)))
+                        && pair.shape == WrapperShape::Unknown
+                        && page.contains(&(header.id, Some(pair.outer)))
                     {
-                        pair.1 = WrapperShape::Single;
+                        pair.shape = WrapperShape::Single;
                     }
                 }
             }
@@ -1558,7 +1583,7 @@ impl Node {
                 .and_then(|bytes| self.open_mailbox_hint(&key, bytes))
                 .and_then(|body| <[u8; 32]>::try_from(body).ok())
             {
-                self.remember_upload_wrapper(mailbox, inner, EventId::new(outer));
+                self.remember_authenticated_wrapper(mailbox, inner, EventId::new(outer));
             }
         }
     }
@@ -1571,6 +1596,41 @@ impl Node {
             .remember(mailbox, inner, outer);
     }
 
+    fn remember_authenticated_wrapper(
+        &self,
+        mailbox: ConversationId,
+        inner: EventId,
+        outer: EventId,
+    ) {
+        self.opaque_upload_cache
+            .lock()
+            .expect("upload cache")
+            .history_wrappers
+            .remember(mailbox, inner, outer)
+            .hint_recorded = true;
+    }
+
+    fn remember_single_upload(&self, mailbox: ConversationId, inner: EventId, outer: EventId) {
+        {
+            let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+            let pair = cache.history_wrappers.remember(mailbox, inner, outer);
+            pair.shape = WrapperShape::Single;
+            if pair.hint_recorded {
+                return;
+            }
+        }
+        // Never hold the upload owner across signing or the optional write.
+        // Failed writes must remain eligible for repair on the next upload.
+        if self.remember_wrapper_id(mailbox, inner, outer) {
+            let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+            if let Some(pair) = cache.history_wrappers.pairs.get_mut(&(mailbox, inner))
+                && pair.outer == outer
+            {
+                pair.hint_recorded = true;
+            }
+        }
+    }
+
     fn remember_wrapper_shape(
         &self,
         mailbox: ConversationId,
@@ -1579,13 +1639,7 @@ impl Node {
         shape: WrapperShape,
     ) {
         let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
-        let wrappers = &mut cache.history_wrappers;
-        wrappers.remember(mailbox, inner, outer);
-        wrappers
-            .pairs
-            .get_mut(&(mailbox, inner))
-            .expect("just inserted")
-            .1 = shape;
+        cache.history_wrappers.remember(mailbox, inner, outer).shape = shape;
     }
 
     fn record_mailbox_result(
@@ -1758,7 +1812,11 @@ impl Node {
             return Err(session::SessionError::UnexpectedMessage);
         }
         state_mut(p).wrote = true;
-        self.remember_wrapper_id(p.mailbox.id(), id, outer);
+        if history {
+            self.remember_single_upload(p.mailbox.id(), id, outer);
+        } else {
+            self.remember_wrapper_id(p.mailbox.id(), id, outer);
+        }
         Ok(outer)
     }
     fn quiet_pending_retry(
@@ -3837,7 +3895,7 @@ impl Node {
                 let Some(outer) = known else { break };
                 if state(p).early_upload.is_some_and(|(id, _)| id == inner)
                     || !matches!(cache.history_wrappers.pairs.get(&(mailbox, inner)),
-                        Some(&(id, WrapperShape::Single)) if id == outer)
+                        Some(pair) if pair.outer == outer && pair.shape == WrapperShape::Single)
                 {
                     break;
                 }
@@ -3960,8 +4018,8 @@ impl Node {
             .history_wrappers
             .pairs
             .get(&(mailbox, inner))
-            .filter(|pair| pair.0 == outer)
-            .map_or(WrapperShape::Unknown, |pair| pair.1);
+            .filter(|pair| pair.outer == outer)
+            .map_or(WrapperShape::Unknown, |pair| pair.shape);
         let tail = match shape {
             WrapperShape::Unknown => {
                 if self.segmented_history(inner)? {
@@ -4115,7 +4173,6 @@ impl Node {
         let outer = self
             .upload_mailbox_event(channel, p, event, current, true)
             .await?;
-        self.remember_wrapper_shape(p.mailbox.id(), id, outer, WrapperShape::Single);
         Ok(Some(outer))
     }
 }

@@ -1711,6 +1711,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    `wrapper_reads_keep_older_hits_and_misses_in_the_rotating_page`.
    A session fallback queries only TEMP after the durable check. Neither a
    cached mapping nor a session hit proves current retention or delivery.
+   A successful single-part history upload can skip re-signing and the
+   duplicate-write lookup only for the same mailbox, inner and outer ID
+   already authenticated from storage or successfully recorded. Keep one
+   flag per existing FIFO entry. Clearing or replacing the entry forgets
+   this observation. A failed write must retry. Exercise 32 repeats with
+   zero additional signing or write attempts, both lookup paths and barrier
+   recovery in `repeated_single_upload_repairs_only_unrecorded_wrapper_hints`.
+   Keep live authorization, existence probes and upload confirmation.
    For two or more mapped IDs of unknown wrapper shape, use one indexed
    header query per selected page (at most 16 IDs) under one database guard.
    Check live conversation ownership before decoding each scope. Reuse only

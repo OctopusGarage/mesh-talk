@@ -5,6 +5,7 @@ use bincode::Options;
 
 #[cfg(test)]
 thread_local! {
+    static WRAPPER_HINT_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HINT_OPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -955,16 +956,24 @@ impl Node {
         mailbox: ConversationId,
         inner: EventId,
         outer: EventId,
-    ) {
+    ) -> bool {
+        #[cfg(test)]
+        WRAPPER_HINT_ATTEMPTS.with(|count| count.set(count.get() + 1));
         let key = hint_key(mailbox, inner);
-        if let Some(value) = self.seal_mailbox_hint(&key, outer.as_bytes().to_vec())
-            && let Err(error) = self
-                .opaque_receive_cache
-                .lock()
-                .expect("opaque cache")
-                .put_wrapper_hint(&key, &value)
+        let Some(value) = self.seal_mailbox_hint(&key, outer.as_bytes().to_vec()) else {
+            return false;
+        };
+        match self
+            .opaque_receive_cache
+            .lock()
+            .expect("opaque cache")
+            .put_wrapper_hint(&key, &value)
         {
-            log::debug!("mailbox wrapper hint unavailable: {error}");
+            Ok(recorded) => recorded,
+            Err(error) => {
+                log::debug!("mailbox wrapper hint unavailable: {error}");
+                false
+            }
         }
     }
 }
@@ -1124,6 +1133,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repeated_single_upload_repairs_only_unrecorded_wrapper_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([23; 32]);
+        let other = ConversationId::new([24; 32]);
+        let inner = EventId::new([25; 32]);
+        let outer = EventId::new([26; 32]);
+        let changed = EventId::new([27; 32]);
+        let attempts = || WRAPPER_HINT_ATTEMPTS.with(|count| count.get());
+        let forget = || {
+            node.opaque_upload_cache.lock().unwrap().history_wrappers = HistoryWrappers::default()
+        };
+        WRAPPER_HINT_ATTEMPTS.with(|count| count.set(0));
+        // Memory alone does not prove a previous write. A failed barrier
+        // must leave the exact same mapping eligible for a later retry.
+        node.remember_upload_wrapper(mailbox, inner, outer);
+        let barrier = dir.path().join("events.log.opaque-receive");
+        let offline = dir.path().join("offline");
+        std::fs::rename(&barrier, &offline).unwrap();
+        node.remember_single_upload(mailbox, inner, outer);
+        std::fs::rename(offline, barrier).unwrap();
+        assert_eq!(attempts(), 1);
+        assert_eq!(node.cached_wrapper_id(mailbox, inner), None);
+        node.remember_single_upload(mailbox, inner, outer);
+        assert_eq!(node.cached_wrapper_id(mailbox, inner), Some(outer));
+        for _ in 0..32 {
+            node.remember_upload_wrapper(mailbox, inner, outer);
+            node.remember_single_upload(mailbox, inner, outer);
+        }
+        assert_eq!(attempts(), 2);
+        forget();
+        assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+        node.remember_single_upload(mailbox, inner, outer);
+        forget();
+        assert_eq!(
+            node.history_wrapper_page(mailbox, &[inner])[0].1,
+            Some(outer)
+        );
+        node.remember_single_upload(mailbox, inner, outer);
+        assert_eq!(attempts(), 2);
+        node.remember_single_upload(other, inner, outer);
+        node.remember_single_upload(mailbox, inner, changed);
+        assert_eq!(attempts(), 4);
+        assert_eq!(node.cached_wrapper_id(mailbox, inner), Some(changed));
+        assert_eq!(node.cached_wrapper_id(other, inner), Some(outer));
+    }
+
+    #[tokio::test]
     async fn outbound_wrapper_lookup_batches_only_known_single_shapes() {
         let dir = tempfile::tempdir().unwrap();
         let peer = crate::discovery::Announce::new_with_account(
@@ -1173,7 +1241,7 @@ mod tests {
                 .unwrap()
                 .history_wrappers
                 .pairs[&(mailbox, id)]
-                .1
+                .shape
         };
         assert_eq!(shape(ids[0]), WrapperShape::Unknown);
         for id in &ids[1..] {
