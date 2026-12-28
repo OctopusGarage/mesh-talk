@@ -2264,6 +2264,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Compute bounded metadata content digests at their mutation owner, lazily after
    invalidation, rather than cloning and sorting unchanged inputs on every query.
    Retain only the digest; include complete canonical content and owner identity.
+   For participant validation, cache the last historical announcement digest
+   or absence under both public device keys in the roster. Drop it on any
+   roster metadata invalidation or peer replacement. Eight unchanged checks
+   must require one lookup, including a missing proof. Verify the canonical
+   digest, conflict and authorized transition in
+   `historical_digest_reuses_only_the_same_peer_and_unchanged_proof`.
+   Continue to check live policy and all other authority revisions.
    For historical endpoints, share one digest of the full device keys and IP set
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.

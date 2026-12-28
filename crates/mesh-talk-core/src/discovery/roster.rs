@@ -305,6 +305,11 @@ pub struct Roster {
     conflicting_history: HashSet<UserId>,
     linked_bindings: HashMap<UserId, (PublicIdentity, crate::identity::account::DeviceCertificate)>,
     metadata_digest: Option<[u8; 32]>,
+    // One exact peer, including a missing or conflicted history entry.
+    // Cleared together with the exported metadata on every proof change.
+    last_history_digest: Option<(PublicIdentity, Option<[u8; 32]>)>,
+    #[cfg(test)]
+    history_digest_lookups: usize,
     metadata_epoch: u64,
     #[cfg(test)]
     pub(crate) metadata_rebuilds: usize,
@@ -329,6 +334,9 @@ impl Default for Roster {
             conflicting_history: HashSet::new(),
             linked_bindings: HashMap::new(),
             metadata_digest: None,
+            last_history_digest: None,
+            #[cfg(test)]
+            history_digest_lookups: 0,
             metadata_epoch: 0,
             #[cfg(test)]
             metadata_rebuilds: 0,
@@ -354,6 +362,7 @@ impl Roster {
 
     fn invalidate_metadata(&mut self) {
         self.metadata_epoch = self.metadata_epoch.wrapping_add(1);
+        self.last_history_digest = None;
         self.metadata_digest = None;
     }
 
@@ -619,6 +628,35 @@ impl Roster {
         self.historical_by_id(&public.user_id())
             .filter(|a| a.public() == *public)
     }
+
+    /// The participant observation hashes one historical announcement, not
+    /// the whole roster. Repeated checks still take the current roster lock.
+    pub(crate) fn historical_announcement_digest(
+        &mut self,
+        public: &PublicIdentity,
+    ) -> Result<Option<[u8; 32]>, crate::eventlog::LogError> {
+        use sha2::{Digest, Sha256};
+        if let Some((peer, digest)) = &self.last_history_digest
+            && peer == public
+        {
+            return Ok(*digest);
+        }
+        #[cfg(test)]
+        {
+            self.history_digest_lookups += 1;
+        }
+        let digest = self
+            .historical_announcement(public)
+            .map(|proof| {
+                bincode::serialize(proof)
+                    .map(|bytes| Sha256::digest(bytes).into())
+                    .map_err(|error| crate::eventlog::LogError::Serialization(error.to_string()))
+            })
+            .transpose()?;
+        self.last_history_digest = Some((public.clone(), digest));
+        Ok(digest)
+    }
+
     pub(crate) fn next_historical_after(&self, cursor: Option<&str>) -> Option<Announce> {
         let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
         self.historical
@@ -1487,6 +1525,50 @@ mod routed_tests {
         }
         roster.evict_stale(Duration::from_secs(1));
         assert_eq!(assert_metadata_oracle(&mut roster), historical);
+    }
+
+    #[test]
+    fn historical_digest_reuses_only_the_same_peer_and_unchanged_proof() {
+        use sha2::{Digest, Sha256};
+        let mut roster = Roster::default();
+        let device = DeviceIdentity::generate();
+        let public = device.public();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&device, &account, "Peer", 47475);
+        let ip = "127.0.0.1".parse().unwrap();
+        let digest =
+            |a: &Announce| -> [u8; 32] { Sha256::digest(bincode::serialize(a).unwrap()).into() };
+        let observe = |r: &mut Roster| r.historical_announcement_digest(&public).unwrap();
+        for _ in 0..8 {
+            assert_eq!(observe(&mut roster), None);
+        }
+        assert_eq!(roster.history_digest_lookups, 1);
+        roster.update(&proof, ip, "self");
+        let expected = Some(digest(&proof));
+        for _ in 0..8 {
+            roster.update(&proof, ip, "self");
+            assert_eq!(observe(&mut roster), expected);
+        }
+        assert_eq!(roster.history_digest_lookups, 2);
+        let mut different = public.clone();
+        different.x25519_pub[0] ^= 1;
+        assert_eq!(
+            roster.historical_announcement_digest(&different).unwrap(),
+            None
+        );
+        assert_eq!(observe(&mut roster), expected);
+        assert_eq!(roster.history_digest_lookups, 4);
+        let next = Announce::new_with_account(&device, &account, "Renamed", 47476);
+        roster.update(&next, ip, "self");
+        assert_eq!(observe(&mut roster), Some(digest(&next)));
+        let adopted = Announce::new_with_account(&device, &Account::generate(), "Adopted", 47477);
+        roster.update(&adopted, ip, "self");
+        assert_eq!(observe(&mut roster), None);
+        roster
+            .authorize_verified_account_transition(&public, adopted.account_cert.as_ref().unwrap());
+        assert_eq!(observe(&mut roster), None);
+        roster.update(&adopted, ip, "self");
+        assert_eq!(observe(&mut roster), Some(digest(&adopted)));
     }
 
     #[test]

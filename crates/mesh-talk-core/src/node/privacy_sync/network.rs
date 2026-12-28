@@ -1720,16 +1720,7 @@ impl GuardedSyncStore<'_> {
             .roster
             .lock()
             .expect("roster lock")
-            .historical_announcement(&self.peer)
-            .map(|proof| {
-                use sha2::{Digest, Sha256};
-                // Route/last-seen heartbeats are not authorization changes. Capture
-                // the exact bounded authenticated proof used by this principal.
-                bincode::serialize(proof)
-                    .map(|bytes| Sha256::digest(bytes).into())
-                    .map_err(|error| LogError::Serialization(error.to_string()))
-            })
-            .transpose()?;
+            .historical_announcement_digest(&self.peer)?;
         let proofs = self
             .node
             .privacy
