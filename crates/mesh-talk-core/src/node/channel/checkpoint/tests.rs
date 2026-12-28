@@ -568,6 +568,31 @@ fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
             params![key, kind as i64],
         );
     }
+    // Rejected releases remain indexed. Only a greater rank in this job
+    // reopens the scan, even if a control changed after the rejection.
+    let job = source.job.as_slice();
+    db.transaction(|c| {
+        c.execute(
+            "INSERT INTO channel_history_scan VALUES(?1,?2,3,1)",
+            params![job, key],
+        )?;
+        c.execute(
+            "INSERT INTO channel_history_pending VALUES(?1,?2,zeroblob(32),1,2)",
+            params![job, key],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(idle());
+    db.transaction(|c| {
+        c.execute(
+            "INSERT INTO channel_history_pending VALUES(?1,?2,?3,2,-1)",
+            params![job, key, [1_u8; 32].as_slice()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!idle());
     f.log
         .repository()
         .unwrap()

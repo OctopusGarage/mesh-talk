@@ -65,7 +65,9 @@ fn batch_on(
 impl ChannelCheckpointStore {
     /// A fresh plaintext turn can finish without entering the recall, message,
     /// history or terminal transactions only when every owner is idle. Leave
-    /// any runtime demand for the ordinary checked completion path.
+    /// any runtime demand for the ordinary checked completion path. Match
+    /// join history's next_pending position, since rejected releases stay
+    /// indexed behind the cursor even after the control stamp changes.
     pub(in crate::node) fn message_reception_idle(
         &self,
         source: &ChannelSource,
@@ -78,7 +80,9 @@ impl ChannelCheckpointStore {
                     WHERE channel=?1 AND kind IN (?2,?3) AND reason=0 AND admitted=1)
                  AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)
                  AND NOT EXISTS(SELECT 1 FROM channel_retry_chains WHERE channel=?1 AND kind=?2)
-                 AND NOT EXISTS(SELECT 1 FROM channel_history_pending WHERE job=?4 AND channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_history_pending INDEXED BY channel_history_retry
+                    WHERE job=?4 AND channel=?1 AND rank>COALESCE(
+                        (SELECT after_rank FROM channel_history_scan WHERE job=?4 AND channel=?1),-1))
                  AND NOT EXISTS(SELECT 1 FROM channel_reception_batches
                     WHERE account=?5 AND channel=?1 AND role=?6)",
             )?

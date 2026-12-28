@@ -836,6 +836,11 @@ Exercise `empty_message_turn_rechecks_each_work_queue_and_the_source` and
 eight read-only calls followed by fresh demand in
 `completed_channel_receive_callbacks_are_quiet_and_new_messages_resume`.
 
+Seek history releases strictly after the current job's receive cursor. A
+rejected row at the cursor remains indexed and must cost no replay. A new
+job starts before the first rank. Exercise both boundaries in the same
+empty message turn test.
+
 After checking publication and projecting a group, a fresh file turn can
 establish that no work remains with one checked read. Probe the new and
 deferred manifest indexes, retry chains and the account's pending file
