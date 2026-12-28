@@ -3059,13 +3059,20 @@ mod tests {
             },
             Key::PhoneGrant { device_id: peer },
         ];
+        let payload = |key: &Key| -> &'static [u8] {
+            match key {
+                Key::Draft { .. } => b"draft",
+                Key::AvatarOverride { .. } => b"avatar",
+                _ => &[],
+            }
+        };
         for key in &keys {
             store.install(AccountDocumentMeta::new(
                 &account,
                 "a".repeat(32),
                 key.clone(),
                 1,
-                &[],
+                payload(key),
                 key.domain() == Domain::CustomizationPack,
             ));
         }
@@ -3097,13 +3104,32 @@ mod tests {
                 .list(Domain::ReadReceipt, Some(&last[0].key), 1)
                 .is_empty()
         );
-        let digest = store.digest(Domain::ReadReceipt);
-        assert_ne!(digest, [0; 32]);
-        store.incomplete.insert(keys[3].clone());
-        assert_eq!(store.digest(Domain::ReadReceipt), digest);
-        assert_eq!(store.digest(Domain::CustomizationPack), [0; 32]);
-        store.incomplete.insert(keys[2].clone());
-        assert_eq!(store.digest(Domain::ReadReceipt), [0; 32]);
+        // Only signed metadata was installed. Let the real open path discover
+        // both missing blobs on opposite sides of the receipt and pack ranges.
+        let draft = store.digest(Domain::Draft);
+        let avatar = store.digest(Domain::AvatarOverride);
+        let receipts = store.digest(Domain::ReadReceipt);
+        let packs = store.digest(Domain::CustomizationPack);
+        for digest in [draft, avatar, receipts, packs] {
+            assert_ne!(digest, [0; 32]);
+        }
+        store.verify_open_documents().unwrap();
+        assert_eq!(store.incomplete.len(), 2);
+        assert_eq!(store.digest(Domain::Draft), [0; 32]);
+        assert_eq!(store.digest(Domain::AvatarOverride), [0; 32]);
+        assert_eq!(store.digest(Domain::ReadReceipt), receipts);
+        assert_eq!(store.digest(Domain::CustomizationPack), packs);
+
+        let repair = |store: &mut AccountDocumentStore, key: &Key| {
+            let meta = store.current[key].clone();
+            assert!(store.merge(meta, payload(key)).unwrap());
+        };
+        repair(&mut store, &keys[0]);
+        assert_eq!(store.digest(Domain::Draft), draft);
+        assert_eq!(store.digest(Domain::AvatarOverride), [0; 32]);
+        repair(&mut store, &keys[4]);
+        assert_eq!(store.digest(Domain::AvatarOverride), avatar);
+        assert!(store.incomplete.is_empty());
     }
 
     #[test]
