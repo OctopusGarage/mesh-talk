@@ -294,7 +294,10 @@ fixture verifies persisted drafts and reading positions on reload.
 
 The open PWA conversation owns one reply timer. Start when a verified chat opens,
 check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
-when unchanged. With office presence enabled, cap the interval at six
+when unchanged on an HTTP-only route. A connected socket uses its wakeups
+and a 60-second repair check. Only the transition from connected to disconnected
+expedites the fallback check. Later failed socket retries keep the existing
+deadline. With office presence enabled, cap the HTTP-only interval at six
 seconds during active renewal. Reuse that pass for an authorized desktop
 recovery read at most once every 30 seconds on backup, or on explicit refresh.
 Skip automatic return while any submission or receipt needs the office.

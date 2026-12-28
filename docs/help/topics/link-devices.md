@@ -211,16 +211,24 @@ through that same computer. It can use another computer for new requests.
 ### Connect a phone
 
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
-2. On your computer, choose **Link a device → Link a phone** and verify your identity. Keep the code private. Choosing a contact here is optional.
+2. On your computer, choose **Link a device → Link a phone** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
 3. On the phone, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this phone**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
 4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+
+**Contacts** shows verified people from the computer, including offline
+contacts with history and a usable signed identity. Hidden or deleted contacts
+are excluded from the desktop directory. **Chats** keeps the last local chat
+available separately. A saved list can be out of date while the desktop is
+unreachable. Refresh contacts after reconnecting.
 
 ### First connection to a built-in LAN gateway
 
 If the browser already trusts your computer, continue linking. Otherwise,
 check that you are on the same Wi-Fi, local network access is allowed, and
 the address matches your computer. A network failure alone cannot diagnose
-a certificate problem.
+a certificate problem. If the connection fails only while an iPhone is
+connected by USB, try Wi-Fi without the cable. A USB link-local address can
+take precedence over Wi-Fi and the LAN listener rejects link-local endpoints.
 
 1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Compare the full **root** SHA-256 fingerprint on both screens. No typing is needed. Stop on any mismatch.
 2. Tap **Download root certificate**. The phone creates `Mesh-Talk-Phone-CA.cer` locally from the QR. A trusted root can affect other sites on the device. Do not install an unexpected certificate.
@@ -288,10 +296,21 @@ section.
 ### Configure a desktop gateway for the preview
 
 Open **More → Link a device → LAN phone access**. Check that your phone
-can resolve the suggested `.local` name. Enter the HTTPS origin of your
-trusted PWA installation without a path, select **Save**, then restart
-Mesh Talk. This enables port 8877 only for this local profile, account
-and computer. Reopen **Link a device → Link a phone** to show the code.
+can resolve the suggested `.local` name. The production site is prefilled
+on first setup. **Preview PWA** adds the development site. **Add another site**
+accepts a trusted HTTPS origin or its `/mesh-talk/pwa/` installation URL.
+Only add sites whose publishers you trust across the entire origin. You can
+enable up to eight sites. The first is selected by default for QR codes.
+
+Choose **Save**, quit Mesh Talk completely, reopen it and sign in. The message
+by **Link a phone** indicates when a restart is pending. If the gateway is
+still unavailable, check the computer name and whether port 8877 is in use.
+The listener belongs to this local profile, account and computer.
+Reopen **Link a device → Link a phone** to show the code. Switching the site
+above the QR preserves its original two-minute expiry. Each new installation
+needs its own fresh code. Both sites can use the same trusted LAN certificate
+when the computer name and root fingerprint are unchanged. Each installation
+keeps its own device keys, drafts and pending messages.
 **Turn off** takes effect on restart. It keeps the certificate and grants.
 To withdraw a specific grant while the gateway is running, compare its
 device ID with the phone, select **Remove**, then **Revoke phone gateway
@@ -316,7 +335,7 @@ The app provisions one identity per local hostname under
 `Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.
 Never transfer the directory or server key. Verify the root fingerprint
 independently before enabling trust. The server fingerprint in the QR
-identifies a different certificate. Remove the profile when testing ends.
+identifies a different certificate. Remove the profile when you stop using that gateway.
 The signing key is discarded at issuance. Before the one-year expiry,
 stop the app, retire the old trust profile and move the hostname directory
 aside to provision a fresh identity on the next start. A partial identity

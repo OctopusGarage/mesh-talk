@@ -98,6 +98,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
   function live(office: Endpoint, ready: boolean, rtt?: number) {
     const row = entries.get(id(office));
     if (!row) return;
+    const dropped = row.connected && !ready;
     row.connected = ready;
     row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
     if (ready && row.state !== "denied" && row.state !== "invalid") {
@@ -108,6 +109,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
       row.time = Date.now();
     }
     paint(row);
+    return dropped;
   }
   function paint(row: Row) {
     const state = !navigator.onLine
@@ -116,22 +118,27 @@ export function routePanel(t: Translate, locale = navigator.language) {
         ? "stale"
         : row.state;
     const label = labels[state];
-    row.status.textContent =
-      label +
-      (row.time && state !== "offline" ? " · " + format.format(row.time) : "");
-    if (row.connected && state === "reachable")
-      row.status.textContent =
-        t("Connected", "已连接") +
-        (row.rtt === undefined ? "" : " · " + row.rtt + " ms");
-    row.status.dataset.state = state;
+    const detail =
+      row.connected && state === "reachable"
+        ? t("Connected", "已连接") +
+          (row.rtt === undefined ? "" : " · " + row.rtt + " ms")
+        : label +
+          (row.time && state !== "offline"
+            ? " · " + format.format(row.time)
+            : "");
+    if (row.status.textContent !== detail) row.status.textContent = detail;
+    if (row.status.dataset.state !== state) row.status.dataset.state = state;
 
     if (chat && row.active) {
-      bar.dataset.state = state;
-      bar.querySelector("strong")!.textContent =
+      if (bar.dataset.state !== state) bar.dataset.state = state;
+      const title = bar.querySelector("strong")!;
+      const text =
         (row.office ? t("Post office", "邮局") : t("My PC", "我的电脑")) +
         " · " +
         row.scope;
-      bar.querySelector("span")!.textContent = label;
+      if (title.textContent !== text) title.textContent = text;
+      const summary = bar.querySelector("span")!;
+      if (summary.textContent !== label) summary.textContent = label;
     }
   }
   function refresh() {

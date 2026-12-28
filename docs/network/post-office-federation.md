@@ -1066,7 +1066,12 @@ Only a changed snapshot triggers replica publication from an open chat.
 A directory notification alone must not trigger a message pull.
 
 The paired computer supplies verified contact identities and its local
-projection of signed account avatars. Each desktop contact list row requires
+projection of signed account avatars. Select one certified device per account,
+preferring live devices. A retained signed identity and a positive history
+record can represent an offline contact even after its network route expires.
+The desktop applies its local hidden and deleted contact policy before
+pagination. A failed policy read rejects the lookup. A local recent chat
+alone does not place a person in Contacts. Each desktop contact list row requires
 a gateway signature over the challenge nonce, device, online state and
 avatar fields, including when no image is available. Reject a missing proof
 or a modified projection. Skip known revisions, cap the avatar

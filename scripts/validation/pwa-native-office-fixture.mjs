@@ -1242,9 +1242,22 @@ export async function verifyNativeOffice({
       if (window !== top || !sessionStorage.removeDesktopOnce) return;
       sessionStorage.removeItem("removeDesktopOnce");
       const original = window.fetch;
+      // The same signed list can arrive from a contacts response or a
+      // replicated gateway snapshot over HTTPS or WSS. Keep the latter
+      // unavailable until the explicit desktop refresh has completed.
+      const request = navigator.locks.request;
+      navigator.locks.request = function (name, ...args) {
+        if (name.startsWith("gateway-hints-v1/"))
+          return Promise.reject(new DOMException("Replica offline", "AbortError"));
+        return request.call(this, name, ...args);
+      };
+      window.restoreHintReplica = () => {
+        navigator.locks.request = request;
+        delete window.restoreHintReplica;
+      };
       window.fetch = (input, ...args) => {
         if (
-          ["/v1/account-chat", "/v1/gateways"].includes(
+          ["/v1/account-chat", "/v1/gateways", "/v1/contacts"].includes(
             new URL(input.url ?? input, location.href).pathname,
           )
         )
@@ -1279,13 +1292,14 @@ export async function verifyNativeOffice({
       .locator("#nodes li.current")
       .getByText("Post office · Loopback")
       .waitFor();
-    await page.evaluate(() => window.restoreDesktopRead());
     await capturePhone(page, "use-office");
     const choices = page.locator("#office-options > button");
     assert.equal(await choices.count(), 1);
+    await page.evaluate(() => window.restoreDesktopRead());
     await page.locator("#office-settings > summary").click();
     await page.getByText("Office list updated.", { exact: true }).waitFor();
     assert.equal(await choices.count(), 2);
+    await page.evaluate(() => window.restoreHintReplica());
     assert.equal(
       await choices.first().innerText(),
       "Connect · " + new URL(office).host,

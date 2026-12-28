@@ -43,7 +43,7 @@
         "crates/mesh-talk-core/src/browser_gateway.rs"
       ],
       "rust": [
-        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "runtime_bootstrap::phone_tls::tests::"]},
+        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "runtime_bootstrap::phone_tls::tests::", "contact_policy::deletion::tests::"]},
         {
           "package": "mesh-talk-core",
           "filters": ["device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off", "invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "node::browser_access::lan::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
@@ -62,6 +62,14 @@
           {
             "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. Settings list live grant heads even on siblings without local phone rows. A cancelled revocation leaves the grant usable. A nonce-bound signature covers sibling gateway roots and office recommendations. Check conditional discovery before selecting a chat, LAN membership changes without renewal noise and an encrypted office hint round trip independent of contacts. Reject a wrong-host issuer or altered list. Account probes require independent phone access and failed slots rotate only within their pool. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
             "reference": "docs/decisions.md#one-phone-enrollment-across-same-account-desktops"
+          },
+          {
+            "name": "Gateway settings use the exact ordered HTTPS origins selected at startup. A pending restart cannot authorize another QR origin. An unchanged hostname reuses the LAN certificate and each installation enrolls independently.",
+            "reference": "docs/help/topics/link-devices.md#configure-a-desktop-gateway-for-the-preview"
+          },
+          {
+            "name": "A signed phone directory retains authorized offline contacts with verified history and applies the host visibility policy before pagination. A recent conversation alone cannot restore a removed contact.",
+            "reference": "docs/network/post-office-federation.md#phone-directory-replicas"
           },
           {
             "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent.",

@@ -328,7 +328,7 @@ mod tests {
         storage::profile::ProfileStorageLease,
         transport::SecureChannel,
     };
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, sync::Arc};
 
     #[tokio::test]
     async fn lan_directory_signals_membership_without_repeating_heartbeats() {
@@ -422,6 +422,73 @@ mod tests {
         }
         assert!(after.is_empty());
         assert_eq!(ids.len(), 67);
+    }
+
+    #[tokio::test]
+    async fn signed_contacts_keep_verified_history_without_routes_and_respect_host_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let desktop = node(&dir.path().join("desktop"), &owner);
+        let phone = DeviceIdentity::generate();
+        desktop
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: phone.public(),
+                certificate: owner.certify(&phone.public().ed25519_pub),
+            })
+            .unwrap();
+        desktop.grant_phone(&phone.public()).unwrap();
+        let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        let history = Account::generate();
+        for account in [&history, &history, &Account::generate()] {
+            let proof = Announce::new_with_account(
+                &DeviceIdentity::generate(),
+                account,
+                "Peer".to_owned(),
+                1234,
+            );
+            desktop.roster.lock().unwrap().update(
+                &proof,
+                Ipv4Addr::LOCALHOST.into(),
+                &desktop.user_id(),
+            );
+        }
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .insert(history.account_id());
+        desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
+        assert!(desktop.cached_routing_peers().is_empty());
+        let read = async |access: &BrowserAccess| {
+            let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+            let sig = phone.sign(
+                &[
+                    b"mesh-talk-browser-contacts-v1".as_slice(),
+                    &desktop.identity.public().ed25519_pub,
+                    &nonce,
+                ]
+                .concat(),
+            );
+            access
+                .contacts(&phone.public(), nonce, sig, &Default::default())
+                .await
+        };
+        let page = read(&access).await.unwrap();
+        let rows = page["records"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["online"], false);
+        let hidden = history.account_id();
+        access.exclusions = Some(Arc::new(move |_| Ok([hidden.clone()].into())));
+        assert_eq!(
+            read(&access).await.unwrap()["records"],
+            serde_json::json!([])
+        );
+        access.exclusions = Some(Arc::new(|_| Err("unavailable".into())));
+        assert!(read(&access).await.is_err());
     }
 
     #[tokio::test]

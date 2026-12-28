@@ -1819,6 +1819,13 @@ the production signature, both exact origins and lookalike rejection. Device
 enrollment is origin-specific. Publishing Pages must preserve the development
 site, its access and existing enrollments.
 
+The [desktop phone gateway](help/topics/link-devices.md#configure-a-desktop-gateway-for-the-preview)
+prefills production only when no sites are configured. Adding preview or a
+self-hosted origin requires an explicit save. Compare the saved host and full
+ordered allowlist with the running session. QR site selection uses the active
+list and keeps the same one-use invitation and expiry. LAN trust follows the
+computer hostname and certificate, while enrollment belongs to each installation.
+
 Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
 with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set
 `PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1` to include both post offices. The fixture stops the desktop node for this stage.

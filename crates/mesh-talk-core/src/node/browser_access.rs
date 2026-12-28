@@ -75,6 +75,7 @@ use std::time::{Duration, Instant};
 type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
 
 pub struct BrowserAccess {
+    pub(crate) exclusions: Option<crate::browser_gateway::PhoneExclusions>,
     offices: Vec<OfficeHint>,
     lan: lan::Discovery,
     directory_offices: Mutex<(Vec<OfficeHint>, lan::Batch)>,
@@ -126,6 +127,7 @@ impl BrowserAccess {
                 }),
         );
         Self {
+            exclusions: None,
             lan: Default::default(),
             directory_offices: Mutex::new((offices.clone(), Default::default())),
             offices,
@@ -373,6 +375,23 @@ impl BrowserAccess {
             .lan
             .lookup(&self.node, &self.offices, LAN_OFFICE_LIMIT)
             .await;
+        // Host policy can read disk. Do not hold grants, privacy or the
+        // roster while waiting. A failed read must not reveal hidden rows.
+        let excluded = if let Some(read) = self.exclusions.clone() {
+            let unavailable =
+                || super::NodeError::Authorization("phone directory unavailable".into());
+            let node = self.node.clone();
+            node.runtime_work
+                .admit()
+                .ok_or_else(unavailable)?
+                .spawn_blocking(move || read(&node))
+                .await
+                .map_err(|_| unavailable())?
+                .into_inner()
+                .map_err(|_| unavailable())?
+        } else {
+            Default::default()
+        };
         let _grant = self.granted(device).await?;
         let _transition = self.node.privacy.gate.read().await;
         self.require_certified(device)?;
@@ -394,25 +413,28 @@ impl BrowserAccess {
             })
             .collect();
         peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
-        let cached = self.node.cached_routing_peers();
-        let candidates: Vec<_> = cached
+        // A verified historical identity does not require a currently
+        // dialable address. Discovery by itself still creates no offline row.
+        let historical = self.node.historical_dm_peers();
+        let candidates: Vec<_> = historical
             .iter()
-            .filter_map(|p| p.account_id.clone())
-            .filter(|id| id != &own)
+            .filter_map(Announce::account_id)
+            .filter(|id| id != &own && !excluded.contains(id))
             .collect();
         if !candidates.is_empty() {
-            let previous = self.node.contact_history_account_ids(&candidates)?;
-            peers.extend(
-                cached
-                    .into_iter()
-                    .filter(|p| {
-                        !p.post_office
-                            && p.account_id
-                                .as_ref()
-                                .is_some_and(|id| id != &own && previous.contains(id))
-                    })
-                    .map(|p| (p.last_seen, p.public, p.account_id)),
-            );
+            let mut previous = self.node.contact_history_account_ids(&candidates)?;
+            previous.extend(self.node.recovery_contacts.iter().cloned());
+            let mut offline: Vec<_> = historical
+                .into_iter()
+                .filter_map(|proof| {
+                    let account = proof.account_id()?;
+                    (account != own && previous.contains(&account))
+                        .then(|| (now, proof.public(), Some(account)))
+                })
+                .collect();
+            // Prefer live devices above, then keep the fallback stable.
+            offline.sort_unstable_by_key(|(_, public, _)| public.ed25519_pub);
+            peers.extend(offline);
         }
         // Stable account order keeps pagination independent of presence churn.
         peers.sort_by(|a, b| a.2.cmp(&b.2));
@@ -420,8 +442,14 @@ impl BrowserAccess {
         let mut remaining = 256 * 1024;
         let mut proofs: Vec<_> = peers
             .into_iter()
-            .filter(|(_, _, account)| account.as_deref() > after)
+            .filter(|(_, _, account)| {
+                account.as_deref() > after
+                    && account.as_ref().is_some_and(|id| !excluded.contains(id))
+            })
             .filter_map(|(_, public, account)| {
+                if accounts.contains(&account) {
+                    return None;
+                }
                 let proof = self.recipient_proof(&public.user_id())?;
                 (proof.tcp_port != 0
                     && proof.public() == public

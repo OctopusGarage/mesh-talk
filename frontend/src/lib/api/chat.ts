@@ -930,10 +930,15 @@ export const chat = {
       host: string;
       origin: string;
       running: boolean;
+      restartRequired?: boolean;
     }>("phone_gateway_settings", { owner, change }),
   revokePhoneAccess: (owner: string, device: string) =>
     invokeSensitive<boolean>("revoke_phone_access", { owner, device }),
-  startPhoneLinking: () => invokeSensitive<string>("start_phone_linking", {}),
+  startPhoneLinking: () =>
+    invokeSensitive<string | { url: string; origins: string[] }>(
+      "start_phone_linking",
+      { includeOrigins: true },
+    ),
   startLinking: (syncAll = false) =>
     invokeSensitive<string>("start_linking", { syncAll }),
   stopLinking: () => invoke<void>("stop_linking"),

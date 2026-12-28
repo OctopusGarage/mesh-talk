@@ -61,6 +61,12 @@ pub(super) async fn install<R: tauri::Runtime>(
     .await
         && let Ok(url) = mesh_talk_core::browser_gateway::https_origin(&gateway)
     {
+        let policy = app_handle
+            .state::<crate::contact_policy::HiddenContactsState>()
+            .inner()
+            .clone();
+        let owner = reception_scope.owner.clone();
+        runtime.set_phone_contact_exclusions(move |node| policy.phone_exclusions(&owner, node));
         if url.domain().is_some_and(|host| host.ends_with(".local")) && url.port().is_some() {
             super::phone_tls::attach(
                 &mut runtime,

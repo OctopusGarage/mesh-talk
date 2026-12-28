@@ -918,9 +918,10 @@ once without rebuilding contact rows. Discard late results after suspension,
 a view change or replacement of the linked device. The setup prompt uses the
 existing directory response and adds no polling. Build the address list on
 opening connection details and release the rows and downloads on close.
-During contact refresh, keep one disabled list and build at most one
-replacement fragment synchronously after the signed read or authorized
-offline recovery. Replace the rows together. The enrollment fixture
+During manual contact refresh, keep one disabled list. A background
+invalidation keeps verified rows usable and skips replacement when the
+projection and source have not changed. Build at most one replacement
+fragment after the signed read or authorized offline recovery. Replace the rows together. The enrollment fixture
 samples pending rows and checks for zero DOM growth across tab changes.
 
 Index at most 2,048 verified contact addresses per active installation.

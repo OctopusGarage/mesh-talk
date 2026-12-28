@@ -638,25 +638,46 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
     ).__TAURI_INTERNALS__;
     const invoke = tauri.invoke.bind(tauri);
     tauri.invoke = (name, args) => {
+      const origins = ["https://example.test", "https://preview.test"];
+      if (name === "phone_gateway_settings") {
+        const change = args.change as string[] | undefined;
+        return Promise.resolve({
+          host: "desktop.local",
+          origin: change?.[1] ?? origins.join(","),
+          enabled: true,
+          running: true,
+          restartRequired: !!change,
+        });
+      }
       if (name === "start_phone_linking") {
-        return Promise.resolve(
-          "https://example.test/mesh-talk/pwa/#link=synthetic&tls=1.u.1.2." +
-            "ab".repeat(32) +
-            "&ca=" +
-            "cd".repeat(32) +
-            "." +
-            "z".repeat(570),
-        );
+        const url =
+          origins[0] +
+          "/mesh-talk/pwa/#link=synthetic&tls=1.u.1.2." +
+          "ab".repeat(32) +
+          "&ca=" +
+          "cd".repeat(32) +
+          "." +
+          "z".repeat(570);
+        return Promise.resolve(args.includeOrigins ? { url, origins } : url);
       }
       if (name === "stop_linking") document.body.dataset.linkStopped = "true";
       return invoke(name, args);
     };
   });
-  await page.getByTestId("sidebar-overflow").click();
-  await page.getByTestId("sidebar-action-link").click();
+  const openPairing = async () => {
+    const menu = page.getByTestId("sidebar-overflow");
+    if ((await menu.getAttribute("aria-expanded")) !== "true")
+      await menu.click();
+    await page.getByTestId("sidebar-action-link").click();
+  };
+  await openPairing();
   await page.getByTestId("link-phone").click();
   const dialog = page.getByTestId("link-device-dialog");
   const qr = dialog.getByTestId("phone-qr");
+  const site = dialog.getByRole("combobox", { name: "Trusted PWA sites" });
+  await expect(site).toHaveValue("https://example.test");
+  await site.selectOption("https://preview.test");
+  await expect(site).toHaveValue("https://preview.test");
   for (const [width, height] of [
     [760, 520],
     [390, 720],
@@ -679,4 +700,15 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
     "data-link-stopped",
     "true",
   );
+
+  await page.setViewportSize({ width: 760, height: 520 });
+  await openPairing();
+  const gateway = dialog.getByTestId("phone-gateway");
+  await gateway.locator("summary").click();
+  await gateway.locator("[data-add-preview]").click();
+  await gateway.getByRole("button", { name: "Save", exact: true }).click();
+  const status = dialog.locator("[data-gateway-status]");
+  await expect(status).toContainText("Quit and reopen Mesh Talk");
+  await expect(status).toBeInViewport({ ratio: 0.999 });
+  await expect(dialog.getByTestId("link-phone")).toBeDisabled();
 });

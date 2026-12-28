@@ -533,9 +533,28 @@ pub(crate) struct PhoneEndpoint {
     gateway: String,
     public_root: Option<Arc<[u8]>>,
 }
-pub(crate) type PhoneLink = tokio::sync::watch::Receiver<Option<PhoneEndpoint>>;
+pub(crate) type PhoneExclusions =
+    Arc<dyn Fn(&Node) -> Result<std::collections::HashSet<String>, String> + Send + Sync>;
+
+pub(crate) struct PhoneLink {
+    gateway: String,
+    origins: String,
+    ready: tokio::sync::watch::Receiver<Option<PhoneEndpoint>>,
+}
 
 impl NodeRuntime {
+    /// Before attachment the host can supply its local visibility projection.
+    /// It only narrows the signed directory. It cannot grant messaging access.
+    pub fn set_phone_contact_exclusions(
+        &mut self,
+        read: impl Fn(&Node) -> Result<std::collections::HashSet<String>, String>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.phone_exclusions = Some(Arc::new(read));
+    }
+
     /// The desktop host owns configuration and the installed-session barrier.
     pub fn attach_phone_gateway(
         &mut self,
@@ -584,6 +603,7 @@ impl NodeRuntime {
     {
         let gateway = https_origin(gateway)?.origin().ascii_serialization();
         let origin: PwaOrigins = app.parse()?;
+        let origins = app.to_owned();
         let app = origin
             .iter_origins()
             .next()
@@ -592,10 +612,15 @@ impl NodeRuntime {
         if self.phone_link.is_some() {
             return Err("Invalid phone listener".into());
         }
+        let exclusions = self.phone_exclusions.take();
         let advertised = gateway.clone();
         let node = self.handle();
         let (ready, state) = tokio::sync::watch::channel(None);
-        self.phone_link = Some(state);
+        self.phone_link = Some(PhoneLink {
+            gateway: gateway.clone(),
+            origins,
+            ready: state,
+        });
         let (shutdown, mut stopped) = tokio::sync::oneshot::channel();
         self.register_graceful_host_task(
             shutdown,
@@ -604,7 +629,9 @@ impl NodeRuntime {
                     _ = &mut stopped => return,
                     result = installed.wait_for(|v| *v) => if result.is_err() {return},
                 }
-                let access = Arc::new(BrowserAccess::prepare(node));
+                let mut access = BrowserAccess::prepare(node);
+                access.exclusions = exclusions;
+                let access = Arc::new(access);
                 let router = router(access.clone(), origin);
                 if let Some((public_root, serve)) = prepare(router, stopped).await {
                     let root = public_root.clone();
@@ -629,8 +656,15 @@ impl NodeRuntime {
         Ok(())
     }
 
+    /// Session configuration, including a starting or failed listener. Only
+    /// phone_gateway_origin and phone_invitation indicate actual readiness.
+    pub fn phone_gateway_configuration(&self) -> Option<(&str, &str)> {
+        let link = self.phone_link.as_ref()?;
+        Some((&link.gateway, &link.origins))
+    }
+
     pub fn phone_gateway_origin(&self) -> Option<String> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         state
             .borrow()
@@ -639,19 +673,19 @@ impl NodeRuntime {
     }
 
     pub fn phone_access(&self) -> Option<Arc<BrowserAccess>> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         Some(state.borrow().as_ref()?.access.clone())
     }
 
     pub fn phone_gateway_root(&self) -> Option<Arc<[u8]>> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         state.borrow().as_ref()?.public_root.clone()
     }
 
     pub fn phone_invitation(&self) -> Option<String> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         let current = state.borrow();
         let endpoint = current.as_ref()?;
@@ -791,7 +825,11 @@ mod tests {
         assert!(runtime.phone_gateway_origin().is_none());
         assert!(runtime.phone_invitation().is_none());
         assert!(runtime.phone_gateway_root().is_none());
-        let mut listener = runtime.phone_link.clone().unwrap();
+        assert_eq!(
+            runtime.phone_gateway_configuration(),
+            Some(("https://pc.local", app))
+        );
+        let mut listener = runtime.phone_link.as_ref().unwrap().ready.clone();
         installed.send(true).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(20), listener.changed())
             .await

@@ -200,6 +200,11 @@ function OwnedLinkDeviceDialog({
 
   const [open, setOpen] = useState(false);
   const [gatewayDraft, setGatewayDraft] = useState<GatewayDraft>({});
+  const [gateway, setGateway] = useState<GatewaySettings>();
+  const [gatewayBusy, setGatewayBusy] = useState(false);
+  const [phoneOrigins, setPhoneOrigins] = useState<string[]>([]);
+  const [phoneOrigin, setPhoneOrigin] = useState("");
+  const gatewayPanel = useRef<HTMLDetailsElement>(null);
   const [phoneTarget, setPhoneTarget] = useState("");
   const [expiredRoot, setExpiredRoot] = useState<string>();
   const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
@@ -475,7 +480,7 @@ function OwnedLinkDeviceDialog({
         return;
       if (phone) {
         if (!QRCodeSVG.loaded()) throw new Error(t("common.loadFailed"));
-        const url = await chat.startPhoneLinking();
+        const issued = await chat.startPhoneLinking();
         started = true;
         if (
           ownsSourceAccount() &&
@@ -484,7 +489,9 @@ function OwnedLinkDeviceDialog({
         ) {
           setExpiredRoot(undefined);
           setPhoneTarget("");
-          setPhoneUrl(url);
+          setPhoneOrigins(typeof issued === "string" ? [] : issued.origins);
+          setPhoneOrigin("");
+          setPhoneUrl(typeof issued === "string" ? issued : issued.url);
           displayed = true;
         }
         return;
@@ -565,8 +572,18 @@ function OwnedLinkDeviceDialog({
         openRef.current &&
         session === dialogSession.current
       ) {
-        setMsgIsError(true);
-        setMsg(errorMessage(e));
+        if (
+          phone &&
+          (errorKind(e) === "invalid-input" || errorKind(e) === "validation") &&
+          errorMessage(e).startsWith("Phone gateway unavailable") &&
+          gatewayPanel.current
+        ) {
+          gatewayPanel.current.open = true;
+          gatewayPanel.current.querySelector("summary")?.focus();
+        } else {
+          setMsgIsError(true);
+          setMsg(errorMessage(e));
+        }
       }
     } finally {
       if (started && !displayed && ownsSourceAccount()) await stopLinking();
@@ -702,7 +719,13 @@ function OwnedLinkDeviceDialog({
   const fingerprint = phoneUrl?.match(
     /&tls=1\.[vu]\.\d+\.\d+\.([a-f0-9]{64})(?:&|$)/,
   )?.[1];
-  if (phoneUrl)
+  // The one-time invitation and its expiry belong to the gateway. Changing
+  // the installation only changes the page that receives the fragment.
+  const selectedUrl =
+    phoneUrl && phoneOrigin && phoneOrigins.includes(phoneOrigin)
+      ? phoneOrigin + phoneUrl.slice(new URL(phoneUrl).origin.length)
+      : phoneUrl;
+  if (phoneUrl && selectedUrl)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
@@ -717,6 +740,22 @@ function OwnedLinkDeviceDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="phone-pairing-code flex min-w-0 flex-col items-center gap-3 text-center">
+            {phoneOrigins.length > 1 && (
+              <AppSelect
+                aria-label={t("linkDevice.gatewayOrigin")}
+                className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+                value={phoneOrigin || phoneOrigins[0]}
+                onChange={(e) => setPhoneOrigin(e.target.value)}
+              >
+                {phoneOrigins.map((origin) => (
+                  <option key={origin} value={origin}>
+                    {origin === previewOrigin
+                      ? t("linkDevice.gatewayPreview")
+                      : new URL(origin).host}
+                  </option>
+                ))}
+              </AppSelect>
+            )}
             {phoneContacts.length > 0 && (
               <AppSelect
                 aria-label={t("linkDevice.phoneTarget")}
@@ -735,7 +774,9 @@ function OwnedLinkDeviceDialog({
             <QRCodeSVG
               data-testid="phone-qr"
               value={
-                eligibleTarget ? phoneUrl + "&to=" + eligibleTarget : phoneUrl
+                eligibleTarget
+                  ? selectedUrl + "&to=" + eligibleTarget
+                  : selectedUrl
               }
               size={rootHash ? 387 : 340}
               minVersion={rootHash ? 26 : 15}
@@ -820,7 +861,14 @@ function OwnedLinkDeviceDialog({
         )}
         {!code && (
           <Button
-            disabled={busy || creatingCode || syncBusy}
+            disabled={
+              busy ||
+              creatingCode ||
+              syncBusy ||
+              gatewayBusy ||
+              !!gateway?.restartRequired ||
+              (!!gateway && !gateway.running)
+            }
             aria-busy={creatingPhone}
             data-testid="link-phone"
             onClick={() => void showCode(true)}
@@ -839,6 +887,11 @@ function OwnedLinkDeviceDialog({
         {!code && (
           <PhoneGateway
             owner={owner}
+            panel={gatewayPanel}
+            snapshot={gateway}
+            setValue={setGateway}
+            busy={gatewayBusy}
+            setBusy={setGatewayBusy}
             draft={gatewayDraft}
             setDraft={setGatewayDraft}
             clearSaved={(saved) =>
@@ -1434,27 +1487,71 @@ function OwnedLinkDeviceDialog({
   );
 }
 
-type GatewayDraft = { host?: string; origin?: string };
+const productionOrigin = "https://octopusgarage.github.io";
+const previewOrigin =
+  "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
+type GatewayDraft = { host?: string; sites?: string[] };
+type GatewaySettings = Awaited<ReturnType<typeof chat.phoneGatewaySettings>>;
+
+// Only accept the origin or the installation URL. Avoid silently granting
+// a whole site when an unrelated path, credentials or an invitation was pasted.
+function trustedOrigin(value: string) {
+  const text = value.trim();
+  if (!/^https:\/\/[^/?#@*%,\s\\]+(?:\/mesh-talk\/pwa)?\/?$/i.test(text))
+    return "";
+  try {
+    const { origin } = new URL(text);
+    return /[*,]/.test(origin) ? "" : origin;
+  } catch {
+    return "";
+  }
+}
 function PhoneGateway({
   owner,
+  panel,
+  snapshot,
+  setValue,
+  busy,
+  setBusy,
   draft,
   setDraft,
   clearSaved,
 }: {
   owner: string;
+  panel: React.RefObject<HTMLDetailsElement | null>;
+  snapshot: GatewaySettings | undefined;
+  setValue: (next: GatewaySettings | undefined) => void;
+  busy: boolean;
+  setBusy: (next: boolean) => void;
   clearSaved: (saved: GatewayDraft) => void;
   draft: GatewayDraft;
   setDraft: (next: GatewayDraft) => void;
 }) {
   const { t } = useTranslation();
   const expanded = useRef(false);
-  const [snapshot, setValue] =
-    useState<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
   const value = snapshot && { ...snapshot, ...draft };
-  const [busy, setBusy] = useState(false);
+  const sites =
+    draft.sites ?? (snapshot?.origin || productionOrigin).split(",");
+  const origins = sites.map(trustedOrigin);
+  const valid =
+    origins.every(Boolean) &&
+    new Set(origins).size === origins.length &&
+    origins.join(",").length <= 2048;
+  const setSites = (sites: string[]) => setDraft({ ...draft, sites });
+  const restart =
+    snapshot?.restartRequired ??
+    (snapshot && !snapshot.managed && snapshot.enabled !== snapshot.running);
+  const status = restart
+    ? t("linkDevice.gatewayRestart")
+    : snapshot?.running
+      ? t("linkDevice.gatewayReady")
+      : snapshot?.enabled || snapshot?.managed
+        ? t("linkDevice.gatewayStopped")
+        : snapshot
+          ? t("linkDevice.gatewaySetup")
+          : "";
   const [notice, setNotice] = useState("");
   const [selected, select] = useState("");
-  const panel = useRef<HTMLDetailsElement>(null);
   const previousDevice = useRef("");
   useEffect(() => {
     const root = panel.current;
@@ -1470,7 +1567,7 @@ function PhoneGateway({
       (source ?? root.querySelector("summary"))?.focus();
     }
     previousDevice.current = selected;
-  }, [selected]);
+  }, [panel, selected]);
   async function revoke(device: string) {
     if (!value || busy) return;
     setBusy(true);
@@ -1504,8 +1601,12 @@ function PhoneGateway({
       const saved = await chat.phoneGatewaySettings(owner, change);
       setValue(saved);
       if (change) {
-        if (change[0]) clearSaved(draft);
-        setNotice(t("linkDevice.gatewayRestart"));
+        clearSaved(draft);
+        if (saved.restartRequired ?? saved.enabled !== saved.running) {
+          const summary = panel.current?.querySelector("summary");
+          summary?.focus();
+          summary?.scrollIntoView?.({ block: "center" });
+        } else setNotice(t("linkDevice.gatewaySaved"));
       }
     } catch (error) {
       if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
@@ -1514,124 +1615,206 @@ function PhoneGateway({
     }
   }
   return (
-    <details
-      ref={panel}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && selected && !busy) {
-          event.preventDefault();
-          event.stopPropagation();
-          select("");
-        }
-      }}
-      data-testid="phone-gateway"
-      className="text-sm"
-      onToggle={(event) => {
-        if (expanded.current === event.currentTarget.open) return;
-        expanded.current = event.currentTarget.open;
-        if (expanded.current && !busy) {
-          select("");
-          setValue(undefined);
-          void update();
-        }
-      }}
-    >
-      <DisclosureSummary className="cursor-pointer py-1">
-        {t("linkDevice.gateway")}
-      </DisclosureSummary>
-      {value?.managed ? (
-        <p>{t("linkDevice.gatewayManaged")}</p>
-      ) : (
-        value && (
-          <div className="grid gap-2 py-2">
-            <p>{t("linkDevice.gatewayHelp")}</p>
-            <label>
-              {t("linkDevice.gatewayHost")}
-              <Input
-                value={value.host}
-                disabled={busy}
-                placeholder="computer.local"
-                onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-              />
-            </label>
-            <label>
-              {t("linkDevice.gatewayOrigin")}
-              <Input
-                value={value.origin}
-                disabled={busy}
-                placeholder="https://chat.example.org"
-                onChange={(e) => setDraft({ ...draft, origin: e.target.value })}
-              />
-            </label>
-            <div className="flex gap-2">
-              <Button
-                disabled={busy || !value.host.trim() || !value.origin.trim()}
-                onClick={() =>
-                  void update([
-                    value.host.trim().toLowerCase(),
-                    value.origin.trim(),
-                  ])
-                }
-              >
-                {t("common.save")}
-              </Button>
-              {value.enabled && (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void update(["", ""])}
-                >
-                  {t("linkDevice.gatewayOff")}
-                </Button>
-              )}
-            </div>
-          </div>
-        )
+    <>
+      {status && (
+        <p
+          data-gateway-status=""
+          role="status"
+          className={
+            restart || !snapshot?.running
+              ? "rounded-md bg-muted px-3 py-2 text-sm font-medium"
+              : "text-sm text-muted-foreground"
+          }
+        >
+          {status}
+        </p>
       )}
-      {value?.phones?.map((device) => (
-        <div key={device} className="flex flex-wrap items-center gap-2 py-2">
-          <code className="break-all">{device}</code>
-          {selected === device ? (
-            <>
-              <Button
-                disabled={busy}
-                variant="destructive"
-                aria-label={t("linkDevice.gatewayRevoke") + " · " + device}
-                onClick={() => void revoke(device)}
-              >
-                {t("linkDevice.gatewayRevoke")}
-              </Button>
+      <details
+        ref={panel}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && selected && !busy) {
+            event.preventDefault();
+            event.stopPropagation();
+            select("");
+          }
+        }}
+        data-testid="phone-gateway"
+        className="text-sm"
+        onToggle={(event) => {
+          if (expanded.current === event.currentTarget.open) return;
+          expanded.current = event.currentTarget.open;
+          if (expanded.current && !busy) {
+            select("");
+            void update();
+          }
+        }}
+      >
+        <DisclosureSummary className="cursor-pointer py-1">
+          {t("linkDevice.gateway")}
+        </DisclosureSummary>
+        {value?.managed ? (
+          <p>{t("linkDevice.gatewayManaged")}</p>
+        ) : (
+          value && (
+            <div className="grid gap-2 py-2">
+              <p>{t("linkDevice.gatewayHelp")}</p>
+              <label>
+                {t("linkDevice.gatewayHost")}
+                <Input
+                  value={value.host}
+                  disabled={busy}
+                  placeholder="computer.local"
+                  onChange={(e) => setDraft({ ...draft, host: e.target.value })}
+                />
+              </label>
+              <fieldset className="grid min-w-0 gap-2">
+                <legend>{t("linkDevice.gatewayOrigin")}</legend>
+                {sites.map((site, index) => (
+                  <div className="flex min-w-0 gap-2" key={index}>
+                    <Input
+                      className="min-w-0"
+                      aria-label={
+                        t("linkDevice.gatewayOrigin") + " " + (index + 1)
+                      }
+                      value={site}
+                      disabled={busy}
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      placeholder="https://chat.example.org"
+                      onChange={(e) =>
+                        setSites(
+                          sites.map((entry, i) =>
+                            i === index ? e.target.value : entry,
+                          ),
+                        )
+                      }
+                    />
+                    {sites.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        data-remove-origin=""
+                        disabled={busy}
+                        aria-label={
+                          t("common.remove") + " " + (site || String(index + 1))
+                        }
+                        onClick={() =>
+                          setSites(sites.filter((_, i) => i !== index))
+                        }
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                {sites.length < 8 && (
+                  <div className="flex flex-wrap gap-2">
+                    {!origins.includes(previewOrigin) && (
+                      <Button
+                        data-add-preview=""
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setSites([...sites, previewOrigin])}
+                      >
+                        {t("linkDevice.gatewayPreview")}
+                      </Button>
+                    )}
+                    <Button
+                      data-add-origin=""
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || !valid}
+                      onClick={() => setSites([...sites, ""])}
+                    >
+                      {t("linkDevice.gatewayAdd")}
+                    </Button>
+                  </div>
+                )}
+                {!valid && <p role="alert">{t("linkDevice.gatewayInvalid")}</p>}
+                {valid &&
+                  sites.some((site, i) => site.trim() !== origins[i]) && (
+                    <p className="break-all">{origins.join(" · ")}</p>
+                  )}
+              </fieldset>
+              <div className="flex gap-2">
+                <Button
+                  disabled={busy || !value.host.trim() || !valid}
+                  onClick={() =>
+                    void update([
+                      value.host.trim().toLowerCase(),
+                      origins.join(","),
+                    ])
+                  }
+                >
+                  {t("common.save")}
+                </Button>
+                {value.enabled && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void update(["", ""])}
+                  >
+                    {t("linkDevice.gatewayOff")}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )
+        )}
+        {value?.phones?.map((device) => (
+          <div key={device} className="flex flex-wrap items-center gap-2 py-2">
+            <code className="break-all">{device}</code>
+            {selected === device ? (
+              <>
+                <Button
+                  disabled={busy}
+                  variant="destructive"
+                  aria-label={t("linkDevice.gatewayRevoke") + " · " + device}
+                  onClick={() => void revoke(device)}
+                >
+                  {t("linkDevice.gatewayRevoke")}
+                </Button>
+                <Button
+                  disabled={busy}
+                  variant="outline"
+                  data-cancel-revoke=""
+                  onClick={() => select("")}
+                >
+                  {t("common.cancel")}
+                </Button>
+              </>
+            ) : (
               <Button
                 disabled={busy}
                 variant="outline"
-                data-cancel-revoke=""
-                onClick={() => select("")}
+                aria-label={t("common.remove") + " · " + device}
+                data-revoke-device={device}
+                onClick={() => select(device)}
               >
-                {t("common.cancel")}
+                {t("common.remove")}
               </Button>
-            </>
-          ) : (
-            <Button
-              disabled={busy}
-              variant="outline"
-              aria-label={t("common.remove") + " · " + device}
-              data-revoke-device={device}
-              onClick={() => select(device)}
-            >
-              {t("common.remove")}
+            )}
+          </div>
+        ))}
+        <p role="status">
+          {busy
+            ? t("common.loading")
+            : notice ||
+              (value?.running && !value.phones && !restart
+                ? t("linkDevice.gatewayUnknown")
+                : "")}
+        </p>
+        {!busy &&
+          (!value ||
+            (!value.running && (value.enabled || value.managed) && !restart) ||
+            (value.running && !value.phones && !restart)) && (
+            <Button variant="outline" onClick={() => void update()}>
+              {t("contactVisibility.retry")}
             </Button>
           )}
-        </div>
-      ))}
-      <p role="status">
-        {busy
-          ? t("common.loading")
-          : notice || (!value?.phones ? t("linkDevice.gatewayUnknown") : "")}
-      </p>
-      {!busy && !value?.phones && (
-        <Button variant="outline" onClick={() => void update()}>
-          {t("contactVisibility.retry")}
-        </Button>
-      )}
-    </details>
+      </details>
+    </>
   );
 }

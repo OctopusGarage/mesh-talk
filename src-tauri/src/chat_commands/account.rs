@@ -152,7 +152,8 @@ pub async fn start_phone_linking(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     password: Option<String>,
-) -> Result<String, CommandError> {
+    include_origins: Option<bool>,
+) -> Result<serde_json::Value, CommandError> {
     let admission = RuntimeAdmission::capture_current(&app, &state)?
         .verify_identity(password, "link a phone to Mesh Talk")
         .await?;
@@ -182,7 +183,14 @@ pub async fn start_phone_linking(
                     URL_SAFE_NO_PAD.encode(&root)
                 ));
             }
-            Ok(url)
+            // Only offer the origins actually accepted by this listener, never
+            // an unsaved draft or a configuration waiting for restart.
+            if include_origins == Some(true) {
+                let (_, origins) = rt.phone_gateway_configuration().ok_or_else(unavailable)?;
+                Ok(serde_json::json!({"url": url, "origins": origins.split(',').collect::<Vec<_>>() }))
+            } else {
+                Ok(url.into())
+            }
         })
         .await
 }

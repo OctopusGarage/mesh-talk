@@ -2626,6 +2626,15 @@ Defer dependent writes until admission succeeds. In the public office quota
 test, query bridge inventory after a rejected phone deposit to verify that
 the transaction published no new route.
 
+A status change can resize a scroll viewport without changing the rows.
+Capture the reading position before inserting a notice. Keep a pinned tail
+visible and leave readers of older messages in place. Repeat the same
+failure and assert zero visible text replacements, then recover while
+scrolled up. Keep transient gesture styles out of message comparisons.
+Finish an unchanged read between touch movement and release and verify
+that the original bubble completes the quote, as in the
+[phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
+
 Separate refresh failure from loss of already published content. The
 [history owner](../frontend/src/store/conversationHistory.ts) retries only
 typed checkpoint conflicts within the original deadline and rechecks session,

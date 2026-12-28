@@ -1838,6 +1838,10 @@ main[data-view="chat"] #settings {
 main[data-view="chat"] #route-bar {
   display: contents;
 }
+/* Automatic inbox checks must not flash the manual refresh control. */
+:is(#refresh, #reload-contacts)[data-automatic]:disabled {
+  opacity: 1;
+}
 header #route-bar #refresh {
   grid-area: 1/5/3/6;
   margin: 0;

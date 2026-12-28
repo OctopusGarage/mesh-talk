@@ -1326,6 +1326,198 @@ it("retains only the public root fingerprint after the phone code expires", asyn
   expect(dialog()!.querySelector('[data-testid="link-phone"]')).not.toBeNull();
 });
 
+it("guides a new user to the gateway when the host cannot issue an invitation", async () => {
+  await QRCodeSVG.warm();
+  vi.spyOn(chat, "startPhoneLinking").mockRejectedValue({
+    kind: "invalid-input",
+    message:
+      "Phone gateway unavailable. Configure the desktop HTTPS gateway first.",
+  });
+  vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+    enabled: false,
+    running: false,
+    host: "pc.local",
+    origin: "",
+  });
+  await render();
+  await open();
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    "[data-testid=phone-gateway]",
+  )!;
+  expect(panel.open).toBe(true);
+  await act(async () => {
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewaySetup"));
+  expect(dialog()!.textContent).not.toContain("Phone gateway unavailable");
+});
+
+it("offers only the active hosts for a single QR and keeps the original expiry", async () => {
+  await QRCodeSVG.warm();
+  vi.useFakeTimers();
+  const origins = ["https://app.test", "https://preview.test"];
+  const issue = vi.spyOn(chat, "startPhoneLinking").mockResolvedValue({
+    url: origins[0] + "/mesh-talk/pwa/#link=private",
+    origins,
+  });
+  await render();
+  await open();
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  const site = dialog()!.querySelector<HTMLSelectElement>("select")!;
+  expect([...site.options].map((o) => o.value)).toEqual(origins);
+  const qr = () => dialog()!.querySelector("[data-testid=phone-qr]")?.outerHTML;
+  const original = qr();
+  act(() => {
+    vi.advanceTimersByTime(60000);
+  });
+  act(() => {
+    site.value = origins[1];
+    site.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(qr()).toBeDefined();
+  expect(qr()).not.toBe(original);
+  expect(issue).toHaveBeenCalledOnce();
+  expect(dialog()!.textContent).not.toContain("#link=");
+  act(() => {
+    vi.advanceTimersByTime(60001);
+  });
+  expect(qr()).toBeUndefined();
+});
+
+it("offers production first, adds preview explicitly and keeps restart visible after collapsing", async () => {
+  const host = "desk.local";
+  const production = "https://octopusgarage.github.io";
+  const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
+  const settings = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce({ enabled: false, running: false, host, origin: "" })
+    .mockResolvedValue({
+      enabled: true,
+      running: false,
+      host,
+      origin: production + "," + preview,
+      restartRequired: true,
+    });
+  await render();
+  await open();
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  const toggle = (open: boolean) =>
+    act(async () => {
+      panel.open = open;
+      panel.dispatchEvent(new Event("toggle"));
+    });
+  await toggle(true);
+  const sites = () =>
+    [...panel.querySelectorAll("input")].slice(1).map((e) => e.value);
+  expect(sites()).toEqual([production]);
+  await act(async () =>
+    panel.querySelector<HTMLButtonElement>("[data-add-preview]")!.click(),
+  );
+  expect(sites()).toEqual([production, preview]);
+  expect(settings).toHaveBeenCalledTimes(1);
+  const save = () =>
+    [...panel.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t("common.save"),
+    )!;
+  await act(async () =>
+    panel.querySelector<HTMLButtonElement>("[data-add-origin]")!.click(),
+  );
+  expect(save().disabled).toBe(true);
+  await act(async () =>
+    panel
+      .querySelectorAll<HTMLButtonElement>("[data-remove-origin]")[2]
+      .click(),
+  );
+  await act(async () => save().click());
+  expect(settings).toHaveBeenLastCalledWith("owner-a", [
+    host,
+    production + "," + preview,
+  ]);
+  await toggle(false);
+  expect(
+    dialog()!.querySelector("[data-gateway-status]")!.textContent,
+  ).toContain(i18n.t("linkDevice.gatewayRestart"));
+  expect(
+    dialog()!.querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
+      .disabled,
+  ).toBe(true);
+  expect(panel.textContent).not.toContain(i18n.t("linkDevice.gatewayUnknown"));
+});
+
+it("normalizes trusted installation URLs and rejects duplicate, ambiguous or private links", async () => {
+  const current = {
+    host: "desk.local",
+    enabled: true,
+    running: true,
+    origin: "https://app.test",
+  };
+  const settings = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(current)
+    .mockResolvedValue({
+      ...current,
+      origin: current.origin + ",https://preview.test:8443",
+      restartRequired: true,
+    });
+  await render();
+  await open();
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  await act(async () =>
+    panel.querySelector<HTMLButtonElement>("[data-add-origin]")!.click(),
+  );
+  const input = panel.querySelectorAll("input")[2];
+  const typeSite = (text: string) =>
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const save = [...panel.querySelectorAll("button")].find(
+    (button) => button.textContent === i18n.t("common.save"),
+  )!;
+  for (const site of [
+    "https://APP.test:443/mesh-talk/pwa/",
+    "https://preview.test/mesh-talk/pwa/#link=private",
+    "https://preview.test/other",
+    "http://preview.test",
+    "https://user@preview.test",
+    "https://%2A.test",
+    "https://a.test,https://b.test",
+  ]) {
+    typeSite(site);
+    expect(save.disabled, site).toBe(true);
+  }
+  expect(settings).toHaveBeenCalledOnce();
+  typeSite(" https://PREVIEW.test:8443/mesh-talk/pwa/ ");
+  await act(async () => save.click());
+  expect(settings).toHaveBeenLastCalledWith("owner-a", [
+    current.host,
+    "https://app.test,https://preview.test:8443",
+  ]);
+  expect(
+    dialog()!.querySelector("[data-gateway-status]")!.textContent,
+  ).toContain(i18n.t("linkDevice.gatewayRestart"));
+});
+
 it("loads LAN access on demand and disables only this owner's listener on restart", async () => {
   const saved = {
     managed: false,
@@ -1360,7 +1552,9 @@ it("loads LAN access on demand and disables only this owner's listener on restar
   )!;
   await act(async () => disable.click());
   expect(settings).toHaveBeenLastCalledWith("owner-a", ["", ""]);
-  expect(panel.textContent).toContain(i18n.t("linkDevice.gatewayRestart"));
+  expect(
+    dialog()!.querySelector("[data-gateway-status]")!.textContent,
+  ).toContain(i18n.t("linkDevice.gatewayRestart"));
 });
 
 it("requires confirmation before revoking a launcher-managed phone", async () => {

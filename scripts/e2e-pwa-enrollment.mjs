@@ -188,46 +188,46 @@ try {
 
   let staleStyle = true,
     nextBuild = false;
-  const origin = await listen(
-    createServer(tls, async (req, res) => {
-      const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
-      if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
-      if (match[1] === "index.html") {
-        return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
-      }
-      const name = match[1] || "index.html";
-      const types = {
-        js: "application/javascript",
-        wasm: "application/wasm",
-        txt: "text/plain",
-        css: "text/css",
-        html: "text/html",
-        png: "image/png",
-        webmanifest: "application/manifest+json",
-        svg: "image/svg+xml",
-      };
-      try {
-        const body =
-          staleStyle && name === "chat.css"
-            ? "/* previous deployment */"
-            : await readFile(join(dir, "site", "pwa", name));
-        res
-          .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
-          .end(
-            nextBuild && name === "sw.js"
-              ? body
-                  .toString()
-                  .replace(
-                    'const cacheName = prefix + "',
-                    'const cacheName = prefix + "next-',
-                  )
-              : body,
-          );
-      } catch {
-        res.writeHead(404).end();
-      }
-    }),
-  );
+  async function serveInstallation(req, res) {
+    const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
+    if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
+    if (match[1] === "index.html") {
+      return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
+    }
+    const name = match[1] || "index.html";
+    const types = {
+      js: "application/javascript",
+      wasm: "application/wasm",
+      txt: "text/plain",
+      css: "text/css",
+      html: "text/html",
+      png: "image/png",
+      webmanifest: "application/manifest+json",
+      svg: "image/svg+xml",
+    };
+    try {
+      const body =
+        staleStyle && name === "chat.css"
+          ? "/* previous deployment */"
+          : await readFile(join(dir, "site", "pwa", name));
+      res
+        .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
+        .end(
+          nextBuild && name === "sw.js"
+            ? body
+                .toString()
+                .replace(
+                  'const cacheName = prefix + "',
+                  'const cacheName = prefix + "next-',
+                )
+            : body,
+        );
+    } catch {
+      res.writeHead(404).end();
+    }
+  }
+  const origin = await listen(createServer(tls, serveInstallation));
+  const previewOrigin = await listen(createServer(tls, serveInstallation));
   const rollout = await browser.newContext(contextOptions);
   try {
     const page = await rollout.newPage();
@@ -677,7 +677,7 @@ try {
         "--pwa-url",
         gateway,
         "--pwa-origin",
-        origin + ",https://second.example.org",
+        origin + "," + previewOrigin,
       ],
       {
         stdio: ["pipe", "pipe", "inherit"],
@@ -1609,6 +1609,10 @@ try {
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
   await page.locator("#recent").waitFor();
+  await page.locator("#people-tab").click();
+  assert.ok(await page.locator("#recent").isHidden(), "A removed contact remained in Contacts");
+  await page.locator("#chats-tab").click();
+  await page.locator("#recent").waitFor();
   await search.fill("other name");
   assert.ok(await page.locator("#no-results").isHidden());
   await page.locator("#clear-search").click();
@@ -2068,6 +2072,39 @@ try {
       document.querySelector("main").clientHeight <= 380
     );
   });
+  // A failed foreground check adds a line above the editor. At the
+  // bottom, keep the last receipt in view. Identical checks stay silent.
+  const checkReplies = async () => {
+    await page.locator("#refresh").click();
+    await page.locator("#refresh:enabled").waitFor();
+  };
+  const gap = () => page.locator("#history").evaluate((el) =>
+    el.scrollHeight - el.clientHeight - el.scrollTop);
+  await page.locator("#history").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  challengeStatus = 503;
+  try {
+    await checkReplies();
+    await page.locator("#send-status").filter({ hasText: /503/ }).waitFor();
+    assert.ok(Math.abs(await gap()) <= 1, "Connection notice obscured the latest receipt");
+    await page.evaluate(() => {
+      window.chatMutations = 0;
+      window.chatObserver = new MutationObserver((records) => window.chatMutations += records.length);
+      for (const el of document.querySelectorAll("#reply-list, #send-status, #forwarding, #subtitle"))
+        window.chatObserver.observe(el, { childList:true, characterData:true, subtree:true });
+    });
+    await checkReplies();
+    assert.equal(await page.evaluate(() => {
+      window.chatObserver.disconnect();
+      return window.chatMutations;
+    }), 0, "Unchanged checks rewrote visible chat content");
+    await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  } finally {
+    challengeStatus = 0;
+  }
+  await checkReplies();
+  assert.equal(await page.locator("#send-status").textContent(), "");
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  console.log("Passed stable chat checks, pinned receipts and scrolled recovery.");
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
   await page.locator("#reply-list button").first().focus();
@@ -2186,9 +2223,9 @@ try {
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
   // Exercise the gesture state machine in both engines without OS touch synthesis.
-  const swipe = (dy, cancel = false, reverse = false) =>
+  const swipe = (dy, cancel = false, reverse = false, hold = false) =>
     incomingBubble.evaluate(
-      (node, { dy, cancel, reverse }) => {
+      (node, { dy, cancel, reverse, hold }) => {
         function emit(type, x, y) {
           const event = new Event(type, { bubbles: true, cancelable: true });
           const points = [{ clientX: x, clientY: y }];
@@ -2201,9 +2238,17 @@ try {
         emit("touchstart", 140, 100);
         emit("touchmove", reverse ? 24 : 60, 100 + dy);
         if (cancel) emit("touchcancel", 60, 100);
+        if (hold) {
+          window.finishQuoteSwipe = () => {
+            delete window.finishQuoteSwipe;
+            emit("touchend", 60, 100 + dy);
+            return node.isConnected;
+          };
+          return;
+        }
         emit("touchend", 60, 100 + dy);
       },
-      { dy, cancel, reverse },
+      { dy, cancel, reverse, hold },
     );
   await checkRuntime("MT-PWA-032", "browser_runtime", async () => {
     await swipe(42);
@@ -2212,7 +2257,15 @@ try {
     assert.ok(await page.locator("#quote").isHidden());
     await swipe(0, true);
     assert.ok(await page.locator("#quote").isHidden());
-    await swipe(0);
+    // An unchanged inbox read can finish between touchmove and touchend.
+    // End the gesture on the original button, as a real touch would.
+    await page.locator("#refresh:enabled").waitFor();
+    await swipe(0, false, false, true);
+    await checkReplies();
+    assert.ok(
+      await page.evaluate(() => window.finishQuoteSwipe()),
+      "An unchanged refresh detached the active swipe target",
+    );
     await page
       .locator("#excerpt")
       .getByText("Got it, see you soon!", { exact: true })
@@ -3240,7 +3293,32 @@ try {
       assert.notEqual(a.device, b.device);
       assert.ok(a.contacts.includes(recipientId) && b.contacts.includes(recipientId));
     });
+    // Two installation origins in the same browser use the same gateway
+    // and contact source, with independent device storage and one-use codes.
+    const preview = await siblingContext.newPage();
+    const next = JSON.parse(await invite());
+    await preview.goto(previewOrigin + qr.slice(origin.length).replace(code, next.code));
+    await preview.locator("#scan-host:visible").waitFor();
+    assert.equal(preview.url(), previewOrigin + "/mesh-talk/pwa/");
+    await preview.locator("#pair button").click();
+    await preview.locator("#contacts button").filter({hasText:"Recipient"}).waitFor();
+    const primary = await projection(sibling);
+    const secondary = await projection(preview);
+    assert.equal(primary.account, secondary.account);
+    assert.notEqual(primary.device, secondary.device);
+    assert.ok(secondary.contacts.includes(recipientId));
+    assert.equal(await preview.evaluate(async () => {
+      const {savedBinding} = await import("./device.js");
+      return (await savedBinding()).gateway;
+    }), gateway);
+    await preview.close();
+    await sibling.bringToFront();
+    await sibling.locator("#reload-contacts").click();
+    await sibling.locator("#reload-contacts:enabled").waitFor();
+    assert.equal((await projection(sibling)).device, primary.device);
+    assert.ok(await sibling.locator("#contacts button").filter({hasText:"Recipient"}).isVisible());
     console.log("Passed independent phones sharing the verified desktop directory.");
+    console.log("Passed simultaneous PWA origins with one desktop and separate device keys.");
   } finally {
     await siblingContext.close();
     await page.bringToFront();

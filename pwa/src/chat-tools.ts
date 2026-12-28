@@ -211,7 +211,10 @@ export function chatTools(
           !term &&
           !row.classList.contains("has-preview"));
     $("recent").hidden =
-      !key || !included($("recent")) || !matches($("recent"));
+      !key ||
+      (directory && !$("recent").hasAttribute("data-listed")) ||
+      !included($("recent")) ||
+      !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
     const ready = $("contact-hint").dataset.state === "ready";
     const empty = $("scope-empty");
@@ -286,10 +289,24 @@ export function chatTools(
   let swipe:
     | { bubble: HTMLButtonElement; x: number; y: number; minX: number }
     | undefined;
+  function clearDrag(bubble: HTMLButtonElement) {
+    bubble.style.removeProperty("--drag");
+    bubble.classList.remove("quote-ready", "tracking-quote");
+    if (!bubble.style.length) bubble.removeAttribute("style");
+    if (!bubble.classList.length) bubble.removeAttribute("class");
+  }
   function resetSwipe() {
-    swipe?.bubble.style.removeProperty("--drag");
-    swipe?.bubble.classList.remove("quote-ready", "tracking-quote");
+    if (swipe) clearDrag(swipe.bubble);
     swipe = undefined;
+  }
+  // Only the active bubble has temporary gesture styling. Compare a clean
+  // copy of that row so an unchanged read cannot detach the touch target.
+  function sameRow(current: Element, next: Element) {
+    if (current.isEqualNode(next)) return true;
+    if (swipe?.bubble.parentElement !== current) return false;
+    const copy = current.cloneNode(true) as Element;
+    clearDrag(copy.querySelector("button")!);
+    return copy.isEqualNode(next);
   }
   list.addEventListener(
     "touchstart",
@@ -470,6 +487,7 @@ export function chatTools(
     filter,
     match,
     nearEnd,
+    sameRow,
     localize,
     update,
     enter(nextKey: ChatKey) {

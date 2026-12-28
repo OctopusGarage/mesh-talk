@@ -646,6 +646,7 @@ function show(next: string) {
   $("contacts").replaceChildren();
   $("recent-suffix").hidden = true;
   $("recent").hidden = !recipient;
+  $("recent").removeAttribute("data-listed");
   $("recent").classList.toggle(
     "draft",
     !!recipient && drafts.has(chatKey(recipient)),
@@ -701,12 +702,29 @@ function show(next: string) {
   }
 }
 let presenceTimer: number | undefined;
-function connection() {
+function connection(presence?: boolean | number) {
   clearTimeout(presenceTimer);
   panel.refresh();
-  $("subtitle").textContent = navigator.onLine
-    ? t("Direct chat", "私聊")
-    : t("Offline", "离线");
+  const remaining = typeof presence === "number" ? presence - Date.now() : 0;
+  const label =
+    !navigator.onLine || presence === false
+      ? t("Offline", "离线")
+      : presence === true || remaining > 0
+        ? t("Online", "在线")
+        : t("Direct chat", "私聊");
+  const subtitle = $("subtitle");
+  if (subtitle.textContent !== label) subtitle.textContent = label;
+  if (remaining > 0) presenceTimer = setTimeout(connection, remaining);
+}
+
+// A connection notice shares the editor's layout. Measure before changing
+// its height, and never pull a reader out of search or older messages.
+function chatStatus(text: string) {
+  if (status.textContent === text) return;
+  const follow = screen === "chat" && $("lookup").hidden && tools.nearEnd();
+  status.textContent = text;
+  if (follow) $("history").scrollTop = $("history").scrollHeight;
+  if (screen === "chat") tools.update();
 }
 function gatewayProblem({ path, status }: GatewayError) {
   const sending = path === "/v1/submit" || path === "/v1/account-chat";
@@ -757,10 +775,14 @@ function describe(error: unknown, office = false) {
       "无法验证加密数据。请保留配对，重新同步。",
     );
   const reason = error.message;
-  if (office && reason === "Post office declined the request (403)")
+  if (
+    office &&
+    (httpStatus(error) === 403 ||
+      reason === "Post office declined the request (403)")
+  )
     return t(
-      "Check account access with the office operator. Older offices may require mailbox access. (403)",
-      "请联系邮局管理员核对账号权限。旧版邮局可能需要单独授权邮箱。(403)",
+      "Ask the office operator to check account and mailbox access (403). Keep your pairing and certificate.",
+      "邮局拒绝访问（403）。请联系邮局管理员核对账号和邮箱权限，无需重新配对或安装证书。",
     );
   if (office && reason === "Post office declined the request (429)")
     return t(
@@ -1339,7 +1361,7 @@ $("recent").onclick = async () => {
     if (retry.hidden) checkOnOpen();
     else schedule();
   } catch (error) {
-    if (recipient === target) status.textContent = describe(error);
+    if (recipient === target) chatStatus(describe(error));
   }
 };
 let scanned: Scan | undefined,
@@ -1584,7 +1606,7 @@ function orderContacts() {
   if (rows.some((row, i) => contactList.children[i] !== row))
     contactList.replaceChildren(...rows);
 }
-reloadContacts.onclick = loadContacts;
+reloadContacts.onclick = () => loadContacts();
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new Map<string, number>();
@@ -1677,14 +1699,7 @@ function scheduleLease() {
         (until) => {
           observe(peer.account, until);
           showOnline();
-          if (active() && officeRoute) {
-            $("subtitle").textContent = t("Online", "在线");
-            clearTimeout(presenceTimer);
-            presenceTimer = setTimeout(
-              connection,
-              Math.max(1, until - Date.now()),
-            );
-          }
+          if (active() && officeRoute) connection(until);
         },
       ).catch(() => {});
     }
@@ -1867,20 +1882,26 @@ async function applyDirectory(
   if (desktopsChanged && dialog.open && priorHints === shownHints)
     void showTrust();
 }
-async function loadContacts() {
+async function loadContacts(background = false) {
   const view = ++contactView;
-  // Keep the last verified rows visible while the directory is in flight.
-  // They cannot select a stale recipient or start another request.
-  for (const row of contactList.querySelectorAll("button")) row.disabled = true;
-  reloadContacts.disabled = true;
-  $("contacts").setAttribute("aria-busy", "true");
-  $("clear-search").hidden = $("no-results").hidden = true;
-  $("recipient-status").textContent = "";
   const hint = $("contact-hint");
-  hint.dataset.state = "loading";
-  hint.classList.remove("directory-label");
-  hint.hidden = false;
-  hint.textContent = t("Loading contacts…", "正在加载联系人…");
+  const quiet =
+    background && ["ready", "empty"].includes(hint.dataset.state ?? "");
+  reloadContacts.toggleAttribute("data-automatic", quiet);
+  reloadContacts.disabled = true;
+  if (!quiet) {
+    // Manual refresh keeps verified rows visible, but waits for the new
+    // directory before letting the user select one.
+    for (const row of contactList.querySelectorAll("button"))
+      row.disabled = true;
+    contactList.setAttribute("aria-busy", "true");
+    $("clear-search").hidden = $("no-results").hidden = true;
+    $("recipient-status").textContent = "";
+    hint.dataset.state = "loading";
+    hint.classList.remove("directory-label");
+    hint.hidden = false;
+    hint.textContent = t("Loading contacts…", "正在加载联系人…");
+  }
   try {
     let contacts: Contact[],
       fromOffice = false,
@@ -1888,7 +1909,12 @@ async function loadContacts() {
     const binding = required(linked);
     const key = "directory/" + hex(binding.certificate.signature);
     const guard = () => {
-      if (binding !== linked || view !== contactView || document.hidden)
+      if (
+        binding !== linked ||
+        view !== contactView ||
+        document.hidden ||
+        (quiet && contactList.inert)
+      )
         throw new DOMException("Inactive", "AbortError");
     };
     const local = await directoryForRefresh<Directory>(key);
@@ -1931,7 +1957,51 @@ async function loadContacts() {
       cached = true;
     }
     guard();
+    await loadRecents();
+    guard();
     const current = contacts.find((p) => p.account === recipient?.account);
+    const recent = $("recent");
+    const listed = !!current && current.device === recipient?.device;
+    // A recent conversation can outlive its directory row. A different
+    // certified device for that account must keep its own keys and history.
+    const peers = contacts.filter((peer) => !listed || peer !== current);
+    if (
+      quiet &&
+      hint.dataset.cached === String(cached) &&
+      hint.dataset.office === String(fromOffice) &&
+      recent.hasAttribute("data-listed") === listed &&
+      contactList.childElementCount === peers.length
+    ) {
+      const byAccount = new Map(contacts.map((peer) => [peer.account, peer]));
+      const same = (peer?: Contact) => {
+        const next = peer && byAccount.get(peer.account);
+        return (
+          !!peer &&
+          !!next &&
+          peer.device === next.device &&
+          peer.name === next.name &&
+          peer.avatarRevision === next.avatarRevision &&
+          peer.avatar === next.avatar &&
+          hex(peer.public.x25519_pub) === hex(next.public.x25519_pub)
+        );
+      };
+      if (
+        (!listed || same(recipient)) &&
+        [...contactList.children].every((row) => same(contactPeers.get(row)))
+      ) {
+        showOnline();
+        return;
+      }
+    }
+    recent.toggleAttribute("data-listed", listed);
+    if (recipient && listed && current && current.name !== recipient.name) {
+      recipient.name = current.name;
+      required(recent.querySelector("strong")).textContent = current.name;
+      const icon = required(recent.querySelector<HTMLElement>(".avatar"));
+      icon.textContent =
+        Array.from(current.name.trim())[0]?.toUpperCase() || "?";
+      drawAvatar(icon, recipient);
+    }
     if (
       recipient &&
       current?.avatarRevision &&
@@ -1945,10 +2015,7 @@ async function loadContacts() {
       icon.querySelector("img")?.remove();
       drawAvatar(icon, recipient);
     }
-    await loadRecents();
-    previewTime($("recent"), recipient);
-    const peers = contacts.filter((peer) => peer.device !== recipient?.device);
-    if (view !== contactView) return;
+    previewTime(recent, recipient);
     hint.dataset.cached = String(cached);
     hint.dataset.office = String(fromOffice);
     hint.dataset.state = contacts.length ? "ready" : "empty";
@@ -2018,6 +2085,8 @@ async function loadContacts() {
     orderContacts();
   } catch (error) {
     if (view !== contactView) return;
+    if (error instanceof Error && error.name === "AbortError" && quiet) return;
+    $("recent").removeAttribute("data-listed");
     contactList.replaceChildren();
     hint.dataset.state = "failed";
     hint.textContent = t(
@@ -2027,8 +2096,9 @@ async function loadContacts() {
     $("recipient-status").textContent = describe(error);
   } finally {
     if (view === contactView) {
-      reloadContacts.disabled = false;
-      $("contacts").removeAttribute("aria-busy");
+      reloadContacts.disabled = contactList.inert;
+      reloadContacts.removeAttribute("data-automatic");
+      contactList.removeAttribute("aria-busy");
       tools.filter();
       if (returnDevice && screen === "choose" && rootIndex !== 2) {
         if (
@@ -2465,7 +2535,7 @@ async function restoreRetry(peer: Contact) {
 function showRetry(work: Awaited<ReturnType<typeof pendingWork>>) {
   retry.hidden = !work;
   recoveryStep = work === "ready" ? 0 : null;
-  status.textContent =
+  chatStatus(
     work === "route"
       ? t(
           "Retry pending messages using their original route.",
@@ -2478,7 +2548,8 @@ function showRetry(work: Awaited<ReturnType<typeof pendingWork>>) {
           )
         : work
           ? t("Saved messages are waiting to send.", "还有消息待发送。")
-          : "";
+          : "",
+  );
 }
 function checkOnOpen() {
   if (retry.hidden && recipient) {
@@ -2619,7 +2690,7 @@ function paint(rows: View, bottom = false, opening = false) {
   if (!$("lookup").hidden) tools.match(items);
   if (
     items.length === list.children.length &&
-    items.every((node, i) => node.isEqualNode(list.children[i]))
+    items.every((node, i) => tools.sameRow(list.children[i], node))
   )
     return;
   const focused = document.activeElement;
@@ -2634,7 +2705,7 @@ function paint(rows: View, bottom = false, opening = false) {
     for (const [index, item] of items.entries()) {
       const current = existing[index];
       if (!current) list.append(item);
-      else if (current instanceof HTMLLIElement && current.isEqualNode(item))
+      else if (current instanceof HTMLLIElement && tools.sameRow(current, item))
         items[index] = current;
       else current.replaceWith(item);
     }
@@ -2759,13 +2830,18 @@ function discoverAccountOffices() {
 }
 function setupPrompt() {
   $("setup-offices").hidden =
-    screen !== "chat" || !!backups.length || !shownHints || shownHints === "[]";
+    screen !== "chat" ||
+    !!backups.length ||
+    ((!shownHints || shownHints === "[]") &&
+      !$("hosted-office").childElementCount);
 }
 $("setup-offices").onclick = () => {
   if (sending) return;
 
   $("office-settings").open = true;
-  $("suggested-offices").scrollIntoView({ block: "start" });
+  const connect = $("hosted-office").querySelector("button");
+  (connect ?? $("suggested-offices")).scrollIntoView({ block: "center" });
+  connect?.focus({ preventScroll: true });
 };
 async function officeRequest(
   target: Contact,
@@ -2928,7 +3004,10 @@ function renderHints(hints: Suggestion[] = []) {
     setup.hidden = true;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = t("Connect · ", "接入 · ") + new URL(hint.url).host;
+    button.textContent =
+      (option === hosted
+        ? t("Connect to public post office · ", "接入公网邮局 · ")
+        : t("Connect · ", "接入 · ")) + new URL(hint.url).host;
     const connect = async () => {
       stopHintRefresh();
       const target = recipient,
@@ -3422,17 +3501,7 @@ async function renderReplies(
         peer.account,
         rows.presence === true ? Date.now() + 10000 : rows.presence,
       );
-    if (remote) connection();
-    if (remote && active() && typeof rows.presence === "number") {
-      const remaining = rows.presence - Date.now();
-      if (remaining > 0) {
-        $("subtitle").textContent = t("Online", "在线");
-        presenceTimer = setTimeout(connection, remaining);
-      }
-    } else if (remote && active() && typeof rows.presence === "boolean")
-      $("subtitle").textContent = rows.presence
-        ? t("Online", "在线")
-        : t("Offline", "离线");
+    if (remote) connection(active() ? rows.presence : undefined);
   }
 }
 let notified = false;
@@ -3690,7 +3759,7 @@ const listener = officeListener(
         event === "directory" ||
         (!office &&
           event === "ready" &&
-          desktops.length &&
+          (desktops.length || $("contact-hint").dataset.cached === "true") &&
           screen === "choose") ||
         (!office && event === "changed" && screen === "choose")) &&
       !directoryTimer
@@ -3714,7 +3783,7 @@ const listener = officeListener(
           !reloadContacts.disabled
         ) {
           directoryDue = false;
-          void loadContacts();
+          void loadContacts(true);
         }
       }, 1200);
     }
@@ -3725,10 +3794,10 @@ const listener = officeListener(
   (office, ready, rtt) => {
     if (!office && desktops.length) updateNodes(false);
     if (office && !ready && nearby.delete(office.key)) setBaseHints(baseHints);
-    panel.live(office, ready, rtt);
+    const dropped = panel.live(office, ready, rtt);
     if (ready && office && office.key === officeRoute?.key) showCall();
     if (
-      !ready &&
+      dropped &&
       office?.key === officeRoute?.key &&
       active() &&
       !reading &&
@@ -3977,7 +4046,7 @@ function schedule(readAfter = delay) {
           ? 60000
           : officeRoute?.presence
             ? Math.min(6000, readAfter)
-            : Math.min(5000, readAfter),
+            : readAfter,
     );
 }
 async function restoreDesktop(
@@ -4043,6 +4112,7 @@ async function check(now = false) {
   const onlyStandby = !now && dirty.size && !dirty.has(via?.key);
   dirty.delete(via?.key);
   notified = false;
+  refresh.toggleAttribute("data-automatic", !now);
   reading = refresh.disabled = true;
   const last = $("reply-list").lastElementChild;
   try {
@@ -4128,7 +4198,7 @@ async function check(now = false) {
           ? Math.min(30000, delay * 2)
           : 5000;
       if (retry.hidden && !sending && status.textContent !== rejectedEdit)
-        status.textContent = "";
+        chatStatus("");
     }
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") return;
@@ -4142,11 +4212,12 @@ async function check(now = false) {
         retry.hidden = false;
         recoveryStep = null;
       }
-      status.textContent = describe(error, !!officeRoute);
+      chatStatus(describe(error, !!officeRoute));
     }
     delay = 30000;
   } finally {
     reading = refresh.disabled = false;
+    refresh.removeAttribute("data-automatic");
     finishChatWork();
   }
 }
@@ -4288,6 +4359,15 @@ document.addEventListener("visibilitychange", () => {
   }
   connection();
   if (!document.hidden) {
+    if (
+      linked &&
+      screen === "choose" &&
+      !reloadContacts.disabled &&
+      !dialog.open &&
+      !$("privacy-gate").open &&
+      $("contact-hint").dataset.state === "failed"
+    )
+      void loadContacts();
     resumeLink();
     void refreshDraft();
     void resumeSentHistory(linked).catch(() => {});
@@ -4331,8 +4411,7 @@ $("greet").onclick = () => {
 };
 let rejectedEdit: string | undefined;
 function clearEditError() {
-  if (rejectedEdit && status.textContent === rejectedEdit)
-    status.textContent = "";
+  if (rejectedEdit && status.textContent === rejectedEdit) chatStatus("");
   rejectedEdit = undefined;
 }
 field.oninput = editMessage;
@@ -4374,7 +4453,7 @@ async function send(text?: string, automatic = false) {
     $("settings").disabled =
       true;
   retry.hidden = true;
-  status.textContent = "";
+  chatStatus("");
   $("send").setAttribute("aria-busy", "true");
   let queued = !text;
   try {
@@ -4476,7 +4555,7 @@ async function send(text?: string, automatic = false) {
       );
     delay = 5000;
   } catch (error) {
-    status.textContent = describe(error, !!officeRoute);
+    chatStatus(describe(error, !!officeRoute));
     if (!queued) rejectedEdit = status.textContent;
     retry.hidden = !queued;
     const transient = waitingForNetwork || temporaryDeliveryFailure(error);
@@ -4486,9 +4565,8 @@ async function send(text?: string, automatic = false) {
       navigator.onLine &&
       (recoveryStep ?? 0) < recoveryDelays.length
     )
-      status.textContent = t(
-        "Reconnecting… Your message is saved.",
-        "正在重连，消息已保存。",
+      chatStatus(
+        t("Reconnecting… Your message is saved.", "正在重连，消息已保存。"),
       );
   } finally {
     $("send").removeAttribute("aria-busy");
@@ -4506,7 +4584,7 @@ async function send(text?: string, automatic = false) {
     try {
       await renderReplies(target, false);
     } catch (error) {
-      status.textContent = describe(error, !!officeRoute);
+      chatStatus(describe(error, !!officeRoute));
     }
     finishChatWork();
   }
@@ -4637,7 +4715,7 @@ async function enableOffice(office: Office) {
     if (peer !== recipient) return;
     await restoreRetry(peer);
   } catch (error) {
-    status.textContent = describe(error);
+    chatStatus(describe(error));
     return;
   }
   if (retry.hidden) check();
@@ -4837,7 +4915,7 @@ for (const action of [
           );
           if (count) {
             retry.hidden = true;
-            status.textContent = "";
+            chatStatus("");
           }
           if (recipient) await renderReplies(recipient, false);
           officeStatus.textContent =

@@ -146,8 +146,8 @@ export function rootSetup(
               "安装后返回此页点「安装后连接」。停用此邮局时移除这张根证书。",
             )
           : t(
-              "Return here and tap Connect after setup. If the two-minute code expired, scan a new one without reinstalling. Remove the CA when testing ends.",
-              "返回此页点「安装后连接」。两分钟配对码已过期时，重新扫码即可，无需重复安装。测试结束后请移除该证书。",
+              "Already trust this computer’s certificate? Use it on both the production and preview sites. Scan a fresh code for each new installation. Remove the CA when you stop using this computer.",
+              "已信任这台电脑的证书？正式版与开发版均可沿用。每个新安装只需单独扫码，配对码过期也无需重装证书。不再使用这台电脑时请移除证书。",
             ),
     ),
   );
