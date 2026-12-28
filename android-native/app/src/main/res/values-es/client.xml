@@ -276,4 +276,9 @@
     <string name="code_format">Formatear como código</string>
     <string name="code_remove">Quitar formato de código</string>
     <string name="code_label">Código</string>
+    <string name="lock_delay">Volver en 30 segundos</string>
+    <string name="lock_delay_detail">La app se bloquea al salir. Si activas esta opción, cualquiera que use este teléfono desbloqueado podrá volver a tus chats sin iniciar sesión durante 30 segundos. La conexión cercana se corta al salir. Apagar la pantalla o bloquear la app cancela el acceso rápido.</string>
+    <string name="lock_delay_read_error">No se pudo leer el ajuste. La app se bloqueará de inmediato.</string>
+    <string name="lock_now_default">Restablecer bloqueo inmediato</string>
+    <string name="lock_delay_error">No se pudo guardar el ajuste de bloqueo. Revísalo antes de salir.</string>
 </resources>

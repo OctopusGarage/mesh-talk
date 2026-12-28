@@ -62,6 +62,10 @@ Exclude timed content and mark the resulting system clip sensitive.
 is a phone-local choice for one account and device. Require a foreground
 session and current LAN permission. Disconnect lasts for the session and
 never restores a separate routing or relay grant.
+Keep [Android quick return](architecture/android-client-design.md#return-to-a-chat-before-lock)
+off by default. An explicit local choice can retain a suspended session
+for up to 30 seconds without background LAN access. Recheck the original
+deadline and screen state before showing chats.
 Keep the [unconfirmed send](architecture/android-client-design.md#send-a-message-and-recover-a-lost-result)
 on the submitting device until Core confirms acceptance or the user discards
 it. A shared draft can change independently while the user types again.

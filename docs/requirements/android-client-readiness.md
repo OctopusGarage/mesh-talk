@@ -169,8 +169,9 @@ account and device identity for comparison across restarts.
 Run `PermissionTransitionTest` and verify on Android that a denied
 microphone, local network or notification permission returns to the
 requesting screen. Try an immediate denial, a system dialog, Home and
-a fast return, and Home while the prompt is open. A background stop
-must still lock. Verify a stale grant cannot restart work after lock.
+a fast return, and Home while the prompt is open. A permission prompt
+alone cannot exempt a background stop from lock. Verify a stale grant
+cannot restart work after lock.
 
 Use a desktop and a fresh Android phone for Alice, plus an independent
 device for Bob. Use a LAN with no internet, browser gateway or post office.
@@ -256,6 +257,26 @@ for the radio, power and process-lifetime results.
 | Reply while disconnected, reopen, edit another draft, then reconnect. | Observe one logical operation, distinguish waiting from a committed result, and preserve the newer text. |
 | React on one device and recall on another. Page across the recalled message and open a saved copy. | Resolve the same logical ID with no original text in the timeline or quote. Keep the independent Favorite. |
 | Transfer ownership, remove a member or dissolve during catch-up. | Recheck account and group identity at confirmation. Old controls and stale drafts cannot authorize a new send. Retained history follows Core policy. |
+
+### Lock on leave and quick return
+
+Run `QuickReturnTest`, `DiscoveryConsentTest`, `PermissionTransitionTest`
+and `PhoneModelSwitchTest` for the [return policy](../architecture/android-client-design.md#return-to-a-chat-before-lock).
+Then exercise the Android lifecycle with a disposable profile.
+
+1. Upgrade an existing installation. Home must require sign-in even on a
+   fast return. Enable quick return. Leave a private conversation and
+   return before 30 seconds. Preserve its device, draft and selected peer.
+2. Start Nearby. Press Home and verify the network goes offline,
+   including multicast lock release. Return with and without automatic
+   discovery. Repeat after a manual disconnect or permission loss.
+3. Repeat with a screen-off event, manual lock, security editor, file
+   picker, incoming share, process death, and a delay of at least 30
+   seconds. Require sign-in without displaying stale history. Test
+   delayed callbacks and keyguard behavior on hardware.
+4. Disable quick return, repeat the fast return and check a second local
+   user. Check that another device and a restored profile do not inherit
+   this option. No timer or screen receiver should remain after return.
 
 ### Clipboard and code
 

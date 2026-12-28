@@ -276,4 +276,9 @@
     <string name="code_format">設為程式碼片段</string>
     <string name="code_remove">移除程式碼格式</string>
     <string name="code_label">程式碼</string>
+    <string name="lock_delay">30 秒內快速返回</string>
+    <string name="lock_delay_detail">預設離開即鎖定。啟用後，任何使用這台已解鎖手機的人都能在 30 秒內直接返回聊天。離開時仍立即中斷附近連線，關閉螢幕或手動鎖定後需重新登入。</string>
+    <string name="lock_delay_read_error">無法讀取設定，離開時將立即鎖定。</string>
+    <string name="lock_now_default">恢復立即鎖定</string>
+    <string name="lock_delay_error">無法儲存鎖定設定。請在離開前檢查目前設定。</string>
 </resources>

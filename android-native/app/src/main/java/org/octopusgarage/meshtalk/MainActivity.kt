@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
         // The next rotation must use only the in-memory, unconfirmed selection.
         setIntent(Intent(this, MainActivity::class.java))
         if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        phone.incomingShare()
         val input = readShare(source)
         if (input == null || !phone.shares.offer(input)) {
             android.widget.Toast.makeText(this, R.string.share_unavailable, android.widget.Toast.LENGTH_LONG).show()
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
                 )) {
                     CompositionLocalProvider(LocalMeshColors provides colors, LocalPermissionTransition provides prompt) {
                         Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
+                            if (!phone.canDisplay(state)) return@Surface
                             Column(Modifier.safeDrawingPadding().imePadding()) {
                                 state.problem?.let { problem ->
                                     TextButton(onClick = phone::dismissProblem, modifier = Modifier.fillMaxWidth()) {
@@ -206,7 +208,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         // A fast Home / return can resume the Activity before onStop runs.
-        if (!prompt.consumeLeaveHint()) phone.lock()
+        if (!prompt.consumeLeaveHint()) phone.leaveApp()
         super.onUserLeaveHint()
     }
 
@@ -217,7 +219,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) phone.lock()
+        if (!isChangingConfigurations) {
+            if (isFinishing) phone.lock() else phone.stopped()
+        }
         super.onStop()
     }
 }

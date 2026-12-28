@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Lock immediately by default. A bounded quick return keeps only the original session, stops network work, and checks elapsed time and screen state before showing history.",
+            "reference": "docs/architecture/android-client-design.md#return-to-a-chat-before-lock"
+          },
+          {
             "name": "Start local discovery once after sign-in only for a matching device choice and current foreground access. Keep disconnect effective across rotation and retire the request on lock.",
             "reference": "docs/architecture/android-client-design.md#start-nearby-after-sign-in"
           },

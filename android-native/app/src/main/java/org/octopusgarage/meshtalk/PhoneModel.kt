@@ -44,6 +44,8 @@ internal data class PhoneState(
     val network: NetworkState = NetworkState.Off,
     val discoveryMode: DiscoveryMode = DiscoveryMode.Manual,
     val savingDiscovery: Boolean = false,
+    val lockDelay: LockDelay = LockDelay.Immediate,
+    val savingLockDelay: Boolean = false,
     val directory: DirectoryPage = DirectoryPage(),
     val people: List<Person> = emptyList(),
     val unreadFull: Boolean = false,
@@ -98,6 +100,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var appearanceRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var foregroundLan: Boolean? = null
+    private val away = QuickReturn(app, viewModelScope, ::lock)
     private var resumeNearby = false
     private var save: Job? = null
     private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
@@ -148,7 +151,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             val profile = signedOut(0)
             if (generation == 0L) ui = profile
             for (owner in refreshes) {
-                if (session !== owner || switching.busy) continue
+                if (session !== owner || switching.busy || away.covered) continue
                 val selection = screen
                 val revision = networkRevision
                 val peer = ui.peer
@@ -294,7 +297,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var opened: MobileSession? = null
             try {
-                val (me, mode) = withContext(io + NonCancellable) {
+                val (me, mode, delay) = withContext(io + NonCancellable) {
                     val identity = when {
                         name != null -> MobileSession.register(root.absolutePath, checkNotNull(alias), password, name)
                         binding != null -> MobileSession.signInOnDevice(
@@ -303,13 +306,13 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         alias != null -> MobileSession.signIn(root.absolutePath, alias, password, proof)
                         else -> MobileSession.open(root.absolutePath, password, null)
                     }.also { opened = it }.identity()
-                    identity to DiscoveryConsent(root, identity).read()
+                    Triple(identity, DiscoveryConsent(root, identity).read(), ReturnConsent(root, identity).read())
                 }
                 if (ticket != generation) return@launch
                 val owner = checkNotNull(opened)
                 session = owner
                 opened = null
-                ui = PhoneState(lockGeneration = ticket, me = me, discoveryMode = mode)
+                ui = PhoneState(lockGeneration = ticket, me = me, discoveryMode = mode, lockDelay = delay)
                 resumeNearby = mode == DiscoveryMode.AfterUnlock
                 profile.resumePicker()
                 security.resumeDestination()
@@ -347,7 +350,51 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     // must never restart a connection the user explicitly stopped.
     fun foregroundAccess(allowed: Boolean?) {
         foregroundLan = allowed
+        if (allowed != null && away.covered) {
+            val entry = away.finish() ?: return lock()
+            resumeNearby = entry.nearby && ui.discoveryMode == DiscoveryMode.AfterUnlock
+            session?.let { refreshes.trySend(it) }
+        }
         resumeDiscovery()
+    }
+
+    // A lifecycle-aware collector may still have the last foreground state
+    // when the deadline fired during onStop. Never draw a retired generation.
+    fun canDisplay(state: PhoneState) = !away.covered && state.lockGeneration == ui.lockGeneration
+
+    fun leaveApp() {
+        foregroundLan = null
+        val ordinaryChat = session != null && ui.lockDelay == LockDelay.Short && !ui.savingLockDelay &&
+            !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
+            files.view == null && security.view == null && switching.view == null && profile.view == null &&
+            linking.devicesView == null && linking.joinView == null && calls.view == null &&
+            archives.view == null && shares.review == null && groups.view?.let {
+                !it.saving && !it.creating && it.info?.temporary == null
+            } != false
+        if (!ordinaryChat || !away.begin(ui.network == NetworkState.Active)) return lock()
+        stopDiscovery()
+    }
+
+    fun stopped() {
+        // A stop alone cannot start or extend a return window.
+        if (!away.valid()) lock()
+    }
+
+    fun incomingShare() {
+        if (away.covered) lock()
+    }
+
+    fun delayLock(enabled: Boolean) {
+        val owner = session ?: return
+        val me = ui.me ?: return
+        if (ui.savingLockDelay || away.covered) return
+        ui = ui.copy(savingLockDelay = true, problem = ui.problem?.takeUnless { it == R.string.lock_delay_error })
+        viewModelScope.launch {
+            val (saved, mode) = withContext(io) { ReturnConsent(root, me).update(enabled) }
+            if (session !== owner) return@launch
+            ui = ui.copy(lockDelay = mode, savingLockDelay = false,
+                problem = if (saved) ui.problem else R.string.lock_delay_error)
+        }
     }
 
     private fun resumeDiscovery() {
@@ -366,15 +413,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (ui.savingDiscovery || enabled && ui.network != NetworkState.Active) return
         ui = ui.copy(savingDiscovery = true, problem = ui.problem?.takeUnless { it == R.string.discovery_save_error })
         viewModelScope.launch {
-            val (saved, mode) = withContext(io) {
-                val choice = DiscoveryConsent(root, me)
-                try {
-                    choice.save(enabled)
-                    true to if (enabled) DiscoveryMode.AfterUnlock else DiscoveryMode.Manual
-                } catch (_: Exception) {
-                    false to choice.read()
-                }
-            }
+            val (saved, mode) = withContext(io) { DiscoveryConsent(root, me).update(enabled) }
             if (session !== owner) return@launch
             ui = ui.copy(discoveryMode = mode, savingDiscovery = false,
                 problem = if (saved) ui.problem else R.string.discovery_save_error)
@@ -389,6 +428,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun startDiscovery() {
         val owner = session ?: return
+        if (away.covered) return
         resumeNearby = false
         if (wifi != null) {
             if (ui.network == NetworkState.Active) viewModelScope.launch {
@@ -875,6 +915,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        away.clear()
         resumeNearby = false
         shares.close()
         calls.reset()

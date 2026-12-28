@@ -90,6 +90,7 @@ class PhoneModelSwitchTest {
             assertNull(phone.files.view)
             withContext(Dispatchers.IO) {
                 DiscoveryConsent(root, checkNotNull(first)).save(true)
+                ReturnConsent(root, checkNotNull(first)).save(true)
             }
             withContext(Dispatchers.Main) {
                 phone.selectForm(AccountForm.Create)
@@ -98,6 +99,7 @@ class PhoneModelSwitchTest {
             openNotes()
             assertNotEquals(first, phone.state.value.me)
             assertEquals(DiscoveryMode.Manual, phone.state.value.discoveryMode)
+            assertEquals(LockDelay.Immediate, phone.state.value.lockDelay)
             withContext(Dispatchers.Main) {
                 phone.shares.send(share)
                 assertNull(phone.shares.review)
@@ -121,6 +123,7 @@ class PhoneModelSwitchTest {
             assertEquals("es", await { it.appearance != null }.appearance?.language)
             assertEquals("Only Alice", phone.state.value.composer.text)
             assertEquals(DiscoveryMode.AfterUnlock, phone.state.value.discoveryMode)
+            assertEquals(LockDelay.Short, phone.state.value.lockDelay)
             assertEquals(NetworkState.Off, phone.state.value.network)
             withContext(Dispatchers.Main) {
                 phone.foregroundAccess(false)
@@ -129,10 +132,22 @@ class PhoneModelSwitchTest {
                 phone.foregroundAccess(true)
                 assertEquals(NetworkState.Denied, phone.state.value.network)
                 phone.discoverAfterUnlock(false)
+                phone.delayLock(false)
             }
             await { !it.savingDiscovery && it.discoveryMode == DiscoveryMode.Manual }
+            await { !it.savingLockDelay && it.lockDelay == LockDelay.Immediate }
             withContext(Dispatchers.IO) {
                 assertEquals(DiscoveryMode.Manual, DiscoveryConsent(root, checkNotNull(first)).read())
+                assertEquals(LockDelay.Immediate, ReturnConsent(root, checkNotNull(first)).read())
+            }
+            withContext(Dispatchers.Main) {
+                val before = phone.state.value
+                assertTrue(phone.canDisplay(before))
+                phone.leaveApp()
+                assertFalse(phone.canDisplay(before))
+                assertNull(phone.state.value.me)
+                phone.foregroundAccess(true)
+                assertNull(phone.state.value.me)
             }
             switch()
         } finally {

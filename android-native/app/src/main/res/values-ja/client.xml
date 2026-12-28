@@ -276,4 +276,9 @@
     <string name="code_format">コードとして書式設定</string>
     <string name="code_remove">コード書式を解除</string>
     <string name="code_label">コード</string>
+    <string name="lock_delay">30 秒間のクイック復帰</string>
+    <string name="lock_delay_detail">通常はアプリを離れるとロックされます。オンにすると、ロック解除中の端末を使う人は誰でも 30 秒間、再ログインせずにチャットに戻れます。近くの端末との接続はすぐに切れます。画面を消すか手動でロックすると再ログインが必要です。</string>
+    <string name="lock_delay_read_error">設定を読み込めないため、すぐにロックします。</string>
+    <string name="lock_now_default">即時ロックに戻す</string>
+    <string name="lock_delay_error">ロック設定を保存できませんでした。離れる前に設定を確認してください。</string>
 </resources>

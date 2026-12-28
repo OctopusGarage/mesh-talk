@@ -1455,9 +1455,10 @@ writer before reopening offline. Lock also drops the in-memory credential.
 The desktop and phone share Core's encrypted `NameDirectory` implementation.
 Record verified device names while nearby. Use the last known account name
 offline without granting a route or indicating current presence.
-The phone locks on backgrounding. [Resuming discovery](#start-nearby-after-sign-in)
-after unlock requires device consent and current OS permission. Keep the
-suspended state free of LAN activity.
+The default is immediate lock. The optional
+[quick return](#return-to-a-chat-before-lock) suspends LAN activity too.
+[Resuming discovery](#start-nearby-after-sign-in) requires device consent
+and current OS permission.
 
 The foreground Activity distinguishes the first
 [leave hint](https://developer.android.com/reference/android/app/Activity#onUserLeaveHint())
@@ -1493,6 +1494,33 @@ denied. A user-enabled live mode needs a qualifying
 a visible stop action and measured battery cost. Continuous locked-screen
 delivery remains unverified.
 
+### Return to a chat before lock
+
+With **Quick return for 30 seconds** enabled, anyone using the unlocked
+phone can reopen the current chats during this interval. Explain this
+before enabling it. Save one account- and device-bound choice in private
+no-backup storage. A separate namespace protects the independent Nearby
+choice. Read both once during sign-in on the existing I/O dispatcher.
+Missing or unreadable consent always means immediate lock.
+
+Only a user leave hint from an ordinary unlocked screen can start the
+interval. Hide the conversation, release the multicast lock and disconnect
+the participant. Keep the in-memory session and its profile lease. Skip
+idle refreshes. Credential entry, device changes, file pickers, profile
+edits, calls, incoming shares and temporary conversations require a fresh
+sign-in. Locking manually, finishing the Activity or losing the process
+always ends the interval. A stop alone cannot initiate or extend it.
+
+The [return window](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/QuickReturn.kt)
+owns one deadline and one [screen-off receiver](https://developer.android.com/reference/android/content/Intent#ACTION_SCREEN_OFF).
+Release both on return or lock. Check the interactive state and keyguard at
+entry, stop and resume. On a screen-off signal, lock. Android can delay a
+callback, so recheck the original [elapsed time](https://developer.android.com/reference/android/os/SystemClock#elapsedRealtime())
+including sleep before drawing the chat. Never render a retired session
+while the Activity is catching up. A valid return refreshes the current
+page. Restart Nearby only if previously active with automatic discovery
+enabled and LAN permission still available. Keep other network grants off.
+
 ## Build the Rust library into the APK
 
 For a local development build install a JDK (17 or 21), the Android SDK
@@ -1514,7 +1542,8 @@ The local artifact uses the debug signer, the internal application ID
 36 and `arm64-v8a` only. On a fresh installation, [link an existing account](#join-an-existing-account)
 or create one with a login name, nickname and password. To test two distinct
 accounts, open **Nearby** and choose **Enable discovery** on both devices.
-Select the other account and send a message. Moving the app to the background locks it.
+Select the other account and send a message. With default settings,
+moving the app to the background locks it.
 Unlock and enable discovery again, or [opt in to automatic startup](#start-nearby-after-sign-in).
 Retain the same debug key for
 reinstalls. Removing the app also removes its local profile.

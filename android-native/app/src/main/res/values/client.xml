@@ -276,4 +276,9 @@
     <string name="code_format">Format as code</string>
     <string name="code_remove">Remove code formatting</string>
     <string name="code_label">Code</string>
+    <string name="lock_delay">Quick return for 30 seconds</string>
+    <string name="lock_delay_detail">Normally the app locks when you leave. If enabled, anyone using this unlocked phone can return to your chats for 30 seconds without signing in. Nearby disconnects immediately. Turning the screen off or locking manually ends quick return.</string>
+    <string name="lock_delay_read_error">Could not read the setting. The app will lock immediately.</string>
+    <string name="lock_now_default">Restore immediate lock</string>
+    <string name="lock_delay_error">Could not save the lock setting. Check the current setting before leaving.</string>
 </resources>

@@ -254,8 +254,22 @@ internal fun Home(
     val directory = ui.directory
     val showNearby = directory.nearby
     var menu by remember { mutableStateOf(false) }
-    var showStartup by remember { mutableStateOf(false) }
-    if (showStartup) DiscoveryStartupDialog(ui, phone) { showStartup = false }
+    var choice by remember { mutableStateOf<PhoneChoice?>(null) }
+    when (choice) {
+        PhoneChoice.Nearby -> PhoneChoiceDialog(
+            R.string.discovery_after_unlock, R.string.discovery_after_unlock_detail, R.string.discovery_read_error,
+            R.string.discovery_reset, R.string.discovery_save_error.takeIf { it == ui.problem },
+            ui.discoveryMode == DiscoveryMode.AfterUnlock, ui.discoveryMode == DiscoveryMode.Unreadable,
+            ui.savingDiscovery, ui.network == NetworkState.Active, phone::discoverAfterUnlock,
+        ) { choice = null }
+        PhoneChoice.Return -> PhoneChoiceDialog(
+            R.string.lock_delay, R.string.lock_delay_detail, R.string.lock_delay_read_error,
+            R.string.lock_now_default, R.string.lock_delay_error.takeIf { it == ui.problem },
+            ui.lockDelay == LockDelay.Short, ui.lockDelay == LockDelay.Unreadable, ui.savingLockDelay,
+            true, phone::delayLock,
+        ) { choice = null }
+        null -> Unit
+    }
     var showAlerts by remember { mutableStateOf(false) }
     if (ui.network == NetworkState.Active && showAlerts) {
         MessageAlertDialog(phone.alerts) { showAlerts = false }
@@ -301,10 +315,14 @@ internal fun Home(
                     menu = false
                     phone.security.open()
                 })
+                DropdownMenuItem(text = { Text(stringResource(R.string.lock_delay)) }, onClick = {
+                    menu = false
+                    choice = PhoneChoice.Return
+                })
                 if (ui.network == NetworkState.Active || ui.discoveryMode != DiscoveryMode.Manual) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.discovery_after_unlock)) },
-                        onClick = { menu = false; showStartup = true },
+                        onClick = { menu = false; choice = PhoneChoice.Nearby },
                     )
                 }
                 if (ui.network == NetworkState.Active) {
@@ -462,30 +480,33 @@ internal fun Avatar(displayName: String, nearby: Boolean, self: Boolean, descrip
     }
 }
 
+private enum class PhoneChoice { Nearby, Return }
+
 @Composable
-private fun DiscoveryStartupDialog(ui: PhoneState, phone: PhoneModel, close: () -> Unit) {
-    val label = stringResource(R.string.discovery_after_unlock)
-    val enabled = ui.discoveryMode == DiscoveryMode.AfterUnlock
+private fun PhoneChoiceDialog(
+    title: Int, detail: Int, readError: Int, reset: Int, saveError: Int?,
+    checked: Boolean, unreadable: Boolean, saving: Boolean, canEnable: Boolean,
+    change: (Boolean) -> Unit, close: () -> Unit,
+) {
+    val label = stringResource(title)
     AlertDialog(
         onDismissRequest = close,
         title = { Text(label) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.discovery_after_unlock_detail))
-                if (ui.discoveryMode == DiscoveryMode.Unreadable) {
-                    Text(stringResource(R.string.discovery_read_error), color = LocalMeshColors.current.destructive)
-                    TextButton(enabled = !ui.savingDiscovery, onClick = { phone.discoverAfterUnlock(false) }) {
-                        Text(stringResource(R.string.discovery_reset))
+                Text(stringResource(detail))
+                if (unreadable) {
+                    Text(stringResource(readError), color = LocalMeshColors.current.destructive)
+                    TextButton(enabled = !saving, onClick = { change(false) }) {
+                        Text(stringResource(reset))
                     }
                 } else {
-                    Switch(checked = enabled, onCheckedChange = phone::discoverAfterUnlock,
-                        enabled = !ui.savingDiscovery && (enabled || ui.network == NetworkState.Active),
+                    Switch(checked = checked, onCheckedChange = change,
+                        enabled = !saving && (checked || canEnable),
                         modifier = Modifier.semantics { contentDescription = label })
                 }
-                if (ui.savingDiscovery) LinearProgressIndicator()
-                if (ui.problem == R.string.discovery_save_error) {
-                    Text(stringResource(ui.problem), color = LocalMeshColors.current.destructive)
-                }
+                if (saving) LinearProgressIndicator()
+                saveError?.let { Text(stringResource(it), color = LocalMeshColors.current.destructive) }
             }
         },
         confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } },

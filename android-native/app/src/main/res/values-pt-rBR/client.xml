@@ -276,4 +276,9 @@
     <string name="code_format">Formatar como código</string>
     <string name="code_remove">Remover formatação de código</string>
     <string name="code_label">Código</string>
+    <string name="lock_delay">Voltar em 30 segundos</string>
+    <string name="lock_delay_detail">Por padrão, o app é bloqueado ao sair. Se ativar esta opção, qualquer pessoa com este celular desbloqueado poderá voltar às conversas sem entrar por 30 segundos. A conexão local é desligada ao sair. Apagar a tela ou bloquear o app encerra o retorno rápido.</string>
+    <string name="lock_delay_read_error">Não foi possível ler a preferência. O bloqueio será imediato.</string>
+    <string name="lock_now_default">Restaurar bloqueio imediato</string>
+    <string name="lock_delay_error">Não foi possível salvar a opção de bloqueio. Confira antes de sair.</string>
 </resources>

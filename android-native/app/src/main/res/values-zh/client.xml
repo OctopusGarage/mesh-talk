@@ -276,4 +276,9 @@
     <string name="code_format">设为代码片段</string>
     <string name="code_remove">取消代码格式</string>
     <string name="code_label">代码</string>
+    <string name="lock_delay">30 秒内快速返回</string>
+    <string name="lock_delay_detail">默认离开即锁定。开启后，任何拿到这台已解锁手机的人都能在 30 秒内直接返回聊天。离开时仍立即断开附近连接，熄屏或手动锁定后需重新登录。</string>
+    <string name="lock_delay_read_error">无法读取设置，离开时将立即锁定。</string>
+    <string name="lock_now_default">恢复立即锁定</string>
+    <string name="lock_delay_error">无法保存锁定设置。请在离开前检查当前设置。</string>
 </resources>
