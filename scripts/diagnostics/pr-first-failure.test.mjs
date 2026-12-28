@@ -33,7 +33,7 @@ const allocation = {
 const message = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const annotation = { annotation_level: "failure", message };
 
-function inspect(jobs = [allocation], notes = [annotation], source = run) {
+function inspect(jobs, notes = [annotation], source = run) {
   return inspectPrFailure({
     run: source,
     repository,
@@ -47,11 +47,75 @@ function inspect(jobs = [allocation], notes = [annotation], source = run) {
   });
 }
 
-test("targets one provider-confirmed PR allocation loss", () => {
-  const { rerunJob, summary } = inspect();
-  assert.equal(rerunJob, allocation.id);
+const archive = { ...allocation, labels: ["macos-latest"] };
+const completed = { ...allocation, runner_id: 123, runner_name: "hosted", conclusion: "success" };
+const scope = { ...completed, id: 61, name: "scope" };
+const host = { ...completed, id: 62, name: "macOS native Host" };
+const skippedMatrix = {
+  ...archive, id: 63, name: "macOS remaining tests (${{ matrix.shard }}/" + macShards.length + ")",
+  conclusion: "skipped", runner_id: null, runner_name: null,
+};
+const macGuard = {
+  ...completed, id: 64, name: "checks (macos-latest)", conclusion: "failure",
+  steps: [{ name: "Require every actual macOS lane before collection", conclusion: "failure", number: 6 }],
+};
+const archiveLoss = [archive, scope, host, skippedMatrix, macGuard];
+const allocationFailure = { ...annotation, path: ".github" };
+const capacityNotice = { annotation_level: "notice", path: ".github", message: "macOS arm64 capacity constraints" };
+
+test("targets the unallocated macOS archive when the matrix never ran and only the upstream guard failed", () => {
+  const { rerunJob, summary } = inspect(archiveLoss, [capacityNotice, allocationFailure]);
+  assert.equal(rerunJob, archive.id);
   assert.match(summary, /actions\/runs\/25\/attempts\/1/);
   assert.match(summary, /macOS remaining archive/);
+  assert.match(summary, /Require every actual macOS lane before collection/);
+});
+
+test("macOS archive recovery rejects ambiguous evidence, real execution and independent failures", () => {
+  const check = (jobs, notes = [allocationFailure], source = run) =>
+    assert.equal(inspect(jobs, notes, source).rerunJob, undefined);
+  check([archive]);
+  for (const missing of archiveLoss) {
+    check(archiveLoss.filter(job => job !== missing));
+    check([...archiveLoss, { ...missing, id: 70, conclusion: "skipped" }]);
+  }
+  for (const change of [
+    { runner_id: 42 }, { runner_name: "hosted" }, { labels: ["self-hosted"] },
+    { steps: [{ name: "Set up job", conclusion: "cancelled" }] },
+  ]) check([{ ...archive, ...change }, ...archiveLoss.slice(1)]);
+  for (const change of [
+    { name: `macOS remaining tests (1/${macShards.length})` }, { conclusion: "success" },
+    { runner_id: 42 }, { runner_name: "hosted" }, { steps: [{ name: "Run tests", conclusion: "skipped" }] },
+  ]) check([archive, scope, host, { ...skippedMatrix, ...change }, macGuard]);
+  const actual = macShards.map(i => ({
+    ...completed, id: 70 + i, name: `macOS remaining tests (${i}/${macShards.length})`,
+  }));
+  check([archive, scope, host, ...actual, macGuard]);
+  check([...archiveLoss, actual[0]]);
+  check([archive, { ...scope, conclusion: "skipped" }, host, skippedMatrix, macGuard]);
+  check([archive, scope, { ...host, conclusion: "skipped" }, skippedMatrix, macGuard]);
+  check([archive, scope, { ...host, conclusion: "cancelled" }, skippedMatrix, macGuard]);
+  check([...archiveLoss, { ...macGuard, id: 75, name: "Linux static quality checks" }]);
+  check([...archiveLoss.slice(0, -1), { ...macGuard, steps: [{ name: "Upload coverage", conclusion: "failure" }] }]);
+  check(archiveLoss, [allocationFailure], { ...run, conclusion: "cancelled" });
+  for (const notes of [
+    [], [capacityNotice], [allocationFailure, allocationFailure], [{ ...allocationFailure, path: "src/test.rs" }],
+    [{ ...allocationFailure, message: message + " extra" }], [allocationFailure, { ...capacityNotice, annotation_level: "warning" }],
+  ]) check(archiveLoss, notes);
+});
+
+test("an isolated unallocated Linux consumer can still request its own retry", () => {
+  assert.equal(inspect([{ ...allocation, name: "Linux ignored acceptance / execute" }]).rerunJob, allocation.id);
+});
+
+test("an unallocated macOS test shard retries the consumer after a successful archive", () => {
+  const [first, ...rest] = macShards.map(i => `macOS remaining tests (${i}/${macShards.length})`);
+  const lost = { ...archive, name: first };
+  const producer = { ...completed, id: 63, name: archive.name };
+  const peers = rest.map((name, index) => ({ ...completed, name, id: 70 + index }));
+  const jobs = [lost, scope, host, macGuard, ...peers];
+  assert.equal(inspect([...jobs, producer], [allocationFailure]).rerunJob, lost.id);
+  assert.equal(inspect(jobs, [allocationFailure]).rerunJob, undefined);
 });
 
 test("does not rerun when independent failures are present", () => {

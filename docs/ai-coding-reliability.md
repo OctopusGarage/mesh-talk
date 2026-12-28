@@ -5077,6 +5077,10 @@ producer result before interpreting that output or requesting native runners.
 Keep the required failure visible on a cheaper runner. Start a dependent
 matrix only after its build succeeds, as in the
 [Windows checks](../scripts/diagnostics/ci-latency.test.mjs).
+An unexpanded skipped matrix records that consumers never started. Preserve
+that distinction when deciding whether to retry an unallocated producer.
+The [PR recovery tests](../scripts/diagnostics/pr-first-failure.test.mjs)
+require provider evidence and reject conflicting execution records.
 
 Bounded subprocess output discovery must fail on truncation, not infer an empty
 patch from a saturated buffer. Size Git diff transport for the supported source

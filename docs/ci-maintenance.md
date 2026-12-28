@@ -42,7 +42,13 @@ labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-durin
 These use existing step metadata with no extra workflow requests or jobs.
 They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
-failing at its upstream guard. A capacity notice alone is insufficient.
+failing at its upstream guard. For an unallocated macOS archive require
+successful scope and native Host, one skipped unexpanded matrix with no runner
+or steps, and only the macOS collector failing at that guard. The failed first
+attempt must include GitHub's exact allocation error on `.github`. A capacity
+notice alone is insufficient. Retry the archive and its dependents together.
+The collector still requires all four executed partitions.
+
 Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
 after a hosted runner disconnect.

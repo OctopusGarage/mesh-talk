@@ -6,7 +6,9 @@ import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const macArchive = "macOS remaining archive";
 const macShards = archiveProfile("macos-remaining").partitions;
+const macMatrix = "macOS remaining tests (${{ matrix.shard }}/" + macShards.length + ")";
 const macShardPattern = macShards.join("|");
 const responsePaths = new Map([["CI", ".github/workflows/ci.yml"], ["Sanitizers", ".github/workflows/sanitizers.yml"]]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
@@ -17,7 +19,7 @@ const label = (value) =>
     .replace(/[\\[\]<>&`*_]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 const recoverable = new RegExp(
-  `^(macOS remaining archive|macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
+  `^(macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
 );
 
 const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
@@ -62,6 +64,21 @@ function recoveryEvidence(run, job, jobs, other) {
     if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
     return;
   }
+  if (job.name === macArchive) {
+    // An unallocated producer cannot have executed consumers. GitHub records
+    // the unexpanded matrix once, with no runner or steps.
+    const shards = jobs.filter(item => item.name.startsWith("macOS remaining tests"));
+    const [matrix] = shards;
+    if (run.conclusion !== "failure" || !unallocated ||
+        job.labels?.length !== 1 || job.labels[0] !== "macos-latest" ||
+        !unique("scope", "success") || !unique("macOS native Host", "success") ||
+        shards.length !== 1 || matrix.name !== macMatrix || matrix.conclusion !== "skipped" ||
+        matrix.runner_id !== null || matrix.runner_name !== null ||
+        !Array.isArray(matrix.steps) || matrix.steps.length !== 0 ||
+        other.length !== 1 || !unique("checks (macos-latest)", "failure") ||
+        !failedOnlyAt(other[0], "Require every actual macOS lane before collection")) return;
+    return allocationMessage;
+  }
   if (job.name === "macOS native Host") {
     if (unallocated && unique("scope", "success") && other.length === 1 &&
         isDependentGuard(job, other[0], jobs)) return allocationMessage;
@@ -101,7 +118,7 @@ function isDependentGuard(lost, collector, jobs) {
   const siblings = mac
     ? [
         "macOS native Host",
-        "macOS remaining archive",
+        macArchive,
         ...macShards.map((shard) => `macOS remaining tests (${shard}/${macShards.length})`),
       ]
     : [
@@ -173,6 +190,7 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
     if (
       errors.length === 1 &&
       errors[0].message === expected &&
+      (job.name !== macArchive || errors[0].path === ".github") &&
       (expected !== disconnectMessage || (run.conclusion === "failure" && errors[0].path === ".github")) &&
       notes.every((note) => ["failure", "notice"].includes(note.annotation_level))
     ) rerunJob = job.id;
