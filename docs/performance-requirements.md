@@ -1088,9 +1088,16 @@ Check public-grant ordering across pages and revalidation before link creation.
 ### Device assistance settings
 
 Keep four upload counters, two confirmation times and one pause deadline per
-runtime. Charge only completed writes, without duplicating payloads. Read
-snapshots on panel open, explicit refresh and pause changes. Use one
-runtime-owned waiter with no recurring timer or disk writes. End its deadline
+runtime. An open export, replica turn, mailbox send or media relay holds one
+counter lease. Charge only completed writes, without duplicating payloads.
+Read snapshots on panel open, explicit refresh and pause changes. An explicit
+one-minute watch owns one serial read every two seconds while visible.
+Retire the watch on hide, minimize, unmount, failure or owner replacement.
+Do not probe peers or write to disk. Keep at most 256 volatile volunteer
+confirmations, evict oldest first, and use existing delivery invalidations.
+Use the shared visible deadline for remaining minutes and grant expiry.
+Recheck wall time on activation without another IPC call.
+Use one runtime-owned pause waiter with no recurring timer. End its deadline
 on resume or runtime retirement. Exercise the group chain, peer mailbox and
 member media fixtures and the NetworkSettings refresh and owner-change tests.
 

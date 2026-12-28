@@ -80,6 +80,7 @@ impl Node {
             *old = policy;
             true
         }) {
+            self.clear_peer_mailbox_details();
             self.delivery_notify.notify_one();
         }
     }
@@ -143,7 +144,9 @@ impl Node {
         Frame::decode(&response)
     }
     pub(super) async fn try_peer_deposit(&self, d: &DeliveryDestination) -> Option<()> {
-        if !self.peer_mailbox.borrow().send {
+        let policy = self.peer_mailbox.subscribe();
+        let generation = self.privacy.generation.load(Ordering::SeqCst);
+        if !policy.borrow().send {
             return None;
         }
         let me = self.identity.public();
@@ -211,9 +214,20 @@ impl Node {
             Frame::Held
         )
         .then(|| {
+            let confirmed_at = now();
             self.assistance_activity
                 .held
-                .store(now(), Ordering::Relaxed)
+                .store(confirmed_at, Ordering::Relaxed);
+            self.observe_peer_deposit(
+                d.event.id,
+                super::PeerMailboxDetail {
+                    helper: route.helper.user_id(),
+                    confirmed_at,
+                    grant_until: g.until,
+                },
+                generation,
+                &policy,
+            );
         })
     }
     pub(super) async fn fetch_peer_mail(&self, id: &str) -> Option<()> {

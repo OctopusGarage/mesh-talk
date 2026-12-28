@@ -52,6 +52,7 @@ export interface ChatMessage {
   receivedVia?: import("@/lib/types").ReceivedVia;
   arrivalKind?: import("@/lib/types").ArrivalKind;
   delivery?: "awaiting" | "delivered";
+  peerMailbox?: import("@/lib/api/chat").PeerMailboxDetail;
   deliveryCustody?: import("@/lib/api/chat").DeliveryCustody;
   /** Local runtime fact sampled at a monotonic response boundary; never persisted. */
   deliveryObservation?: {

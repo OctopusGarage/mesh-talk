@@ -15557,6 +15557,7 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
     assert!(a.try_peer_deposit(&d).await.is_none());
     assert_eq!(a.assistance_status().grant, 0);
     assert_eq!(a.assistance_status().held, 0);
+    assert!(a.account_peer_mailbox_details(&account, &[id]).is_empty());
     b.fetch_peer_mail(&a.user_id()).await.expect("grant");
     a.set_peer_mailbox(Default::default());
     assert!(a.try_peer_deposit(&d).await.is_none());
@@ -15583,8 +15584,26 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
     assert_eq!(count(), 1);
     assert!(a.assistance_status().grant > 0);
     assert!(a.assistance_status().held > 0);
+    let detail = a
+        .account_peer_mailbox_details(&account, &[id])
+        .remove(&id)
+        .unwrap();
+    assert_eq!(detail.helper, c.user_id());
+    assert!(detail.confirmed_at > 0);
+    assert!(detail.grant_until > detail.confirmed_at);
+    assert!(
+        a.account_peer_mailbox_details(&c.account_id(), &[id])
+            .is_empty()
+    );
+    assert!(
+        a.account_peer_mailbox_details(&account, &[EventId::new([7; 32])])
+            .is_empty()
+    );
     assert_eq!(c.assistance_status().mailbox, 0);
     a.try_peer_deposit(&d).await.expect("idempotent deposit");
+    assert_eq!(a.account_peer_mailbox_details(&account, &[id])[&id], detail);
+    a.set_peer_mailbox(Default::default());
+    assert!(a.account_peer_mailbox_details(&account, &[id]).is_empty());
     assert_eq!(count(), 1);
     assert!(!c.log.lock().unwrap().has(&d.event.id).unwrap());
     let sender = a.user_id();

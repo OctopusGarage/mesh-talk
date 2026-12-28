@@ -1825,3 +1825,32 @@ it("keeps a pending clip before a later message during reload and late acceptanc
     "later",
   ]);
 });
+
+it("scopes volunteer evidence to its pending account message and retires it on receipt", async () => {
+  const store = session();
+  store.setState({ messages: { [key]: [row("a"), row("b")] } });
+  const peer_mailbox = {
+    helper: "aa".repeat(16),
+    confirmed_at: 1700000000,
+    grant_until: 1700000500,
+  };
+  const sample = async (status: string, detail: unknown) => {
+    invoke.mockResolvedValue([
+      { id: "a", status, peer_mailbox: detail },
+      { id: "b", status: "awaiting" },
+    ]);
+    await refreshDeliveryStatuses(store.setState, store.getState);
+    return store.getState().messages[key][0];
+  };
+  const first = await sample("awaiting", peer_mailbox);
+  expect(first.peerMailbox).toEqual(peer_mailbox);
+  expect(first.deliveryCustody).toBeUndefined();
+  expect(store.getState().messages[key][1].peerMailbox).toBeUndefined();
+  expect(await sample("awaiting", { ...peer_mailbox })).toBe(first);
+  expect(
+    (await sample("awaiting", { ...peer_mailbox, grant_until: Infinity }))
+      .peerMailbox,
+  ).toBeUndefined();
+  expect((await sample("awaiting", peer_mailbox)).peerMailbox).toBeDefined();
+  expect((await sample("delivered", peer_mailbox)).peerMailbox).toBeUndefined();
+});

@@ -1092,6 +1092,10 @@
       "awaitingFileHelp": "回執確認嘅係檔案卡片已送達，同檔案下載同閱讀係分開嘅。"
     },
     "custody": {
+      "volunteer": "受信任裝置已確認暫存",
+      "grantUntil": "授權到期時間",
+      "grantExpired": "授權已過期",
+      "volunteerHint": "只顯示今次執行嘅確認紀錄。授權可能提早終止，暫存狀態亦可能已經改變。",
       "postOfficeHelp": "郵局已確認持久保存呢則加密訊息。收件人收到、下載同已讀係獨立狀態。",
       "fileRecordHelp": "呢度統計檔案訊息記錄嘅副本，唔代表完整圖片或者檔案資料已經儲存。",
       "recipientRegisteredOffice": "對方登記嘅郵局已確認收存",
@@ -1616,10 +1620,16 @@
       "hostHelp": "收發兩邊都要批准。最多暫存 16 MB，最長 72 小時。關閉會清空暫存。"
     },
     "assist": {
+      "watch": "即時監察 1 分鐘",
+      "stop": "停止監察",
+      "sampling": "量度緊上載速度…",
+      "active": "上載或中繼緊",
+      "idle": "最近冇上載",
+      "openTasks": "進行緊 {{amount}} 項",
       "uploaded": "互助上載 · {{size}}",
       "trafficHint": "只計今次登入成功傳送嘅互助資料，包括重傳，唔包括個人流量同網絡協定開銷。",
       "refresh": "重新整理",
-      "until": "互助暫停至 {{time}}，可以喺系統匣提早恢復。",
+      "until": "互助暫停至 {{time}}，仲有約 {{remaining}} 分鐘。可以喺系統匣提早恢復。",
       "confirmations": "發件暫存 · 今次登入",
       "grant": "最近驗證暫存授權",
       "held": "最近確認已暫存",

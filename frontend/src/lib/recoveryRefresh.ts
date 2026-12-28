@@ -126,6 +126,42 @@ export function isRefreshVisible(background = false) {
   );
 }
 
+/** Recheck a visible wall-clock deadline after suspension. Presentation only. */
+export function observeVisibleDeadline(
+  until: number,
+  update: () => void,
+  stepMs?: number,
+) {
+  const initial = until - Date.now();
+  if (!(initial > 0)) return;
+  const bucket = (left: number) =>
+    stepMs ? Math.ceil(left / stepMs) : Number(left > 0);
+  let last = bucket(initial);
+  let cancel: (() => void) | undefined;
+  const retire = () => {
+    cancel?.();
+    unsubscribe();
+  };
+  const check = () => {
+    cancel?.();
+    if (!isRefreshVisible()) return;
+    const left = until - Date.now();
+    if (left <= 0) retire();
+    else {
+      const delay = stepMs ? left % stepMs || stepMs : left;
+      cancel = scheduleRefreshDeadline(Math.min(delay, 2_147_483_647), check);
+    }
+    const next = bucket(left);
+    if (next !== last) {
+      last = next;
+      update();
+    }
+  };
+  const unsubscribe = subscribeRefreshActivation(check, { background: false });
+  check();
+  return retire;
+}
+
 export function startRecoveryRefresh(
   refresh: () => void,
   {

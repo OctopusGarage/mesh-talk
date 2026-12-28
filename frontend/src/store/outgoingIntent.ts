@@ -207,6 +207,7 @@ export async function refreshDeliveryStatuses(
     }
     const ids = [...requested];
     const projection = new Map<string, "awaiting" | "delivered">();
+    const mailboxes = new Map<string, ChatMessage["peerMailbox"]>();
     const custodyTimes = new Map<string, number>();
     const timings = new Map<string, ChatMessage["deliveryTiming"]>();
     const observations = new Map<string, ChatMessage["deliveryObservation"]>();
@@ -233,6 +234,17 @@ export async function refreshDeliveryStatuses(
           custody.set(row.id, row.custody);
           if (row.custody_at) custodyTimes.set(row.id, row.custody_at);
         }
+        const detail = row.peer_mailbox;
+        if (
+          detail &&
+          c.id !== get().myAccountId &&
+          row.status === "awaiting" &&
+          /^[0-9a-f]{32}$/.test(detail.helper) &&
+          [detail.confirmed_at, detail.grant_until].every(
+            (at) => Number.isSafeInteger(at) && at > 0 && at <= 8640000000000,
+          )
+        )
+          mailboxes.set(row.id, detail);
         const fact = row.observation;
         if (
           c.id !== get().myAccountId &&
@@ -279,6 +291,7 @@ export async function refreshDeliveryStatuses(
           custody,
           timings,
           custodyTimes,
+          mailboxes,
         );
         if (next === message) continue;
         messages ??= currentMessages.slice();
@@ -294,6 +307,7 @@ export async function refreshDeliveryStatuses(
           custody,
           timings,
           custodyTimes,
+          mailboxes,
         );
         if (message === intent.message) continue;
         intents ??= { ...state.intents };

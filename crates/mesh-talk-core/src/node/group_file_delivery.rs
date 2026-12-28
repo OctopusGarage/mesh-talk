@@ -581,10 +581,11 @@ impl Node {
                 return Ok(false);
             };
             let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            let lease = (is_replica && !self.certified_sibling(&recipient))
+                .then(|| self.assistance_activity.files.begin());
             let options = raw_file::ReplicaOptions {
                 feedback,
-                meter: (is_replica && !self.certified_sibling(&recipient))
-                    .then_some(self.assistance_activity.files.as_ref()),
+                meter: lease.as_deref(),
             };
             if let Ok((body, index)) = store.open_replica(manifest) {
                 return raw_file::send_replica_with_feedback(

@@ -2,6 +2,15 @@ import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { chat } from "@/lib/api/chat";
+import { readWithDeadline } from "@/lib/readDeadline";
+import {
+  scheduleRefreshDeadline,
+  observeVisibleDeadline,
+} from "@/lib/recoveryRefresh";
+import {
+  isNativeWindowMinimized,
+  subscribeNativeWindowMinimized,
+} from "@/lib/nativeWindowVisibility";
 import { humanSize } from "@/lib/format";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -213,6 +222,10 @@ function Preferences({
     </SettingsSection>
   );
 }
+const services = ["history", "files", "calls", "mailbox"] as const;
+type Snapshot = Awaited<ReturnType<typeof chat.groupFileSharingStatus>>;
+const sampleMs = 2000;
+
 function NetworkActivity({
   owner,
   automatic = false,
@@ -223,14 +236,52 @@ function NetworkActivity({
   mailbox?: boolean;
 }) {
   const { t } = useTranslation();
-  const [status, setStatus] =
-    useState<Awaited<ReturnType<typeof chat.groupFileSharingStatus>>>();
-  const [request, refresh] = useState(0);
+  const [status, setStatus] = useState<Snapshot>();
+  // A null request keeps the last totals visible without a final background read.
+  const [request, refresh] = useState<{ until: number } | null>({ until: 0 });
+  const watchUntil = request?.until ?? 0;
+  const pauseUntil = mailbox ? 0 : (status?.activity?.pause_until ?? 0) * 1000;
+  const [, updatePause] = useState(0);
+  useEffect(
+    () =>
+      observeVisibleDeadline(
+        pauseUntil,
+        () => updatePause((n) => n + 1),
+        60_000,
+      ),
+    [pauseUntil],
+  );
+  const [changing, setChanging] = useState(false);
+  const [rates, setRates] = useState<number[]>();
+  useEffect(() => {
+    if (!watchUntil) return;
+    const stop = () => refresh(null);
+    const check = () => {
+      if (
+        document.hidden ||
+        isNativeWindowMinimized() ||
+        Date.now() >= watchUntil
+      )
+        stop();
+    };
+    check();
+    const cancel = scheduleRefreshDeadline(watchUntil - Date.now(), stop);
+    const unsubscribe = subscribeNativeWindowMinimized(check);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", stop);
+    return () => {
+      cancel();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", stop);
+    };
+  }, [watchUntil]);
+
   useEffect(() => {
     if (mailbox) return;
     let active = true;
     const subscription = listen("assistance-pause-changed", () => {
-      if (active) refresh((n) => n + 1);
+      if (active) refresh({ until: 0 });
     }).catch(() => undefined);
     return () => {
       active = false;
@@ -240,29 +291,71 @@ function NetworkActivity({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    if (!request) return;
     let live = true;
-    const read = () => {
-      void chat.groupFileSharingStatus(owner).then(
-        (result) => {
-          if (live) {
-            setStatus(result);
-            setError(false);
-            setBusy(false);
-          }
-        },
-        () => {
-          if (live) {
-            setError(true);
-            setBusy(false);
-          }
-        },
-      );
+    let cancel: (() => void) | undefined;
+    let previous: Snapshot["activity"] | undefined;
+    let sampledAt = 0;
+    setRates(undefined);
+    const read = async () => {
+      if (
+        !live ||
+        (watchUntil &&
+          (Date.now() >= watchUntil ||
+            document.hidden ||
+            isNativeWindowMinimized()))
+      )
+        return;
+      try {
+        const result = await readWithDeadline(() =>
+          chat.groupFileSharingStatus(owner),
+        );
+        if (!live) return;
+        if (
+          watchUntil &&
+          (Date.now() >= watchUntil ||
+            document.hidden ||
+            isNativeWindowMinimized())
+        ) {
+          refresh(null);
+          return;
+        }
+        const now = performance.now();
+        const elapsed = now - sampledAt;
+        const current = result.activity;
+        const last = previous;
+        setRates(
+          last &&
+            current &&
+            elapsed > 0 &&
+            elapsed <= sampleMs * 2 &&
+            services.every((key) => current[key] >= last[key])
+            ? services.map((key) =>
+                Math.round(((current[key] - last[key]) * 1000) / elapsed),
+              )
+            : undefined,
+        );
+        previous = current;
+        sampledAt = now;
+        setStatus(result);
+        setError(false);
+        setBusy(false);
+        if (watchUntil)
+          cancel = scheduleRefreshDeadline(sampleMs, () => void read());
+      } catch {
+        if (live) {
+          setError(true);
+          setBusy(false);
+          refresh(null);
+        }
+      }
     };
-    read();
+    void read();
     return () => {
       live = false;
+      cancel?.();
     };
-  }, [owner, request]);
+  }, [owner, request, watchUntil]);
   if (error)
     return (
       <div role="alert" className="text-sm text-muted-foreground">
@@ -273,7 +366,7 @@ function NetworkActivity({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            refresh((n) => n + 1);
+            refresh({ until: 0 });
           }}
         >
           {t("common.retry")}
@@ -286,7 +379,8 @@ function NetworkActivity({
     seconds
       ? new Date(seconds * 1000).toLocaleString()
       : t("settings.assist.none");
-  const paused = activity && activity.pause_until * 1000 > Date.now();
+  const remaining = Math.ceil((pauseUntil - Date.now()) / 60_000);
+  const paused = remaining > 0;
   const rows = activity
     ? mailbox
       ? [
@@ -315,13 +409,25 @@ function NetworkActivity({
                 ),
               })}
         </strong>
+        {!mailbox && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy || changing}
+            onClick={() =>
+              refresh(watchUntil ? null : { until: Date.now() + 60_000 })
+            }
+          >
+            {t(watchUntil ? "settings.assist.stop" : "settings.assist.watch")}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
-          disabled={busy}
+          disabled={busy || changing || !!watchUntil}
           onClick={() => {
             setBusy(true);
-            refresh((n) => n + 1);
+            refresh({ until: 0 });
           }}
         >
           {t("settings.assist.refresh")}
@@ -329,14 +435,56 @@ function NetworkActivity({
       </div>
       {!mailbox && paused && (
         <p role="status">
-          {t("settings.assist.until", { time: time(activity.pause_until) })}
+          {t("settings.assist.until", {
+            time: time(activity.pause_until),
+            remaining,
+          })}
         </p>
       )}
+      {!!watchUntil && (
+        <div className="flex flex-wrap justify-between gap-2 font-medium">
+          <span>
+            {t(
+              !rates
+                ? "settings.assist.sampling"
+                : rates.some((rate) => rate > 0) ||
+                    services.some((key) => activity.active?.[key])
+                  ? "settings.assist.active"
+                  : "settings.assist.idle",
+            )}
+          </span>
+          {rates && (
+            <span className="tabular-nums">
+              {humanSize(rates.reduce((sum, rate) => sum + rate, 0))}/s
+            </span>
+          )}
+        </div>
+      )}
       <dl className="space-y-1">
-        {rows.map(([name, value]) => (
+        {rows.map(([name, value], index) => (
           <div key={name} className="flex flex-wrap justify-between gap-x-3">
             <dt>{name}</dt>
-            <dd className="tabular-nums">{value}</dd>
+            <dd className="flex flex-wrap gap-2 tabular-nums">
+              {!!watchUntil && activity.active && (
+                <span>
+                  {t("settings.assist.openTasks", {
+                    amount: activity.active[services[index]],
+                  })}
+                </span>
+              )}
+              {!!watchUntil && rates && (
+                <span
+                  className={
+                    rates[index]
+                      ? "font-medium text-primary"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {humanSize(rates[index])}/s
+                </span>
+              )}
+              <span>{value}</span>
+            </dd>
           </div>
         ))}
       </dl>
@@ -352,17 +500,20 @@ function NetworkActivity({
   if (mailbox || !automatic || paused || status.network_cost === "unrestricted")
     return summary ?? null;
   const change = async () => {
-    setBusy(true);
+    refresh(null);
+    setChanging(true);
     try {
       await chat.setGroupFileSharingOverride(
         owner,
         status.network_cost,
         !status.override_enabled,
       );
-      refresh((n) => n + 1);
+      refresh({ until: 0 });
     } catch {
       setError(true);
       setBusy(false);
+    } finally {
+      setChanging(false);
     }
   };
   return (
@@ -385,7 +536,7 @@ function NetworkActivity({
         <Button
           variant="outline"
           size="sm"
-          disabled={busy}
+          disabled={busy || changing}
           onClick={() => void change()}
         >
           {t(

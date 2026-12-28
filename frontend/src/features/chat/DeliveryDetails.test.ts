@@ -885,3 +885,42 @@ it("retries unavailable times, caps secondary confirmations and discards stale a
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps a volunteer confirmation separate from a receipt and the grant deadline", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  await i18n.changeLanguage("en");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const peerMailbox = {
+    helper: "1234567890abcdef1234567890abcdef",
+    confirmed_at: 1700000000,
+    grant_until: 1700000123,
+  };
+  const show = (message: ChatMessage) =>
+    act(async () =>
+      root.render(createElement(DeliveryFooter, { message, isChannel: false })),
+    );
+  try {
+    await show({ ...base, peerMailbox });
+    const button = host.querySelector<HTMLButtonElement>(
+      '[data-testid="delivery-details-trigger"]',
+    )!;
+    expect(button.getAttribute("aria-label")).toContain(
+      "Trusted device confirmed storage",
+    );
+    await act(async () => button.click());
+    const panel = document.querySelector('[data-testid="delivery-details"]')!;
+    expect(panel.textContent).toContain(peerMailbox.helper);
+    expect(panel.textContent).toContain("Permission expired");
+    expect(panel.textContent).toContain("Awaiting receipt");
+    expect(
+      panel.querySelector('time[datetime="2023-11-14T22:13:20.000Z"]'),
+    ).not.toBeNull();
+    await show({ ...base, peerMailbox, delivery: "delivered" });
+    expect(host.textContent).not.toContain("Trusted device confirmed storage");
+    expect(document.body.textContent).not.toContain(peerMailbox.helper);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

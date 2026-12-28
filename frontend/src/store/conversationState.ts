@@ -310,6 +310,7 @@ export function reconcileMessages(
         deliveryTiming: old?.deliveryTiming ?? m.deliveryTiming,
         deliveryObservation:
           old?.delivery === "awaiting" ? old.deliveryObservation : undefined,
+        peerMailbox: old?.delivery === "awaiting" ? old.peerMailbox : undefined,
         deliveryCustody:
           old?.delivery === "awaiting" ? old.deliveryCustody : undefined,
         pending: false,
@@ -357,6 +358,7 @@ export function applyProjection(
   custody = new Map<string, ChatMessage["deliveryCustody"]>(),
   timings = new Map<string, ChatMessage["deliveryTiming"]>(),
   custodyTimes = new Map<string, number>(),
+  mailboxes = new Map<string, ChatMessage["peerMailbox"]>(),
 ): ChatMessage {
   if (!message.fromMe || !message.id) return message;
   const projected = statuses.get(message.id);
@@ -372,16 +374,20 @@ export function applyProjection(
     !message.failed
       ? observations.get(message.id)
       : undefined;
-  const deliveryCustody =
+  const showCustody =
     delivery === "awaiting" &&
     !message.pending &&
     !message.failed &&
-    !message.recalled
-      ? custody.get(message.id)
-      : undefined;
+    !message.recalled;
+  const deliveryCustody = showCustody ? custody.get(message.id) : undefined;
+  const peerMailbox =
+    showCustody && !message.file ? mailboxes.get(message.id) : undefined;
   if (
     message.custodyAt === custodyAt &&
     message.deliveryTiming === deliveryTiming &&
+    message.peerMailbox?.helper === peerMailbox?.helper &&
+    message.peerMailbox?.confirmed_at === peerMailbox?.confirmed_at &&
+    message.peerMailbox?.grant_until === peerMailbox?.grant_until &&
     message.deliveryCustody === deliveryCustody &&
     message.delivery === delivery &&
     message.deliveryObservation === deliveryObservation
@@ -394,6 +400,7 @@ export function applyProjection(
     deliveryTiming,
     deliveryObservation,
     deliveryCustody,
+    peerMailbox,
   };
 }
 

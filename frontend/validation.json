@@ -1227,7 +1227,7 @@
             "reference": "docs/network-design-reference.md#runtime-delivery-observations"
           },
           {
-            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure",
+            "name": "Delivered messages and retired owners cannot retain pending volunteer confirmation, grant expiry or an awaiting disclosure.",
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           },
           {
@@ -2979,7 +2979,7 @@
             "reference": "docs/features/settings.md#retention-and-backup"
           },
           {
-            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
+            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable. An explicit one-minute upload watch stops on hide, minimize or owner change.",
             "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {

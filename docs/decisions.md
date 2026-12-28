@@ -1270,7 +1270,9 @@ Keep group assistance permissions local to each account on each device.
 Apply a tray pause over the current permissions for one runtime. Never restore
 an earlier settings snapshot. Count successful helper sends locally without
 persisting peer activity. Keep sender-side grant and storage observations
-separate from recipient receipts.
+separate from recipient receipts. For a pending message show only historical
+confirmation and the observed grant deadline. A helper may already have
+discarded the body, including when acknowledging a repeated deposit.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.
 Enforce the effective permissions at the node, including revocation for active

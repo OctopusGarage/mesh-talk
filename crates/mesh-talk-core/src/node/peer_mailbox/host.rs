@@ -225,11 +225,10 @@ impl Node {
         if !self.authorized_client(peer) {
             return None;
         }
+        let lease = forwarding.then(|| self.assistance_activity.mailbox.begin());
         channel.send(&bytes).await.ok()?;
-        if forwarding {
-            self.assistance_activity
-                .mailbox
-                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        if let Some(meter) = lease {
+            meter.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         }
         Some(())
     }

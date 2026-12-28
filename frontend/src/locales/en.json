@@ -1092,6 +1092,10 @@
       "awaitingFileHelp": "A receipt confirms the file card. File download and reading are separate."
     },
     "custody": {
+      "volunteer": "Trusted device confirmed storage",
+      "grantUntil": "Permission valid until",
+      "grantExpired": "Permission expired",
+      "volunteerHint": "This session only. Permission can end early. Storage may have changed since confirmation.",
       "postOfficeHelp": "The post office confirmed durable storage of this encrypted message. Recipient delivery, downloads and reading are separate.",
       "fileRecordHelp": "These counts cover the file message record only. They do not confirm that all image or file bytes are stored.",
       "recipientRegisteredOffice": "Recipient’s registered post office confirmed a stored copy",
@@ -1619,10 +1623,16 @@
       "hostHelp": "Approve both endpoints. Up to 16 MB for 72 hours. Switching off clears stored messages."
     },
     "assist": {
+      "watch": "Watch for 1 min",
+      "stop": "Stop watching",
+      "sampling": "Measuring upload speed…",
+      "active": "Uploading or relaying",
+      "idle": "No recent uploads",
+      "openTasks": "Open tasks · {{amount}}",
       "uploaded": "Uploaded for others · {{size}}",
       "trafficHint": "This session only. Counts successful payload sends, including retries. Excludes personal traffic and network overhead.",
       "refresh": "Refresh",
-      "until": "Paused until {{time}}. Resume from the tray.",
+      "until": "Paused until {{time}} (about {{remaining}} min left). Resume from the tray.",
       "confirmations": "Outgoing mailbox · this session",
       "grant": "Last permission verified",
       "held": "Last storage confirmed",

@@ -1,4 +1,5 @@
 import { type Ref, useEffect, useRef, useState } from "react";
+import { observeVisibleDeadline } from "@/lib/recoveryRefresh";
 import { chat } from "@/lib/api/chat";
 import { savedDownloadTime, useSavedDownloadPath } from "@/lib/savedDownloads";
 import { useChat } from "@/store/chat";
@@ -104,8 +105,25 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
       unit: ms >= 60000 ? "minute" : "second",
       maximumFractionDigits: 1,
     }).format(ms / (ms >= 60000 ? 60000 : 1000));
+  const mailbox =
+    m.fromMe && m.delivery === "awaiting" ? m.peerMailbox : undefined;
+  const until = mailbox ? mailbox.grant_until * 1000 : 0;
+  const [, updateExpiry] = useState(0);
+  useEffect(
+    () => observeVisibleDeadline(until, () => updateExpiry((n) => n + 1)),
+    [until],
+  );
   const rows = [
     [t("message.delivery.sentTime"), m.wallClock],
+    [t("message.custody.volunteer"), mailbox && mailbox.confirmed_at * 1000],
+    [
+      t(
+        until > Date.now()
+          ? "message.custody.grantUntil"
+          : "message.custody.grantExpired",
+      ),
+      until,
+    ],
     [t("message.delivery.officeTime"), m.fromMe ? m.custodyAt : undefined],
     [t("message.delivery.localTime"), !m.fromMe ? m.receivedAt : undefined],
     [
@@ -134,6 +152,13 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
             </dd>
           </div>
         ) : null,
+      )}
+      {mailbox && (
+        <div>
+          <dt>{t("settings.mailbox.helper")}</dt>
+          <dd className="break-all font-mono">{mailbox.helper}</dd>
+          <dd>{t("message.custody.volunteerHint")}</dd>
+        </div>
       )}
       {unavailable && (
         <div>
@@ -244,15 +269,17 @@ export function DeliveryDetails({
       ? t("message.custody.recipientRegisteredOffice")
       : custody === "post_office"
         ? t("message.custody.postOffice")
-        : t(
-            message.file
-              ? "message.delivery.fileAwaiting"
-              : "message.delivery.awaiting",
-          );
+        : message.peerMailbox
+          ? t("message.custody.volunteer")
+          : t(
+              message.file
+                ? "message.delivery.fileAwaiting"
+                : "message.delivery.awaiting",
+            );
   const Icon =
     custody === "recipient_registered_office"
       ? Mailbox
-      : custody === "post_office"
+      : custody === "post_office" || message.peerMailbox
         ? Inbox
         : Clock;
   return (
@@ -284,7 +311,11 @@ export function DeliveryDetails({
         return (
           <>
             <MessageTimes message={message} />
-            <p>{label}</p>
+            <p>
+              {message.peerMailbox && !custody
+                ? t("message.delivery.awaiting")
+                : label}
+            </p>
             <p>
               {age
                 ? t(

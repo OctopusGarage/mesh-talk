@@ -193,6 +193,7 @@ async fn verify_media_retirement(revoke: bool) {
     }
     assert_not_delivered(&clients[1], b"ungranted source").await;
     assert!(nodes[0].assistance_status().calls >= b"encrypted media".len() as u64);
+    assert_eq!(nodes[0].assistance_status().active.calls, 1);
     if revoke {
         nodes[0].set_network_assistance(crate::node::NetworkAssistance {
             enabled: false,
@@ -204,6 +205,7 @@ async fn verify_media_retirement(revoke: bool) {
     tokio::task::yield_now().await;
     clients[0].send_to(b"after lock", a).await.unwrap();
     assert_not_delivered(&clients[1], b"after lock").await;
+    assert_eq!(nodes[0].assistance_status().active.calls, 0);
 }
 
 #[tokio::test]

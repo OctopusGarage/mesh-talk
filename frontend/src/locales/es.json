@@ -1092,6 +1092,10 @@
       "awaitingFileHelp": "El recibo confirma la entrega de la tarjeta del archivo. La descarga y la lectura son independientes."
     },
     "custody": {
+      "volunteer": "El dispositivo de confianza confirmó el almacenamiento",
+      "grantUntil": "Vencimiento del permiso",
+      "grantExpired": "Permiso vencido",
+      "volunteerHint": "Solo esta sesión. El permiso puede terminar antes y el estado del almacenamiento puede haber cambiado.",
       "postOfficeHelp": "La oficina de correos confirmó el almacenamiento duradero de este mensaje cifrado. La entrega al destinatario, las descargas y la lectura son independientes.",
       "fileRecordHelp": "Estos recuentos solo incluyen el registro del mensaje del archivo. No confirman que se hayan guardado todos los datos de la imagen o del archivo.",
       "recipientRegisteredOffice": "La oficina de correos registrada del destinatario confirmó que guardó una copia",
@@ -1616,10 +1620,16 @@
       "hostHelp": "Autoriza ambos extremos. Hasta 16 MB durante 72 horas. Al desactivar se vacía el buzón."
     },
     "assist": {
+      "watch": "Supervisar 1 min",
+      "stop": "Detener",
+      "sampling": "Midiendo la velocidad de subida…",
+      "active": "Subida o retransmisión en curso",
+      "idle": "Sin subidas recientes",
+      "openTasks": "Tareas abiertas · {{amount}}",
       "uploaded": "Subida para otros · {{size}}",
       "trafficHint": "Datos de ayuda enviados en esta sesión, incluidos los reintentos exitosos. Se excluyen el tráfico personal y la sobrecarga de red.",
       "refresh": "Actualizar",
-      "until": "Ayuda en pausa hasta {{time}}. Puedes reanudarla desde la bandeja.",
+      "until": "Ayuda en pausa hasta {{time}} (quedan unos {{remaining}} min). Puedes reanudarla desde la bandeja.",
       "confirmations": "Buzón de salida · esta sesión",
       "grant": "Último permiso verificado",
       "held": "Último depósito confirmado",

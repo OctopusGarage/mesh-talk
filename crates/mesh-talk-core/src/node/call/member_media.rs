@@ -218,6 +218,7 @@ impl ActivePath {
         let mut buffers = [[0u8; MAX_DATAGRAM + 1]; 2];
         let [left, right] = &mut buffers;
         let mut mapped = [None; 2];
+        let mut meter = None;
         let mut idle = Instant::now() + IDLE;
         let mut window = Instant::now();
         let mut packets = [0u16; 2];
@@ -288,8 +289,8 @@ impl ActivePath {
                 // Do not queue stale speech behind a congested socket.
                 if let Ok(sent) = sockets[1 - side].try_send_to(bytes, destination) {
                     if let Some(node) = self.node.upgrade() {
-                        node.assistance_activity
-                            .calls
+                        meter
+                            .get_or_insert_with(|| node.assistance_activity.calls.begin())
                             .fetch_add(sent as u64, Ordering::Relaxed);
                     }
                     idle = now + IDLE;

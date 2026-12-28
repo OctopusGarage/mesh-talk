@@ -214,6 +214,7 @@ pub use channel::checkpoint::activity::{
 pub use channel::{ChannelActivity, ReceivedChannelMessage};
 pub use delivery_observation::{
     DeliveryCustody, DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
+    PeerMailboxDetail,
 };
 pub use delivery_store::{DeliveryStatus, DeliveryTiming};
 pub use discovery_origin::{OriginConsent, RegistrationOrigin};

@@ -8,12 +8,49 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// One permanent owner and one strong lease per live send or relay.
+/// Non-owning observers must not clone leases. The count is a momentary
+/// UI sample only, never an admission or completion signal.
+#[derive(Default)]
+pub(super) struct UploadCounter(Arc<AtomicU64>);
+
+impl UploadCounter {
+    pub(super) fn begin(&self) -> Arc<AtomicU64> {
+        self.0.clone()
+    }
+    fn bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+    fn active(&self) -> usize {
+        Arc::strong_count(&self.0) - 1
+    }
+}
+
+#[derive(Serialize)]
+pub struct ActiveUploads {
+    pub history: usize,
+    pub files: usize,
+    pub calls: usize,
+    pub mailbox: usize,
+}
+
+impl Activity {
+    fn active(&self) -> ActiveUploads {
+        ActiveUploads {
+            history: self.history.active(),
+            files: self.files.active(),
+            calls: self.calls.active(),
+            mailbox: self.mailbox.active(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Activity {
-    pub history: Arc<AtomicU64>,
-    pub files: Arc<AtomicU64>,
-    pub calls: Arc<AtomicU64>,
-    pub mailbox: AtomicU64,
+    pub history: UploadCounter,
+    pub files: UploadCounter,
+    pub calls: UploadCounter,
+    pub mailbox: UploadCounter,
     pub grant: AtomicU64,
     pub held: AtomicU64,
     pause_until: AtomicU64,
@@ -22,6 +59,7 @@ pub(super) struct Activity {
 
 #[derive(Serialize)]
 pub struct AssistanceStatus {
+    pub active: ActiveUploads,
     pub history: u64,
     pub files: u64,
     pub calls: u64,
@@ -42,10 +80,11 @@ impl Node {
     pub fn assistance_status(&self) -> AssistanceStatus {
         let a = &self.assistance_activity;
         AssistanceStatus {
-            history: a.history.load(Ordering::Relaxed),
-            files: a.files.load(Ordering::Relaxed),
-            calls: a.calls.load(Ordering::Relaxed),
-            mailbox: a.mailbox.load(Ordering::Relaxed),
+            active: a.active(),
+            history: a.history.bytes(),
+            files: a.files.bytes(),
+            calls: a.calls.bytes(),
+            mailbox: a.mailbox.bytes(),
             grant: a.grant.load(Ordering::Relaxed),
             held: a.held.load(Ordering::Relaxed),
             pause_until: a.pause_until.load(Ordering::Acquire),
@@ -308,6 +347,21 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_assistance_counts_open_sends_without_charging_cancelled_bytes() {
+        let activity = Activity::default();
+        let first = activity.files.begin();
+        let second = activity.files.begin();
+        assert_eq!(activity.active().files, 2);
+        assert_eq!(activity.active().history, 0);
+        first.fetch_add(32, Ordering::Relaxed);
+        drop(first);
+        assert_eq!(activity.active().files, 1);
+        drop(second);
+        assert_eq!(activity.active().files, 0);
+        assert_eq!(activity.files.bytes(), 32);
+    }
 
     #[test]
     fn network_assistance_keeps_source_and_contribution_choices_independent() {

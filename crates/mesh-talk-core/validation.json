@@ -371,6 +371,7 @@
       "paths": [
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox.rs",
+        "crates/mesh-talk-core/src/node/delivery_observation.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox/",
         "crates/mesh-talk-core/src/node/delivery_runtime.rs",
         "crates/mesh-talk-core/src/node/delivery_scheduler.rs",
@@ -393,7 +394,7 @@
         "guide": "docs/network-design-reference.md#client-mailboxes",
         "invariants": [
           {
-            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "name": "Require a signed recipient grant and separate local consent for each role. Keep bounded volunteer evidence scoped to the pending recipient and policy. Volunteer storage cannot confirm recipient delivery.",
             "reference": "docs/network-design-reference.md#client-mailboxes"
           }
         ]

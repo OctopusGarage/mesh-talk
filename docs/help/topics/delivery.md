@@ -14,6 +14,13 @@ recipient confirmation; select it to inspect its meaning. Status details stay
 in the conversation flow without hover overlays. Focus an icon and press Enter
 or Space to toggle its details; Escape closes them and returns focus to the icon.
 
+If a trusted LAN device confirmed storage of this pending message, select
+the inbox icon to see its device ID, the confirmation time and the deadline
+of the permission checked before upload. Permission can end early. A duplicate
+may receive the same response even after collection. The confirmation does
+not establish current storage or recipient delivery. This local detail can
+disappear after a policy change, receipt, restart or eviction.
+
 When available, details show when a local attempt started or a retry was
 scheduled. The age describes that local observation, not the recipient's
 presence or a promised retry time. Older observations can remain after the

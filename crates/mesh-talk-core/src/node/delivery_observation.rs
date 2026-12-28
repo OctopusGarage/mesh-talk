@@ -44,6 +44,15 @@ pub enum DeliveryCustody {
     RecipientRegisteredOffice,
 }
 
+/// Historical volunteer confirmation. The grant deadline is not a retention promise.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PeerMailboxDetail {
+    pub helper: String,
+    /// Unix seconds, as in the device assistance snapshot.
+    pub confirmed_at: u64,
+    pub grant_until: u64,
+}
+
 #[derive(Clone, Eq, PartialEq)]
 struct CustodyEvidence {
     recorded_at: u64,
@@ -71,6 +80,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct DeliveryObservations {
     entries: BTreeMap<EventId, Entry>,
+    volunteers: BTreeMap<EventId, (Instant, EventId, PeerMailboxDetail)>,
     custody: BTreeMap<EventId, (Instant, Vec<CustodyEvidence>)>,
     generation: u64,
     serial: u64,
@@ -186,6 +196,8 @@ impl DeliveryObservations {
     pub(super) fn retain(&mut self, mut eligible: impl FnMut(EventId, EventId) -> bool) {
         self.entries
             .retain(|id, entry| eligible(*id, entry.token.destination));
+        self.volunteers
+            .retain(|id, (_, original, _)| eligible(*id, *original));
         self.custody.retain(|id, (_, facts)| {
             facts.retain(|fact| eligible(*id, fact.original));
             !facts.is_empty()
@@ -220,6 +232,7 @@ impl DeliveryObservations {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.custody.clear();
+        self.volunteers.clear();
     }
 }
 
@@ -385,6 +398,101 @@ impl Node {
         {
             self.note_private_delivery_change();
         }
+    }
+
+    pub(super) fn clear_peer_mailbox_details(&self) {
+        self.delivery_observations
+            .lock()
+            .expect("delivery observations")
+            .volunteers
+            .clear();
+        self.note_private_delivery_change();
+    }
+
+    pub(super) fn observe_peer_deposit(
+        &self,
+        original: EventId,
+        detail: PeerMailboxDetail,
+        generation: u64,
+        policy: &tokio::sync::watch::Receiver<super::PeerMailboxPolicy>,
+    ) {
+        let store = self.delivery.lock().expect("delivery");
+        let Some(id) = store.logical_for_original(original) else {
+            return;
+        };
+        if !self.observed_destination_current(&store, id, original) {
+            return;
+        }
+        let mut observations = self
+            .delivery_observations
+            .lock()
+            .expect("delivery observations");
+        if self.runtime_work.is_closed()
+            || policy.has_changed().unwrap_or(true)
+            || self
+                .privacy
+                .generation
+                .load(std::sync::atomic::Ordering::SeqCst)
+                != generation
+        {
+            return;
+        }
+        observations.sync_generation(generation);
+        let facts = &mut observations.volunteers;
+        // Held may acknowledge a duplicate marker. Never renew the original
+        // observation or infer a longer lifetime from another probe.
+        if let Some((_, _, previous)) = facts.get(&id)
+            && previous.grant_until > detail.confirmed_at
+        {
+            return;
+        }
+        if !facts.contains_key(&id)
+            && facts.len() >= CAPACITY
+            && let Some(old) = facts
+                .iter()
+                .min_by_key(|(_, (at, _, _))| *at)
+                .map(|(id, _)| *id)
+        {
+            facts.remove(&old);
+        }
+        facts.insert(id, (Instant::now(), original, detail));
+        drop(observations);
+        drop(store);
+        self.note_private_delivery_change();
+    }
+
+    /// Only expose a pending, eligible envelope in this recipient's conversation.
+    pub fn account_peer_mailbox_details(
+        &self,
+        peer: &str,
+        ids: &[EventId],
+    ) -> BTreeMap<EventId, PeerMailboxDetail> {
+        if peer == self.account_id()
+            || self.runtime_work.is_closed()
+            || !self.peer_mailbox.borrow().send
+        {
+            return BTreeMap::new();
+        }
+        let conv = super::conversation::account_conversation_id(&self.account_id(), peer);
+        let store = self.delivery.lock().expect("delivery");
+        let mut observations = self
+            .delivery_observations
+            .lock()
+            .expect("delivery observations");
+        observations.sync_generation(
+            self.privacy
+                .generation
+                .load(std::sync::atomic::Ordering::SeqCst),
+        );
+        ids.iter()
+            .take(CAPACITY)
+            .filter_map(|id| {
+                let (_, original, detail) = observations.volunteers.get(id)?;
+                (store.status_in(conv, *id) == Some(DeliveryStatus::Awaiting)
+                    && self.observed_destination_current(&store, *id, *original))
+                .then(|| (*id, detail.clone()))
+            })
+            .collect()
     }
 
     /// Project live-session custody for the authorized outgoing account scope.

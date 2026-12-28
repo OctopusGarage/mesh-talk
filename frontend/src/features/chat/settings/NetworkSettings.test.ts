@@ -21,8 +21,12 @@ vi.mock("@/lib/api/chat", () => ({
 vi.mock("@/lib/i18n", () => ({ default: {} }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { size?: string }) =>
-      options?.size ? key + " " + options.size : key,
+    t: (key: string, options?: { size?: string; remaining?: number }) =>
+      options?.remaining
+        ? key + " " + options.remaining
+        : options?.size
+          ? key + " " + options.size
+          : key,
   }),
 }));
 vi.mock("@/store/chat", () => ({
@@ -979,4 +983,97 @@ it("keeps session uploads visible when restoring protection on an unknown networ
   expect(host.textContent).toContain("members.fileSharingUnknown");
   expect(host.textContent).toContain("settings.assist.uploaded 50 B");
   expect(mocks.update).not.toHaveBeenCalled();
+});
+
+async function startWatch() {
+  const button = Array.from(host.querySelectorAll("button")).find(
+    (b) => b.textContent === "settings.assist.watch",
+  );
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+}
+
+it("samples all helper services only during a visible watch and clears stale rates", async () => {
+  vi.useFakeTimers();
+  const sample = (files: number) => ({
+    network_cost: "unrestricted",
+    activity: { ...activity, files },
+  });
+  mocks.status.mockResolvedValue(sample(12));
+  try {
+    await act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+    await startWatch();
+    mocks.status.mockResolvedValue(sample(4108));
+    await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => {}));
+    expect(host.textContent).toContain("2 KB/s");
+    expect(host.textContent).toContain("settings.assist.active");
+    await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => {}));
+    expect(host.textContent).not.toContain("2 KB/s");
+    expect(host.textContent).toContain("settings.assist.idle");
+    await act(async () => vi.advanceTimersByTimeAsync(60000).then(() => {}));
+    expect(host.textContent).toContain("settings.assist.watch");
+    const reads = mocks.status.mock.calls.length;
+    expect(reads).toBeLessThanOrEqual(32);
+    await act(async () => vi.advanceTimersByTimeAsync(8000).then(() => {}));
+    expect(mocks.status).toHaveBeenCalledTimes(reads);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("discards a pending activity sample when hidden", async () => {
+  vi.useFakeTimers();
+  mocks.status.mockResolvedValue({ network_cost: "unrestricted", activity });
+  try {
+    await act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+    await startWatch();
+    let finish!: (value: unknown) => void;
+    mocks.status.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(2000).then(() => {}));
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await act(async () => finish({ activity: { ...activity, files: 999 } }));
+      expect(host.textContent).not.toContain("999 B");
+      expect(host.textContent).toContain("settings.assist.watch");
+    } finally {
+      hidden.mockRestore();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("counts down a pause locally and clears it on focus after sleep", async () => {
+  vi.useFakeTimers();
+  mocks.status.mockResolvedValue({
+    network_cost: "unrestricted",
+    activity: { ...activity, pause_until: Date.now() / 1000 + 75 },
+  });
+  try {
+    await act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+    expect(host.textContent).toContain("settings.assist.until 2");
+    await act(async () => vi.advanceTimersByTimeAsync(15_000).then(() => {}));
+    expect(host.textContent).toContain("settings.assist.until 1");
+    vi.setSystemTime(Date.now() + 90_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(host.textContent).not.toContain("settings.assist.until");
+    expect(mocks.status).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
