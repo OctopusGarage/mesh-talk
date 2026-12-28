@@ -690,6 +690,22 @@ impl fmt::Display for Summary {
             ("receive_channel", w.work[Activity::ReceiveChannel as usize]),
             ("receive_route", w.work[Activity::ReceiveRoute as usize]),
             ("receive_repair", w.work[Activity::ReceiveRepair as usize]),
+            (
+                "custody_live_changes",
+                w.work[Activity::CustodyLiveChange as usize],
+            ),
+            (
+                "custody_migration_pages",
+                w.work[Activity::CustodyMigrationPage as usize],
+            ),
+            (
+                "custody_gap_pages",
+                w.work[Activity::CustodyGapPage as usize],
+            ),
+            (
+                "custody_repair_pages",
+                w.work[Activity::CustodyRepairPage as usize],
+            ),
             ("consent_hit", w.work[Activity::ConsentHit as usize]),
             (
                 "consent_main_changed",
@@ -1051,6 +1067,10 @@ pub(crate) enum Activity {
     ReceiveChannel,
     ReceiveRoute,
     ReceiveRepair,
+    CustodyLiveChange,
+    CustodyMigrationPage,
+    CustodyGapPage,
+    CustodyRepairPage,
     ConsentHit,
     ConsentMainChanged,
     ConsentPolicyChanged,
@@ -1461,6 +1481,24 @@ mod tests {
             format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
         assert!(saturated.contains(&fields));
         assert!(fields.len() <= 128);
+    }
+
+    #[test]
+    fn custody_work_separates_live_changes_from_nonempty_pages_and_resets() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.record_activity(Activity::CustodyLiveChange, 17);
+        w.record_activity(Activity::CustodyMigrationPage, 3);
+        w.record_activity(Activity::CustodyGapPage, 2);
+        w.record_activity(Activity::CustodyRepairPage, 1);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("custody_live_changes=17 custody_migration_pages=3 custody_gap_pages=2 custody_repair_pages=1"));
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("custody_"));
+        w.work[Activity::CustodyLiveChange as usize..=Activity::CustodyRepairPage as usize]
+            .fill(u64::MAX);
+        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert!(saturated.len() <= quiet.len() + 176);
     }
 
     #[test]

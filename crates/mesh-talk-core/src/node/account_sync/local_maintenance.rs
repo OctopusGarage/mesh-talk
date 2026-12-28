@@ -237,6 +237,20 @@ impl LocalMaintenance {
                 return (false, false);
             }
         };
+        // Successful nonempty pages return false. Omit failed and terminal reads.
+        if !done {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(
+                match self.custody_pass.as_ref().expect("selected custody work") {
+                    CustodyPass::Repair => Activity::CustodyRepairPage,
+                    CustodyPass::Migration {
+                        projection_only: true,
+                        ..
+                    } => Activity::CustodyGapPage,
+                    CustodyPass::Migration { .. } => Activity::CustodyMigrationPage,
+                },
+            );
+        }
         if let Some(CustodyPass::Migration {
             selected,
             projection_only,

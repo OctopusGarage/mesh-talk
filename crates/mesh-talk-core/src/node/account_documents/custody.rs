@@ -81,6 +81,8 @@ impl Node {
             .expect("channel custody mutex")
             .record_published(event, &custody_holder(holder, post_office), held)?;
         if changed {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::CustodyLiveChange);
             self.note_delivery_change();
         }
         Ok(changed)

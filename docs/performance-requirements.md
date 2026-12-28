@@ -3082,6 +3082,11 @@ holder reports alone cannot supply missing history. Restart still checks
 the journal and each repeated live confirmation checks the actual payload.
 Exercise `published_custody_updates_refresh_live_readers_without_restarting_migration` and
 `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+After cold migration settles, compare `custody_live_changes` with
+`custody_migration_pages` in complete desktop windows. Live changes alone
+must produce zero new migration pages. Keep gap and periodic repair pages
+separate. The four sparse counters add at most 176 bytes per summary.
+Exercise `custody_work_separates_live_changes_from_nonempty_pages_and_resets`.
 
 During account custody migration, select scopes for at most 32 journal rows
 under one read guard. Preserve missing IDs and repeated holders in position.

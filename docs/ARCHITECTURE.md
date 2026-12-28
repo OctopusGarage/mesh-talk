@@ -3260,6 +3260,15 @@ Network interruptions during pulls count as network wakes. A notification
 may represent progress or demand. These counts exclude the independent
 group file sender and do not establish which item caused a wake.
 
+The sparse desktop counter `custody_live_changes` counts changed journal
+rows after signed online publication. `custody_migration_pages`,
+`custody_gap_pages` and `custody_repair_pages` count nonempty pages that
+completed during initial or legacy migration, projection gap recovery and
+scheduled integrity repair respectively. Each page visits up to 32 journal
+rows. Empty terminal reads and failed pages do not count. Counts may cross
+windows or lose samples and do not establish delivery or physical I/O.
+No identifiers or payloads enter these counters.
+
 For each bounded consent offer lookup, `consent_hit` and `consent_absent`
 distinguish a usable hint from an unknown offer. Other outcomes are
 `consent_main_changed`, `consent_policy_changed`, `consent_remote_changed`,
