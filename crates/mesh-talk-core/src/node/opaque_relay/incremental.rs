@@ -1091,6 +1091,35 @@ struct RemoteBinding {
     epoch: i64,
     first_seen: Option<u64>,
 }
+impl RemoteBinding {
+    // Report the first differing component without exporting its value.
+    // This classification never decides whether a cursor may resume.
+    fn file_clear_reason(
+        &self,
+        previous: (i64, i64),
+        remote: &Self,
+        current: (i64, i64),
+        reset: bool,
+    ) -> crate::storage::work_summary::Activity {
+        use crate::storage::work_summary::Activity;
+        if self.store_uuid != remote.store_uuid {
+            Activity::FileClearStore
+        } else if self.epoch != remote.epoch {
+            Activity::FileClearEpoch
+        } else if self.first_seen != remote.first_seen {
+            Activity::FileClearFirstSeen
+        } else if current.0 < previous.0 {
+            Activity::FileClearUpper
+        } else if current.1 < previous.1 {
+            Activity::FileClearRevision
+        } else if reset {
+            Activity::FileClearReset
+        } else {
+            Activity::FileClearCursor
+        }
+    }
+}
+
 impl From<&MailboxCursor> for RemoteBinding {
     fn from(cursor: &MailboxCursor) -> Self {
         Self {
@@ -3101,6 +3130,7 @@ impl Node {
             let reset = !own_creation
                 && (page.reset || state(p).remote.as_ref().is_some_and(|old| *old != remote));
             let mut invalidate = stale_completion || reset;
+            let mut keep_prefix = false;
             if p.intent == MailboxIntent::FileDispatch {
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
                 let previous = entry.file_dispatch_remote.replace((remote.clone(), floor));
@@ -3111,7 +3141,7 @@ impl Node {
                 // Until a replacement finishes, the saved receipt can still name
                 // the old store. Independently qualify an interrupted cursor on
                 // the first delta. The view and order are checked again at use.
-                let keep_prefix = state(p).remote.is_none()
+                keep_prefix = state(p).remote.is_none()
                     && previous.is_some()
                     && !reset
                     && !changed
@@ -3133,8 +3163,23 @@ impl Node {
             // progress, not the sender's already accepted publication work. An
             // explicit target still requires fresh custody in confirmation.rs.
             if p.intent != MailboxIntent::HistoryPublication && invalidate {
-                if state(p).receipt.completed.is_some() {
-                    self.observe_completion_work(p, reason::COMPLETION_REMOTE_CLEARED);
+                if let Some(proof) = &state(p).receipt.completed {
+                    if p.intent == MailboxIntent::FileDispatch {
+                        crate::storage::work_summary::file_history_clear(
+                            || {
+                                proof.remote.file_clear_reason(
+                                    (proof.upper, proof.revision),
+                                    &remote,
+                                    floor,
+                                    page.reset,
+                                )
+                            },
+                            keep_prefix,
+                        );
+                        self.record_work_trace(reason::COMPLETION_REMOTE_CLEARED, None);
+                    } else {
+                        self.observe_mailbox_work(reason::COMPLETION_REMOTE_CLEARED, None);
+                    }
                 }
                 let active = state_mut(p);
                 active.receipt.completed = None;
@@ -3391,7 +3436,6 @@ impl Node {
             reason::COMPLETION_STAMP_UNKNOWN => Activity::FileHistoryUnknown,
             reason::COMPLETION_LOCAL_CHANGED => Activity::FileHistoryLocalChanged,
             reason::COMPLETION_REMOTE_CHANGED => Activity::FileHistoryRemoteChanged,
-            reason::COMPLETION_REMOTE_CLEARED => Activity::FileHistoryCleared,
             reason::VIEW_SKIP => Activity::FileHistorySkipped,
             _ => return self.observe_mailbox_work(class, None),
         });
@@ -4332,6 +4376,52 @@ mod upload_admission_tests {
         assert_eq!(prefix.selection, selection);
         assert_eq!(prefix.rank, 0);
         assert_eq!(prefix.last, last);
+    }
+
+    #[test]
+    fn file_clear_reports_the_first_changed_component() {
+        use crate::storage::work_summary::Activity;
+        let prior = RemoteBinding {
+            store_uuid: [1; 16],
+            conversation: ConversationId::new([2; 32]),
+            epoch: 3,
+            first_seen: Some(4),
+        };
+        let mut next = prior.clone();
+        let reason = |remote: &RemoteBinding, floor, reset| {
+            prior.file_clear_reason((9, 7), remote, floor, reset)
+        };
+        assert!(matches!(
+            reason(&next, (10, 8), false),
+            Activity::FileClearCursor
+        ));
+        assert!(matches!(
+            reason(&next, (9, 7), true),
+            Activity::FileClearReset
+        ));
+        assert!(matches!(
+            reason(&next, (9, 6), true),
+            Activity::FileClearRevision
+        ));
+        assert!(matches!(
+            reason(&next, (8, 6), true),
+            Activity::FileClearUpper
+        ));
+        next.first_seen = None;
+        assert!(matches!(
+            reason(&next, (0, 0), true),
+            Activity::FileClearFirstSeen
+        ));
+        next.epoch += 1;
+        assert!(matches!(
+            reason(&next, (0, 0), true),
+            Activity::FileClearEpoch
+        ));
+        next.store_uuid[0] += 1;
+        assert!(matches!(
+            reason(&next, (0, 0), true),
+            Activity::FileClearStore
+        ));
     }
 
     #[test]

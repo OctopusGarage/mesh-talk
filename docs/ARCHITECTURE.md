@@ -3442,6 +3442,13 @@ The file total sums `probe_file_dm` (the private manifest's DM history),
 file history). The `file_history_` counters are subsets of the corresponding
 `history_` completion checks. A remote reset can clear a receipt and the
 next check can then find it missing. Neither count measures distinct files.
+Each file completion clear has one `file_clear_` cause. Compare the saved
+proof to the current delta in order. Report `store`, `epoch` or `first_seen`
+on a change, then `upper` or `revision` on regression. Otherwise report
+`reset` for an explicit page reset or `cursor` for conflicting stream or
+unfinished transfer evidence. `file_clear_kept` overlaps these counts. It
+counts a cursor retained at the delta check, before selection validation.
+A difference identifies the failed check, not which peer action caused it.
 No file names, event IDs, recipient keys or message ages are collected here.
 `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other

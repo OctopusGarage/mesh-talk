@@ -4898,6 +4898,7 @@
             "sparse_history_publication_reuses_only_acknowledged_selections",
             "sparse_dispatch_preserves_gaps_and_rejects_invalid_signed_shapes",
             "pending_dispatch_requires_same_relay_floors_and_order",
+            "file_clear_reports_the_first_changed_component",
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",

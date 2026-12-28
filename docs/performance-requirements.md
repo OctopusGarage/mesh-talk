@@ -3239,6 +3239,11 @@ progress floors. For nine selected rows on the replacement require three
 successive disjoint runs of three across a reconnect and a view eviction,
 then zero history probes on the completed retry. Exercise
 `stale_file_completion_does_not_rewind_replacement_progress`.
+Record one cause for a discarded file completion in the existing summary
+update. Compare only in-memory delta fields. The eight optional counters
+add at most 312 bytes per window. Exercise
+`file_clear_reports_the_first_changed_component` and
+`file_clear_reasons_share_the_parent_window`.
 Replaying an identical sent scope changes neither durable nor runtime
 revision in `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.
 These limits concern repeat probes and invalidations. A changed authorization

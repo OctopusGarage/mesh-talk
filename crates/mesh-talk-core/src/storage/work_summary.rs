@@ -773,6 +773,35 @@ impl fmt::Display for Summary {
             ("inbound_request", w.work[Activity::InboundRequest as usize]),
             ("inbound_chunk", w.work[Activity::InboundChunk as usize]),
             ("inbound_probe", w.work[Activity::InboundProbe as usize]),
+            (
+                "file_clear_store",
+                w.work[Activity::FileClearStore as usize],
+            ),
+            (
+                "file_clear_epoch",
+                w.work[Activity::FileClearEpoch as usize],
+            ),
+            (
+                "file_clear_first_seen",
+                w.work[Activity::FileClearFirstSeen as usize],
+            ),
+            (
+                "file_clear_upper",
+                w.work[Activity::FileClearUpper as usize],
+            ),
+            (
+                "file_clear_revision",
+                w.work[Activity::FileClearRevision as usize],
+            ),
+            (
+                "file_clear_reset",
+                w.work[Activity::FileClearReset as usize],
+            ),
+            (
+                "file_clear_cursor",
+                w.work[Activity::FileClearCursor as usize],
+            ),
+            ("file_clear_kept", w.work[Activity::FileClearKept as usize]),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -1103,6 +1132,14 @@ pub(crate) enum Activity {
     InboundRequest,
     InboundChunk,
     InboundProbe,
+    FileClearStore,
+    FileClearEpoch,
+    FileClearFirstSeen,
+    FileClearUpper,
+    FileClearRevision,
+    FileClearReset,
+    FileClearCursor,
+    FileClearKept,
 }
 impl Activity {
     pub(crate) fn budget_cursor(had_cursor: bool, kept_cursor: bool) -> Self {
@@ -1137,7 +1174,7 @@ impl Activity {
         }
     }
 }
-const ACTIVITY_COUNT: usize = Activity::InboundProbe as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::FileClearKept as usize + 1;
 /// Observe one successful participant SQL page, never the keys or digests.
 pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
     if let Some(collector) = COLLECTOR.get() {
@@ -1146,6 +1183,14 @@ pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
 }
 
 impl Window {
+    fn record_file_clear(&mut self, reason: Activity, kept: bool) {
+        self.record_activity(Activity::FileHistoryCleared, 1);
+        self.record_activity(reason, 1);
+        if kept {
+            self.record_activity(Activity::FileClearKept, 1);
+        }
+    }
+
     fn record_activity(&mut self, event: Activity, amount: u64) {
         let counter = &mut self.work[event as usize];
         *counter = counter.saturating_add(amount);
@@ -1187,6 +1232,13 @@ pub(crate) fn consent_removals(pruned: u64, evicted: u64) {
             w.record_activity(Activity::ConsentPruned, pruned);
             w.record_activity(Activity::ConsentEvicted, evicted);
         });
+    }
+}
+
+// Keep the parent, cause and optional cursor observation in the same window.
+pub(crate) fn file_history_clear(reason: impl FnOnce() -> Activity, kept: bool) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| w.record_file_clear(reason(), kept));
     }
 }
 
@@ -1679,6 +1731,33 @@ mod tests {
             u64::MAX
         );
         assert_eq!(saturated.len(), quiet.len() + expected.len());
+    }
+
+    #[test]
+    fn file_clear_reasons_share_the_parent_window() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for cause in [
+            Activity::FileClearStore,
+            Activity::FileClearEpoch,
+            Activity::FileClearFirstSeen,
+            Activity::FileClearUpper,
+            Activity::FileClearRevision,
+            Activity::FileClearReset,
+            Activity::FileClearCursor,
+        ] {
+            w.record_file_clear(cause, false);
+        }
+        w.record_file_clear(Activity::FileClearStore, true);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" history_cleared=8 "));
+        assert!(text.contains(" file_history_cleared=8 "));
+        assert!(text.contains(" file_clear_store=2 file_clear_epoch=1 file_clear_first_seen=1 file_clear_upper=1 file_clear_revision=1 file_clear_reset=1 file_clear_cursor=1 file_clear_kept=1"));
+        let quiet = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains("file_clear_"));
+        w.work[Activity::FileClearStore as usize..=Activity::FileClearKept as usize].fill(u64::MAX);
+        let saturated = w.take_due(now + 3 * INTERVAL).unwrap().to_string();
+        assert_eq!(saturated.len(), quiet.len() + 312);
     }
 
     #[test]

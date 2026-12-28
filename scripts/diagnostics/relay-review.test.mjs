@@ -150,6 +150,18 @@ test("client keeps only the documented inbound and consent removal counters", ()
   assert.equal(totals.drain_success, 4);
 });
 
+test("client keeps file clear causes and the overlapping retained cursor count", () => {
+  const { totals } = client([
+    "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 file_history_cleared=8 file_clear_store=2 file_clear_epoch=1 file_clear_first_seen=1 file_clear_upper=1 file_clear_revision=1 file_clear_reset=1 file_clear_cursor=1 file_clear_kept=1 file_clear_unknown=99",
+  ]);
+  assert.equal(totals.file_history_cleared, 8);
+  assert.equal(totals.file_clear_store, 2);
+  for (const key of ["epoch", "first_seen", "upper", "revision", "reset", "cursor", "kept"]) {
+    assert.equal(totals[`file_clear_${key}`], 1);
+  }
+  assert.equal(totals.file_clear_unknown, undefined);
+});
+
 test("successful windows retain concurrent failures and allowlisted phase evidence", () => {
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=4 drain_failed=2 drain_success=1 drain_timeout=1 ${details}`;
