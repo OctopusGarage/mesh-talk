@@ -295,4 +295,10 @@
     <string name="timer_edit">시간이 지났습니다. 편집하면 새 메시지가 됩니다.</string>
     <string name="timer_frozen">다시 시도해도 원래 만료 시간이 유지됩니다.</string>
     <string name="timer_kept">이 메시지의 자동 삭제는 꺼져 있습니다.</string>
+    <string name="reveal_title">보호된 메시지</string>
+    <string name="reveal_tap">눌러서 보기</string>
+    <string name="reveal_verify">인증 후 보기</string>
+    <string name="reveal_hide">숨기기</string>
+    <string name="reveal_limit">최대 30초 동안 표시됩니다. 앱을 벗어나면 즉시 숨겨집니다.</string>
+    <string name="reveal_error">메시지를 열 수 없습니다. 접근 권한을 확인하거나 다시 시도하세요.</string>
 </resources>

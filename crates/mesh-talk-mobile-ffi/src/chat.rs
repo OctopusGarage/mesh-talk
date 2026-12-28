@@ -21,6 +21,8 @@ pub(crate) mod groups;
 pub(crate) use directory::Contacts;
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
+mod protection;
+pub use protection::Protection;
 mod selection;
 mod snapshot;
 mod submissions;
@@ -84,6 +86,7 @@ pub struct Message {
     pub forwarded_count: u32,
     pub attachment: Option<attachments::FileCard>,
     pub in_custody: bool,
+    pub protection: Option<Protection>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]

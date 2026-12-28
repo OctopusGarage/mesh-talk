@@ -33,13 +33,14 @@ class TimelineTest {
     }
 
     private fun page(vararg ids: String) = MessageWindow(
-        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false) },
+        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false, null) },
         emptyList(), false, false, ids.isEmpty(), 0uL,
     )
 
     @Test fun clipboardOnlyOffersOrdinaryRetainedText() {
         val row = page("one").messages.single()
         assertTrue(row.copyable())
+        assertFalse(row.copy(protection = uniffi.mesh_talk_mobile.Protection.CLICK).copyable())
         assertFalse(row.copy(unavailable = true).copyable())
         assertFalse(row.copy(recalled = true).copyable())
         assertFalse(row.copy(expiresInMs = 100uL).copyable())

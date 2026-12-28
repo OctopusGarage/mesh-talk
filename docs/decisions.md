@@ -72,6 +72,9 @@ it. A shared draft can change independently while the user types again.
 Keep [text timers](architecture/android-client-design.md#set-a-timer-for-text-messages)
 local to one account and device. Freeze the deadline at the first send
 tap. Include it in the original request even when retrying offline.
+[Protected reveals](architecture/android-client-design.md#view-a-protected-message)
+are exact, single-use reads on this phone. Use the local password for
+Verify to view. Keep cleartext in the foreground dialog only.
 Record [phone unread state](architecture/android-client-design.md#receive-while-the-screen-changes)
 by exact incoming message ID before the UI acknowledges the reception page.
 Publish a private read only with history sync enabled.

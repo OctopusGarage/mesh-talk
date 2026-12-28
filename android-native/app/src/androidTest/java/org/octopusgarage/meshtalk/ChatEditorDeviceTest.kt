@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,10 +20,12 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.mesh_talk_mobile.GroupMember
+import uniffi.mesh_talk_mobile.Message
+import uniffi.mesh_talk_mobile.Protection
 
 // Use only a dedicated emulator. The UI automation session drives the
-// foreground editor with a synthetic, bounded roster. No network required.
-class GroupMentionsDeviceTest {
+// foreground editor and viewer with synthetic data. No network required.
+class ChatEditorDeviceTest {
     @Test fun typingAndChoosingANamePreservesTheDraftWithoutRepeatedLookups() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("editorFixture") == "isolated")
         assumeTrue(Build.VERSION.SDK_INT >= 33)
@@ -133,6 +136,67 @@ class GroupMentionsDeviceTest {
             runner.waitForIdleSync()
             assertEquals(1, attempts.get())
             assertEquals(300_000uL, sent.get())
+        } finally {
+            runner.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test fun protectedViewerRequiresNewProofAfterHidingAndBackgrounding() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("editorFixture") == "isolated")
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val activity = runner.startActivitySync(
+            Intent(runner.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val attempts = AtomicInteger()
+        val row = Message(null, "one", "", false, 0uL, false, null, true, false, false, null, 0u, null,
+            false, Protection.AUTHENTICATE)
+        val reader = ProtectedMessages { _, _, password ->
+            attempts.incrementAndGet()
+            if (password == "local") TemporaryContent("Revealed only here", null, null) else null
+        }
+        try {
+            runner.runOnMainSync {
+                reader.foreground(true)
+                activity.setContent {
+                    MaterialTheme {
+                        Text("Ordinary history", Modifier.safeDrawingPadding())
+                        ProtectedViewer(reader, "chat", mapOf(row.id to row))
+                    }
+                }
+            }
+            val ui = runner.uiAutomation
+            fun open() {
+                runner.runOnMainSync { reader.begin("chat", row.id, Protection.AUTHENTICATE) }
+                node(ui) { it.isEditable && it.isPassword }
+            }
+            fun click(id: Int) {
+                val label = node(ui) { it.text?.toString() == activity.getString(id) }
+                val button = generateSequence(label) { it.parent }.first { it.isClickable && it.isEnabled }
+                assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            fun verify() {
+                type(ui, "local")
+                node(ui) { it.isEditable && !it.text.isNullOrEmpty() }
+                click(R.string.reveal_verify)
+                node(ui) { it.text?.toString() == "Revealed only here" }
+            }
+            open()
+            assertEquals(0, attempts.get())
+            verify()
+            click(R.string.reveal_hide)
+            node(ui) { it.text?.toString() == "Ordinary history" }
+            open()
+            assertEquals(1, attempts.get())
+            verify()
+            runner.runOnMainSync {
+                reader.foreground(false)
+                reader.foreground(true)
+            }
+            node(ui) { it.text?.toString() == "Ordinary history" }
+            open()
+            assertEquals(2, attempts.get())
+            runner.runOnMainSync { reader.close(checkNotNull(reader.current)) }
         } finally {
             runner.runOnMainSync { activity.finish() }
         }

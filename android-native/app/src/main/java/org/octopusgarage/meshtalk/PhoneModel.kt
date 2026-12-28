@@ -104,6 +104,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var resumeNearby = false
     private var save: Job? = null
     private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
+    val reveals = protectedMessages(messageAccess)
     val timers = TextTimerStore(messageAccess)
     val favorites = FavoriteController(messageAccess)
     val forwarding = ForwardController(messageAccess)
@@ -351,6 +352,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     // must never restart a connection the user explicitly stopped.
     fun foregroundAccess(allowed: Boolean?) {
         foregroundLan = allowed
+        reveals.foreground(allowed != null)
         if (allowed != null && away.covered) {
             val entry = away.finish() ?: return lock()
             resumeNearby = entry.nearby && ui.discoveryMode == DiscoveryMode.AfterUnlock
@@ -364,6 +366,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun canDisplay(state: PhoneState) = !away.covered && state.lockGeneration == ui.lockGeneration
 
     fun leaveApp() {
+        reveals.foreground(false)
         foregroundLan = null
         val ordinaryChat = session != null && ui.lockDelay == LockDelay.Short && !ui.savingLockDelay &&
             !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
@@ -917,6 +920,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        reveals.current?.let(reveals::close)
         away.clear()
         resumeNearby = false
         shares.close()
@@ -968,6 +972,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        reveals.foreground(false)
         calls.reset()
         archives.close()
         shares.close()

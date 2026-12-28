@@ -67,6 +67,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     val calls = page.window?.calls.orEmpty()
     val rows = remember(visible, calls) { personalRows(visible, calls).asReversed() }
     val messages = remember(visible) { visible.associateBy { it.id } }
+    ProtectedViewer(phone.reveals, peer.accountId, messages)
     val targets = remember(visible) { visible.filterNot { it.unavailable }.map { it.id } }
     val reactions = rememberReactions(peer.accountId, targets, page.window?.historyRevision, phone.reactions)
     val sending = ui.sending
@@ -78,7 +79,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
     }
     if (!ui.loading && !page.busy && !detail && !searching && picking == null && forwarding == null &&
-        record == null && copying == null && erasing == null && recalling == null && page.messages.any { it.unread }) {
+        record == null && copying == null && erasing == null && recalling == null && phone.reveals.current == null &&
+        page.messages.any { it.unread }) {
         VisibleReads(peer.accountId, page, list, phone::markVisible)
     }
 
@@ -198,6 +200,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                 }
                 MessageBubble(row, row.replyTo?.let { messages[it] }, notes, page.focus == row.id,
                     phone::jumpTo, saving || page.busy, reactions.batch,
+                    reveal = { row.protection?.let { phone.reveals.begin(peer.accountId, row.id, it) } },
                     openRecord = { record = row.id },
                     openFile = { phone.files.open(peer.accountId, title, row) },
                     copy = { copying = row.id },
@@ -354,6 +357,7 @@ internal fun ChatEditor(
 @Composable
 private fun Message.preview() = when {
     recalled -> stringResource(R.string.message_recalled)
+    protection != null -> stringResource(R.string.reveal_title)
     attachment != null -> attachment!!.voiceSeconds()?.let { stringResource(R.string.voice_message, it) }
         ?: stringResource(R.string.file_card, attachment!!.name)
     forwardedCount > 0u -> stringResource(R.string.forward_record, forwardedCount.toInt())
@@ -365,7 +369,7 @@ private fun Message.preview() = when {
 internal fun MessageBubble(
     message: Message, parent: Message?, notes: Boolean, focused: Boolean,
     jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
-    openRecord: () -> Unit,
+    reveal: () -> Unit, openRecord: () -> Unit,
     openFile: () -> Unit,
     copy: (() -> Unit)? = null,
     recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
@@ -386,12 +390,17 @@ internal fun MessageBubble(
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
                 .combinedClickable(enabled = !message.recalled &&
-                    (message.forwardedCount > 0u || message.attachment != null || !group || reply != null),
+                    (message.protection != null || message.forwardedCount > 0u || message.attachment != null ||
+                        !group || reply != null),
                     onLongClickLabel = stringResource(R.string.actions),
                     onLongClick = if (!message.unavailable) ({ showActions = true }) else null,
-                    onClickLabel = if (message.forwardedCount > 0u || message.attachment != null)
-                        message.preview() else stringResource(R.string.actions)) {
+                    onClickLabel = when {
+                        message.protection != null -> stringResource(checkNotNull(message.protection).action())
+                        message.forwardedCount > 0u || message.attachment != null -> message.preview()
+                        else -> stringResource(R.string.actions)
+                    }) {
                     when {
+                        message.protection != null -> reveal()
                         message.attachment != null -> openFile()
                         message.forwardedCount > 0u -> openRecord()
                         else -> showActions = true
@@ -417,7 +426,11 @@ internal fun MessageBubble(
                 val code = remember(message.unavailable, message.text) {
                     if (message.unavailable) null else chatCode(message.text)
                 }
-                if (code == null) {
+                val protection = message.protection
+                if (protection != null && !message.recalled) {
+                    Text(stringResource(R.string.reveal_title), style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(protection.action()), fontWeight = FontWeight.Medium, color = colors.primary)
+                } else if (code == null) {
                     Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
                 } else {
                     Text(code.language.ifEmpty { stringResource(R.string.code_label) },

@@ -22,6 +22,138 @@ pub(super) fn observe(observer: &MobileSession, peer: &MobileSession) {
 }
 
 #[test]
+fn protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_preview() {
+    use crate::chat::Protection;
+    use mesh_talk_core::node::MessageProtection;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sender = create(&a, "Sender");
+    let reader = MobileSession::register(
+        b.path().to_str().unwrap().into(),
+        "viewer".into(),
+        PASSWORD.into(),
+        "Reader".into(),
+    )
+    .unwrap();
+    let own = sender.identity().unwrap().account_id;
+    let peer = reader.identity().unwrap().account_id;
+    visible(&sender);
+    visible(&reader);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    let send = |mode| {
+        sender
+            .access(|s, runtime| {
+                let id = runtime
+                    .block_on(s.node.enqueue_protected_to_account_expiring_if(
+                        &peer,
+                        b"visible once",
+                        None,
+                        Some(s.node.expiry_now() + 300_000),
+                        mode,
+                        |commit| commit(),
+                    ))
+                    .unwrap();
+                Ok(hex::encode(id.as_bytes()))
+            })
+            .unwrap()
+    };
+    let tap = send(MessageProtection::Click);
+    let locked = send(MessageProtection::Authenticate);
+    wait_for(|| reader.history(own.clone(), 4).unwrap().len() == 2);
+    for (phone, source) in [(&reader, &own), (&sender, &peer)] {
+        let rows = phone.history(source.clone(), 4).unwrap();
+        let row = rows.iter().find(|m| m.id == locked).unwrap();
+        assert!(row.unavailable && row.text.is_empty() && row.attachment.is_none());
+        assert_eq!(row.protection, Some(Protection::Authenticate));
+        let read = |id: &str, password: Option<&str>| {
+            phone.reveal_message(source.clone(), id.into(), password.map(str::to_owned))
+        };
+        assert_eq!(read(&tap, None).unwrap().body, b"visible once");
+        assert!(read(&locked, None).is_err());
+        assert!(read(&locked, Some("invalid")).is_err());
+        let opened = read(&locked, Some(PASSWORD)).unwrap();
+        assert!(!opened.image);
+        assert_eq!(opened.body, b"visible once");
+        assert!(
+            opened
+                .expires_in_ms
+                .is_some_and(|ms| ms > 0 && ms <= 300_000)
+        );
+        assert!(read(&locked, None).is_err());
+        assert!(read(&"ab".repeat(32), Some(PASSWORD)).is_err());
+        assert!(
+            phone
+                .reveal_message(
+                    phone.identity().unwrap().account_id,
+                    locked.clone(),
+                    Some(PASSWORD.into())
+                )
+                .is_err()
+        );
+        assert!(phone.favorite_text(source.clone(), tap.clone()).is_err());
+        assert!(
+            phone
+                .copy_messages(source.clone(), None, vec![locked.clone()])
+                .is_err()
+        );
+        assert!(
+            phone
+                .history(source.clone(), 4)
+                .unwrap()
+                .iter()
+                .all(|m| m.text.is_empty())
+        );
+    }
+    let bytes = b"\x89PNG\r\n\x1a\nprivate image bytes";
+    let path = a.path().join("not-a-preview.png");
+    std::fs::write(&path, bytes).unwrap();
+    let image = sender
+        .access(|s, rt| {
+            let (id, _) = rt
+                .block_on(
+                    s.node
+                        .enqueue_protected_file_to_account_progress_expiring_if(
+                            &peer,
+                            &path,
+                            mesh_talk_core::file::FileKind::Media,
+                            |_| {},
+                            None,
+                            MessageProtection::Click,
+                            |commit| commit(),
+                        ),
+                )
+                .unwrap();
+            Ok(hex::encode(id.as_bytes()))
+        })
+        .unwrap();
+    wait_for(|| {
+        reader
+            .reveal_message(own.clone(), image.clone(), None)
+            .is_ok_and(|shown| shown.image && shown.body == bytes)
+    });
+    let row = reader
+        .history(own.clone(), 4)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == image)
+        .unwrap();
+    assert!(row.unavailable && row.text.is_empty() && row.attachment.is_none());
+    assert_eq!(row.protection, Some(Protection::Click));
+    assert!(reader.attachment_preview(own.clone(), image).is_err());
+    assert!(
+        reader
+            .find_messages(own.clone(), "visible once".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    reader.lock().unwrap();
+    assert!(reader.reveal_message(own, tap, None).is_err());
+    sender.lock().unwrap();
+}
+
+#[test]
 fn text_expiry_is_local_recoverable_and_part_of_the_request() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

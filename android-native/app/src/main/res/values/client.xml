@@ -295,4 +295,10 @@
     <string name="timer_edit">Time is up. Edit to start a new message.</string>
     <string name="timer_frozen">Retry keeps the original expiry time.</string>
     <string name="timer_kept">Auto-delete was off for this message.</string>
+    <string name="reveal_title">Protected message</string>
+    <string name="reveal_tap">Tap to view</string>
+    <string name="reveal_verify">Verify to view</string>
+    <string name="reveal_hide">Hide</string>
+    <string name="reveal_limit">Visible for up to 30 seconds. Leaving the app hides it immediately.</string>
+    <string name="reveal_error">Couldn’t open this message. Check your access or try again.</string>
 </resources>

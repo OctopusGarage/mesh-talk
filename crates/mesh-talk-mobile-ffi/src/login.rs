@@ -209,6 +209,20 @@ impl LocalLogin {
 }
 
 impl State {
+    /// Verify only this operation. Never install a login, start enrollment,
+    /// open a session or spend a second factor on a message reveal.
+    pub(crate) fn verify_local_password(&self, password: &str) -> Result<()> {
+        let dir = &self.profile.directory;
+        if let Some(login) = &self.login {
+            return login.verify_password(&dir.join("login"), password, &self.password);
+        }
+        let device = keystore::load(&dir.join("identity.keystore"), password).map_err(invalid)?;
+        if device.public().user_id() != self.node.user_id() {
+            return Err(MobileError::Profile);
+        }
+        Ok(())
+    }
+
     pub fn verify_factor(&self, proof: Option<&str>) -> Result<()> {
         let login = self.login.as_ref().ok_or(MobileError::Profile)?;
         let manager = manager(&self.profile.directory.join("login"));

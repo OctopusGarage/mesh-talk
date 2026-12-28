@@ -295,4 +295,10 @@
     <string name="timer_edit">O tempo acabou. Edite para iniciar uma nova mensagem.</string>
     <string name="timer_frozen">A nova tentativa mantém o prazo original.</string>
     <string name="timer_kept">A exclusão automática estava desativada nesta mensagem.</string>
+    <string name="reveal_title">Mensagem protegida</string>
+    <string name="reveal_tap">Toque para ver</string>
+    <string name="reveal_verify">Verifique para ver</string>
+    <string name="reveal_hide">Ocultar</string>
+    <string name="reveal_limit">Visível por até 30 segundos. Sair do aplicativo oculta a mensagem na hora.</string>
+    <string name="reveal_error">Não foi possível abrir a mensagem. Confira seu acesso ou tente novamente.</string>
 </resources>

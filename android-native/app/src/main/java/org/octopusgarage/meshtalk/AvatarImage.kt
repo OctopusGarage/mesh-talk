@@ -68,8 +68,14 @@ internal object AvatarImage {
         }
     }
 
-    fun preview(bytes: ByteArray): Bitmap {
-        require(bytes.size in 1..MAX_SOURCE)
+    fun preview(bytes: ByteArray) = preview(bytes, MAX_SOURCE)
+
+    // Core verifies the protected inline image and its 16 MiB bound.
+    // Decode to the same sampled dimensions as an ordinary preview.
+    fun protectedPreview(bytes: ByteArray) = preview(bytes, 16 * 1024 * 1024)
+
+    private fun preview(bytes: ByteArray, limit: Int): Bitmap {
+        require(bytes.size in 1..limit)
         val source = sampled(bytes)
         val image = Bitmap.createBitmap(source, 0, 0, source.width, source.height, rotation(bytes), true)
         if (image !== source) source.recycle()

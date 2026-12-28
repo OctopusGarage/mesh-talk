@@ -295,4 +295,10 @@
     <string name="timer_edit">El tiempo se agotó. Edita para crear un mensaje nuevo.</string>
     <string name="timer_frozen">Se mantiene el vencimiento original al reintentar.</string>
     <string name="timer_kept">El borrado automático estaba desactivado para este mensaje.</string>
+    <string name="reveal_title">Mensaje protegido</string>
+    <string name="reveal_tap">Toca para ver</string>
+    <string name="reveal_verify">Verificar para ver</string>
+    <string name="reveal_hide">Ocultar</string>
+    <string name="reveal_limit">Visible hasta 30 segundos. Se oculta al salir de la aplicación.</string>
+    <string name="reveal_error">No se pudo abrir el mensaje. Comprueba tu acceso o inténtalo de nuevo.</string>
 </resources>

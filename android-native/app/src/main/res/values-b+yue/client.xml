@@ -295,4 +295,10 @@
     <string name="timer_edit">已到期，修改後先可以當新訊息傳送。</string>
     <string name="timer_frozen">重試會沿用原本嘅到期時間。</string>
     <string name="timer_kept">呢個訊息冇開自動刪除。</string>
+    <string name="reveal_title">受保護訊息</string>
+    <string name="reveal_tap">撳一下查看</string>
+    <string name="reveal_verify">驗證後查看</string>
+    <string name="reveal_hide">隱藏</string>
+    <string name="reveal_limit">最多顯示 30 秒。離開程式就會即刻隱藏。</string>
+    <string name="reveal_error">睇唔到呢個訊息。請檢查權限或者再試。</string>
 </resources>

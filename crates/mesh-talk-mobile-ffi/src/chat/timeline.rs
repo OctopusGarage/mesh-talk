@@ -36,6 +36,14 @@ pub(super) fn visible_text(entry: &HistoryEntry) -> bool {
 
 impl State {
     pub(super) fn retained_message(&self, source: &str, message_id: &str) -> Result<HistoryEntry> {
+        let entry = self.redacted_entry(source, message_id)?;
+        if entry.protection.is_some() {
+            return Err(MobileError::Unavailable);
+        }
+        Ok(entry)
+    }
+
+    pub(super) fn redacted_entry(&self, source: &str, message_id: &str) -> Result<HistoryEntry> {
         let target = EventId::new(decode(message_id)?);
         let context = if source.len() == 32 {
             key(source)?;
@@ -49,7 +57,7 @@ impl State {
         context
             .messages
             .into_iter()
-            .find(|entry| entry.id == target && !entry.recalled && entry.protection.is_none())
+            .find(|entry| entry.id == target && !entry.recalled)
             .ok_or(MobileError::Unavailable)
     }
 
@@ -96,6 +104,10 @@ impl State {
             .map(|entry| {
                 let unavailable = !visible_text(&entry);
                 Message {
+                    protection: entry
+                        .protection
+                        .filter(|_| !entry.recalled)
+                        .map(Protection::from),
                     attachment: attachments::file_card(&entry),
                     forwarded_count: forwarding::record_count(&entry),
                     in_custody: custody.contains_key(&entry.id),

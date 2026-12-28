@@ -57,7 +57,8 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 @Composable
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
-    files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers, online: Boolean,
+    files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
+    reveals: ProtectedMessages, online: Boolean,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -65,6 +66,7 @@ internal fun GroupChat(
     val list = rememberLazyListState()
     val visible = visibleRows(page, groups::retry)
     val byId = remember(visible) { visible.associateBy { it.id } }
+    if (info?.role?.readable == true) ProtectedViewer(reveals, info.id, byId)
     val available = !ui.saving && !ui.loading
     val targets = remember(visible, info?.role) {
         if (info?.role?.active == true) visible.filterNot { it.unavailable }.map { it.id } else emptyList()
@@ -121,7 +123,7 @@ internal fun GroupChat(
 
     if (info?.role?.readable == true && available && !searching && !menu && !members && record == null &&
         confirm == null && !reload && picking == null && copying == null && forwardingId == null &&
-        recalling == null && page.messages.any { it.unread }) {
+        recalling == null && reveals.current == null && page.messages.any { it.unread }) {
         VisibleReads(info.id, page, list, groups::markVisible)
     }
 
@@ -218,6 +220,7 @@ internal fun GroupChat(
                 items(visible.asReversed(), key = { it.id }) { row ->
                     MessageBubble(row, row.replyTo?.let { byId[it] }, false, page.focus == row.id,
                         groups::page, !available || saving, group = true, reactions = reactions.batch,
+                        reveal = { row.protection?.let { reveals.begin(info.id, row.id, it) } },
                         openRecord = { record = row.id },
                         openFile = { files.open(info.id, info.name, row) },
                         react = if (info.role.active) ({ emoji, remove -> groups.react(row.id, emoji, remove) }) else null,

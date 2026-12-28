@@ -163,6 +163,10 @@
           {
             "name": "Keep per-conversation text timers on the owning device and bind the original deadline to each private or group send. Migrate legacy pending sends without adding a deadline.",
             "reference": "docs/architecture/android-client-design.md#set-a-timer-for-text-messages"
+          },
+          {
+            "name": "Reveal protected content only for the exact retained message and the current foreground request. Verify the current password for each authenticated reveal.",
+            "reference": "docs/architecture/android-client-design.md#view-a-protected-message"
           }
         ]
       }

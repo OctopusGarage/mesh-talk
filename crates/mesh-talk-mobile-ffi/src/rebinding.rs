@@ -4,7 +4,7 @@ use super::{LinkSource, MobileError, MobileSession, Result, State};
 use mesh_talk_app::AccountLogin;
 use mesh_talk_core::{
     discovery::{PeerRecord, roster::RouteSource},
-    identity::{device::PublicIdentity, keystore},
+    identity::device::PublicIdentity,
     node::{Node, NodeError, PairingCode},
 };
 use std::{
@@ -106,12 +106,7 @@ impl State {
         self.apply_login()?;
         let dir = &self.profile.directory;
         let root = dir.join("login");
-        if let Some(login) = &self.login {
-            login.verify_password(&root, password, &self.password)?;
-        } else {
-            keystore::load(&dir.join("identity.keystore"), password)
-                .map_err(|_| MobileError::Profile)?;
-        }
+        self.verify_local_password(password)?;
         let peer = self.resolve_target(&attempt.target, &attempt.device.user_id())?;
         if peer.public != attempt.device {
             return Err(MobileError::Unavailable);

@@ -248,6 +248,19 @@ for the radio, power and process-lifetime results.
 | Select messages out of order. Let one expire before saving. Reselect and save twice, then add, edit and clear a note on one message. | Reject an incomplete selection. Save one snapshot in transcript order. Keep other notes and the chat draft unchanged. |
 | Delete one of two identical messages on this phone. Retry with another account, reopen, then rejoin the original sibling. | Only the selected logical message disappears here. Search and unread counts catch up. Favorites, other drafts and the sibling's copy remain. No recall or read receipt is sent for the deletion. |
 
+### Protected messages
+
+Run `protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_preview`,
+`ProtectedMessagesTest` and the isolated editor fixture below. Check a
+[protected message](../architecture/android-client-design.md#view-a-protected-message)
+from desktop on the sender's phone and another account. Use text, a
+protected inline image, a timed message, a wrong password and a second
+view. Check that history, search, quotes, ordinary file access, copy and
+Favorites never receive the body. Recall or expire the row during the
+prompt. Check manual hiding, 30-second concealment, Home, rotation,
+locking and switching accounts. A late result cannot reopen the dialog.
+Use a real phone to qualify the system keyboard and task switcher.
+
 ### Timed text
 
 Run `text_expiry`, `chat::submissions::tests`, `tests::submissions` and
@@ -264,7 +277,7 @@ five minutes leaves the input intact until Send.
 ### Group conversations
 
 Run `GroupMentionsTest` and, on a dedicated API 33+ emulator, pass
-`-e editorFixture isolated -e class org.octopusgarage.meshtalk.GroupMentionsDeviceTest`
+`-e editorFixture isolated -e class org.octopusgarage.meshtalk.ChatEditorDeviceTest`
 to the instrumentation runner. Verify a saved draft starts with no roster
 read, several characters after one trigger use one lookup and picking a
 name preserves the reply without sending. Test cursor movement and a

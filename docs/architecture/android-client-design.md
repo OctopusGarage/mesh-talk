@@ -1151,6 +1151,35 @@ exit. Drop the expired view before requesting a fresh page. Core checks
 visibility on reads and admission independently of the UI wake and owns
 storage cleanup. No new periodic work starts at unlock or while idle.
 
+### View a protected message
+
+Follow the [protected message rules](../features/privacy-controls.md#protected-messages)
+on the sender's and recipient's devices. A private or group history row
+shows the author, time and viewing mode. Exclude the body, file name,
+thumbnail and reply preview. Keep ordinary attachment reads, clipboard,
+forwarding and Favorites behind the existing protected-content exclusion.
+
+An explicit tap opens [one viewer](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ProtectedMessages.kt).
+**Verify to view** asks for the current local password every time.
+**Tap to view** needs no password. The [native read](../../crates/mesh-talk-mobile-ffi/src/chat/protection.rs)
+determines the policy from the exact redacted row, verifies the local
+login or legacy device credential when required and rechecks authority
+after verification. Core resolves the exact account or readable channel
+and logical message ID, including current expiry, recall and image
+manifest checks. A reveal never changes the lock, enrollment, second
+factor or delivery state. No caller can choose a weaker policy.
+
+Keep only the request identity in the foreground controller. Read once
+per attempt on the session dispatcher. Decode off the UI thread and
+clear the temporary byte buffer. Text is bounded by the 8 KiB mobile
+message limit. Protected inline images use Core's 16 MiB input limit
+and the ordinary sampled preview decoder. Do not write a preview file.
+The secure dialog owns the displayed content and one wake at the earlier
+of message expiry and 30 seconds from display. Hide on dismissal, pause,
+screen replacement, row removal, lock and session retirement. A second
+view of the same ID cannot inherit an earlier result or timer. No reveal
+work runs at startup or while the viewer is closed.
+
 ### Set a timer for text messages
 
 Choose **Auto-delete text** in a private chat or a permanent group with an

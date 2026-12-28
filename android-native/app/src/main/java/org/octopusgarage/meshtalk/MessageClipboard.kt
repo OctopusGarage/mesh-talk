@@ -10,7 +10,7 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.launch
 import uniffi.mesh_talk_mobile.Message
 
-internal fun Message.copyable() = !unavailable && !recalled && expiresInMs == null &&
+internal fun Message.copyable() = !unavailable && !recalled && protection == null && expiresInMs == null &&
     attachment == null && forwardedCount == 0u && text.isNotEmpty()
 
 internal fun privateClip(label: String, text: String): ClipData = ClipData.newPlainText(label, text).apply {

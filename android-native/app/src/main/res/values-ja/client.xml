@@ -295,4 +295,10 @@
     <string name="timer_edit">期限が切れました。編集すると新しいメッセージになります。</string>
     <string name="timer_frozen">再試行しても元の期限は変わりません。</string>
     <string name="timer_kept">このメッセージの自動削除はオフです。</string>
+    <string name="reveal_title">保護されたメッセージ</string>
+    <string name="reveal_tap">タップして表示</string>
+    <string name="reveal_verify">認証して表示</string>
+    <string name="reveal_hide">隠す</string>
+    <string name="reveal_limit">最大 30 秒間表示します。アプリを離れるとすぐに隠れます。</string>
+    <string name="reveal_error">表示できません。アクセス権を確認するか、もう一度お試しください。</string>
 </resources>
