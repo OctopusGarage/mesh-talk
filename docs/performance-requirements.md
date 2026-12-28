@@ -460,7 +460,9 @@ continuation with `control_history_budget_` and
 When a probe reservation fails, compute the release for both the rejected
 batch and the unfinished page using the existing admission times. Add no
 timer or reservation. In `control_history_budget_waits_`, stagger the two
-expirations by one second. An eight-row suffix must wait for both limits.
+expirations by one second. With 40 of 55 dense ranks confirmed, eight
+released slots cover the old suffix but the next page selects 15 IDs.
+Require no reconnect until that page fits, without a sizing query.
 A completed page needs no new selection credit. In the loopback case,
 require 40, 15 and zero probes with no repeated confirmed wrapper.
 These are local admission bounds. Measure time to catch up separately

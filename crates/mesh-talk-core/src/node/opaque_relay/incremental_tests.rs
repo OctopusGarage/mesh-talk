@@ -3581,13 +3581,13 @@ async fn control_history_budget_waits_before_reconnecting_for_the_unfinished_pag
     .await;
     let relay = DeviceIdentity::generate();
     let budget = ControlHistoryBudget::default();
-    // A two-part upload expires one second before the next 15 selections.
-    budget.admit(HistoryBatch::Selected(1)).unwrap();
-    budget.admit_probes(2, 1).unwrap();
+    // Eight slots expire first, enough for the interrupted suffix alone.
+    budget.admit(HistoryBatch::Selected(8)).unwrap();
+    budget.admit_probes(8, 8).unwrap();
     let second = Duration::from_secs(1);
     advance(second).await;
-    budget.admit(HistoryBatch::Selected(15)).unwrap();
-    budget.admit_probes(22, 15).unwrap();
+    budget.admit(HistoryBatch::Selected(8)).unwrap();
+    budget.admit_probes(16, 8).unwrap();
     let mut checked = HashSet::new();
     for (turn, expected) in [40, 15, 0].into_iter().enumerate() {
         let replay = ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
@@ -3615,8 +3615,8 @@ async fn control_history_budget_waits_before_reconnecting_for_the_unfinished_pag
                 result,
                 Err(crate::node::session::SessionError::ResourceUnavailable)
             ));
-            // At second 30 another HAVE fits, but only one ID could be
-            // reselected. Eight IDs remain on the interrupted page.
+            // At second 30 both the next HAVE batch and the old suffix
+            // fit. A dense retry would reselect ranks 40..55 in one page.
             advance(ControlHistoryBudget::WINDOW - second).await;
             assert!(budget.new_attempt().blocked());
             advance(second).await;

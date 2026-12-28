@@ -1011,7 +1011,7 @@ pub(super) struct State {
     history_ids: VecDeque<(EventId, Option<EventId>)>,
     history_hints: Vec<(EventId, EventId)>,
     prior_dispatch: Option<Box<PriorDispatch>>,
-    dense_page: Option<DispatchedRanks>,
+    dense_page: Option<DensePage>,
     sparse: Option<SparseDispatch>,
     pending_ranks: VecDeque<i64>,
     dispatched: Option<DispatchedRanks>,
@@ -1027,6 +1027,24 @@ pub(super) struct State {
     // Capture before work: later checkpoint saves cannot absorb a dependency arrival.
     repair_source: Option<(i64, i64)>,
 }
+// A dense retry starts at the first unacknowledged rank and can fill
+// the new page past the original cut. The tail only estimates admission.
+struct DensePage {
+    end: DispatchedRanks,
+    following: usize,
+}
+
+impl State {
+    fn retry_selection_size(&self) -> usize {
+        let remaining = self.history_ids.len();
+        if remaining == 0 {
+            return 0;
+        }
+        let following = self.dense_page.as_ref().map_or(0, |page| page.following);
+        (remaining + following).min(WRAPPER_PAGE_IDS)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RemoteBinding {
     store_uuid: [u8; 16],
@@ -1582,13 +1600,13 @@ impl Node {
                         sparse: None,
                     });
                 pending.floor = floor;
-                if let Some(page) = active.dense_page {
+                if let Some(page) = &active.dense_page {
                     // The acknowledged front is still queued. Never count the rest
                     // of this page, even if the channel closes on the next request.
                     let remaining = active.history_ids.len() - 1;
                     pending.dense = Some(DispatchedRanks {
-                        job: page.job,
-                        last: page.last - remaining as i64,
+                        job: page.end.job,
+                        last: page.end.last - remaining as i64,
                     });
                 } else if let (Some(rank), Some(sparse)) = (rank, &active.sparse) {
                     // Seed once from the qualified runs including this rank.
@@ -3539,6 +3557,14 @@ impl Node {
                             page.next_rank,
                             page.ids.len(),
                         )
+                        .map(|end| DensePage {
+                            end,
+                            following: g
+                                .count
+                                .saturating_sub(end.last as u64 + 1)
+                                .min(WRAPPER_PAGE_IDS as u64)
+                                as usize,
+                        })
                     });
                 (page, dense_page, generation)
             };
@@ -3656,7 +3682,7 @@ impl Node {
                 state_mut(p).sparse = Some(ranks);
             }
             if let Some(prefix) = state_mut(p).dense_page.take() {
-                state_mut(p).dispatched = Some(prefix);
+                state_mut(p).dispatched = Some(prefix.end);
             }
             state_mut(p).history_done = complete;
         }
@@ -3718,7 +3744,7 @@ impl Node {
             return Ok(false);
         }
         if let Some(budget) = &p.control_history {
-            budget.admit_probes(probes.len(), state(p).history_ids.len())?;
+            budget.admit_probes(probes.len(), state(p).retry_selection_size())?;
         }
         for &(_, outer) in &probes {
             self.admit_history_probe(p, outer, current)?;
@@ -3853,7 +3879,10 @@ impl Node {
             WrapperShape::Segmented { tail } => Some(tail),
         };
         if let Some(budget) = &p.control_history {
-            budget.admit_probes(1 + usize::from(tail.is_some()), state(p).history_ids.len())?;
+            budget.admit_probes(
+                1 + usize::from(tail.is_some()),
+                state(p).retry_selection_size(),
+            )?;
         }
         // A positive tail has no effect before the head's admission,
         // which revalidates the view and permission after this reply.
@@ -3911,7 +3940,7 @@ impl Node {
         current: &F,
     ) -> Result<(), session::SessionError> {
         if let Some(budget) = &p.control_history {
-            budget.admit_probes(ids.len(), state(p).history_ids.len())?;
+            budget.admit_probes(ids.len(), state(p).retry_selection_size())?;
         }
         // Count both cached probes even if the first miss prepares the pair.
         // Only budgeted control work also counts cold uploads.
