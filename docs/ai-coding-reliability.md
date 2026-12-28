@@ -3209,8 +3209,10 @@ admission across consecutive windows with `control_history_budget_`.
 
 When one item uses a shared history, keep the requested item separate from
 previously acknowledged neighbors. Re-evaluate selection on an authority
-change and test the same relay key with a replacement store in
-`file_dispatch_sends_only_the_requested_manifest_identity`. Publish a scope
+change. Interrupt after one neighbor, complete on a new stream and evict
+the hot view. Check that a fresh selection retains acknowledgements from
+both streams and that a replacement store under the same key recovers all
+rows in `file_dispatch_sends_only_the_requested_manifest_identity`. Publish a scope
 revision only after the owning transaction reports an actual insertion.
 Cover failure, success and duplicate replay in
 `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.

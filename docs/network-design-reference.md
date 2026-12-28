@@ -3936,7 +3936,10 @@ requires current DM selection and parent checks. Filter previously acknowledged
 non-target ranks using the completed file dispatch's sparse runs only with a
 known local stamp, matching relay incarnation, nonregressing floors and the
 same logical order job. Always process a selected target on that page.
-Reset or rollback discards those runs. Neither archival progress nor a chunk
+The exclusive upload owner keeps bounded acknowledgements alongside the
+unfinished cursor. After a reconnect, only the completed selection can
+publish those ranks in the receipt. Partial ranks cannot filter another
+page. Reset or rollback discards those runs. Neither archival progress nor a chunk
 receipt can qualify a DM manifest.
 Only a committed change to a recipient's dispatch demand emits file progress.
 An unchanged confirmation can retire the exact queued job. Removing the last

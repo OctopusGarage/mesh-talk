@@ -1519,7 +1519,8 @@ impl Node {
             let changed = entry.last != Some((inner, outer));
             entry.last = Some((inner, outer));
             let active = state(p);
-            if p.intent == MailboxIntent::HistoryPublication
+            if (p.intent == MailboxIntent::HistoryPublication
+                || p.private_manifest_target().is_some())
                 && let (Some(remote), Some(floor)) = (active.remote.as_ref(), active.remote_floor)
                 && (active.dense_page.is_some() || rank.is_some())
             {
@@ -2985,6 +2986,7 @@ impl Node {
                 entry.rank = -1;
                 if p.intent == MailboxIntent::FileDispatch {
                     entry.displaced_prefix = None;
+                    entry.pending_dispatch = None;
                     entry.last = None;
                 }
                 entry.complete = false;
@@ -3366,7 +3368,11 @@ impl Node {
                 e.pending_dispatch = None;
             }
             drop(e);
-            if let Some(pending) = pending {
+            // A partial DM stream owns only its cursor. Its acknowledgements
+            // may complete the receipt but cannot filter a new selection.
+            if let Some(pending) = pending
+                && (p.intent == MailboxIntent::HistoryPublication || done)
+            {
                 let active = state_mut(p);
                 active.dispatched = pending.dense;
                 active.sparse = pending.sparse;
@@ -3542,13 +3548,25 @@ impl Node {
             self.remember_history_page(p);
             let after = state(p).history_after;
             let complete = state(p).history_complete;
-            {
+            let manifest_ranks = {
                 let mut e = state(p).lease.0.lock().expect("upload entry");
                 let advanced = after > e.rank || (complete && !e.complete);
                 e.rank = after;
                 e.complete = complete;
                 let generation = e.progress_generation;
                 e.note_progress(advanced, generation, std::time::Instant::now());
+                // The resumed page omitted the already accepted prefix. Use
+                // the exclusive owner's bounded evidence for the whole cut.
+                if complete && p.private_manifest_target().is_some() {
+                    e.pending_dispatch
+                        .as_ref()
+                        .and_then(|pending| pending.sparse.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(ranks) = manifest_ranks {
+                state_mut(p).sparse = Some(ranks);
             }
             if let Some(prefix) = state_mut(p).dense_page.take() {
                 state_mut(p).dispatched = Some(prefix);

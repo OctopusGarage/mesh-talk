@@ -80,7 +80,10 @@ query order cannot change the decision. No answers survive the step.
 A private manifest shares its DM history with unrelated messages. Retain the
 current authorization and parent selection when local evidence changes. Reuse
 only explicitly acknowledged ranks from that file dispatch for other selected
-rows on the same relay. Chunk repair still covers every requested chunk.
+rows on the same relay. Keep interrupted acknowledgements with the exclusive
+upload owner until the entire selection finishes. The resumed suffix alone
+cannot describe a completed dispatch. Chunk repair still covers every
+requested chunk.
 Replaying an unchanged sent scope leaves projection revisions intact.
 See the [dispatch limits](performance-requirements.md).
 

@@ -2996,10 +2996,13 @@ Check terminal custody independently.
 
 For a private manifest, retain at most 64 acknowledged rank ranges in
 the existing file dispatch receipt. Keep the selection page bounded even
-when every rank is skipped. With two manifests, a fresh authority observation
-on the same relay must cause zero probes for the previously acknowledged
-other manifest and still check the requested one. Replacing the store under
-the same key must recover both. Exercise this in
+when every rank is skipped. Interrupt after a neighbor is acknowledged.
+The exclusive owner can retain up to 64 pending ranges, using the existing
+bounded dispatch progress. After resumption, completion and cache eviction,
+a fresh authority observation on the same relay must cause zero probes for
+acknowledged neighbors from either stream and still check the requested
+manifest. Replacing the store under the same key must recover all three.
+Exercise this in
 `file_dispatch_sends_only_the_requested_manifest_identity`.
 Replaying an identical sent scope changes neither durable nor runtime
 revision in `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.

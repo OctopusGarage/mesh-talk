@@ -1020,7 +1020,7 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
     .unwrap();
     let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
     let mut files = Vec::new();
-    for name in ["current", "other"] {
+    for name in ["current", "other", "tail"] {
         let path = directory.path().join(name);
         std::fs::write(&path, name).unwrap();
         let (card, file) = node
@@ -1083,7 +1083,7 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
     server.await.unwrap();
     drop(progress);
 
-    // Both manifests are in this DM. Force a fresh local selection, leaving
+    // All three manifests are in this DM. Force a fresh local selection, leaving
     // only the signed completion and the wrapper mappings between rounds.
     let dm =
         super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
@@ -1095,7 +1095,46 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         DeviceIdentity::generate(),
     )
     .unwrap();
-    let mut first = HashMap::new();
+    // Interrupt the DM page after acknowledging a neighbor. Its rank must
+    // survive the reconnect as well as the later eviction of the hot view.
+    let open = || {
+        let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
+        OpaqueMailboxProgress::new_file_dispatch(
+            &relay.public(),
+            &remote.public(),
+            dm,
+            mailbox,
+            Some((file, manifest)),
+        )
+    };
+    let mut interrupted = open();
+    let (mut channel, server) = connect_recording_relay(&node, office.clone(), &relay).await;
+    for _ in 0..128 {
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut interrupted)
+                .await
+                .unwrap()
+        );
+        if interrupted
+            .uploaded()
+            .iter()
+            .any(|&(id, _)| files[1..].iter().any(|&(_, neighbor, _)| id == neighbor))
+        {
+            break;
+        }
+    }
+    let mut first: HashMap<_, _> = interrupted.uploaded().iter().copied().collect();
+    let (prefix, suffix) = if first.contains_key(&files[1].1) {
+        (files[1].1, files[2].1)
+    } else {
+        (files[2].1, files[1].1)
+    };
+    assert!(first.contains_key(&prefix));
+    assert!(!first.contains_key(&suffix));
+    drop(interrupted);
+    drop(channel);
+    server.await.unwrap();
     for (round, store) in [office.clone(), office, replacement]
         .into_iter()
         .enumerate()
@@ -1106,14 +1145,7 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
                 .projection_revision
                 .fetch_add(1, Ordering::SeqCst);
         }
-        let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
-        let mut progress = OpaqueMailboxProgress::new_file_dispatch(
-            &relay.public(),
-            &remote.public(),
-            dm,
-            mailbox,
-            Some((file, manifest)),
-        );
+        let mut progress = open();
         let (mut channel, server) = connect_recording_relay(&node, store, &relay).await;
         while !node
             .advance_opaque_mailbox(&mut channel, &mut progress)
@@ -1124,20 +1156,24 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         let (_, probes) = server.await.unwrap();
         let selected: HashMap<_, _> = progress.uploaded().iter().copied().collect();
         if round == 0 {
-            assert!(selected.contains_key(&manifest));
-            assert!(selected.contains_key(&files[1].1));
-            first = selected;
+            assert!(!selected.contains_key(&prefix));
+            assert!(!probes.iter().any(|&(_, id, _)| id == first[&prefix]));
+            assert!(selected.contains_key(&suffix));
+            first.extend(selected);
+            assert!(first.contains_key(&manifest));
         } else if round == 1 {
             assert_eq!(selected.get(&manifest), Some(&first[&manifest]));
-            assert!(!selected.contains_key(&files[1].1));
+            for neighbor in [prefix, suffix] {
+                assert!(!selected.contains_key(&neighbor));
+                assert!(!probes.iter().any(|&(_, id, _)| id == first[&neighbor]));
+            }
             assert!(
                 probes
                     .iter()
                     .any(|&(_, id, held)| id == first[&manifest] && held)
             );
-            assert!(!probes.iter().any(|&(_, id, _)| id == first[&files[1].1]));
         } else {
-            // Same relay key, new storage incarnation. Repair both manifests.
+            // Same relay key, new storage incarnation. Repair all manifests.
             for &(_, id, _) in &files {
                 assert_eq!(selected.get(&id), Some(&first[&id]));
                 assert!(
