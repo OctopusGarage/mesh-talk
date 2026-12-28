@@ -1104,7 +1104,7 @@ mod tests {
             profile
                 .database()
                 .read(|c| {
-                    let mut batch = c.prepare_cached(REVOKED_BATCH_SQL)?;
+                    let batch = c.prepare_cached(REVOKED_BATCH_SQL)?;
                     assert_eq!(batch.reset_status(StatementStatus::FullscanStep), 0);
                     assert_eq!(batch.reset_status(StatementStatus::Sort), 0);
                     Ok((
