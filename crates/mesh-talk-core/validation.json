@@ -1313,6 +1313,7 @@
             "node::node::tests::offline_dm_delivered_via_post_office_over_loopback",
             "node::node::tests::channel_custody_post_office_observation_survives_sibling_sync_without_relay",
             "node::node::tests::channel_member_recovers_missed_message_from_peer",
+            "channel_custody_empty_page_and_device_only_roster_skip_history",
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
             "custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",

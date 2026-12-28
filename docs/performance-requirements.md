@@ -2042,6 +2042,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    pending keys before reading, decrypting, cloning or decoding bodies.
    Reject impossible attachment candidates before canonical history projection;
    selected candidates still require fresh protection and final eligibility.
+   Select locally authored keys before resolving custody candidates. Empty
+   pages and device-only rosters require zero full identity-history reads in
+   `channel_custody_empty_page_and_device_only_roster_skip_history`. Check
+   account acceptance in one pass over the current roster. Drop the temporary
+   account and device sets after candidate selection.
    A custody repair page can rule out a transfer when every reachable eligible
    member already has a verified witness. Keep the report cursor moving and
    recheck policy and route before sending. Read receipts and display-only

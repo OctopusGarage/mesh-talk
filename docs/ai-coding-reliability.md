@@ -3657,6 +3657,12 @@ protection and final eligibility checks for selected candidates. The
 count changed rows and commits for empty queues and unrelated file lookups, with
 protected and corrupt canonical sources still denied.
 
+When enumerating a current roster, use its membership directly. A nested
+membership search makes each historical-device check quadratic. Acceptance
+facts alone can outlive a replaced roster. Exercise pending invitations,
+departures and snapshot replacement in
+`recipient_filter_preserves_roster_order_and_account_acceptance`.
+
 Share existing bounded intrinsic-proof verification within one repair turn,
 not just within its public batch API. Retain fresh witness and permission reads
 per item. The [custody recovery regression](../crates/mesh-talk-core/src/node/channels.rs)

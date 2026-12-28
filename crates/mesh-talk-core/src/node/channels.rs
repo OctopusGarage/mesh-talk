@@ -4969,28 +4969,51 @@ impl Node {
         }
         let account = account?;
         (state.owner_account_id().is_some()
-            && state.members().iter().any(|accepted| {
-                state.is_accepted_member(&accepted.user_id())
-                    && state.member_account_id(&accepted.user_id()) == Some(account.as_str())
-            }))
+            && state
+                .accepted_member_accounts()
+                .any(|accepted| accepted == account))
         .then(|| format!("account:{account}"))
     }
 
     fn channel_custody_repair_members(&self, channel: ConversationId) -> Vec<PublicIdentity> {
-        let mut members = self
-            .channels
-            .lock()
-            .expect("channels mutex")
-            .state(&channel)
-            .map(|state| state.members().to_vec())
-            .unwrap_or_default();
+        // Legacy grants only cover the listed devices. An account roster
+        // can additionally cover other devices of an accepted external account.
+        let own = self.account_id();
+        let (mut members, accounts) = {
+            let book = self.channels.lock().expect("channels mutex");
+            let Some(state) = book.state(&channel) else {
+                return Vec::new();
+            };
+            let members = state.members().to_vec();
+            if state.owner_account_id().is_none() {
+                return members;
+            }
+            let accounts: HashSet<_> = state
+                .accepted_member_accounts()
+                .filter(|account| *account != own.as_str())
+                .map(str::to_owned)
+                .collect();
+            (members, accounts)
+        };
+        if accounts.is_empty() {
+            return members;
+        }
+        // The snapshot can rule out unrelated history. Resolve the exact
+        // device and current membership again before adding any candidate.
+        let device = |peer: &PublicIdentity| (peer.ed25519_pub, peer.x25519_pub);
+        let mut seen: HashSet<_> = members.iter().map(device).collect();
         for proof in self.historical_peer_proofs() {
             let public = proof.public();
-            if !members.contains(&public)
+            if !proof.post_office
+                && !seen.contains(&device(&public))
+                && proof
+                    .account_id()
+                    .is_some_and(|account| accounts.contains(&account))
                 && self
                     .channel_custody_member_principal(channel, &public, None)
                     .is_some()
             {
+                seen.insert(device(&public));
                 members.push(public);
             }
         }
@@ -5312,6 +5335,9 @@ impl Node {
                 &self.channel_custody_observations(channel, event_id),
                 CustodyWitnessUse::Exact,
             )?;
+            if confirmed.is_empty() {
+                return Ok(());
+            }
             let members = self.channel_custody_repair_members(channel);
             let peers = members
                 .iter()
@@ -5497,13 +5523,20 @@ impl Node {
                 state.retry_at = None;
                 state.backoff.reset();
             }
-            let members = self.channel_custody_repair_members(channel);
             let author =
                 crate::eventlog::event::Author::from_ed25519(self.identity.public().ed25519_pub);
             let candidates: Vec<_> = {
                 let log = self.log.lock().expect("log mutex not poisoned");
                 log.message_keys_after(channel, author, state.after, CHANNEL_CUSTODY_SCAN_PER_TICK)?
             };
+            if candidates.is_empty() {
+                // The common epilogue still checks every active channel and
+                // its generation before the owner can park.
+                state.complete = true;
+                quiet_turn = true;
+                return Ok(None);
+            }
+            let members = self.channel_custody_repair_members(channel);
             let short_page = candidates.len() < CHANNEL_CUSTODY_SCAN_PER_TICK;
             let mut covered = false;
             // A read-only custody report does not require a physical group grant.
@@ -10612,6 +10645,67 @@ mod fanout_tests {
         worker.abort();
         let _ = worker.await;
         node.runtime_work.drain().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn channel_custody_empty_page_and_device_only_roster_skip_history() {
+        use crate::node::privacy_routing::FULL_PROOF_READS;
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let group = node
+            .create_channel("empty repair", vec![DeviceIdentity::generate().public()])
+            .await
+            .unwrap();
+        let before = FULL_PROOF_READS.get();
+        let mut cursors = HashMap::new();
+        let mut progress = CustodyRetryProgress::default();
+        assert!(
+            node.retry_channel_custody_turn(0, &mut cursors, 1, &mut progress)
+                .await
+                .is_none()
+        );
+        assert!(progress.quiet_complete && cursors[&group].complete);
+        assert!(progress.retry_after.is_none());
+        assert_eq!(
+            node.channel_custody_repair_members(group),
+            node.channel_members(group)
+        );
+        assert_eq!(FULL_PROOF_READS.get(), before);
+
+        node.send_channel_message(group, b"new work").await.unwrap();
+        let before = FULL_PROOF_READS.get();
+        node.retry_channel_custody_turn(0, &mut cursors, 2, &mut progress)
+            .await;
+        assert_eq!(cursors[&group].generation, 2);
+        assert!(cursors[&group].after.is_some());
+        assert_eq!(FULL_PROOF_READS.get(), before);
+
+        // A roster that could expand to other devices must still skip
+        // historical proofs until there is a local message to repair.
+        let peer = DeviceIdentity::generate().public();
+        let modern = node
+            .create_channel("account repair", vec![peer.clone()])
+            .await
+            .unwrap();
+        let own = node.account_id();
+        node.channels
+            .lock()
+            .unwrap()
+            .state_mut(&modern)
+            .unwrap()
+            .install_account_projection(
+                own.clone(),
+                vec![(node.identity.public(), own), (peer, "external".to_owned())],
+                1,
+            );
+        let before = FULL_PROOF_READS.get();
+        assert_eq!(node.channel_custody_repair_members(modern).len(), 2);
+        assert_eq!(FULL_PROOF_READS.get(), before + 1);
+        assert!(cursors[&group].complete);
+        node.retry_channel_custody_turn(0, &mut cursors, 2, &mut progress)
+            .await;
+        assert!(progress.quiet_complete && cursors[&modern].complete);
+        assert_eq!(FULL_PROOF_READS.get(), before + 1);
     }
 
     #[tokio::test(start_paused = true)]

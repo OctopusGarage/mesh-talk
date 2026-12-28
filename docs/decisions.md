@@ -88,6 +88,11 @@ without account permission is deferred on an incomplete read. An unresolved
 live or account-allowed peer still requires a retry.
 See the [routing limits](performance-requirements.md).
 
+For group custody repair, expand the current roster only for accepted
+external accounts and only when local messages need checking. The account
+filter can exclude candidates. Current device and route checks still govern
+selection and transfer.
+
 ## Distinguish live sends from journal recovery
 
 A confirmation target survives the original interactive request. Give

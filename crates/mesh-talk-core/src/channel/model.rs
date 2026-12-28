@@ -263,6 +263,19 @@ impl ChannelState {
     pub(crate) fn member_account_id(&self, user_id: &str) -> Option<&str> {
         self.account_members.get(user_id).map(String::as_str)
     }
+    /// Only current, accepted devices can extend repair to another device
+    /// of their account. Older acceptance facts can outlive a roster change.
+    pub(crate) fn accepted_member_accounts(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().filter_map(|member| {
+            let id = member.user_id();
+            if self.accepted_members.contains(&id) {
+                self.member_account_id(&id)
+            } else {
+                None
+            }
+        })
+    }
+
     /// Scan accepted bindings once. Pending invites may already be visible
     /// in the roster and multiple devices may belong to the same account.
     pub(crate) fn accepted_pair_peer(&self, own: &str) -> Option<&str> {
@@ -1095,6 +1108,8 @@ mod tests {
             state.recipient_members_matching(others),
             vec![peer.public()]
         );
+        assert!(state.accepted_member_accounts().any(|a| a == "peer"));
+        assert!(!state.accepted_member_accounts().any(|a| a == "invited"));
         state.accept_invite(&invited.user_id(), EventId::new([7; 32]));
         assert_eq!(
             state.recipient_members_matching(others),
@@ -1105,10 +1120,17 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         );
+        assert!(state.accepted_member_accounts().any(|a| a == "invited"));
         assert!(state.leave_member(&peer.user_id()));
+        assert!(!state.accepted_member_accounts().any(|a| a == "peer"));
         assert_eq!(
             state.recipient_members_matching(others),
             vec![invited.public()]
+        );
+        state.apply_meta(meta("group", &[&owner], 3));
+        assert_eq!(
+            state.accepted_member_accounts().collect::<Vec<_>>(),
+            vec!["owner"]
         );
     }
 
