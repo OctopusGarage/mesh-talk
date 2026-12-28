@@ -173,6 +173,101 @@ it("shares one wake across chat expiry, contact expiry and trailing sender repai
   }
 });
 
+function watchChatExpiry(...deadlines: number[]) {
+  const start = Date.now();
+  const messages = deadlines.map((delay, index) => ({
+    id: String(index),
+    fromMe: false,
+    who: "peer",
+    text: "temporary",
+    wallClock: start,
+    replyTo: null,
+    expiresAtMs: start + delay,
+  }));
+  const scan = vi.fn(() => ({ peer: messages }));
+  const expire = vi.fn((at: number) => {
+    while (messages.length && messages[0].expiresAtMs <= at) messages.shift();
+  });
+  const chat = startChatExpiry({
+    get: () => ({
+      get messages() {
+        return scan();
+      },
+      intents: {},
+      ledger: {},
+      incomingFiles: [],
+      expiryNow: start,
+      searchTarget: null,
+    }),
+    current: () => true,
+    expire,
+  });
+  return { ...chat, start, scan, expire };
+}
+
+it("checks the clock without rescanning unchanged chat rows until expiry", async () => {
+  vi.useFakeTimers();
+  const chat = watchChatExpiry(610_000, 620_000);
+  try {
+    expect(chat.scan).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(chat.scan).toHaveBeenCalledOnce();
+    expect(chat.expire).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+
+    chat.refresh();
+    expect(chat.scan).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(chat.start - 60_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(chat.expire).toHaveBeenCalledExactlyOnceWith(chat.start + 610_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(chat.expire).toHaveBeenLastCalledWith(chat.start + 620_000);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    chat.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the original clock check when a publication has the same deadline", async () => {
+  vi.useFakeTimers();
+  const chat = watchChatExpiry(720_000);
+  try {
+    await vi.advanceTimersByTimeAsync(240_000);
+    chat.schedule();
+    vi.setSystemTime(chat.start + 660_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(chat.expire).toHaveBeenCalledExactlyOnceWith(chat.start + 720_000);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    chat.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("advances the wake after a clock jump and stops further checks on retirement", async () => {
+  vi.useFakeTimers();
+  const chat = watchChatExpiry(720_000, 1_200_000);
+  try {
+    vi.setSystemTime(chat.start + 719_000);
+    chat.refresh();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(chat.expire).toHaveBeenCalledExactlyOnceWith(chat.start + 720_000);
+    expect(vi.getTimerCount()).toBe(1);
+    chat.stop();
+    chat.scan.mockClear();
+    chat.schedule();
+    chat.refresh();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(chat.scan).not.toHaveBeenCalled();
+    expect(chat.expire).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    chat.stop();
+    vi.useRealTimers();
+  }
+});
+
 it("uses the shared deadline for empty temporary chats, reschedules activity and returns to idle", async () => {
   vi.useFakeTimers();
   const now = Date.now();

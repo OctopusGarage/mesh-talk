@@ -1517,7 +1517,7 @@
         "frontend/e2e/connection-recovery.spec.ts",
         "frontend/src/store/chatExpiry.ts"
       ],
-      "frontend": ["src/store/chat.test.ts"],
+      "frontend": ["src/store/chat.test.ts", "src/store/rosterRefresh.test.ts"],
       "capability": {
         "summary": "Bound identity startup waits and recover automatically after transient identity failures while retaining owner and runtime authority.",
         "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",

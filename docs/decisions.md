@@ -1492,6 +1492,14 @@ Keep that callback stable across ordinary renders. Suspend presentation
 observers while hidden or minimized and measure the current list on return.
 Preserve visible, unfocused layout and require focus for read receipts.
 
+## Keep the next chat expiry across clock checks
+
+The chat store owns one scheduled expiry. A clock check before that
+deadline reads time only. A state change can move the deadline, and a
+policy change or activation revalidates content. A publication with the
+same deadline cannot defer the existing clock check. Revalidate the
+current owner and live rows before expiring anything.
+
 ## Warm chat views without starting feature work
 
 Keep conversation input and call controls available immediately. Use the

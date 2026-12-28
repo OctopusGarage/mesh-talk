@@ -1793,6 +1793,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    admitted snapshot and retain its bounded follow-up. The contact controls in
    `frontend/src/store/chat.test.ts` and `rosterRefresh.test.ts` cover settled
    bursts, sustained input and retirement.
+   Chat expiry keeps one wake for the earliest known deadline and none
+   for an empty schedule. Two five-minute clock checks before the first
+   expiry must add zero message or ledger scans. Recompute on relevant
+   state or policy changes, on activation and when due. Preserve an earlier
+   clock check for the same deadline across intervening publications.
+   Exercise clock changes in both directions and owner retirement in
+   `frontend/src/store/rosterRefresh.test.ts` and `chat.test.ts`.
    Keep semantic scope through auxiliary listeners too: document and sync-status
    changes must not query every group, and status-only changes must not reload
    document inventories. Mixed changes retain every affected domain; unknown
