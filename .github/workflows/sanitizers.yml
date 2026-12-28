@@ -18,7 +18,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    - cron: "17 7 * * 1" # Mondays 07:17 UTC, after the CI and Health starts.
   workflow_dispatch:
 
 # Read-only: just checks out and runs the test suite under the sanitizer.

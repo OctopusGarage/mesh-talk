@@ -41,14 +41,17 @@ export function capacity(pages, head, uiLimit) {
 
 export async function snapshot(env, read = fetch) {
   const { GITHUB_REPOSITORY: repo, GH_TOKEN: token, PR_HEAD_SHA: head, UI_LINUX_MAX_PARALLEL: ui } = env;
-  if (!token || !sha(head) || !/^[\w.-]+\/[\w.-]+$/u.test(repo) || repo.includes(".."))
+  const anonymous = env.PUBLIC_FORK === "true";
+  if ((!token && !anonymous) || !sha(head) || !/^[\w.-]+\/[\w.-]+$/u.test(repo) || repo.includes(".."))
     return capacity([], head, ui);
   try {
     const signal = AbortSignal.timeout(5000);
+    const headers = { Accept: "application/vnd.github+json" };
+    if (!anonymous) headers.Authorization = "Bearer " + token;
     const pages = await Promise.all(["in_progress", "queued"].map(async status => {
       const response = await read(
         "https://api.github.com/repos/" + repo + "/actions/runs?status=" + status + "&per_page=100",
-        { signal, redirect: "error", headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" } },
+        { signal, redirect: "error", headers },
       );
       if (!response.ok) throw Error("Actions snapshot unavailable");
       return response.json();

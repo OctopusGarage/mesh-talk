@@ -51,6 +51,7 @@ runs:
       working-directory: ${{ github.workspace }}
       env:
         GH_TOKEN: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.token || '' }}
+        PUBLIC_FORK: ${{ github.event.repository.visibility == 'public' && github.event.pull_request.head.repo.full_name != '' && github.event.pull_request.head.repo.full_name != github.repository }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         UI_LINUX_MAX_PARALLEL: ${{ inputs.ui_limit }}
       run: node scripts/ci/pr-capacity.mjs

@@ -4,6 +4,12 @@ import test from "node:test";
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
+test("the weekly sanitizer sweep starts separately from Monday CI and Health", () => {
+  const schedule = read("sanitizers").match(/^    - cron: "([^"]+)"/mu)?.[1];
+  assert.equal(schedule, "17 7 * * 1");
+  for (const workflow of ["ci", "check-health", "scorecard"]) assert.ok(!read(workflow).includes(schedule));
+});
+
 for (const [name, expectsPush] of [
   ["ci", true],
   ["e2e-backend", false],
@@ -138,6 +144,7 @@ test("matrix pressure affects width only and never changes partition identity or
   const action = readFileSync(new URL("../../.github/actions/ci-scope/action.yml", import.meta.url), "utf8");
   assert.ok(action.includes("inputs.capacity == 'true' && inputs.full == 'auto' && steps.scope.outputs.full == 'true' && github.event_name == 'pull_request'"));
   assert.ok(action.includes("github.event.pull_request.head.repo.full_name == github.repository && github.token || ''"));
+  assert.ok(action.includes("PUBLIC_FORK: ${{ github.event.repository.visibility == 'public' && github.event.pull_request.head.repo.full_name != '' && github.event.pull_request.head.repo.full_name != github.repository }}"));
   assert.doesNotMatch(action, /secrets\.|checks: write|statuses: write/);
   assert.ok(action.includes("UI_LINUX_MAX_PARALLEL: ${{ inputs.ui_limit }}"));
   assert.ok(job("e2e-ui", "scope").includes("ui_limit: ${{ vars.UI_LINUX_MAX_PARALLEL }}"));

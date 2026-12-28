@@ -18,6 +18,9 @@ long-term records.
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
 security checks on drafts and defers platform matrices until review. Deferred
 jobs cannot claim protected names. Runner pressure controls parallelism only.
+Keep fork execution approval separate from review. Repository write access
+determines review eligibility. Require one independent approval on the current
+diff and dismiss stale approvals when that diff changes.
 [Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
 need complete verification of their own commit before enabling a queue.
 

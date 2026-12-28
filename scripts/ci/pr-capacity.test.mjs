@@ -52,3 +52,29 @@ test("truncated, ambiguous and unavailable snapshots cannot grant a quiet pool",
     assert.equal((await snapshot({ ...env, ...override }, read)).macos, 1);
   assert.equal(calls.length, 2);
 });
+
+test("public forks can use a bounded anonymous inventory and never send a token", async () => {
+  const env = { GITHUB_REPOSITORY: "octo/repo", PR_HEAD_SHA: head, PUBLIC_FORK: "true" };
+  const requests = [];
+  const read = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true, json: async () => page(pr) };
+  };
+  const quiet = await snapshot(env, read);
+  assert.equal(quiet.asan, 5);
+  assert.deepEqual(await snapshot({ ...env, GH_TOKEN: "unused" }, read), quiet);
+  assert.equal(requests.length, 4);
+  assert.equal(requests[0].options.signal, requests[1].options.signal);
+  for (const { url, options } of requests) {
+    assert.match(url, /^https:\/\/api\.github\.com\/repos\/octo\/repo\/actions\/runs\?status=(queued|in_progress)&per_page=100$/u);
+    assert.equal(options.redirect, "error");
+    assert.deepEqual(options.headers, { Accept: "application/vnd.github+json" });
+  }
+  for (const flag of ["false", "", undefined])
+    assert.equal((await snapshot({ ...env, PUBLIC_FORK: flag }, read)).asan, 2);
+  assert.equal(requests.length, 4);
+  for (const response of [{ ok: false }, { ok: true, json: async () => ({ ...page(pr), total_count: 101 }) },
+    { ok: true, json: async () => page({ event: "merge_group" }) }])
+    assert.equal((await snapshot(env, async () => response)).asan, 2);
+  assert.equal((await snapshot(env, async () => { throw new DOMException("deadline", "TimeoutError"); })).asan, 2);
+});

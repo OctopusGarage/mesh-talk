@@ -2387,7 +2387,8 @@ compare its base and head for dependency review. Run the full selection for
 the combined commit. The [draft policy](ci-maintenance.md#pull-request-admission-and-capacity)
 and provider-specific prose shortcuts do not apply to merge groups.
 
-Keep strict app-bound protection on `main`. Qualify a queue with one build and
+Keep strict app-bound protection and [independent review](ci-maintenance.md#handling-incoming-contributions)
+on `main`. Qualify a queue with one build and
 one entry at a time, squash merges and only successful candidates. Verify a
 real hosted group from a trusted checkout using
 `node scripts/ci/verify-merge-group.mjs MERGE_GROUP_SHA`, replacing the argument

@@ -794,6 +794,34 @@ give it publication credentials. Forks retain full provider verification on
 promotion, including documentation edits. A draft summary, label, contributor
 run or cache hit cannot authorize a merge.
 
+### Handling incoming contributions
+
+Use labels to communicate the next action. None grant permissions or start a workflow.
+
+1. Start with `needs-triage`. Check the target, source SHA, diff and local test
+   evidence. Inspect workflow, dependency and build script changes before
+   running any contributor code. Use `needs-changes` for issues the author must fix.
+2. Use `ready-for-ci` when the revision is safe to run. Confirm the head again
+   before approving the fork workflow in GitHub. When capacity is scarce, admit
+   one expensive external candidate at a time, leaving room for main and releases.
+   Reserve `priority:critical` for security fixes, release blockers and severe
+   regressions. All checks still apply.
+3. Inspect the original failing step. Use `ci-failed` for a failing check and
+   `ci-infrastructure` only for a confirmed service or runner failure. Retain
+   failure evidence and retry just the affected work on the current revision.
+4. Use `ready-to-merge` after review and all checks pass. Remove stale labels
+   when the revision changes and review the new diff. Check live protection,
+   approvals and results before merging or queueing.
+
+Use GitHub repository permissions to determine whose approval counts. Any
+reviewer with write access or higher except the author can satisfy the
+one-review requirement on `main`. Keep mandatory code owner review off and
+manage reviewer eligibility through repository access. Dismiss stale approvals
+when the diff changes. After changing protection, verify the live review
+settings, admin enforcement and every strict app binding.
+
+### Scheduling full verification
+
 The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
 workers in each full PR matrix. All original partitions, evidence validators,
 timeouts, fail-fast policy and coverage thresholds remain in force.
@@ -805,8 +833,11 @@ timeouts, fail-fast policy and coverage thresholds remain in force.
 | Main or maintenance push, release, merge group, multiple other PR heads or unknown capacity | 2 | 2 | 1 | 2 |
 
 Each matrix-owning scope reads queued and in-progress runs once in parallel,
-with a shared five-second deadline and at most 100 results per state. Missing
-access, partial results and external forks select the smallest limits. The
+with a shared five-second deadline and at most 100 results per state. Public
+fork PRs read the base repository's public inventory without credentials.
+Private forks, missing access, rate limits and partial results select the
+smallest limits. The weekly sanitizer run starts at 07:17 UTC on Monday to
+avoid the simultaneous 06:00 UTC CI, Health and Scorecard starts. The
 repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
 These snapshots cannot reserve organization slots or preempt running work.
 Keep main, Nightly and Stable independent of PR concurrency groups. Compare
