@@ -47,17 +47,17 @@
       html.private #launch {
         visibility: hidden;
       }
-      /* Fast returns never flash a second logo over the system transition.
-         Only the neutral background is eligible for a suspended snapshot. */
-      #launch .launch-brand {
-        animation: launch-brand 0s 320ms backwards;
+      /* Keep the same static mark as the installed image from first paint.
+         Only slower loads get the wordmark and motion. Never hold the app. */
+      #launch .wordmark {
+        animation: launch-wordmark 0s 320ms backwards;
       }
-      @keyframes launch-brand {
+      @keyframes launch-wordmark {
         from {
           opacity: 0;
         }
       }
-      html[data-suspended] :is(main, dialog, #launch p, .launch-brand) {
+      html[data-suspended] :is(main, dialog, #launch p, .wordmark) {
         visibility: hidden;
       }
       html[data-suspended] #launch[hidden] {
@@ -66,7 +66,7 @@
         inset: 0;
       }
       html[data-suspended] #launch * {
-        animation: none;
+        animation: none !important;
       }
       #launch > svg {
         display: block;
@@ -98,7 +98,7 @@
         }
       }
       @media (prefers-reduced-motion: no-preference) {
-        #launch .launch-brand {
+        #launch .wordmark {
           animation-duration: 120ms;
         }
         #launch .signals {

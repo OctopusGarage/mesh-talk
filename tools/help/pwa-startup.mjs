@@ -34,8 +34,7 @@ const colors = {
   ink: ["#102839", "#f3fbff"],
 };
 
-async function scene(root) {
-  const master = await readFile(join(root, "src-tauri/icons-src"), "utf8");
+async function scene(master) {
   const gradients = master.slice(
     master.indexOf("<linearGradient"),
     master.indexOf("</defs>"),
@@ -54,15 +53,66 @@ async function scene(root) {
     .replace("<!-- strands -->", lines.join(""));
 }
 
+const assetId = (bytes) =>
+  createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+
+// Draw DEV as outlines so the install tile needs no fonts or runtime overlay.
+// Fit the smaller maskable composition inside the central 80% safe circle.
+function developmentTile(master, maskable) {
+  const mark = maskable ? "translate(1010 315) scale(.63)" : "translate(1005 295) scale(.79)";
+  const badge = maskable ? "translate(944 442) scale(.76)" : "translate(971 467)";
+  const tile = master.replace(/<g transform="[^"]+">/, `<g transform="${mark} translate(-1020 -357)">`);
+  if (tile === master) throw Error("Missing Classic icon transform");
+  return tile.replace(' rx="132"', "").replace("</svg>", `
+  <g transform="${badge}">
+    <rect width="306" height="134" rx="43" fill="#65f1cb" stroke="#050e11" stroke-width="13"/>
+    <path fill="#05242a" fill-rule="evenodd" d="
+      M39 29H70C124 29 124 105 70 105H39Z M60 47V87H69C94 87 94 47 69 47Z
+      M121 29H177V46H142V58H174V75H142V88H178V105H121Z
+      M185 29H208L227 82L245 29H267L238 105H215Z"/>
+  </g>
+</svg>`);
+}
+
+async function developmentIcons(pwa, master, Resvg, html) {
+  const tile = developmentTile(master, false);
+  const png = (width) => new Resvg(tile, {
+    fitTo: { mode: "width", value: width },
+    font: { loadSystemFonts: false },
+  }).render().asPng();
+  for (const size of [192, 512])
+    await writeFile(join(pwa, `icon-${size}.png`), png(size));
+  await writeFile(join(pwa, "maskable.svg"), developmentTile(master, true));
+  const manifestPath = join(pwa, "manifest.webmanifest");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const name = "Mesh Talk Dev";
+  manifest.short_name = manifest.name = name;
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  // Safari prioritizes apple-touch-icon. Give it a fresh, immutable URL.
+  const touch = png(180);
+  const file = `touch-dev-${assetId(touch)}.png`;
+  await writeFile(join(pwa, file), touch);
+  const link = '<link rel="apple-touch-icon" href="./icon-192.png" />';
+  if (!html.includes(link)) throw Error("Missing PWA touch icon");
+  return {
+    html: html.replace(link, `<link rel="apple-touch-icon" sizes="180x180" href="./${file}" />
+    <meta name="apple-mobile-web-app-title" content="${name}" />`),
+    icons: [file],
+  };
+}
+
 // iOS selects one optional launch image. Never precache other device sizes.
-export async function startupPage(root, pwa, html) {
+export async function startupPage(root, pwa, html, developmentPwa) {
   const require = createRequire(import.meta.url);
   const { Resvg } = require(
     require.resolve("@resvg/resvg-js", {
       paths: [import.meta.dirname, join(root, "frontend")],
     }),
   );
-  const svg = await scene(root);
+  const master = await readFile(join(root, "src-tauri/icons-src"), "utf8");
+  const svg = await scene(master);
+  const initial = svg.replace(/<path class="wordmark"[^>]+\/>/, "");
+  if (initial === svg) throw Error("Missing delayed launch wordmark");
   const links = [];
   for (const [w, h, scale] of phones) {
     for (const orientation of ["portrait", "landscape"]) {
@@ -70,7 +120,7 @@ export async function startupPage(root, pwa, html) {
       const width = (portrait ? w : h) * scale;
       const height = (portrait ? h : w) * scale;
       for (const theme of ["light", "dark"]) {
-        const art = svg
+        const art = initial
           .replace(
             'width="100%" height="100%"',
             `width="${width}" height="${height}" viewBox="0 0 ${width / scale} ${height / scale}"`,
@@ -82,10 +132,7 @@ export async function startupPage(root, pwa, html) {
         const bytes = new Resvg(art, { font: { loadSystemFonts: false } })
           .render()
           .asPng();
-        const id = createHash("sha256")
-          .update(bytes)
-          .digest("hex")
-          .slice(0, 12);
+        const id = assetId(bytes);
         const file = `launch-${width}x${height}-${id}.png`;
         await writeFile(join(pwa, file), bytes);
         const media = `(device-width: ${w}px) and (device-height: ${h}px) and (-webkit-device-pixel-ratio: ${scale}) and (orientation: ${orientation}) and (prefers-color-scheme: ${theme})`;
@@ -100,7 +147,10 @@ export async function startupPage(root, pwa, html) {
       .map(([key, pair]) => `--${key}:${pair[index]};`)
       .join("");
   const style = `<style>#launch{${palette(0)}}@media(prefers-color-scheme:dark){#launch{${palette(1)}}}</style>`;
-  return html
+  const page = html
     .replace("<!-- startup-images -->", style + links.join("\n"))
     .replace("<!-- startup-mark -->", svg);
+  return developmentPwa
+    ? developmentIcons(pwa, master, Resvg, page)
+    : { html: page, icons: [] };
 }

@@ -51,18 +51,23 @@ async function verifyFirstFrame(browser, options, home) {
     try {
       const mark = page.locator("#launch > svg");
       await mark.waitFor();
-      const logo = mark.locator(".launch-brand");
-      // Seek within the delay rather than requiring a fast test runner.
-      assert.equal(await logo.evaluate((el) => {
-        const motion = el.getAnimations()[0];
+      const brand = mark.locator(".launch-brand");
+      // Inspect the first frame and a fast return without timing the runner.
+      assert.deepEqual(await brand.evaluate((el) => {
+        const text = el.querySelector(".wordmark");
+        const motion = text.getAnimations()[0];
         motion.pause();
-        motion.currentTime = 150;
-        const opacity = getComputedStyle(el).opacity;
+        const frames = [0, 150].map((time) => {
+          motion.currentTime = time;
+          return [getComputedStyle(el).opacity,
+            el.querySelector(".circuit").checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+            getComputedStyle(text).opacity];
+        });
         motion.play();
-        return opacity;
-      }), "0");
+        return frames;
+      }), [["1", true, "0"], ["1", true, "0"]]);
       await page.waitForFunction(() =>
-        getComputedStyle(document.querySelector("#launch .launch-brand")).opacity === "1"
+        getComputedStyle(document.querySelector("#launch .wordmark")).opacity === "1"
       );
       assert.equal((await mark.boundingBox()).width, 390);
       const background = () => page.locator("#launch").evaluate(
@@ -169,7 +174,8 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           Object.defineProperty(document, "hidden", { configurable: true, value: true });
           document.dispatchEvent(new Event("visibilitychange"));
           const masked = getComputedStyle(surface).visibility === "hidden" &&
-            getComputedStyle(cover.querySelector(".launch-brand")).visibility === "hidden";
+            getComputedStyle(cover.querySelector(".wordmark")).visibility === "hidden" &&
+            getComputedStyle(cover.querySelector(".circuit")).visibility === "visible";
           delete document.hidden;
           document.dispatchEvent(new Event("visibilitychange"));
           return masked && getComputedStyle(surface).visibility === "visible" &&

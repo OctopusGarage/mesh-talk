@@ -401,7 +401,7 @@ test("public site builds share the manual and honor a custom project subpath", a
   await assert.rejects(access(join(out, "market")));
 });
 
-test("prerelease and public origins serve byte-identical PWA assets and trust the same office", async (t) => {
+test("only development installation artwork, labels and their digests differ across PWA channels", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
@@ -447,6 +447,9 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
   assert.equal(manifest.short_name, manifest.name);
   const html = await asset("index.html");
   assert.match(html, /<title>Mesh Talk<\/title>/);
+  const publicIcon = '<link rel="apple-touch-icon" href="./icon-192.png" />';
+  assert.ok(html.includes(publicIcon));
+  assert.doesNotMatch(html, /touch-dev-|Mesh Talk Dev/);
   const splash = [...html.matchAll(/rel="apple-touch-startup-image" media="([^"]+)" href="\.\/(launch-(\d+)x(\d+)-([a-f0-9]+)\.png)"/g)];
   assert.ok(splash.length && new Set(splash.map(([, media]) => media)).size === splash.length);
   for (const [, media, file, width, height, digest] of splash) {
@@ -460,12 +463,43 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
   assert.equal(splash.filter(([, , , w, h]) => w === "1179" && h === "2556").length, 2);
   const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/";
   const staged = join(out, "preview");
-  await buildPublicSite({ out: staged, url: preview, bindings });
+  await buildPublicSite({ out: staged, url: preview, bindings, developmentPwa: true });
+  const dev = (file) => readFile(join(staged, "pwa", file));
+  const devHtml = (await dev("index.html")).toString();
+  const touch = devHtml.match(/<link rel="apple-touch-icon" sizes="180x180" href="\.\/(touch-dev-([a-f0-9]{12})\.png)" \/>\s*<meta name="apple-mobile-web-app-title" content="Mesh Talk Dev" \/>/);
+  assert.ok(touch);
+  assert.equal(devHtml.replace(touch[0], publicIcon), html);
+  assert.deepEqual(JSON.parse(await dev("manifest.webmanifest")), {
+    ...manifest, name: "Mesh Talk Dev", short_name: "Mesh Talk Dev",
+  });
+  assert.match((await dev("maskable.svg")).toString(), /fill="#65f1cb"/);
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  for (const [file, size] of [[touch[1], 180], ["icon-192.png", 192], ["icon-512.png", 512]]) {
+    const png = await dev(file);
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    if (size === 180) assert.equal(digest(png).slice(0, 12), touch[2]);
+    else assert.notEqual(digest(png), precache[file]);
+  }
+  const devWorker = (await dev("sw.js")).toString();
+  const devCache = JSON.parse(devWorker.match(/^const files = (.+);$/m)[1]);
+  assert.deepEqual(Object.keys(devCache).sort(), [...Object.keys(precache), touch[1]].sort());
+  const logic = (script) => script.replace(/^const (cacheName|files) = .+;$/gm, "");
+  assert.equal(logic(devWorker), logic(worker));
+  assert.notEqual(devWorker.match(/^const cacheName = .+;$/m)[0], worker.match(/^const cacheName = .+;$/m)[0]);
+  const artwork = ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "maskable.svg"];
+  for (const file of [touch[1], ...artwork]) {
+    const key = file === "index.html" ? "./" : file;
+    assert.equal(devCache[key], digest(await dev(file)), file);
+    assert.notEqual(devCache[key], precache[key]);
+  }
   const entries = await readdir(join(out, "pwa"));
-  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), entries.sort());
+  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), [...entries, touch[1]].sort());
   for (const file of entries) {
+    if (artwork.includes(file) || file === "sw.js") continue;
+    assert.equal(devCache[file], precache[file], file);
     assert.deepEqual(
-      await readFile(join(staged, "pwa", file)),
+      await dev(file),
       await readFile(join(out, "pwa", file)),
       file,
     );

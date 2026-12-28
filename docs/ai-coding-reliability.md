@@ -4268,8 +4268,11 @@ Check that the launch view covers private content until local restoration,
 that verified cached rows are usable without a network reply and that an
 unchanged reply preserves row identity. Browser navigation timings exclude
 the OS launch screen. Verify that transition on an installed phone. Include
-sequences where the OS first shows a recognizable destination. A second logo
-or a translucent overlay can interrupt an otherwise fast restore.
+sequences where the OS first shows a recognizable destination. Check the
+first web frame and the interval before any delayed decoration separately.
+A blank cover or a translucent overlay can interrupt an otherwise fast restore.
+Verify installed launcher artwork independently of the page build. A current
+worker revision does not establish which image the OS has retained.
 
 For asynchronous browser evidence, await each read and test its resolved
 value. A pending Promise can satisfy a synchronous polling predicate before

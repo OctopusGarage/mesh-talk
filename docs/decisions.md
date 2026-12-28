@@ -2079,8 +2079,10 @@ and scene. Let iOS select by screen, scale, orientation and appearance.
 Keep optional device artwork outside the install transaction. The page can
 paint before the full styles and scripts arrive. A lock, recovery action or
 the restored local view must remain available without an online directory.
-Only reveal the in-page mark after 320 ms. Switch directly to the complete
-local view without blending text with the mark. Mask the installed surface
+Keep the static M visible in both the system artwork and the first web frame.
+Fast launches can finish before a delayed logo paints. Only the wordmark
+and motion wait for a slower launch. Switch directly to the complete local
+view without blending chat text with the mark. Mask the installed surface
 when the browser signals suspension. Earlier OS snapshots are outside the
 page's control. Never impose a minimum duration or replay the mark on resume.
 
@@ -2132,8 +2134,13 @@ test accounts and configure each test gateway for the development origin.
 Complete browser, device and messaging acceptance before opening the
 integration PR. After review and merge, the existing main-branch Pages
 workflow publishes the production PWA. The development site remains available
-across releases as a prerelease environment. Build identical assets from the
-same revision for both sites, including the manifest and service worker.
+across releases as a prerelease environment. The explicit `--pwa-dev` build
+labels the installation Mesh Talk Dev and adds DEV to the Classic tile.
+Use a content-addressed Apple touch icon. Keep the manifest ID, start URL,
+scope, application code and worker logic identical across builds from the
+same revision. Only icon artwork, installation labels, their references
+and the resulting worker digests may differ. Never infer the channel from a
+hostname suffix or change the installation URL for artwork updates.
 The installation URL determines the QR code. Neither site gets a separate
 feature set, office or signing identity. The deploy command checks
 the production signature, both exact origins and lookalike rejection. Device

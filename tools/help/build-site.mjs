@@ -25,6 +25,7 @@ export async function buildPublicSite({
   bindings = join(root, "packages/web-protocol/generated"),
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
+  developmentPwa = false,
 } = {}) {
   if (!out) throw Error("Output directory required");
   const base = publicationBase(url, "Site");
@@ -115,7 +116,9 @@ export async function buildPublicSite({
     },
   );
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
-  await writeFile(entry, await startupPage(root, pwa, localized));
+  const launch = await startupPage(root, pwa, localized, developmentPwa);
+  await writeFile(entry, launch.html);
+  files.push(...launch.icons);
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
   // Pages installs tools/help. The native E2E cohort installs frontend.
   // Both lockfiles pin the same decoder already used by desktop QR reading.
@@ -256,10 +259,11 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
+    developmentPwa: args.includes("--pwa-dev"),
   });
 }
