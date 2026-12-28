@@ -7,7 +7,7 @@ import uniffi.mesh_talk_mobile.PendingSend
 
 class ComposerTest {
     @Test fun reopeningAnUnconfirmedSendPreservesTheNextDraftEvenWhenBothTextsMatch() {
-        val pending = PendingSend("id", "same", "reply", false)
+        val pending = PendingSend("id", "same", "reply", false, null)
         assertEquals(Composer(), Composer.open(Draft("same", "reply", "id"), pending))
         val newer = Composer.open(Draft("same", "reply", null), pending)
         assertEquals(Composer("same", "reply"), newer)
@@ -16,6 +16,21 @@ class ComposerTest {
         assertTrue(active.saveOnExit)
         assertFalse(active.copy(pendingSend = null).editable)
         assertEquals(newer, active.copy(sending = false, pendingSend = null).composer)
+    }
+
+    @Test fun lifetimeIsFrozenOnFirstSubmissionUntilTheTextOrReplyChanges() {
+        val first = Composer("你好", "previous").submit(60_000uL, 1000L)
+        assertEquals(61_000uL, first.expiresAtMs)
+        assertEquals(first, first.submit(null, 40_000L))
+        assertEquals(61_000uL, first.deadline(300_000uL, 40_000L))
+        assertEquals(340_000uL, first.edit("later").submit(300_000uL, 40_000L).expiresAtMs)
+        assertNull(first.reply(null).expiresAtMs)
+        assertNull(Composer("kept").submit().submit(60_000uL).expiresAtMs)
+        assertTrue(first.expired(61_000L))
+        assertFalse(first.expired(60_999L))
+        val pending = PendingSend(first.requestId!!, first.text, first.replyTo, false, first.expiresAtMs)
+        assertFalse(pending.expired(60_999L))
+        assertTrue(pending.expired(61_000L))
     }
 
     @Test fun retryPreservesIdentityAndSuccessConsumesOnlyTheSubmittedText() {

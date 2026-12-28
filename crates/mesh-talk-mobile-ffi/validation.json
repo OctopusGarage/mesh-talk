@@ -159,6 +159,10 @@
           {
             "name": "Bind pending sends to the submitting device, preserve a later draft and retry only an exact request within its window. Separate local acceptance from recipient confirmation.",
             "reference": "docs/architecture/android-client-design.md#send-a-message-and-recover-a-lost-result"
+          },
+          {
+            "name": "Keep per-conversation text timers on the owning device and bind the original deadline to each private or group send. Migrate legacy pending sends without adding a deadline.",
+            "reference": "docs/architecture/android-client-design.md#set-a-timer-for-text-messages"
           }
         ]
       }

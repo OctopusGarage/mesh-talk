@@ -71,6 +71,73 @@ class GroupMentionsDeviceTest {
         }
     }
 
+    @Test fun timerReadFailureBlocksSendingAndRetryPreservesTheDraft() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("editorFixture") == "isolated")
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val activity = runner.startActivitySync(
+            Intent(runner.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val loads = AtomicInteger()
+        val saves = AtomicInteger()
+        val sent = AtomicReference<ULong?>(null)
+        val attempts = AtomicInteger()
+        val draft = Composer("Keep my text")
+        val target = TimerTarget("first", TextTimers { id, replacement ->
+            assertEquals("first", id)
+            when {
+                replacement != null -> replacement.also { saves.incrementAndGet() }
+                loads.incrementAndGet() == 1 -> null
+                else -> TextLifetime.Keep
+            }
+        })
+        try {
+            runner.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.safeDrawingPadding()) {
+                            ChatEditor(draft, emptyMap(), true, false, false, false, true,
+                                jump = {}, edit = {}, send = { attempts.incrementAndGet(); sent.set(it) },
+                                attach = null, timer = target)
+                        }
+                    }
+                }
+            }
+            val ui = runner.uiAutomation
+            fun findText(value: String) = node(ui) { it.text?.toString() == value }
+            fun click(item: AccessibilityNodeInfo) {
+                val button = generateSequence(item) { it.parent }.first { it.isClickable }
+                assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            fun sendButton(): AccessibilityNodeInfo {
+                val icon = node(ui) { it.contentDescription?.toString() == activity.getString(R.string.send_message) }
+                return generateSequence(icon) { it.parent }.first { it.isClickable || !it.isEnabled }
+            }
+            val retry = findText(activity.getString(R.string.timer_retry))
+            val disabled = sendButton()
+            assertFalse(disabled.isEnabled)
+            disabled.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            runner.waitForIdleSync()
+            assertEquals(0, attempts.get())
+            click(retry)
+            fun label(id: Int) = activity.getString(R.string.timer_status, activity.getString(id))
+            click(findText(label(R.string.timer_keep)))
+            click(findText(activity.getString(R.string.timer_five_minutes)))
+            findText(label(R.string.timer_five_minutes))
+            node(ui) { it.isEditable && it.text?.toString() == draft.text }
+            assertNull(sent.get())
+            assertEquals(2, loads.get())
+            assertEquals(1, saves.get())
+            assertTrue(sendButton().isEnabled)
+            click(sendButton())
+            runner.waitForIdleSync()
+            assertEquals(1, attempts.get())
+            assertEquals(300_000uL, sent.get())
+        } finally {
+            runner.runOnMainSync { activity.finish() }
+        }
+    }
+
     private fun type(ui: UiAutomation, value: String) {
         val input = node(ui) { it.isEditable }
         val args = Bundle().apply {

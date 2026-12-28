@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">No se pudo leer el ajuste. La app se bloqueará de inmediato.</string>
     <string name="lock_now_default">Restablecer bloqueo inmediato</string>
     <string name="lock_delay_error">No se pudo guardar el ajuste de bloqueo. Revísalo antes de salir.</string>
+    <string name="timer_status">Borrar texto · %1$s</string>
+    <string name="timer_title">Borrado automático de texto</string>
+    <string name="timer_scope">Se aplica al texto que escribes en este chat desde este teléfono. El tiempo corre al pulsar Enviar, incluso sin conexión. No afecta a borradores, archivos ni contenido compartido.</string>
+    <string name="timer_keep">Desactivado</string>
+    <string name="timer_minute">1 minuto</string>
+    <string name="timer_five_minutes">5 minutos</string>
+    <string name="timer_hour">1 hora</string>
+    <string name="timer_day">1 día</string>
+    <string name="timer_retry">No se pudo confirmar el borrado automático. Reintentar</string>
+    <string name="timer_badge">Temporal</string>
+    <string name="timer_expired">Se acabó el tiempo. Ya no puedes reintentar este envío.</string>
+    <string name="timer_edit">El tiempo se agotó. Edita para crear un mensaje nuevo.</string>
+    <string name="timer_frozen">Se mantiene el vencimiento original al reintentar.</string>
+    <string name="timer_kept">El borrado automático estaba desactivado para este mensaje.</string>
 </resources>

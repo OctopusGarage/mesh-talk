@@ -57,7 +57,7 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 @Composable
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
-    files: AttachmentController, clipboard: MessageClipboard, online: Boolean,
+    files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers, online: Boolean,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -252,7 +252,9 @@ internal fun GroupChat(
                     available && editor.valid && info.route != GroupRoute.UPGRADE, groups::page, groups::edit, groups::send,
                     attach = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
                         ({ files.open(info.id, info.name) }) else null,
-                    members = if (info.route == GroupRoute.UPGRADE) null else ({ groups.members(info.id) }))
+                    members = if (info.route == GroupRoute.UPGRADE) null else ({ groups.members(info.id) }),
+                    timer = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
+                        TimerTarget(info.id, timers) else null)
             }
         }
     }

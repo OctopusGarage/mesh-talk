@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">설정을 읽을 수 없어 즉시 잠급니다.</string>
     <string name="lock_now_default">즉시 잠금 복원</string>
     <string name="lock_delay_error">잠금 설정을 저장할 수 없습니다. 나가기 전에 현재 설정을 확인하세요.</string>
+    <string name="timer_status">텍스트 자동 삭제 · %1$s</string>
+    <string name="timer_title">텍스트 자동 삭제</string>
+    <string name="timer_scope">이 휴대전화의 이 채팅에서 입력한 글에 적용됩니다. 오프라인에서도 보내기를 누르면 시간이 흐릅니다. 초안, 파일, 공유 항목은 제외됩니다.</string>
+    <string name="timer_keep">끔</string>
+    <string name="timer_minute">1분</string>
+    <string name="timer_five_minutes">5분</string>
+    <string name="timer_hour">1시간</string>
+    <string name="timer_day">1일</string>
+    <string name="timer_retry">자동 삭제 설정을 확인할 수 없습니다. 다시 시도</string>
+    <string name="timer_badge">기간 제한</string>
+    <string name="timer_expired">시간이 지나 다시 시도할 수 없습니다.</string>
+    <string name="timer_edit">시간이 지났습니다. 편집하면 새 메시지가 됩니다.</string>
+    <string name="timer_frozen">다시 시도해도 원래 만료 시간이 유지됩니다.</string>
+    <string name="timer_kept">이 메시지의 자동 삭제는 꺼져 있습니다.</string>
 </resources>

@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">Could not read the setting. The app will lock immediately.</string>
     <string name="lock_now_default">Restore immediate lock</string>
     <string name="lock_delay_error">Could not save the lock setting. Check the current setting before leaving.</string>
+    <string name="timer_status">Auto-delete text · %1$s</string>
+    <string name="timer_title">Auto-delete text</string>
+    <string name="timer_scope">Applies to text you type in this chat on this phone. Time starts when you tap Send, even offline. Drafts, files and shares are separate.</string>
+    <string name="timer_keep">Off</string>
+    <string name="timer_minute">1 minute</string>
+    <string name="timer_five_minutes">5 minutes</string>
+    <string name="timer_hour">1 hour</string>
+    <string name="timer_day">1 day</string>
+    <string name="timer_retry">Couldn’t confirm auto-delete. Retry</string>
+    <string name="timer_badge">Timed</string>
+    <string name="timer_expired">Time is up. This message can no longer be retried.</string>
+    <string name="timer_edit">Time is up. Edit to start a new message.</string>
+    <string name="timer_frozen">Retry keeps the original expiry time.</string>
+    <string name="timer_kept">Auto-delete was off for this message.</string>
 </resources>

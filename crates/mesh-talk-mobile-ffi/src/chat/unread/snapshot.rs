@@ -2,7 +2,9 @@
 //! name survives here. Muting and unread changes share the same writer.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Read, path::Path};
+#[cfg(test)]
+use std::fs;
+use std::path::Path;
 
 pub(super) const MAX_MUTED: usize = 4096;
 pub(super) const MAGIC: &[u8; 6] = b"MTURD2";
@@ -89,11 +91,7 @@ impl Ledger {
         if !path.try_exists().map_err(unavailable)? {
             return Ok((expected, None));
         }
-        let mut magic = [0; 6];
-        fs::File::open(path)
-            .and_then(|mut f| f.read_exact(&mut magic))
-            .map_err(unavailable)?;
-        if &magic == LEGACY {
+        if crate::chat::snapshot::has_header(path, LEGACY)? {
             Self::upgrade(path, password, &expected)?;
         }
         let (file, mut rows) =
@@ -119,27 +117,7 @@ impl Ledger {
             return Err(MobileError::Unavailable);
         }
         next.validate(expected)?;
-        let stage = path.with_extension("upgrading");
-        if stage.try_exists().map_err(unavailable)? {
-            fs::remove_file(&stage).map_err(unavailable)?;
-        }
-        let publish = || -> Result<()> {
-            let (mut file, _) =
-                EncryptedRecordLog::<Self>::open(&stage, password, MAGIC).map_err(unavailable)?;
-            file.append_durable(&next).map_err(unavailable)?;
-            drop(file);
-            let (_, saved) =
-                EncryptedRecordLog::<Self>::open(&stage, password, MAGIC).map_err(unavailable)?;
-            if saved.len() != 1 || saved[0] != next {
-                return Err(MobileError::Unavailable);
-            }
-            fs::rename(&stage, path).map_err(unavailable)
-        };
-        let outcome = publish();
-        if outcome.is_err() {
-            let _ = fs::remove_file(stage);
-        }
-        outcome
+        crate::chat::snapshot::publish(path, password, MAGIC, &next)
     }
 }
 

@@ -22,6 +22,96 @@ pub(super) fn observe(observer: &MobileSession, peer: &MobileSession) {
 }
 
 #[test]
+fn text_expiry_is_local_recoverable_and_part_of_the_request() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sender = create(&a, "Sender");
+    let reader = create(&b, "Reader");
+    let own = sender.identity().unwrap().account_id;
+    let peer = reader.identity().unwrap().account_id;
+    visible(&sender);
+    visible(&reader);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    assert!(sender.set_text_expiry(own.clone(), Some(60_000)).is_err());
+    assert!(sender.set_text_expiry(peer.clone(), Some(1_234)).is_err());
+    assert_eq!(sender.text_expiry(peer.clone()).unwrap(), None);
+    let initial = sender
+        .send(peer.clone(), "hello".into(), None, "a1".repeat(32))
+        .unwrap();
+    wait_for(|| {
+        reader
+            .history(own.clone(), 4)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == initial)
+    });
+    sender.set_text_expiry(peer.clone(), Some(300_000)).unwrap();
+    assert_eq!(reader.text_expiry(own.clone()).unwrap(), None);
+    let deadline = sender
+        .access(|s, _| Ok(s.node.expiry_now() + 300_000))
+        .unwrap();
+    let request = "a2".repeat(32);
+    let text = "from before restart".to_string();
+    assert!(
+        sender
+            .stage_send(peer.clone(), text.clone(), None, request.clone())
+            .is_err()
+    );
+    assert!(
+        sender
+            .stage_text(peer.clone(), text.clone(), None, request.clone(), Some(1))
+            .is_err()
+    );
+    sender
+        .stage_text(
+            peer.clone(),
+            text.clone(),
+            None,
+            request.clone(),
+            Some(deadline),
+        )
+        .unwrap();
+    sender
+        .save_draft(peer.clone(), "next".into(), None)
+        .unwrap();
+    sender.lock().unwrap();
+    let sender =
+        MobileSession::open(a.path().to_str().unwrap().into(), PASSWORD.into(), None).unwrap();
+    assert_eq!(sender.text_expiry(peer.clone()).unwrap(), Some(300_000));
+    let pending = sender.pending_send(peer.clone()).unwrap().unwrap();
+    assert_eq!(pending.expires_at_ms, Some(deadline));
+    sender.set_text_expiry(peer.clone(), None).unwrap();
+    let retry =
+        |expiry| sender.send_text(peer.clone(), text.clone(), None, request.clone(), expiry);
+    assert_eq!(retry(None), Err(MobileError::Conflict));
+    assert_eq!(retry(Some(deadline + 1)), Err(MobileError::Conflict));
+    let id = retry(Some(deadline)).unwrap();
+    assert_eq!(retry(Some(deadline)).unwrap(), id);
+    assert_eq!(sender.draft(peer.clone()).unwrap().text, "next");
+    let rows = sender.history(peer.clone(), 5).unwrap();
+    let timed = rows.iter().find(|m| m.id == id).unwrap();
+    assert!(timed.expires_in_ms.is_some_and(|v| v > 0 && v <= 300_000));
+    assert!(
+        sender
+            .copy_messages(peer.clone(), None, vec![id.clone()])
+            .is_err()
+    );
+    visible(&sender);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    wait_for(|| {
+        reader
+            .history(own.clone(), 4)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == id && row.expires_in_ms.is_some())
+    });
+    reader.lock().unwrap();
+    sender.lock().unwrap();
+}
+
+#[test]
 fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
     use crate::chat::attachments::FileConsent;
     let a = tempfile::tempdir().unwrap();

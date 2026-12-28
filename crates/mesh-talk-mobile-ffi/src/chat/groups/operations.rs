@@ -166,7 +166,26 @@ impl MobileSession {
         text: String,
         reply_to: Option<String>,
     ) -> Result<GroupStatus> {
-        self.submit_group_text(group, request, text, TextOrigin::Composer(reply_to))
+        self.group_message(group, request, text, reply_to, None)
+    }
+
+    pub fn group_message(
+        &self,
+        group: String,
+        request: String,
+        text: String,
+        reply_to: Option<String>,
+        expires_at_ms: Option<u64>,
+    ) -> Result<GroupStatus> {
+        self.submit_group_text(
+            group,
+            request,
+            text,
+            TextOrigin::Composer {
+                reply_to,
+                expires_at_ms,
+            },
+        )
     }
 }
 
@@ -185,9 +204,12 @@ impl MobileSession {
             let channel = channel(&group)?;
             let id = s.local_operation(&request)?;
             let shared = matches!(origin, TextOrigin::Share);
-            let reply_to = match origin {
-                TextOrigin::Composer(reply) => reply,
-                TextOrigin::Share => None,
+            let (reply_to, expires_at_ms) = match origin {
+                TextOrigin::Composer {
+                    reply_to,
+                    expires_at_ms,
+                } => (reply_to, expires_at_ms),
+                TextOrigin::Share => (None, None),
             };
             let parent = reply_to
                 .as_deref()
@@ -220,8 +242,11 @@ impl MobileSession {
                 // A synchronized account draft outlives a temporary chat.
                 // Only ordinary groups stage the composer in that domain.
                 let temporary = s.temporary_window(channel)?.is_some();
-                if shared && temporary {
+                if temporary && (shared || expires_at_ms.is_some()) {
                     return Err(MobileError::Unavailable);
+                }
+                if !shared && !temporary {
+                    s.check_text_deadline(&group, expires_at_ms)?;
                 }
                 if temporary || shared {
                     None
@@ -241,7 +266,7 @@ impl MobileSession {
                         text: text.into_bytes(),
                         reply_to: parent,
                         protection: None,
-                        expires_at_ms: None,
+                        expires_at_ms,
                     },
                     |commit| commit(),
                 )

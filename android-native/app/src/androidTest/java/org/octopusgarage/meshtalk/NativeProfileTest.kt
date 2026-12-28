@@ -91,6 +91,12 @@ class NativeProfileTest {
                 assertThrows(MobileException.InvalidInput::class.java) { phone.groupHistory(own, null) }
                 assertNotEquals(phone.groupOperationId(), phone.groupOperationId())
                 assertFalse(phone.identity().connected)
+                assertThrows(MobileException.InvalidInput::class.java) { phone.textExpiry(own) }
+                assertThrows(MobileException.InvalidInput::class.java) { phone.setTextExpiry(own, 60_000uL) }
+                assertThrows(MobileException.InvalidInput::class.java) {
+                    phone.stageText(own, "Not timed", null, "a2".repeat(32), System.currentTimeMillis().toULong() + 30_000uL)
+                }
+                assertNull(phone.pendingSend(own))
                 val original = phone.send(own, "Original", null, "a1".repeat(32))
                 repeat(42) { index ->
                     phone.send(own, "Note ${index / 2}", original, (index + 1).toString(16).padStart(64, '0'))
@@ -158,6 +164,7 @@ class NativeProfileTest {
                 assertEquals("Queued", pending.text)
                 assertEquals(first, pending.replyTo)
                 assertFalse(pending.needsReview)
+                assertNull(pending.expiresAtMs)
                 val accepted = phone.send(own, pending.text, pending.replyTo, pending.requestId)
                 assertEquals(accepted, phone.send(own, pending.text, pending.replyTo, pending.requestId))
                 assertNull(phone.pendingSend(own))

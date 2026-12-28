@@ -467,6 +467,42 @@ fn joined_group(
 }
 
 #[test]
+fn group_text_expiry_follows_the_operation_across_retries() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    owner.set_text_expiry(group.clone(), Some(300_000)).unwrap();
+    let request = owner.group_operation_id().unwrap();
+    let deadline = owner
+        .access(|s, _| Ok(s.node.expiry_now() + 300_000))
+        .unwrap();
+    let submit = |at| {
+        owner.group_message(
+            group.clone(),
+            request.clone(),
+            "group timer".into(),
+            None,
+            at,
+        )
+    };
+    assert!(submit(None).is_err());
+    submit(Some(deadline)).unwrap();
+    owner.set_text_expiry(group.clone(), None).unwrap();
+    submit(Some(deadline)).unwrap();
+    assert!(submit(Some(deadline + 1)).is_err());
+    wait_for(|| {
+        phone.group_history(group.clone(), None).is_ok_and(|page| {
+            page.messages
+                .iter()
+                .any(|m| m.text == "group timer" && m.expires_in_ms.is_some())
+        })
+    });
+    assert_eq!(phone.text_expiry(group).unwrap(), None);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

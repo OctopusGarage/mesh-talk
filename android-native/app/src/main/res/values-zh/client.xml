@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">无法读取设置，离开时将立即锁定。</string>
     <string name="lock_now_default">恢复立即锁定</string>
     <string name="lock_delay_error">无法保存锁定设置。请在离开前检查当前设置。</string>
+    <string name="timer_status">文字自动删除 · %1$s</string>
+    <string name="timer_title">文字自动删除</string>
+    <string name="timer_scope">仅适用于在本机此会话中输入的文字。点击发送即开始计时，离线也一样。草稿、文件和分享内容不受影响。</string>
+    <string name="timer_keep">关闭</string>
+    <string name="timer_minute">1 分钟</string>
+    <string name="timer_five_minutes">5 分钟</string>
+    <string name="timer_hour">1 小时</string>
+    <string name="timer_day">1 天</string>
+    <string name="timer_retry">无法确认自动删除设置，点击重试</string>
+    <string name="timer_badge">限时</string>
+    <string name="timer_expired">已到期，无法再重试此消息。</string>
+    <string name="timer_edit">已到期，编辑后可作为新消息发送。</string>
+    <string name="timer_frozen">重试沿用原到期时间。</string>
+    <string name="timer_kept">此消息未开启自动删除。</string>
 </resources>

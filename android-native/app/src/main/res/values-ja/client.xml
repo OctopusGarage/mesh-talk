@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">設定を読み込めないため、すぐにロックします。</string>
     <string name="lock_now_default">即時ロックに戻す</string>
     <string name="lock_delay_error">ロック設定を保存できませんでした。離れる前に設定を確認してください。</string>
+    <string name="timer_status">テキストの自動削除 · %1$s</string>
+    <string name="timer_title">テキストの自動削除</string>
+    <string name="timer_scope">この端末でこのチャットに入力したテキストが対象です。オフラインでも送信をタップした時点から計測します。下書き、ファイル、共有内容は対象外です。</string>
+    <string name="timer_keep">オフ</string>
+    <string name="timer_minute">1 分</string>
+    <string name="timer_five_minutes">5 分</string>
+    <string name="timer_hour">1 時間</string>
+    <string name="timer_day">1 日</string>
+    <string name="timer_retry">自動削除の設定を確認できません。再試行</string>
+    <string name="timer_badge">時間制限あり</string>
+    <string name="timer_expired">期限が切れたため再試行できません。</string>
+    <string name="timer_edit">期限が切れました。編集すると新しいメッセージになります。</string>
+    <string name="timer_frozen">再試行しても元の期限は変わりません。</string>
+    <string name="timer_kept">このメッセージの自動削除はオフです。</string>
 </resources>

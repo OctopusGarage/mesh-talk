@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">Não foi possível ler a preferência. O bloqueio será imediato.</string>
     <string name="lock_now_default">Restaurar bloqueio imediato</string>
     <string name="lock_delay_error">Não foi possível salvar a opção de bloqueio. Confira antes de sair.</string>
+    <string name="timer_status">Apagar texto · %1$s</string>
+    <string name="timer_title">Exclusão automática de texto</string>
+    <string name="timer_scope">Vale para o texto digitado nesta conversa neste celular. O tempo começa ao tocar em Enviar, mesmo offline. Rascunhos, arquivos e compartilhamentos não mudam.</string>
+    <string name="timer_keep">Desativada</string>
+    <string name="timer_minute">1 minuto</string>
+    <string name="timer_five_minutes">5 minutos</string>
+    <string name="timer_hour">1 hora</string>
+    <string name="timer_day">1 dia</string>
+    <string name="timer_retry">Não foi possível confirmar a exclusão automática. Tentar de novo</string>
+    <string name="timer_badge">Temporária</string>
+    <string name="timer_expired">O tempo acabou. Não é mais possível tentar este envio.</string>
+    <string name="timer_edit">O tempo acabou. Edite para iniciar uma nova mensagem.</string>
+    <string name="timer_frozen">A nova tentativa mantém o prazo original.</string>
+    <string name="timer_kept">A exclusão automática estava desativada nesta mensagem.</string>
 </resources>

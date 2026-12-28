@@ -15,15 +15,21 @@ internal data class Composer(
     val text: String = "",
     val replyTo: String? = null,
     val requestId: String? = null,
+    val expiresAtMs: ULong? = null,
 ) {
     val valid get() = text.isNotBlank() && text.toByteArray().size <= MAX_BYTES
 
-    fun edit(value: String) = if (value == text) this else copy(text = value, requestId = null)
-    fun reply(id: String?) = if (id == replyTo) this else copy(replyTo = id, requestId = null)
+    fun edit(value: String) = if (value == text) this else Composer(value, replyTo)
+    fun reply(id: String?) = if (id == replyTo) this else Composer(text, id)
 
-    fun submit(): Composer {
+    fun deadline(durationMs: ULong?, nowMs: Long = System.currentTimeMillis()): ULong? =
+        if (requestId != null) expiresAtMs else durationMs?.let { nowMs.toULong() + it }
+
+    fun expired(nowMs: Long = System.currentTimeMillis()) = expiresAtMs?.let { it <= nowMs.toULong() } == true
+
+    fun submit(durationMs: ULong? = null, nowMs: Long = System.currentTimeMillis()): Composer {
         if (requestId != null) return this
-        return copy(requestId = newRequestId())
+        return copy(requestId = newRequestId(), expiresAtMs = deadline(durationMs, nowMs))
     }
 
     fun accept(submitted: Composer) = if (this == submitted) Composer() else this
@@ -36,3 +42,6 @@ internal data class Composer(
         const val MAX_BYTES = 8 * 1024
     }
 }
+
+internal fun PendingSend.expired(nowMs: Long = System.currentTimeMillis()) =
+    expiresAtMs?.let { it <= nowMs.toULong() } == true

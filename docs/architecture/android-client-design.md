@@ -1151,6 +1151,38 @@ exit. Drop the expired view before requesting a fresh page. Core checks
 visibility on reads and admission independently of the UI wake and owns
 storage cleanup. No new periodic work starts at unlock or while idle.
 
+### Set a timer for text messages
+
+Choose **Auto-delete text** in a private chat or a permanent group with an
+active membership and a supported route. Use the [desktop durations](../../frontend/src/features/chat/Composer.tsx)
+of one minute, five minutes, one hour or one day. Off is the initial value.
+Each choice applies only to text composed on this device. Drafts, content
+from the share sheet, forwarded messages, attachments, Message Yourself
+and temporary chats keep their own policies. A timer does not prevent
+copies, independent saves or screen capture.
+
+The [profile owner](../../crates/mesh-talk-mobile-ffi/src/chat/expiry.rs)
+holds at most 4,096 non-default choices keyed by account or channel ID.
+Bind the encrypted snapshot to the signed-in account and device. Load it
+on first use and release it with the session. Reading a missing file
+never creates one. An explicit change verifies a staged replacement under
+the profile lease before publishing it. Turning a timer off removes the
+entry. A failed read or write blocks new typed sends until a successful
+read confirms the setting. Reopen on conversation change. There is no
+startup scan, preference sync or idle worker.
+
+Freeze the absolute deadline on the first send tap, including offline.
+Core validates it and applies the normal message expiry rules. A retry
+uses the same request ID, reply, body and deadline across settings changes.
+For group text the existing operation ledger owns admission. A draft
+without an admitted operation remains editable. Never silently renew an
+expired retry. The [composer](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/TextTimer.kt)
+uses a one-shot wake only for a visible outstanding deadline. Admitted
+messages use the existing history window wake. Removing the screen drops
+the UI job. A clock rollback or expired request suppresses the timed
+review body. The encrypted unresolved action is retired on acceptance
+or explicit discard.
+
 ### Send a message and recover a lost result
 
 The [Android composer](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
@@ -1163,10 +1195,14 @@ the submitted revision.
 
 Before releasing the editor, [stage the submission](../../crates/mesh-talk-mobile-ffi/src/chat/submissions.rs)
 under the active profile lease. Persist the exact request ID, body, reply
-target, preparation time and submitted document version in the existing
-encrypted record format. Bind the file and contents to the device and
-account. Keep at most one unresolved text action per chat and 64 per
-profile, each limited to 8 KiB of text. Full storage refuses a new action
+target, absolute expiry when set, preparation time and submitted document
+version. Read a legacy `MTSUB1` snapshot with its original schema and
+verify its owner before rewriting it as `MTSUB2` without deadlines.
+Reopen and compare the staged encrypted replacement before publishing.
+A failed migration leaves the original file available. Bind the file and
+contents to the device and account. Keep at most one unresolved text
+action per chat and 64 per profile, each limited to 8 KiB of text.
+Full storage refuses a new action
 without evicting an older one. No worker, sync stream or timer owns this
 file. The user may type another draft while Core admits the staged action.
 The same words in a later draft still belong to a new revision.

@@ -104,6 +104,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var resumeNearby = false
     private var save: Job? = null
     private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
+    val timers = TextTimerStore(messageAccess)
     val favorites = FavoriteController(messageAccess)
     val forwarding = ForwardController(messageAccess)
     val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
@@ -848,22 +849,22 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun send() {
+    fun send(durationMs: ULong?) {
         val owner = session ?: return
         val peer = ui.peer ?: return
         val selection = screen
         if (ui.loading || ui.sending || ui.pendingSend != null || !ui.composer.valid) return
         save?.cancel()
-        val request = ui.composer.submit()
+        val request = ui.composer.submit(durationMs)
         ui = ui.copy(composer = request, sending = true, problem = null)
         viewModelScope.launch {
             try {
                 val id = checkNotNull(request.requestId)
                 withContext(io) {
-                    owner.stageSend(peer.accountId, request.text, request.replyTo, id)
+                    owner.stageText(peer.accountId, request.text, request.replyTo, id, request.expiresAtMs)
                 }
                 if (owner !== session || selection != screen) return@launch
-                val pending = PendingSend(id, request.text, request.replyTo, false)
+                val pending = PendingSend(id, request.text, request.replyTo, false, request.expiresAtMs)
                 ui = ui.copy(composer = ui.composer.accept(request), changedDraft = false, pendingSend = pending)
                 finishSend(owner, peer, selection, pending, discard = false)
             } catch (error: Exception) {
@@ -880,7 +881,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun resolveSend(action: PendingSend, discard: Boolean) {
         val owner = session ?: return
         val peer = ui.peer ?: return
-        if (ui.sending || ui.pendingSend !== action || (!discard && action.needsReview)) return
+        if (ui.sending || ui.pendingSend !== action || (!discard && (action.needsReview || action.expired()))) return
         val selection = screen
         ui = ui.copy(sending = true, problem = null)
         viewModelScope.launch {
@@ -895,7 +896,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         try {
             withContext(io) {
                 if (discard) owner.discardSend(peer.accountId, pending.requestId)
-                else owner.send(peer.accountId, pending.text, pending.replyTo, pending.requestId)
+                else owner.sendText(peer.accountId, pending.text, pending.replyTo,
+                    pending.requestId, pending.expiresAtMs)
             }
             if (owner === session && selection == screen) {
                 // An independent draft may already contain the next message.

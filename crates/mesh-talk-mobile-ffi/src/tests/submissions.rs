@@ -5,6 +5,33 @@ fn reopen(dir: &tempfile::TempDir) -> Arc<MobileSession> {
 }
 
 #[test]
+fn an_unreadable_timer_file_cannot_turn_expiry_off_or_break_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Alice");
+    let me = phone.identity().unwrap();
+    let path = phone
+        .access(|s, _| {
+            Ok(s.profile.directory.join(format!(
+                "text-timers-{}-{}.log",
+                me.account_id, me.device_id
+            )))
+        })
+        .unwrap();
+    let peer = "aa".repeat(16);
+    assert_eq!(phone.text_expiry(peer.clone()).unwrap(), None);
+    assert!(!path.exists());
+    phone.lock().unwrap();
+    std::fs::write(&path, b"truncated").unwrap();
+    let phone = reopen(&dir);
+    assert!(phone.text_expiry(peer).is_err());
+    phone
+        .send(me.account_id, "notes".into(), None, "a2".repeat(32))
+        .unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"truncated");
+    phone.lock().unwrap();
+}
+
+#[test]
 fn pending_text_survives_a_replacement_draft_and_retries_only_its_own_body() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Alice");
@@ -12,7 +39,7 @@ fn pending_text_survives_a_replacement_draft_and_retries_only_its_own_body() {
     let request = "42".repeat(32);
     // Recreate death between preparing the action and Core's acceptance.
     phone
-        .access(|s, _| s.prepare_text(&own, "first", None, &request))
+        .access(|s, _| s.prepare_text(&own, "first", None, &request, None))
         .unwrap();
     phone
         .save_draft(own.clone(), "second".into(), None)
@@ -55,7 +82,7 @@ fn discarding_one_pending_text_never_clears_a_later_draft_even_with_identical_te
     let own = phone.identity().unwrap().account_id;
     let request = "09".repeat(32);
     phone
-        .access(|s, _| s.prepare_text(&own, "body", None, &request))
+        .access(|s, _| s.prepare_text(&own, "body", None, &request, None))
         .unwrap();
     phone.save_draft(own.clone(), "body".into(), None).unwrap();
     phone.discard_send(own.clone(), request).unwrap();

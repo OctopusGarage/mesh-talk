@@ -6,6 +6,8 @@ use mesh_talk_core::{node::REQUEST_RETRY_WINDOW_DAYS, storage::record_log::Encry
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PENDING: usize = 64;
+const MAGIC: &[u8; 6] = b"MTSUB2";
+const LEGACY: &[u8; 6] = b"MTSUB1";
 const REVIEW_AFTER: u64 = REQUEST_RETRY_WINDOW_DAYS * 86_400_000;
 
 #[derive(uniffi::Record)]
@@ -14,10 +16,38 @@ pub struct PendingSend {
     pub text: String,
     pub reply_to: Option<String>,
     pub needs_review: bool,
+    pub expires_at_ms: Option<u64>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Action {
+    request_id: String,
+    text: String,
+    reply_to: Option<String>,
+    prepared_ms: u64,
+    draft_version: DocumentVersion,
+    expires_at_ms: Option<u64>,
+}
+
+impl Action {
+    fn pending(self, now: u64, expiry_now: u64) -> PendingSend {
+        let needs_review = review(self.prepared_ms, now)
+            || self
+                .expires_at_ms
+                .is_some_and(|at| expiry_now.max(now) >= at);
+        let hidden = needs_review && self.expires_at_ms.is_some();
+        PendingSend {
+            request_id: self.request_id,
+            text: if hidden { String::new() } else { self.text },
+            reply_to: if hidden { None } else { self.reply_to },
+            needs_review,
+            expires_at_ms: self.expires_at_ms,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LegacyAction {
     request_id: String,
     text: String,
     reply_to: Option<String>,
@@ -25,11 +55,61 @@ struct Action {
     draft_version: DocumentVersion,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Snapshot {
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Snapshot<A = Action> {
     device: String,
     owner: String,
-    actions: BTreeMap<String, Action>,
+    actions: BTreeMap<String, A>,
+}
+
+impl Snapshot {
+    fn upgrade(path: &std::path::Path, password: &str, owner: &str, device: &str) -> Result<()> {
+        let (_, mut rows) =
+            EncryptedRecordLog::<Snapshot<LegacyAction>>::open(path, password, LEGACY)
+                .map_err(unavailable)?;
+        let old = match rows.pop() {
+            None => BTreeMap::new(),
+            Some(saved)
+                if saved.owner == owner
+                    && saved.device == device
+                    && rows.is_empty()
+                    && saved.actions.len() <= MAX_PENDING =>
+            {
+                saved.actions
+            }
+            _ => return Err(MobileError::Unavailable),
+        };
+        let mut actions = BTreeMap::new();
+        for (id, action) in old {
+            key(&id)?;
+            decode(&action.request_id)?;
+            action.reply_to.as_deref().map(decode).transpose()?;
+            if action.text.trim().is_empty() || action.text.len() > MAX_TEXT {
+                return Err(MobileError::Unavailable);
+            }
+            actions.insert(
+                id,
+                Action {
+                    request_id: action.request_id,
+                    text: action.text,
+                    reply_to: action.reply_to,
+                    prepared_ms: action.prepared_ms,
+                    draft_version: action.draft_version,
+                    expires_at_ms: None,
+                },
+            );
+        }
+        super::snapshot::publish(
+            path,
+            password,
+            MAGIC,
+            &Self {
+                owner: owner.into(),
+                device: device.into(),
+                actions,
+            },
+        )
+    }
 }
 
 pub(crate) struct Submissions {
@@ -66,11 +146,15 @@ impl State {
                 .profile
                 .directory
                 .join(format!("submissions-{owner}-{device}.log"));
-            if !create && !path.try_exists().map_err(unavailable)? {
+            let exists = path.try_exists().map_err(unavailable)?;
+            if !create && !exists {
                 return Ok(None);
             }
+            if exists && super::snapshot::has_header(&path, LEGACY)? {
+                Snapshot::upgrade(&path, &self.password, &owner, &device)?;
+            }
             let (file, mut records) =
-                EncryptedRecordLog::<Snapshot>::open(&path, &self.password, b"MTSUB1")
+                EncryptedRecordLog::<Snapshot>::open(&path, &self.password, MAGIC)
                     .map_err(unavailable)?;
             let snapshot = match records.pop() {
                 Some(saved)
@@ -149,12 +233,7 @@ impl State {
             self.finish_text(account, &action.request_id)?;
             return Ok(None);
         }
-        Ok(Some(PendingSend {
-            request_id: action.request_id,
-            text: action.text,
-            reply_to: action.reply_to,
-            needs_review: review(action.prepared_ms, now_ms()?),
-        }))
+        Ok(Some(action.pending(now_ms()?, self.node.expiry_now())))
     }
 
     // A retry must never publish the old text over a sibling's new draft.
@@ -164,6 +243,7 @@ impl State {
         text: &str,
         reply: Option<&str>,
         request: &str,
+        expires_at_ms: Option<u64>,
     ) -> Result<()> {
         key(account)?;
         if text.trim().is_empty() || text.len() > MAX_TEXT {
@@ -180,11 +260,13 @@ impl State {
                 || old.request_id != request
                 || old.text != text
                 || old.reply_to.as_deref() != reply
+                || old.expires_at_ms != expires_at_ms
             {
                 return Err(MobileError::Conflict);
             }
             return Ok(());
         }
+        self.check_text_deadline(account, expires_at_ms)?;
         if account != self.node.account_id() && !self.known_recipient(account)? {
             return Err(MobileError::Unavailable);
         }
@@ -217,6 +299,7 @@ impl State {
                 reply_to: reply.map(str::to_owned),
                 prepared_ms,
                 draft_version,
+                expires_at_ms,
             }),
         )
     }
@@ -233,7 +316,26 @@ impl MobileSession {
         reply_to: Option<String>,
         request_id: String,
     ) -> Result<()> {
-        self.access(|s, _| s.prepare_text(&account_id, &text, reply_to.as_deref(), &request_id))
+        self.stage_text(account_id, text, reply_to, request_id, None)
+    }
+
+    pub fn stage_text(
+        &self,
+        account_id: String,
+        text: String,
+        reply_to: Option<String>,
+        request_id: String,
+        expires_at_ms: Option<u64>,
+    ) -> Result<()> {
+        self.access(|s, _| {
+            s.prepare_text(
+                &account_id,
+                &text,
+                reply_to.as_deref(),
+                &request_id,
+                expires_at_ms,
+            )
+        })
     }
 
     pub fn pending_send(&self, account_id: String) -> Result<Option<PendingSend>> {
@@ -248,6 +350,85 @@ impl MobileSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v1_pending_text_upgrades_once_without_inventing_a_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pending.log");
+        let peer = "ab".repeat(16);
+        let version = DocumentVersion {
+            revision: 12,
+            writer_device: "device".into(),
+            content_hash: [9; 32],
+        };
+        let saved = Snapshot {
+            owner: "alice".into(),
+            device: "device".into(),
+            actions: [(
+                peer.clone(),
+                LegacyAction {
+                    request_id: "23".repeat(32),
+                    text: "pending".into(),
+                    reply_to: Some("19".repeat(32)),
+                    prepared_ms: 41,
+                    draft_version: version.clone(),
+                },
+            )]
+            .into(),
+        };
+        let (mut file, _) = EncryptedRecordLog::open(&path, "pw", LEGACY).unwrap();
+        file.append_durable(&saved).unwrap();
+        drop(file);
+        let original = std::fs::read(&path).unwrap();
+        for (owner, device, password) in [
+            ("other", "device", "pw"),
+            ("alice", "new", "pw"),
+            ("alice", "device", "bad"),
+        ] {
+            assert!(Snapshot::upgrade(&path, password, owner, device).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+        let stage = path.with_extension("upgrading");
+        std::fs::write(&stage, b"interrupted").unwrap();
+        Snapshot::upgrade(&path, "pw", "alice", "device").unwrap();
+        assert!(!stage.exists());
+        let (_, rows) = EncryptedRecordLog::<Snapshot>::open(&path, "pw", MAGIC).unwrap();
+        assert_eq!(rows.len(), 1);
+        let action = &rows[0].actions[&peer];
+        assert_eq!(action.text, "pending");
+        assert_eq!(action.request_id, "23".repeat(32));
+        assert_eq!(action.reply_to, Some("19".repeat(32)));
+        assert_eq!(action.prepared_ms, 41);
+        assert_eq!(action.draft_version, version);
+        assert_eq!(action.expires_at_ms, None);
+    }
+
+    #[test]
+    fn timed_requests_hide_the_body_at_the_exact_cutoff_and_after_clock_rollback() {
+        let action = Action {
+            request_id: "4a".repeat(32),
+            text: "transient".into(),
+            reply_to: Some("19".repeat(32)),
+            prepared_ms: 70,
+            draft_version: DocumentVersion {
+                revision: 1,
+                writer_device: "device".into(),
+                content_hash: [7; 32],
+            },
+            expires_at_ms: Some(100),
+        };
+        let retry = action.clone().pending(99, 99);
+        assert!(!retry.needs_review);
+        assert_eq!(retry.text, "transient");
+        assert_eq!(retry.expires_at_ms, Some(100));
+        for (now, floor) in [(100, 100), (69, 99), (98, 101)] {
+            let pending = action.clone().pending(now, floor);
+            assert!(pending.needs_review);
+            assert!(pending.text.is_empty());
+            assert!(pending.reply_to.is_none());
+            assert_eq!(pending.request_id, action.request_id);
+        }
+    }
 
     #[test]
     fn an_uncertain_clock_or_expired_request_requires_review() {

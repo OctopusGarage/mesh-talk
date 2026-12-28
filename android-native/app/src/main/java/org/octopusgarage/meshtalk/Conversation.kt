@@ -231,7 +231,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             key(pending.requestId) { SendReview(pending, sending, phone::resolveSend) }
         }
         ChatEditor(ui.composer, messages, ui.editable, !active && !notes, page.busy, sending, canSend,
-            phone::jumpTo, phone::edit, phone::send, attach = { phone.files.open(peer.accountId, title) })
+            phone::jumpTo, phone::edit, phone::send, attach = { phone.files.open(peer.accountId, title) },
+            timer = if (notes) null else TimerTarget(peer.accountId, phone.timers))
     }
     if (detail) ContactDetails(peer, phone, notes) { detail = false }
 }
@@ -255,14 +256,24 @@ internal fun visibleRows(page: Timeline, reload: () -> Unit): List<Message> {
 internal fun ChatEditor(
     composer: Composer, messages: Map<String, Message>, editable: Boolean, offline: Boolean,
     paging: Boolean, sending: Boolean, canSend: Boolean, jump: (String) -> Unit,
-    edit: (Composer) -> Unit, send: () -> Unit, attach: (() -> Unit)?,
-    members: (suspend () -> List<GroupMember>?)? = null,
+    edit: (Composer) -> Unit, send: (ULong?) -> Unit, attach: (() -> Unit)?,
+    members: (suspend () -> List<GroupMember>?)? = null, timer: TimerTarget? = null,
 ) {
     val colors = LocalMeshColors.current
+    val lifetime = rememberTextTimer(timer)
+    val expired = deadlinePassed(composer.requestId, composer.expiresAtMs)
     val previous = composer.replyTo
     val placeholder = stringResource(R.string.message)
     Surface(color = colors.composer_surface) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            if (expired) {
+                Text(stringResource(R.string.timer_edit), color = colors.destructive,
+                    style = MaterialTheme.typography.bodySmall)
+            } else if (lifetime != null) {
+                if (composer.requestId == null || !lifetime.ready) TextTimerControl(lifetime, editable && !sending)
+                else Text(stringResource(if (composer.expiresAtMs != null) R.string.timer_frozen else R.string.timer_kept),
+                    color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
+            }
             if (offline) Text(stringResource(R.string.offline_send),
                 style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
                 modifier = Modifier.padding(bottom = 8.dp))
@@ -325,7 +336,13 @@ internal fun ChatEditor(
                         Text("</>", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                     }
                 } else Spacer(Modifier.width(8.dp))
-                FilledIconButton(onClick = send, enabled = canSend, modifier = Modifier.size(48.dp)) {
+                FilledIconButton(
+                    onClick = {
+                        if (lifetime?.ready != false && !composer.expired()) send(lifetime?.choice?.durationMs)
+                    },
+                    enabled = canSend && !expired && lifetime?.ready != false,
+                    modifier = Modifier.size(48.dp),
+                ) {
                     if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_message))
                 }
@@ -413,6 +430,10 @@ internal fun MessageBubble(
                         modifier = Modifier.padding(top = 6.dp))
                 }
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (message.expiresInMs != null && !message.recalled) {
+                        Text(stringResource(R.string.timer_badge), color = colors.muted_foreground, fontSize = 12.sp)
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Text(time, color = colors.muted_foreground, fontSize = 12.sp)
                     if (mine && !notes && !group && !message.recalled) {
                         Spacer(Modifier.width(4.dp))

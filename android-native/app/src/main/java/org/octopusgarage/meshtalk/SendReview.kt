@@ -17,13 +17,16 @@ import uniffi.mesh_talk_mobile.PendingSend
 @Composable
 internal fun SendReview(pending: PendingSend, busy: Boolean, resolve: (PendingSend, Boolean) -> Unit) {
     val colors = LocalMeshColors.current
-    var inspect by remember { mutableStateOf(false) }
+    val expired = deadlinePassed(pending.requestId, pending.expiresAtMs) || (pending.needsReview && pending.expiresAtMs != null)
+    val reviewOnly = expired || pending.needsReview
+    var inspect by remember(pending.requestId) { mutableStateOf(false) }
     val title = stringResource(if (busy) R.string.sending_local else R.string.send_unconfirmed)
     Surface(color = colors.card) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable(enabled = !busy) { inspect = true }.padding(vertical = 6.dp)) {
                 Text(title, style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                Text(pending.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(if (expired) stringResource(R.string.timer_expired) else pending.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
             if (!busy) TextButton(onClick = { inspect = true }) { Text(stringResource(R.string.review_send)) }
         }
@@ -33,9 +36,16 @@ internal fun SendReview(pending: PendingSend, busy: Boolean, resolve: (PendingSe
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(if (pending.needsReview) R.string.send_too_old else R.string.retry_same_send))
+                Text(stringResource(if (reviewOnly) R.string.send_too_old else R.string.retry_same_send))
                 Spacer(Modifier.height(12.dp))
-                SelectionContainer { Text(pending.text) }
+                when {
+                    expired -> Text(stringResource(R.string.timer_expired))
+                    pending.expiresAtMs != null -> {
+                        Text(stringResource(R.string.timer_frozen))
+                        Text(pending.text)
+                    }
+                    else -> SelectionContainer { Text(pending.text) }
+                }
             }
         },
         dismissButton = {
@@ -44,7 +54,7 @@ internal fun SendReview(pending: PendingSend, busy: Boolean, resolve: (PendingSe
             }
         },
         confirmButton = {
-            if (pending.needsReview) {
+            if (reviewOnly) {
                 TextButton(onClick = { inspect = false }) { Text(stringResource(R.string.close)) }
             } else {
                 Button(onClick = { inspect = false; resolve(pending, false) }) { Text(stringResource(R.string.retry_send)) }

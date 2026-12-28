@@ -281,4 +281,18 @@
     <string name="lock_delay_read_error">無法讀取設定，離開時將立即鎖定。</string>
     <string name="lock_now_default">恢復立即鎖定</string>
     <string name="lock_delay_error">無法儲存鎖定設定。請在離開前檢查目前設定。</string>
+    <string name="timer_status">文字自動刪除 · %1$s</string>
+    <string name="timer_title">文字自動刪除</string>
+    <string name="timer_scope">只適用於在本機此對話中輸入的文字。按下傳送即開始計時，離線時亦然。草稿、檔案和分享內容不受影響。</string>
+    <string name="timer_keep">關閉</string>
+    <string name="timer_minute">1 分鐘</string>
+    <string name="timer_five_minutes">5 分鐘</string>
+    <string name="timer_hour">1 小時</string>
+    <string name="timer_day">1 天</string>
+    <string name="timer_retry">無法確認自動刪除設定，點一下重試</string>
+    <string name="timer_badge">限時</string>
+    <string name="timer_expired">已到期，無法再重試此訊息。</string>
+    <string name="timer_edit">已到期，編輯後可當作新訊息傳送。</string>
+    <string name="timer_frozen">重試沿用原到期時間。</string>
+    <string name="timer_kept">此訊息未開啟自動刪除。</string>
 </resources>

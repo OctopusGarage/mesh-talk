@@ -271,7 +271,7 @@ internal class GroupController(
         }
     }
 
-    fun send() = submit()
+    fun send(durationMs: ULong?) = submit(durationMs = durationMs)
     fun act(action: GroupAction, value: String? = null) = submit(action == GroupAction.DECLINE) { owner, id, operation ->
         owner.groupAction(id, operation, action, value)
     }
@@ -293,6 +293,7 @@ internal class GroupController(
 
     private fun submit(
         decline: Boolean = false,
+        durationMs: ULong? = null,
         action: ((MobileSession, String, String) -> GroupStatus)? = null,
     ) {
         val owner = session() ?: return
@@ -301,6 +302,7 @@ internal class GroupController(
         val draft = here.editor
         if (here.saving || here.loading || here.info == null ||
             action == null && (!here.info.role.active || draft?.valid != true)) return
+        val deadline = if (action == null) draft?.deadline(durationMs) else null
         val version = ++revision
         save?.cancel()
         view = here.copy(saving = true, error = null)
@@ -312,7 +314,7 @@ internal class GroupController(
                     val operation = (if (action == null) draft?.requestId else null) ?: owner.groupOperationId()
                     request = operation
                     if (action != null) action(owner, id, operation)
-                    else owner.groupText(id, operation, checkNotNull(draft).text, draft.replyTo)
+                    else owner.groupMessage(id, operation, checkNotNull(draft).text, draft.replyTo, deadline)
                 }
                 if (!valid(owner, version)) return@launch
                 if (decline && status.state != OperationState.REJECTED) {
@@ -327,7 +329,7 @@ internal class GroupController(
             } catch (error: Exception) {
                 failure(error, owner, version, R.string.group_failed)
                 if (action == null && valid(owner, version) && request != null) {
-                    view = view?.copy(editor = draft?.copy(requestId = request), changed = false)
+                    view = view?.copy(editor = draft?.copy(requestId = request, expiresAtMs = deadline), changed = false)
                 }
             }
         }

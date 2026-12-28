@@ -248,6 +248,19 @@ for the radio, power and process-lifetime results.
 | Select messages out of order. Let one expire before saving. Reselect and save twice, then add, edit and clear a note on one message. | Reject an incomplete selection. Save one snapshot in transcript order. Keep other notes and the chat draft unchanged. |
 | Delete one of two identical messages on this phone. Retry with another account, reopen, then rejoin the original sibling. | Only the selected logical message disappears here. Search and unread counts catch up. Favorites, other drafts and the sibling's copy remain. No recall or read receipt is sent for the deletion. |
 
+### Timed text
+
+Run `text_expiry`, `chat::submissions::tests`, `tests::submissions` and
+`ComposerTest`. The isolated editor fixture below also checks that a
+failed timer read disables sending, retry loads the choice, and selecting
+five minutes leaves the input intact until Send.
+
+| Exercise | Required evidence |
+| --- | --- |
+| Set each [text lifetime](../architecture/android-client-design.md#set-a-timer-for-text-messages) in a private chat and a permanent group. Switch users and reopen offline. | Restore only this account and device's choices. No timer control appears for Message Yourself or a temporary chat. Reject a damaged settings file without sending. |
+| Submit offline. Change the choice, restart and retry the original action. Change the deadline under the same ID. | Preserve the original expiry and the next draft. Reject a different deadline. Show one message on the receiving device. An expired action offers no retry or body. No copied text, tick loop or idle preference reads. |
+| Open an older encrypted pending send after an interrupted upgrade. Try the wrong device and password. | Old requests retain the body, ID, reply, preparation time and draft revision with no deadline. Failed validation leaves the original bytes intact. |
+
 ### Group conversations
 
 Run `GroupMentionsTest` and, on a dedicated API 33+ emulator, pass

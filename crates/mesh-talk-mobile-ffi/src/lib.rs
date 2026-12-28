@@ -312,12 +312,26 @@ impl MobileSession {
         reply_to: Option<String>,
         request_id: String,
     ) -> Result<String> {
+        self.send_text(account, text, reply_to, request_id, None)
+    }
+
+    pub fn send_text(
+        &self,
+        account: String,
+        text: String,
+        reply_to: Option<String>,
+        request_id: String,
+        expires_at_ms: Option<u64>,
+    ) -> Result<String> {
         self.access(|s, runtime| {
             s.send(
                 runtime,
                 account,
                 text,
-                chat::TextOrigin::Composer(reply_to),
+                chat::TextOrigin::Composer {
+                    reply_to,
+                    expires_at_ms,
+                },
                 request_id,
             )
         })

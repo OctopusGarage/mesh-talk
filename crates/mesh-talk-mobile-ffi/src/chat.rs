@@ -12,6 +12,8 @@ pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;
 pub use contacts::ContactLabel;
 mod directory;
+mod expiry;
+pub(crate) use expiry::TextTimers;
 mod favorites;
 mod forwarding;
 pub use forwarding::{ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord};
@@ -20,6 +22,7 @@ pub(crate) use directory::Contacts;
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
 mod selection;
+mod snapshot;
 mod submissions;
 pub use submissions::PendingSend;
 pub(crate) use submissions::Submissions;
@@ -43,7 +46,10 @@ const MAX_TEXT: usize = 8 * 1024;
 // A share is confirmed separately. It never owns the composer, a reply
 // target, or a prior ambiguous submission waiting in the conversation.
 pub(crate) enum TextOrigin {
-    Composer(Option<String>),
+    Composer {
+        reply_to: Option<String>,
+        expires_at_ms: Option<u64>,
+    },
     Share,
 }
 
@@ -315,11 +321,14 @@ impl State {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
-        let reply_to = match &origin {
-            TextOrigin::Composer(reply) => reply.as_deref(),
+        let (reply_to, expires_at_ms) = match &origin {
+            TextOrigin::Composer {
+                reply_to,
+                expires_at_ms,
+            } => (reply_to.as_deref(), *expires_at_ms),
             TextOrigin::Share => {
                 self.local_operation(&request_id)?;
-                None
+                (None, None)
             }
         };
         let request = OutgoingMessageRequest {
@@ -327,7 +336,7 @@ impl State {
             destination: MessageDestination::Account(account.clone()),
             text: text.as_bytes().to_vec(),
             reply_to: reply_to.map(decode).transpose()?.map(EventId::new),
-            expires_at_ms: None,
+            expires_at_ms,
             body: None,
         };
         if self
@@ -336,8 +345,8 @@ impl State {
             .is_none()
         {
             match origin {
-                TextOrigin::Composer(_) => {
-                    self.prepare_text(&account, &text, reply_to, &request_id)?;
+                TextOrigin::Composer { .. } => {
+                    self.prepare_text(&account, &text, reply_to, &request_id, expires_at_ms)?;
                     if !notes && self.lan.is_none() {
                         self.offline_routes()?;
                     }
@@ -358,7 +367,7 @@ impl State {
             })?;
         // Admission is durable. A failed draft cleanup must never report that
         // the send failed: the next read resolves this exact request again.
-        if matches!(origin, TextOrigin::Composer(_)) {
+        if matches!(origin, TextOrigin::Composer { .. }) {
             let _ = self.finish_text(&account, &request_id);
         }
         if !accepted.duplicate {
