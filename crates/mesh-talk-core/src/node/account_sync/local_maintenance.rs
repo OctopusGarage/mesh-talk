@@ -2192,7 +2192,8 @@ mod tests {
         // Overflow returned an earlier revision to the durable source, then an
         // existing fanout freed one queue slot before the scan result arrived.
         let mut cursor = 12;
-        assert!(queue.start_next().is_some());
+        let first = queue.start_next().unwrap();
+        assert!(!queue.finished(first));
         queue.observe_page(
             &mut cursor,
             started_after,
@@ -2205,7 +2206,12 @@ mod tests {
             "a stale completed scan cannot skip the returned durable prefix"
         );
         assert!(!queue.needs_refill(), "wait for room in the full queue");
-        assert!(queue.start_next().is_some());
+        let second = queue.start_next().unwrap();
+        assert!(!queue.needs_refill(), "running work can still return");
+        assert!(!queue.finished(second));
+        while let Some(group) = queue.start_next() {
+            assert!(!queue.finished(group));
+        }
         assert!(queue.needs_refill(), "the rewound scan must run again");
     }
 }

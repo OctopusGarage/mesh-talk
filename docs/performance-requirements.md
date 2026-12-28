@@ -2700,8 +2700,12 @@ maintenance turns solely from fanout completion, deferral or retry. Inspect
 at most 128 entries and one lookahead key per page. Retain one refill flag
 for outstanding work until there is queue space. Exercise
 `account_fanout_retirement_does_not_rescan_a_settled_journal`,
-`account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible`
-and `stale_fanout_handoff_preserves_concurrent_overflow_rewind`.
+`account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible`,
+`journal_refill_cannot_starve_behind_unfinished_groups` and
+`stale_fanout_handoff_preserves_concurrent_overflow_rewind`. Coalesce
+ordinary refills across 32 released slots and count the two active workers
+against the available space. The stalled queue exception keeps the same
+128 queued and two active limits with one saturating deferral counter.
 
 On startup and during retries the two account workers together admit at
 most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.

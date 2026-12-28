@@ -13,6 +13,7 @@ use std::{
 
 pub(super) const CAPACITY: usize = 128;
 pub(super) const WORKERS: usize = 2;
+const REFILL_BATCH: usize = CAPACITY / 4;
 
 #[derive(Default)]
 struct ActiveFanout {
@@ -33,6 +34,9 @@ pub(super) struct FanoutQueue {
     // Only an unfinished or interrupted journal page needs another local scan.
     // Retrying a known revision is owned by the queue's existing deadlines.
     refill: bool,
+    // Let the journal compete for one slot after a whole queue of retries
+    // without a fresh admission. No per-group fairness state is needed.
+    consecutive_deferrals: usize,
     active: HashMap<ConversationId, ActiveFanout>,
     route_after: HashMap<ConversationId, tokio::time::Instant>,
     seen: HashMap<ConversationId, u64>,
@@ -83,8 +87,35 @@ impl FanoutRoutes {
 }
 
 impl FanoutQueue {
+    fn ready_index(&self) -> Option<usize> {
+        let now = tokio::time::Instant::now();
+        self.queued
+            .iter()
+            .position(|group| self.retry_at.get(group).is_none_or(|(at, _)| *at <= now))
+    }
+
+    fn stalled(&self) -> bool {
+        self.consecutive_deferrals >= CAPACITY || self.ready_index().is_none()
+    }
+
+    fn page_limit(&self) -> usize {
+        // Starting a worker only lends its position to the worker. Filling
+        // it immediately can evict the same revision when a retry comes back.
+        let reserved = CAPACITY - self.active.len();
+        if self.queued.len() >= reserved && self.queued.len() < CAPACITY && self.stalled() {
+            // Avoid starving unseen groups behind a stalled queue. Allow one
+            // new group under the existing durable overflow protocol.
+            return self.queued.len() + 1;
+        }
+        reserved
+    }
+
     pub(super) fn needs_refill(&self) -> bool {
-        self.refill && self.queued.len() < CAPACITY
+        // Coalesce maintenance only for a known backlog. Independent source
+        // notifications still read a page and admit freshly affected groups.
+        self.refill
+            && self.queued.len() < CAPACITY
+            && (self.queued.len() + self.active.len() <= CAPACITY - REFILL_BATCH || self.stalled())
     }
 
     pub(super) fn observe_page(
@@ -99,8 +130,9 @@ impl FanoutQueue {
         // during this scan. Never consume that rewind with a stale snapshot.
         let advance = *cursor == started_after;
         self.refill = !advance || more;
+        let limit = self.page_limit();
         for (sequence, group) in page {
-            if !self.observe(group, sequence) {
+            if !self.observe_with_limit(group, sequence, limit) {
                 break;
             }
             if advance {
@@ -116,6 +148,10 @@ impl FanoutQueue {
 
     /// False leaves this new revision unobserved so the durable cursor retries it.
     pub(super) fn observe(&mut self, group: ConversationId, sequence: u64) -> bool {
+        self.observe_with_limit(group, sequence, CAPACITY)
+    }
+
+    fn observe_with_limit(&mut self, group: ConversationId, sequence: u64, limit: usize) -> bool {
         if self
             .seen
             .get(&group)
@@ -126,11 +162,12 @@ impl FanoutQueue {
         if let Some(refresh) = self.active.get_mut(&group) {
             refresh.refreshed = true;
         } else if !self.queued.contains(&group) {
-            if self.queued.len() >= CAPACITY {
+            if self.queued.len() >= limit {
                 self.refill = true;
                 return false;
             }
             self.queued.push_back(group);
+            self.consecutive_deferrals = 0;
         }
         self.retry_at.remove(&group);
         self.relay_start.remove(&group);
@@ -143,11 +180,7 @@ impl FanoutQueue {
         if self.active.len() >= WORKERS {
             return None;
         }
-        let now = tokio::time::Instant::now();
-        let index = self
-            .queued
-            .iter()
-            .position(|group| self.retry_at.get(group).is_none_or(|(at, _)| *at <= now))?;
+        let index = self.ready_index()?;
         let group = self.queued.remove(index)?;
         self.active.insert(group, ActiveFanout::default());
         Some(group)
@@ -186,6 +219,7 @@ impl FanoutQueue {
             return false;
         }
         self.queued.push_back(group);
+        self.consecutive_deferrals = (self.consecutive_deferrals + 1).min(CAPACITY);
         // Keep failure history only while this exact revision is pending.
         // A newer revision or semantic route wake during the worker wins over
         // the old completion and must not inherit its cooldown.
@@ -349,7 +383,8 @@ mod tests {
         queue.observe_page(&mut cursor, 0, full(), true, vec![]);
         assert!(!queue.needs_refill(), "no room for the next page");
         assert_eq!(queue.start_next(), Some(group(1)));
-        assert!(queue.needs_refill());
+        assert_eq!(queue.start_next(), Some(group(2)));
+        assert!(!queue.needs_refill(), "reserve both workers' positions");
         let after = cursor;
         queue.observe_page(
             &mut cursor,
@@ -358,15 +393,16 @@ mod tests {
             false,
             vec![],
         );
-        assert!(!queue.defer(group(1)), "the active revision must rewind");
-        cursor = 0;
+        assert_eq!(cursor, after, "a competing scan must honor reservations");
+        assert!(queue.defer(group(1)));
         assert!(!queue.needs_refill());
-        assert_eq!(queue.start_next(), Some(group(2)));
-        assert!(queue.needs_refill());
-        queue.observe_page(&mut cursor, 0, full(), true, vec![]);
-        assert_eq!(cursor, after);
         assert!(!queue.finished(group(2)));
-        assert_eq!(queue.start_next(), Some(group(3)));
+        for index in 3..=REFILL_BATCH + 1 {
+            assert!(!queue.needs_refill(), "batch ordinary capacity changes");
+            let next = queue.start_next().unwrap();
+            assert_eq!(next, group(index));
+            assert!(!queue.finished(next));
+        }
         assert!(queue.needs_refill());
         queue.observe_page(
             &mut cursor,
@@ -377,6 +413,44 @@ mod tests {
         );
         assert!(!queue.needs_refill());
         assert_eq!(cursor, after + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn journal_refill_cannot_starve_behind_unfinished_groups() {
+        for all_cooling in [false, true] {
+            let mut queue = FanoutQueue::default();
+            let mut cursor = 0;
+            let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
+            queue.observe_page(&mut cursor, 0, page, true, vec![]);
+            for index in 1..=CAPACITY {
+                assert_eq!(queue.start_next(), Some(group(index)));
+                if all_cooling && index == CAPACITY {
+                    break;
+                }
+                assert!(!queue.needs_refill());
+                assert!(queue.defer(group(index)));
+                if !all_cooling {
+                    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+                }
+            }
+            if !all_cooling {
+                assert_eq!(queue.start_next(), Some(group(1)));
+            }
+            assert!(queue.needs_refill());
+            let after = cursor;
+            queue.observe_page(
+                &mut cursor,
+                after,
+                vec![(after + 1, group(0)), (after + 2, group(CAPACITY + 1))],
+                false,
+                vec![],
+            );
+            assert_eq!(cursor, after + 1);
+            assert!(queue.seen.contains_key(&group(0)));
+            assert_eq!(queue.queued.len(), CAPACITY);
+            assert_eq!(queue.consecutive_deferrals, 0);
+            assert!(!queue.needs_refill());
+        }
     }
 
     #[tokio::test(start_paused = true)]

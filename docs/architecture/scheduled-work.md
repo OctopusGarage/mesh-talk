@@ -82,6 +82,11 @@ turn only for an unread journal suffix, a refused queue admission or a
 concurrent cursor rewind. Check for the next key under the journal guard.
 Keep one pending flag while the queue is full. An ordinary retry owns its
 deadline without triggering inventory, profile or attachment selection.
+For a known backlog, reserve one return slot per active worker and
+coalesce ordinary refills until 32 slots are available. When all queued
+work is cooling or 128 deferrals pass without fresh admission, allow
+refill early. At capacity one active slot can then go to an unseen group.
+The original overflow rewind still protects the returning revision.
 New account operations, dirty inputs and repair deadlines remain independent.
 
 Only a matching live request takes the immediate send path. A recovered

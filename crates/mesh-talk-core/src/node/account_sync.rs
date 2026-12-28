@@ -3748,6 +3748,12 @@ impl Node {
                 }));
                 history_owners.insert(task.id(), owner);
             }
+            // Starting the last ready worker can release one fairness slot.
+            // Admit that refill before waiting on a potentially slow peer.
+            // The next pass takes local_maintenance before reaching this point.
+            if local_maintenance.is_some() && fanout.needs_refill() {
+                continue;
+            }
             let mut enqueue_all = initial_refresh;
             let mut reconcile_all = initial_refresh;
             initial_refresh = false;
