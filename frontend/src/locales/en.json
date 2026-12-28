@@ -2673,13 +2673,22 @@
     "fileCardSaved": "File card saved on this device",
     "devices": "Devices",
     "onlineCount": "{{count}} online",
+    "myDevices": "My devices",
+    "system": "Operating system",
+    "client": "Client",
+    "desktop": "Desktop",
+    "development": "Development",
+    "stable": "Stable",
+    "unknownStatus": "Status unknown",
+    "lastReport": "Last reported device information",
+    "unavailable": "Information unavailable",
     "devicesDescription": "Devices stay linked when hidden after 3 days offline.",
     "thisDevice": "This device",
     "linkedDevice": "Linked device",
     "noOtherDevices": "No other linked devices yet",
     "devicesLoading": "Loading linked devices…",
     "devicesFailed": "Could not load linked devices. Trying again shortly.",
-    "inactiveDevices": "Some inactive devices are hidden here. They are still linked."
+    "inactiveDevices": "Some devices have been offline for 3 days or more. They’re hidden but still linked."
   },
   "help": {
     "title": "Help",

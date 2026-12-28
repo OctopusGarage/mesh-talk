@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { chat } from "@/lib/api/chat";
+import { deviceSummary } from "../personalDevice";
 import { readWithDeadline } from "@/lib/readDeadline";
 import {
   isDeviceSyncInvalidation,
@@ -401,9 +402,9 @@ function AccessSetup({
     subscription.current = unsubscribe;
     const deadline = linkedDeadline(10_000);
     try {
-      const [rows, names] = await Promise.all([
+      const [rows, directory] = await Promise.all([
         readWithDeadline(() => chat.getDeviceSyncStatus(owner)),
-        readWithDeadline(() => chat.getDeviceHostnames(owner, account)),
+        readWithDeadline(() => chat.getDeviceDirectory(owner, account)),
       ]);
       if (subscription.current !== unsubscribe) return;
       if (!current() || deadline.remaining() === 0) {
@@ -413,10 +414,18 @@ function AccessSetup({
       }
       const choices = Object.fromEntries(
         rows
-          .filter((d) => d.device_id !== self)
+          .filter(
+            (d) =>
+              d.device_id !== self &&
+              !directory.phones.includes(d.device_id) &&
+              !directory.revoked.includes(d.device_id),
+          )
           .map((d) => [
             d.device_id,
-            names[d.device_id] || t("personal.linkedDevice"),
+            deviceSummary(
+              directory.names[d.device_id] || t("personal.linkedDevice"),
+              directory.info[d.device_id],
+            ),
           ]),
       );
       if (!Object.keys(choices).length) {

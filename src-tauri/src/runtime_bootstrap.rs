@@ -1,6 +1,7 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
+mod device_info;
 pub(crate) mod phone_tls;
 mod publication;
 
@@ -176,15 +177,21 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                     &app_handle.state::<crate::settings::SettingsState>(),
                 )
                 .await;
-                let _ = authority.current(|_| {
-                    if runtime
-                        .handle()
-                        .set_device_hostname(Some(runtime.handle().device_label().display()))
-                        .is_err()
-                    {
-                        log::warn!("Private device hostname publication failed");
-                    }
-                });
+                let publisher = authority.clone();
+                let node = runtime.handle();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let info = device_info::current();
+                    let _ = publisher.current(|_| {
+                        if node
+                            .set_device_hostname(Some(node.device_label().display()))
+                            .is_err()
+                        {
+                            log::warn!("Private device hostname publication failed");
+                        }
+                        let _ = node.publish_desktop_info(info);
+                    });
+                })
+                .await;
                 // Upgrade an original, still-unlinked desktop profile once. A
                 // joining device already has both certified devices and must
                 // never seed its previous local nickname into the kept account.

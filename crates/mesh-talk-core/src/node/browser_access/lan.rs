@@ -183,16 +183,49 @@ impl super::BrowserAccess {
         nonce: [u8; 32],
         signature: [u8; 64],
         known: &str,
+        report: Option<&str>,
     ) -> Result<serde_json::Value, super::super::NodeError> {
         use sha2::{Digest, Sha256};
+        let payload = match report {
+            Some(text) if text.len() <= 256 => format!("{known}\n{text}"),
+            Some(_) => {
+                return Err(super::super::NodeError::Authorization(
+                    "invalid device report".into(),
+                ));
+            }
+            None => known.to_owned(),
+        };
         self.authenticate(
             device,
             nonce,
             b"mesh-talk-browser-gateways-v1",
-            known.as_bytes(),
+            payload.as_bytes(),
             signature,
         )?;
-        drop(self.granted(device).await?);
+        let grant = self.granted(device).await?;
+        if let Some(info) =
+            report.and_then(|text| serde_json::from_str::<super::super::DeviceInfo>(text).ok())
+            && let Some(head) =
+                self.node
+                    .account_document_meta(&super::super::AccountDocumentKey::PhoneGrant {
+                        device_id: device.user_id(),
+                    })
+            && !head.tombstone
+            && self
+                .verified
+                .lock()
+                .expect("phone proofs")
+                .get(&device.user_id())
+                .is_some_and(|(hash, public)| *hash == head.content_hash && public == device)
+        {
+            let phone = device.clone();
+            // A missing display hint must never prevent directory discovery.
+            let _ = self
+                .node
+                .account_blocking(move |node| node.publish_phone_info(&phone, info, head.version()))
+                .await;
+        }
+        drop(grant);
         let discovered = self
             .lan
             .lookup(&self.node, &self.offices, MAX_LISTENERS)
@@ -902,12 +935,12 @@ mod tests {
                 .concat(),
             );
             let reply = access
-                .gateway_directory(&phone.public(), nonce, signature, &known)
+                .gateway_directory(&phone.public(), nonce, signature, &known, None)
                 .await
                 .unwrap();
             assert!(
                 access
-                    .gateway_directory(&phone.public(), nonce, signature, &known)
+                    .gateway_directory(&phone.public(), nonce, signature, &known, None)
                     .await
                     .is_err()
             );

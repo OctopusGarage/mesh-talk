@@ -262,6 +262,19 @@ fn exchange_bounds(
     if after.is_some_and(|key| key.domain() != domain) {
         return suffix();
     }
+    if domain == Domain::DeviceInfo {
+        return (
+            after.cloned().map_or_else(
+                || {
+                    Included(Key::DeviceInfo {
+                        device_id: String::new(),
+                    })
+                },
+                Excluded,
+            ),
+            Unbounded,
+        );
+    }
     let conversation = || DocumentConversation::Account(String::new());
     let receipts = || Key::ReadReceipt {
         conversation: conversation(),
@@ -840,6 +853,9 @@ impl AccountDocumentStore {
         .take(limit.min(64))
         .cloned()
         .collect()
+    }
+    pub(super) fn has_device_info(&self) -> bool {
+        self.counts[AccountDocumentDomain::DeviceInfo as usize] != 0
     }
     pub(super) fn has_private_notes(&self) -> bool {
         self.counts[AccountDocumentDomain::PrivateNote as usize] != 0
@@ -1613,6 +1629,9 @@ impl AccountDocumentStore {
                 }
                 AccountDocumentKey::PhoneGateway { .. } | AccountDocumentKey::PhoneGrant { .. } => {
                     super::phone_gateways::valid_payload(&meta, payload)
+                }
+                AccountDocumentKey::DeviceInfo { .. } => {
+                    super::device_info::valid_payload(&meta, payload)
                 }
                 AccountDocumentKey::DeviceHostname { .. } => {
                     super::device_hostname::valid_payload(&meta, payload)

@@ -2663,13 +2663,22 @@
     "fileCardSaved": "Ficha del archivo guardada en este dispositivo",
     "devices": "Dispositivos",
     "onlineCount": "{{count}} en línea",
+    "myDevices": "Mis dispositivos",
+    "system": "Sistema operativo",
+    "client": "Cliente",
+    "desktop": "Escritorio",
+    "development": "Desarrollo",
+    "stable": "Estable",
+    "unknownStatus": "Estado desconocido",
+    "lastReport": "Últimos datos del dispositivo",
+    "unavailable": "Sin información del dispositivo",
     "devicesDescription": "Tras 3 días sin conexión, los dispositivos se ocultan y siguen vinculados.",
     "thisDevice": "Este dispositivo",
     "linkedDevice": "Dispositivo vinculado",
     "noOtherDevices": "Todavía no hay otros dispositivos vinculados",
     "devicesLoading": "Cargando dispositivos vinculados…",
     "devicesFailed": "No se pudieron cargar los dispositivos vinculados. Se volverá a intentar en breve.",
-    "inactiveDevices": "Algunos dispositivos inactivos están ocultos, pero siguen vinculados."
+    "inactiveDevices": "Se ocultan los dispositivos que llevan 3 días o más sin conexión. Siguen vinculados."
   },
   "help": {
     "title": "Ayuda",

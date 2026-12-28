@@ -1861,7 +1861,9 @@ owners. The frontend distinguishes this read-only reference from a backup archiv
 and removes its explanation when real validated group state arrives.
 
 `node/account_documents/device_hostname.rs` owns bounded private per-device hostname
-publication and certified-roster projection. The desktop runtime bootstrap reads the local
+publication and certified-roster projection. Its sibling `device_info.rs` owns
+validated installation reports and the combined account directory, including
+grant-scoped PWA entries. The desktop runtime bootstrap reads the local
 device label from the device policy store. Admitted sync IPC scopes label
 edits to the current installation and directory reads to the expected account.
 `PersonalDevices` renders them without changing identity, account nicknames or

@@ -3651,6 +3651,7 @@
     {
       "id": "core-private-device-hostnames",
       "paths": [
+        "crates/mesh-talk-core/src/node/account_documents/device_info.rs",
         "crates/mesh-talk-core/src/node/account_documents/device_hostname.rs",
         "crates/mesh-talk-core/src/node/account_documents/mod.rs",
         "crates/mesh-talk-core/src/node/account_documents/store.rs",
@@ -3669,7 +3670,7 @@
       ],
       "consumers": ["desktop-private-device-hostnames"],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {

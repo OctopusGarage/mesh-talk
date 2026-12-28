@@ -2871,6 +2871,8 @@
     {
       "id": "frontend-private-device-hostnames",
       "paths": [
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
+        "frontend/src/features/chat/personalDevice.ts",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/features/chat/PersonalDevices.test.ts",
         "frontend/src/lib/api/chat.ts",
@@ -2884,7 +2886,7 @@
         "Check hostname wrapping and local-device labeling in the device popover on native linked devices; browser mocks do not prove private transport."
       ],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {

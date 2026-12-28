@@ -3975,6 +3975,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    device_info: false,
                     private_notes: true,
                     call_history: true,
                     recall_agreement: false,
@@ -4674,6 +4675,9 @@ fn private_control_request_versions_keep_legacy_domains_unchanged() {
         (AccountDocumentDomain::GroupControl, 3, false),
         (AccountDocumentDomain::GroupControl, 4, false),
         (AccountDocumentDomain::GroupControl, 5, true),
+        (AccountDocumentDomain::DeviceInfo, 9, false),
+        (AccountDocumentDomain::DeviceInfo, 10, true),
+        (AccountDocumentDomain::DeviceInfo, 11, false),
         (AccountDocumentDomain::Draft, 4, false),
     ] {
         let request = DocumentRequest {
@@ -10056,7 +10060,70 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     source
         .set_device_hostname(Some("Private-Office-PC"))
         .unwrap();
+    let report = r#"{"platform":"iphone","systemVersion":null,"client":"pwa","version":"1.2.3","channel":"dev"}"#;
+    let report_request = async |sent: &str| {
+        let (nonce, _) = access.challenge(&[4; 32]).unwrap();
+        let signature = signing.sign(
+            &[
+                b"mesh-talk-browser-gateways-v1".as_slice(),
+                &source.identity.public().ed25519_pub,
+                &nonce,
+                b"\n",
+                report.as_bytes(),
+            ]
+            .concat(),
+        );
+        access
+            .gateway_directory(&phone, nonce, signature, "", Some(sent))
+            .await
+    };
+    assert!(
+        report_request(&report.replace("dev", "stable"))
+            .await
+            .is_err()
+    );
+    let phone_key = AccountDocumentKey::DeviceInfo {
+        device_id: phone.user_id(),
+    };
+    assert!(source.account_document_meta(&phone_key).is_none());
+    report_request(report).await.unwrap();
+    let original = source.account_document_meta(&phone_key).unwrap();
+    report_request(report).await.unwrap();
+    assert_eq!(source.account_document_meta(&phone_key).unwrap(), original);
+    let info = DeviceInfo {
+        platform: "macos".into(),
+        system_version: Some("15.5".into()),
+        client: "desktop".into(),
+        version: Some("1.2.3-dev".into()),
+        channel: "dev".into(),
+    };
+    source.publish_desktop_info(info.clone()).unwrap();
+    let key = AccountDocumentKey::DeviceInfo {
+        device_id: source.user_id(),
+    };
+    let head = source.account_document_meta(&key).unwrap();
+    let payload = source
+        .account_documents
+        .lock()
+        .unwrap()
+        .get(&key)
+        .unwrap()
+        .unwrap();
+    let mut forged = head.clone();
+    forged.writer_device = phone.user_id();
+    assert!(!device_info::valid_payload(&forged, payload.payload()));
+    let mut malformed = info.clone();
+    malformed.version = Some("1.2.3\nOther installation".into());
+    assert!(source.publish_desktop_info(malformed).is_err());
+    source.publish_desktop_info(info.clone()).unwrap();
+    assert_eq!(source.account_document_meta(&key).unwrap(), head);
+    assert!(
+        source
+            .put_account_document_if(key, vec![], None, |commit| commit())
+            .is_err()
+    );
     let announce = Announce::new_with_account(&source.identity, &account, "Public nickname", 4242);
+    assert!(!format!("{announce:?}").contains("1.2.3-dev"));
     assert!(!format!("{announce:?}").contains("Private-Office-PC"));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = PeerRecord {
@@ -10093,7 +10160,8 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         drop(channel);
         serving.run_accept_loop(listener).await;
     });
-    let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
+    let mut cursor = sync::DocumentSyncCursor::directory();
+    cursor.domain = AccountDocumentDomain::DeviceHostname as usize;
     target
         .pull_account_documents_page(&peer, &mut cursor)
         .await
@@ -10102,6 +10170,24 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         target.device_hostnames().unwrap()[&source.user_id()],
         "Private-Office-PC"
     );
+    target
+        .pull_account_documents_page(&peer, &mut cursor)
+        .await
+        .unwrap();
+    let directory = target.device_directory().unwrap();
+    assert_eq!(directory.info.get(&source.user_id()), Some(&info));
+    assert!(directory.phones.contains(&phone.user_id()));
+    assert_eq!(directory.info[&phone.user_id()].platform, "iphone");
+    assert_eq!(directory.info[&phone.user_id()].channel, "dev");
+    assert!(directory.info[&phone.user_id()].system_version.is_none());
+    let reopened = AccountDocumentStore::open(
+        &dir.path().join("target"),
+        "pw",
+        &account.public().ed25519_pub,
+    )
+    .unwrap();
+    assert_eq!(reopened.get(&phone_key).unwrap().unwrap().meta, original);
+    drop(reopened);
     gateway.phone_authorized(&phone).await.unwrap();
     assert_eq!(gateway.paired_phones(), vec![phone.user_id()]);
     let mut swapped = phone.clone();
@@ -10178,7 +10264,22 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     );
     assert!(gateway.phone_authorized(&phone).await.is_err());
     assert!(gateway.paired_phones().is_empty());
+    assert!(
+        !target
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
+    assert!(report_request(report).await.is_err());
     source.grant_phone(&phone).unwrap();
+    assert!(
+        !source
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
     source.set_device_hostname(None).unwrap();
     cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
     target

@@ -427,7 +427,7 @@ function assertCornerOnly(base, stamped, size, leg) {
   assert.ok(amber > size * size * 0.04, "Missing high-contrast amber development corner");
 }
 
-test("only development installation artwork, labels and their digests differ across PWA channels", async (t) => {
+test("PWA channels differ only in installation artwork, labels, build metadata and their digests", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
@@ -494,7 +494,9 @@ test("only development installation artwork, labels and their digests differ acr
   const devHtml = (await dev("index.html")).toString();
   const touch = devHtml.match(/<link rel="apple-touch-icon" sizes="180x180" href="\.\/(touch-dev-([a-f0-9]{12})\.png)" \/>\s*<meta name="apple-mobile-web-app-title" content="Mesh Talk Dev" \/>/);
   assert.ok(touch);
-  assert.equal(devHtml.replace(touch[0], publicIcon), html);
+  assert.match(html, /name="mesh-talk-build" content="stable\/\d+\.\d+\.\d+/);
+  assert.match(devHtml, /name="mesh-talk-build" content="dev\/\d+\.\d+\.\d+/);
+  assert.equal(devHtml.replace(touch[0], publicIcon).replace('content="dev/', 'content="stable/'), html);
   assert.deepEqual(JSON.parse(await dev("manifest.webmanifest")), {
     ...manifest, name: "Mesh Talk Dev", short_name: "Mesh Talk Dev",
   });
@@ -534,7 +536,16 @@ test("only development installation artwork, labels and their digests differ acr
       file,
     );
   }
-  const { hostedOffice } = await import(join(out, "pwa", "install.js"));
+  const { hostedOffice, installationReport } = await import(join(out, "pwa", "install.js"));
+  const report = (ua, build) => JSON.parse(installationReport(ua, build));
+  assert.deepEqual(report("iPhone; CPU iPhone OS 18_3 like Mac OS X", "dev/1.2.3"), {
+    platform: "iphone", client: "pwa", systemVersion: null, channel: "dev", version: "1.2.3",
+  });
+  assert.equal(report("Mozilla/5.0 (iPad; CPU OS 17_1)", "stable/1.2.3").platform, "ipad");
+  assert.equal(report("Linux; Android 13", "stable/1.2.3").platform, "android");
+  assert.deepEqual(report("Macintosh; Intel Mac OS X 10_15_7", "dev.example"), {
+    platform: "unknown", client: "pwa", systemVersion: null, channel: "unknown", version: null,
+  });
   const office = hostedOffice(preview + "pwa/");
   assert.equal(office.url, "https://mesh-talk-public-post-office.kingson4wu.workers.dev");
   assert.match(office.key, /^[a-f0-9]{64}$/);

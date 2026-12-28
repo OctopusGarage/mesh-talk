@@ -762,6 +762,18 @@ across turns or bypass a live preview. Check
 `quiet_file_reception_after_drain_preserves_durability_without_writes` and
 `empty_file_turn_rechecks_retry_chains_and_deferred_previews`.
 
+### Installation details in Message Yourself
+
+Read the local platform once on the runtime's blocking startup path. Accept
+at most 256 bytes from an authenticated phone's existing gateway directory
+request. Reuse the encrypted sibling inventory for one current report per
+device (512 bytes maximum per payload). Identical intact reports keep their
+revision and cause no writes or notifications. Include reports with names
+in one account-scoped read. Keep list order only while open and discard the
+directory on runtime change. Add no periodic work or per-row IPC. Exercise
+`device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off`
+and `PersonalDevices.test.ts` for revision reuse, compatibility and retirement.
+
 ### Outgoing file preparation
 
 An open multiple-device picker or expanded personal download queries at most

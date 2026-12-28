@@ -2663,13 +2663,22 @@
     "fileCardSaved": "ファイル情報をこのデバイスに保存済み",
     "devices": "デバイス",
     "onlineCount": "{{count}} 台がオンライン",
+    "myDevices": "自分のデバイス",
+    "system": "OS",
+    "client": "クライアント",
+    "desktop": "デスクトップ版",
+    "development": "開発版",
+    "stable": "正式版",
+    "unknownStatus": "状態不明",
+    "lastReport": "デバイスから最後に届いた情報です",
+    "unavailable": "デバイス情報なし",
     "devicesDescription": "オフラインのまま 3 日経つと非表示になります。リンクは維持されます。",
     "thisDevice": "このデバイス",
     "linkedDevice": "リンク済みデバイス",
     "noOtherDevices": "他のリンク済みデバイスはまだありません",
     "devicesLoading": "リンク済みデバイスを読み込み中…",
     "devicesFailed": "リンク済みデバイスを読み込めませんでした。まもなく再試行します。",
-    "inactiveDevices": "一部の非アクティブな端末は非表示ですが、連携は継続しています。"
+    "inactiveDevices": "オフラインのまま 3 日以上経過したデバイスは非表示です。リンクは維持されます。"
   },
   "help": {
     "title": "ヘルプ",

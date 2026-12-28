@@ -2673,13 +2673,22 @@
     "fileCardSaved": "文件信息已保存在此设备上",
     "devices": "设备",
     "onlineCount": "{{count}} 台在线",
+    "myDevices": "我的设备",
+    "system": "操作系统",
+    "client": "客户端",
+    "desktop": "桌面版",
+    "development": "开发版",
+    "stable": "正式版",
+    "unknownStatus": "状态未知",
+    "lastReport": "显示设备上次报告的信息",
+    "unavailable": "暂无设备信息",
     "devicesDescription": "离线满 3 天后隐藏，仍保持关联。",
     "thisDevice": "当前设备",
     "linkedDevice": "已关联设备",
     "noOtherDevices": "尚无其他已关联设备",
     "devicesLoading": "正在加载已关联设备…",
     "devicesFailed": "无法加载已关联设备，稍后将自动重试。",
-    "inactiveDevices": "部分长期离线的设备在此隐藏，仍保持关联。"
+    "inactiveDevices": "已隐藏离线满 3 天的设备，仍保持关联。"
   },
   "help": {
     "title": "帮助",

@@ -802,9 +802,12 @@ it("explains a window-only selection and clears the alert on explicit retry", as
       error: null,
     },
   ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   const stop = vi.fn(),
     release = vi.fn();
   const track = {
@@ -924,9 +927,12 @@ it("keeps a selected screen available after leaving settings and explicitly revo
       error: null,
     },
   ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   const stop = vi.fn();
   const stopVisit = vi.fn();
   const track = {
@@ -1064,9 +1070,12 @@ it.each([
     const devices = vi
       .spyOn(chat, "getDeviceSyncStatus")
       .mockResolvedValue(rows);
-    const names = vi
-      .spyOn(chat, "getDeviceHostnames")
-      .mockResolvedValue({ other: "First PC" });
+    const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+      names: { other: "First PC" },
+      phones: [],
+      revoked: [],
+      info: {},
+    });
     const picker = vi.fn().mockRejectedValue(new Error("Unexpected capture"));
     const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
     Object.defineProperty(navigator, "mediaDevices", {
@@ -1148,7 +1157,12 @@ it.each([
         expect(host.querySelector('[role="alert"]')?.textContent).toContain(
           "linked devices",
         );
-      names.mockResolvedValue({ other: "Second PC" });
+      names.mockResolvedValue({
+        names: { other: "Second PC" },
+        phones: [],
+        revoked: [],
+        info: {},
+      });
       await load();
       await act(async () => pending.resolve(rows));
       expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -1364,9 +1378,12 @@ it("allows a new lookup after an empty device list and rejects stale restart app
         error: null,
       },
     ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   vi.stubGlobal("RTCPeerConnection", class {});
   vi.stubGlobal("navigator", {
     userAgent: "Windows NT 10.0",

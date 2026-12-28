@@ -2663,13 +2663,22 @@
     "fileCardSaved": "檔案資料已儲存喺呢部裝置",
     "devices": "裝置",
     "onlineCount": "{{count}} 部在線",
+    "myDevices": "我嘅裝置",
+    "system": "作業系統",
+    "client": "用戶端",
+    "desktop": "桌面版",
+    "development": "開發版",
+    "stable": "正式版",
+    "unknownStatus": "狀態未知",
+    "lastReport": "顯示裝置上次回報嘅資料",
+    "unavailable": "暫時未有裝置資料",
     "devicesDescription": "離線滿 3 日後會隱藏，裝置仍然連結。",
     "thisDevice": "呢部裝置",
     "linkedDevice": "已連結裝置",
     "noOtherDevices": "暫時未有其他已連結裝置",
     "devicesLoading": "載入緊已連結裝置…",
     "devicesFailed": "載入唔到已連結裝置，稍後會自動再試。",
-    "inactiveDevices": "有啲長期離線嘅裝置喺度隱藏咗，仍然連結緊。"
+    "inactiveDevices": "離線滿 3 日嘅裝置已經隱藏，仍然連結。"
   },
   "help": {
     "title": "使用說明",

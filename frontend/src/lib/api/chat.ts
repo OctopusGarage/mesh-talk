@@ -60,6 +60,48 @@ export interface AccountLoginSyncStatus {
   }>;
 }
 
+export interface DeviceInfo {
+  client: "desktop" | "pwa";
+  platform:
+    | "macos"
+    | "windows"
+    | "linux"
+    | "debian"
+    | "ubuntu"
+    | "fedora"
+    | "iphone"
+    | "ipad"
+    | "android"
+    | "unknown";
+  systemVersion: string | null;
+  version: string | null;
+  channel: "stable" | "dev" | "nightly" | "unknown";
+}
+export interface DeviceDirectory {
+  names: Record<string, string>;
+  info: Record<string, DeviceInfo>;
+  phones: string[];
+  revoked: string[];
+}
+
+async function getDeviceDirectory(
+  owner: string,
+  expectedAccount: string,
+): Promise<DeviceDirectory> {
+  const result = await invoke<DeviceDirectory | Record<string, string>>(
+    "get_device_hostnames",
+    { owner, expectedAccount },
+  );
+  // A legacy host can supply names alone.
+  if (typeof result.names === "object") return result as DeviceDirectory;
+  return {
+    names: result as Record<string, string>,
+    info: {},
+    phones: [],
+    revoked: [],
+  };
+}
+
 export interface DeviceSyncStatus {
   device_id: string;
   phase:
@@ -222,11 +264,7 @@ export const chat = {
     invoke<AccountLoginSyncStatus>("get_account_login_sync_status", { owner }),
   getDeviceSyncPolicy: (owner: string) =>
     invoke<DeviceSyncPolicy>("get_device_sync_policy", { owner }),
-  getDeviceHostnames: (owner: string, expectedAccount: string) =>
-    invoke<Record<string, string>>("get_device_hostnames", {
-      owner,
-      expectedAccount,
-    }),
+  getDeviceDirectory,
   getDeviceSyncStatus: (owner: string) =>
     invoke<DeviceSyncStatus[]>("get_device_sync_status", { owner }),
   setDeviceSyncCategory: (

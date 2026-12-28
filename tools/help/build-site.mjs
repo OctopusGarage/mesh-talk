@@ -117,7 +117,9 @@ export async function buildPublicSite({
   );
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
   const launch = await startupPage(root, pwa, localized, developmentPwa);
-  await writeFile(entry, launch.html);
+  const channel = developmentPwa ? "dev" : "stable";
+  await writeFile(entry, launch.html.replace("</head>",
+    `<meta name="mesh-talk-build" content="${channel}/${escapeHtml(data.version)}" />\n  </head>`));
   files.push(...launch.icons);
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
   // Pages installs tools/help. The native E2E cohort installs frontend.

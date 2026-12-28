@@ -1449,6 +1449,16 @@ sibling, including hidden siblings, so restart cannot reset the 72-hour window.
 Only live device evidence advances it. Certificate membership, synchronization
 and access remain independent of this display rule.
 
+## Identify installations in Message Yourself
+
+Keep the chosen name first and show the system, client and prerelease channel
+below it. Open details for the full version, copyable device ID and actions.
+Use the existing [private device directory](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+for last reported details. Keep access and live presence independent. A desktop
+reports its own installation. A phone reports through a certified gateway under
+its current grant. Omit uncertain versions and derive the PWA channel from the
+build. Preserve names and ordinary sync with older installations.
+
 ## Keep device names independent of attachment settings
 
 The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).
@@ -2192,8 +2202,8 @@ the upper left of the Classic tile. Preserve the original mark at its exact
 size and position. Keep the upper right free for notification badges.
 Use a content-addressed Apple touch icon. Keep the manifest ID, start URL,
 scope, application code and worker logic identical across builds from the
-same revision. Only icon artwork, installation labels, their references
-and the resulting worker digests may differ. Never infer the channel from a
+same revision. Only icon artwork, installation labels, build channel metadata,
+their references and the resulting worker digests may differ. Never infer the channel from a
 hostname suffix or change the installation URL for artwork updates.
 The installation URL determines the QR code. Neither site gets a separate
 feature set, office or signing identity. The deploy command checks

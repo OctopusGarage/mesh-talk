@@ -116,7 +116,7 @@ async fn challenge(
         .challenge(&client)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     Ok(Json(
-        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1, "availability": 1 }),
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1, "availability": 1, "deviceInfo": 1 }),
     ))
 }
 
@@ -136,6 +136,8 @@ struct ContactLookup {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GatewayLookup {
+    #[serde(rename = "deviceInfo")]
+    device_info: Option<String>,
     device: PublicIdentity,
     nonce: [u8; 32],
     signature: String,
@@ -154,7 +156,13 @@ async fn gateways(
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .gateway_directory(&lookup.device, lookup.nonce, signature, &lookup.revision)
+        .gateway_directory(
+            &lookup.device,
+            lookup.nonce,
+            signature,
+            &lookup.revision,
+            lookup.device_info.as_deref(),
+        )
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)

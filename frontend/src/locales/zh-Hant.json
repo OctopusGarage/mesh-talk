@@ -2663,13 +2663,22 @@
     "fileCardSaved": "檔案資訊已儲存在此裝置上",
     "devices": "裝置",
     "onlineCount": "{{count}} 台在線",
+    "myDevices": "我的裝置",
+    "system": "作業系統",
+    "client": "用戶端",
+    "desktop": "桌面版",
+    "development": "開發版",
+    "stable": "正式版",
+    "unknownStatus": "狀態未知",
+    "lastReport": "顯示裝置上次回報的資訊",
+    "unavailable": "暫無裝置資訊",
     "devicesDescription": "離線滿 3 天後隱藏，仍保持連結。",
     "thisDevice": "目前裝置",
     "linkedDevice": "已連結裝置",
     "noOtherDevices": "尚無其他已連結裝置",
     "devicesLoading": "正在載入已連結裝置…",
     "devicesFailed": "無法載入已連結裝置，稍後將自動重試。",
-    "inactiveDevices": "部分長期離線的裝置在此隱藏，仍保持連結。"
+    "inactiveDevices": "已隱藏離線滿 3 天的裝置，仍保持連結。"
   },
   "help": {
     "title": "說明",

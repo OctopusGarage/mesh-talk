@@ -1,3 +1,4 @@
+import { installationReport } from "./install.js";
 import { officeCandidateLimit } from "./office.js";
 import { verifyCertificate } from "./envelope.js";
 import { contact, identityReply, ConnectionProblem } from "./connection.js";
@@ -202,6 +203,7 @@ export class GatewayError extends Error {
 }
 
 interface Challenge {
+  deviceInfo?: unknown;
   availability?: unknown;
   nonce: unknown;
   signature: string;
@@ -282,6 +284,7 @@ export async function gatewayChallenge(binding: Gateway, timeout?: number) {
     nonce,
     gatewayKey,
     events: challenge.events === 1,
+    reports: challenge.deviceInfo === 1,
     availability: challenge.availability === 1,
   };
 }
@@ -309,7 +312,7 @@ type DirectoryRead = { onLinks?: (links: import("./contact-notes.js").NoteLink[]
 
 async function authorized(
   domain: string,
-  payload: Bytes | ((binding: Binding) => Bytes),
+  payload: Bytes | ((binding: Binding, reports: boolean) => Bytes),
   timeout?: number,
   read?: DirectoryRead,
 ) {
@@ -324,7 +327,7 @@ async function authorized(
   )
     throw Error("Paired account changed");
   if (!enrolled) throw new Error("Link this phone first");
-  const { binding, nonce, gatewayKey, availability } = await desktopChallenge(
+  const { binding, nonce, gatewayKey, availability, reports } = await desktopChallenge(
     enrolled,
     timeout,
   );
@@ -340,7 +343,7 @@ async function authorized(
       utf8(requestAvailability ? "mesh-talk-browser-availability-v1" : domain),
       gatewayKey,
       nonce,
-      typeof payload === "function" ? payload(binding) : payload,
+      typeof payload === "function" ? payload(binding, reports) : payload,
     ),
   );
   return {
@@ -536,13 +539,15 @@ export interface DirectoryVersion {
 // including when a transport failure moved us to a different desktop.
 export async function readGateways(previous?: DirectoryVersion) {
   let revision = "",
-    owner = "";
+    owner = "",
+    deviceInfo: string | undefined;
   const { binding, device, nonce, signature } = await authorized(
     "mesh-talk-browser-gateways-v1",
-    (source) => {
+    (source, reports) => {
       owner = source.gateway + "/" + hex(source.source.ed25519_pub);
       revision = previous?.owner === owner ? previous.revision : "";
-      return utf8(revision);
+      if (reports) deviceInfo = installationReport();
+      return utf8(deviceInfo ? revision + "\n" + deviceInfo : revision);
     },
     3000,
   );
@@ -551,6 +556,7 @@ export async function readGateways(previous?: DirectoryVersion) {
     nonce,
     signature,
     revision,
+    deviceInfo,
   });
   if (!reply) return; // Legacy desktop. Keep its existing signed contacts path.
   const { revision: next, data } = reply;

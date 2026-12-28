@@ -2133,6 +2133,17 @@ they know the account ID and establish a Noise connection. The version-5 documen
 domain has an independent legacy-peer cooldown; older peers keep ordinary sync
 and existing device labels. Unavailable hostnames fall back to the existing labels.
 
+The same encrypted session carries version-10 installation reports when a
+completion advertises a populated directory. Older completions skip this
+domain. Each desktop writes its own record. A gateway can also project a
+phone's signed report from its existing directory request. Bind it to the
+current phone grant revision, writer and hash. Recheck the grant at commit
+and display, so withdrawal and re-enrollment suppress old reports. A current
+grant can identify a PWA before a sibling has seen that phone directly.
+These hints never establish presence, grant access or enter public profiles.
+Keep only coarse platform, optional product version, client, build channel
+and app version. Exclude user agents, origins and hardware identifiers.
+
 Public contact profiles and group activity use optional version-6 document domains
 on the same certified sibling sessions. Existing domain identifiers, request versions,
 and signed inventory encodings remain unchanged. An older peer's pre-header close

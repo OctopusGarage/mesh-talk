@@ -606,6 +606,7 @@
     {
       "id": "desktop-private-device-hostnames",
       "paths": [
+        "src-tauri/src/runtime_bootstrap/device_info.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/sync.rs",
@@ -617,6 +618,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "runtime_bootstrap::device_info::tests::",
             "chat_commands::sync::tests::sync_commands_read_and_update_the_managed_node",
             "owner_commands::tests::registered_commands_queued_behind_lifecycle_lock_reject_same_owner_new_generation",
             "owner_commands::tests::registered_account_controls_reject_generic_writes_and_removals"
@@ -625,7 +627,7 @@
       ],
       "consumers": ["frontend-private-device-hostnames"],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {

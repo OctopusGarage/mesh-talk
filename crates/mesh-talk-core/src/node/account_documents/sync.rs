@@ -139,10 +139,11 @@ enum DocumentSyncScope {
 impl DocumentSyncScope {
     fn mask(self) -> u16 {
         match self {
-            Self::All => (1 << DOMAINS.len()) - 1,
+            Self::All => u16::MAX >> (u16::BITS as usize - DOMAINS.len()),
             Self::Mandatory => {
                 (1 << AccountDocumentDomain::GroupInventory as usize)
                     | (1 << AccountDocumentDomain::RecallAgreement as usize)
+                    | (1 << AccountDocumentDomain::DeviceInfo as usize)
                     | (1 << AccountDocumentDomain::DeviceHostname as usize)
                     | (1 << AccountDocumentDomain::GroupControl as usize)
             }
@@ -162,6 +163,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     // The legacy digest remains access-only, even when the peer ignores the
     // optional operation probe. Its digest and continuation have a separate scope.
     operation_digest: [u8; 32],
+    device_info_supported: bool,
     notes_supported: bool,
     call_history_supported: bool,
     recall_supported: bool,
@@ -204,6 +206,7 @@ impl Default for DocumentSyncCursor {
             after: None,
             digests: [[0; 32]; super::DOMAIN_COUNT],
             operation_digest: [0; 32],
+            device_info_supported: false,
             notes_supported: false,
             call_history_supported: false,
             recall_supported: false,
@@ -602,6 +605,7 @@ const DOMAINS: [AccountDocumentDomain; super::DOMAIN_COUNT] = [
     AccountDocumentDomain::CallHistory,
     AccountDocumentDomain::RecallAgreement,
     AccountDocumentDomain::PrivateNote,
+    AccountDocumentDomain::DeviceInfo,
 ];
 fn category(domain: AccountDocumentDomain) -> SyncCategory {
     match domain {
@@ -626,6 +630,7 @@ fn document_enabled(domain: AccountDocumentDomain, policy: super::super::DeviceS
         domain,
         AccountDocumentDomain::GroupInventory
             | AccountDocumentDomain::RecallAgreement
+            | AccountDocumentDomain::DeviceInfo
             | AccountDocumentDomain::DeviceHostname
             | AccountDocumentDomain::GroupControl
     ) || policy.enabled(category(domain))
@@ -696,7 +701,7 @@ impl Node {
             legacy_leave: probe.legacy_leave,
             personal: probe.personal,
         });
-        let Ok((items, digest, recall_agreement, private_notes)) = self
+        let Ok((items, digest, recall_agreement, private_notes, device_info)) = self
             .account_blocking(move |node| {
                 let store = node.account_documents.lock().expect("documents mutex");
                 let digest = if enabled {
@@ -734,6 +739,7 @@ impl Node {
                     digest,
                     store.has_recall_agreements(),
                     policy.history && store.has_private_notes(),
+                    store.has_device_info(),
                 ))
             })
             .await
@@ -878,6 +884,7 @@ impl Node {
                 }
             }
             let body = serde_json::to_vec(&DocumentComplete {
+                device_info,
                 private_notes,
                 call_history: true,
                 recall_agreement,
@@ -1039,6 +1046,8 @@ impl Node {
                 || cursor.call_history_supported)
                 && (DOMAINS[cursor.domain] != AccountDocumentDomain::RecallAgreement
                     || cursor.recall_supported)
+                && (DOMAINS[cursor.domain] != AccountDocumentDomain::DeviceInfo
+                    || cursor.device_info_supported)
                 && (DOMAINS[cursor.domain] != AccountDocumentDomain::PrivateNote
                     || cursor.notes_supported)
                 && document_enabled(DOMAINS[cursor.domain], policy)
@@ -1249,6 +1258,7 @@ impl Node {
         };
         let request = DocumentRequest {
             version: match domain {
+                AccountDocumentDomain::DeviceInfo => 10,
                 AccountDocumentDomain::PrivateNote => 9,
                 AccountDocumentDomain::RecallAgreement => 8,
                 AccountDocumentDomain::PublicProfile | AccountDocumentDomain::GroupActivity => 6,
@@ -1305,8 +1315,10 @@ impl Node {
                 }
                 // Notes require a prior advertisement. A closed page is a
                 // transfer failure and says nothing about DM control support.
-                if domain != AccountDocumentDomain::PrivateNote
-                    && request.version >= 2
+                if !matches!(
+                    domain,
+                    AccountDocumentDomain::PrivateNote | AccountDocumentDomain::DeviceInfo
+                ) && request.version >= 2
                     && exchange_closed(domain, &error)
                 {
                     if cursor.retry_page_close(request.version) {
@@ -1365,8 +1377,10 @@ impl Node {
                         cursor.personal_supported = false;
                     }
                     let pre_reply_close = page_closed(domain, &error);
-                    if domain != AccountDocumentDomain::PrivateNote
-                        && request.version >= 2
+                    if !matches!(
+                        domain,
+                        AccountDocumentDomain::PrivateNote | AccountDocumentDomain::DeviceInfo
+                    ) && request.version >= 2
                         && pre_reply_close
                     {
                         if records == 0 && cursor.retry_page_close(request.version) {
@@ -1549,6 +1563,13 @@ impl Node {
                         || (!complete.enabled && records > 0)
                     {
                         return Err(failure());
+                    }
+                    cursor.device_info_supported = complete.device_info;
+                    if !cursor.device_info_supported {
+                        let bit =
+                            (1 << AccountDocumentDomain::DeviceInfo as usize) & cursor.scope.mask();
+                        cursor.visited |= bit;
+                        cursor.settled |= bit;
                     }
                     cursor.notes_supported = complete.private_notes;
                     cursor.call_history_supported = complete.call_history;
@@ -1788,6 +1809,9 @@ impl Node {
                     if !cursor.recall_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::RecallAgreement as usize);
                     }
+                    if !cursor.device_info_supported {
+                        supported_mask &= !(1 << AccountDocumentDomain::DeviceInfo as usize);
+                    }
                     if !cursor.notes_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::PrivateNote as usize);
                     }
@@ -1908,7 +1932,7 @@ impl Node {
                 if domain == AccountDocumentDomain::CallHistory {
                     node.note_account_history_change();
                 }
-                if private_control {
+                if private_control && domain != AccountDocumentDomain::DeviceInfo {
                     node.note_delivery_change();
                     node.note_account_history_change();
                 }
@@ -4852,6 +4876,7 @@ mod group_control_tests {
             release_rx.await.unwrap();
             if !close {
                 let complete = DocumentComplete {
+                    device_info: false,
                     private_notes: true,
                     call_history: true,
                     recall_agreement: true,
@@ -5363,6 +5388,7 @@ mod group_control_tests {
         assert_eq!(
             DocumentSyncScope::Mandatory.mask(),
             (1 << AccountDocumentDomain::GroupInventory as usize)
+                | (1 << AccountDocumentDomain::DeviceInfo as usize)
                 | (1 << AccountDocumentDomain::DeviceHostname as usize)
                 | (1 << AccountDocumentDomain::GroupControl as usize)
                 | (1 << AccountDocumentDomain::RecallAgreement as usize)

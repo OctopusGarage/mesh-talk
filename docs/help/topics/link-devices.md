@@ -13,6 +13,13 @@ your nickname and login unchanged. Only linked devices see your custom name
 by default. Enable sharing to let authorized contacts request it over a direct
 connection.
 
+Open **Devices** in **Message Yourself** and select a device to see its
+reported system and app versions or copy its full device ID. A short ID
+distinguishes devices with the same name. The development label identifies
+a development build, including Mesh Talk Dev on a phone. Older installations
+and some browsers supply fewer details. The last report can remain visible
+while a device is offline or its connection status is unknown.
+
 ## Open device linking
 
 Choose which account to keep before entering a code. The device displaying the

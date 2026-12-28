@@ -21,6 +21,30 @@ const publicHome = "https://octopusgarage.github.io/mesh-talk/pwa/";
 
 export const hostedHomes = Object.freeze([developmentHome, publicHome]);
 
+// Keep raw browser hints local. Desktop-style iPad UAs are ambiguous and
+// browser version strings may be frozen independently of the installed OS.
+export function installationReport(
+  ua = navigator.userAgent,
+  build = document.querySelector<HTMLMetaElement>('meta[name="mesh-talk-build"]')
+    ?.content,
+) {
+  const platform = /\biPhone\b/i.test(ua)
+    ? "iphone"
+    : /\biPad\b/i.test(ua)
+      ? "ipad"
+      : /\bAndroid\b/i.test(ua)
+        ? "android"
+        : "unknown";
+  const match = /^(dev|stable)\/(\d+\.\d+\.\d+)$/.exec(build ?? "");
+  return JSON.stringify({
+    platform,
+    systemVersion: null,
+    channel: match?.[1] ?? "unknown",
+    version: match?.[2] ?? null,
+    client: "pwa",
+  });
+}
+
 // Both hosted origins share one office. Self-hosted installations
 // retain their own trust choices. Only the public verification key ships.
 export function hostedOffice(home: string) {
