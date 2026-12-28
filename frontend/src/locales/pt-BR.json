@@ -1581,7 +1581,7 @@
     "retentionConfirm": "Excluir histórico mais antigo",
     "retentionBackupFirst": "Criar um backup primeiro",
     "devicePresetCustom": "Personalizada · ajustes individuais",
-    "attachmentOverrides": "As configurações de anexos de cada conversa podem substituir este padrão de recebimento.",
+    "attachmentOverrides": "Conversas privadas e grupos têm ajustes de recebimento independentes. Os arquivos aprovados são salvos na pasta de downloads.",
     "refreshFailed": "A alteração foi salva, mas não foi possível recarregar o valor atual: {{error}}. Recarregue as configurações para confirmar.",
     "reload": "Recarregar configurações",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "Não foi possível atualizar a aprovação do anexo: {{error}}",
     "globalReceiveMode": "Receber arquivos e pastas",
     "receiveAction": "Receber arquivos",
-    "contactReceiveMode": "Arquivos e pastas deste contato",
+    "contactReceiveMode": "Arquivos e pastas nesta conversa privada",
     "contactSettings": "Configurações do contato",
     "receiveModeDesc": "Escolha se a transferência de anexos começa automaticamente. Imagens, figurinhas e mensagens chegam normalmente.",
-    "contactReceiveDesc": "A configuração deste contato substitui o padrão global.",
+    "contactReceiveDesc": "Esta opção se aplica apenas a esta conversa privada.",
     "receiveInherit": "Usar configuração global",
     "receiveAsk": "Perguntar antes de receber",
     "receiveAuto": "Receber automaticamente",
@@ -1834,7 +1834,11 @@
     "noTextFound": "Nenhum texto encontrado",
     "textRecognitionFailed": "Falha ao reconhecer o texto. Tente novamente.",
     "copyAllText": "Copiar todo o texto",
-    "videoPolicy": "Os vídeos usam uma configuração separada mesmo se os arquivos exigirem aprovação. Pedir confirmação para um contato também impede o recebimento automático de vídeos dele."
+    "groupReceiveMode": "Arquivos e pastas neste grupo",
+    "groupReceiveDesc": "Vale para o que você recebe de todos os membros. Com o ajuste global, as confirmações exigidas anteriormente para remetentes específicos continuam valendo.",
+    "autoLimit": "Limite de tamanho para recebimento automático",
+    "autoLimitHint": "Arquivos e pastas maiores exigem aprovação, mesmo em conversas com recebimento automático.",
+    "videoPolicy": "Os vídeos têm um ajuste próprio. Se escolher perguntar em uma conversa privada ou grupo, os vídeos também exigirão aprovação ali."
   },
   "linkDevice": {
     "phone": "Vincular celular",

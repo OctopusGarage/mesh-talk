@@ -405,6 +405,10 @@
     {
       "id": "frontend-download-projection",
       "paths": [
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+        "frontend/src/features/chat/settingsRecoveryFlows.test.ts",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/e2e/attachment-approval.spec.ts",
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/store/fileAvailability.ts",
@@ -417,6 +421,8 @@
       ],
       "frontend": [
         "src/features/chat/ConversationHistoryDialog.test.ts",
+        "src/features/chat/settingsRecoveryFlows.test.ts",
+        "src/lib/api.test.ts",
         "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/fileAvailability.test.ts",
@@ -428,6 +434,10 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Private chat and group overrides use independent controls. Failed size or receiving changes preserve the last confirmed choice. A new automatic download requires an accepted ready offer.",
+            "reference": "docs/features/settings.md#receiving-and-saving-files"
+          },
           {
             "name": "Hidden and minimized cards defer shared status reads through activation, including between pages. Automatic downloads retain file-specific demand and explicit saves retain their own readiness checks.",
             "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"

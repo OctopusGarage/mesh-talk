@@ -337,6 +337,56 @@ async fn channel_file_record_post_office_confirmation_does_not_claim_byte_delive
 }
 
 #[tokio::test]
+async fn group_file_policy_is_independent_of_direct_auto_and_controls_both_routes() {
+    let mut f = GroupRelayFixture::new().await;
+    f.b.set_attachment_contact_auto(&f.a.account_id(), Some(true))
+        .unwrap();
+    let (offer, file, _) = f.offer().await;
+    let check = |expected| {
+        assert_eq!(f.b.attachment_consent_status(file).unwrap(), Some(expected));
+        assert_eq!(
+            f.b.attachment_consent_for_peer(file, offer, &f.ap.public())
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            f.b.attachment_chunk_author_allowed(file, &f.ap.ed25519_pub)
+                .unwrap(),
+            expected == ReceiveDecision::Accepted
+        );
+        let controls =
+            f.b.file_consent_controls(&f.ap.public(), &[(file, offer)], true)
+                .unwrap();
+        assert_eq!(
+            super::file_consent::Decision::open(&controls[0])
+                .unwrap()
+                .decision,
+            expected
+        );
+    };
+    check(ReceiveDecision::Pending);
+    f.return_controls().await;
+    f.transfer_tick().await;
+    assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+    f.b.set_attachment_group_auto(f.group, Some(true)).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_contact_auto(&f.a.account_id(), Some(false))
+        .unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_group_auto(f.group, None).unwrap();
+    check(ReceiveDecision::Pending);
+    f.b.set_attachment_global_auto(true).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_group_auto(f.group, Some(false)).unwrap();
+    check(ReceiveDecision::Pending);
+    f.b.decide_attachment(file, true).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.decide_attachment(file, false).unwrap();
+    f.b.set_attachment_group_auto(f.group, Some(true)).unwrap();
+    check(ReceiveDecision::Declined);
+}
+
+#[tokio::test]
 async fn ordinary_group_file_crosses_federation_after_consent_and_client_restart() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut f = GroupRelayFixture::new().await;

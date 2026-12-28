@@ -623,6 +623,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::attachment_receive_policy,
                 crate::chat_commands::set_attachment_global_auto,
                 crate::chat_commands::set_attachment_contact_auto,
+                crate::chat_commands::set_attachment_group_auto,
+                crate::chat_commands::set_attachment_auto_limit,
                 crate::chat_commands::decide_attachment,
                 crate::chat_commands::save_file_to_dir,
                 crate::chat_commands::downloads::download_projection,

@@ -1581,7 +1581,7 @@
     "retentionConfirm": "古い履歴を削除",
     "retentionBackupFirst": "先にバックアップを作成",
     "devicePresetCustom": "カスタム · 個別に調整済み",
-    "attachmentOverrides": "各会話の添付ファイル設定で、この受信の初期設定を変更できます。",
+    "attachmentOverrides": "個別チャットとグループで受信方法を別々に設定できます。受信を許可したファイルはダウンロードフォルダーに保存されます。",
     "refreshFailed": "変更は保存されましたが、現在の値を再読み込みできませんでした：{{error}}。設定を再読み込みして確認してください。",
     "reload": "設定を再読み込み",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "受信設定を更新できませんでした: {{error}}",
     "globalReceiveMode": "ファイルとフォルダーの受信",
     "receiveAction": "ファイル受信",
-    "contactReceiveMode": "この連絡先からのファイルとフォルダー",
+    "contactReceiveMode": "この個別チャットのファイルとフォルダー",
     "contactSettings": "連絡先の設定",
     "receiveModeDesc": "添付ファイルの自動受信を選択します。画像やメッセージは通常どおり届きます。",
-    "contactReceiveDesc": "この連絡先の設定は全体設定より優先されます。",
+    "contactReceiveDesc": "この設定はこの個別チャットにのみ適用されます。",
     "receiveInherit": "全体設定を使用",
     "receiveAsk": "受信前に確認",
     "receiveAuto": "自動的に受信",
@@ -1834,7 +1834,11 @@
     "noTextFound": "文字が見つかりません",
     "textRecognitionFailed": "文字を認識できませんでした。もう一度お試しください。",
     "copyAllText": "すべての文字をコピー",
-    "videoPolicy": "ファイルが承認制でも動画には個別の設定が適用されます。連絡先ごとに確認する設定にすると、その相手の動画も自動受信しません。"
+    "groupReceiveMode": "このグループのファイルとフォルダー",
+    "groupReceiveDesc": "全メンバーからの受信に適用されます。全体設定を使う場合、更新前に特定の送信者に対して設定した受信前の確認は引き続き有効です。",
+    "autoLimit": "自動受信のサイズ上限",
+    "autoLimitHint": "自動受信を有効にしたチャットでも、上限を超えるファイルやフォルダーの受信には確認が必要です。",
+    "videoPolicy": "動画には個別の設定があります。個別チャットやグループで受信前の確認を選ぶと、その会話の動画も確認が必要になります。"
   },
   "linkDevice": {
     "phone": "スマートフォンを接続",

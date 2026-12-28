@@ -3945,6 +3945,7 @@
         "crates/mesh-talk-core/src/node/filebook/retention.rs",
         "crates/mesh-talk-core/src/node/filebook/indexed.rs",
         "crates/mesh-talk-core/src/node/filebook.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
         "crates/mesh-talk-core/src/node/attachment_consent/indexed.rs"
       ],
       "rust": [
@@ -3952,6 +3953,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "node::attachment_consent::indexed::tests::scoped_receive_",
+            "automatic_export_requires_current_consent_for_new_publication_only",
             "node::privacy_runtime::group_membership_query_tests::",
             "signed_attachment_frames_preserve_the_app_wire_tags",
             "count_and_last_id_matches_clock_order_without_body_reads",
@@ -4045,6 +4048,10 @@
         "summary": "Stage ordinary private and group attachment ciphertext in recipient-encrypted post-office custody before receiver approval, preserving exact recipient consent and verified completion.",
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
+          {
+            "name": "Private grants never authorize group receipt. Group choice, legacy ask protection and the automatic size limit apply consistently to ingress and signed consent. Exact decisions win. New automatic exports require positive consent.",
+            "reference": "docs/features/settings.md#receiving-and-saving-files"
+          },
           {
             "name": "An exportable managed copy cannot mask missing signed chunks on an accepted incoming transfer that still requires recipient completion. Pace unchanged background repairs per source, resume on fresh demand or a returning source and retire only verified work.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"

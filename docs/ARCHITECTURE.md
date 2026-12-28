@@ -1071,7 +1071,10 @@ renames it and syncs the destination directory where supported. Export intents
 and ownership of the outer journal staging directory remain device-local.
 
 Each automatic export uses the file conversation as its stable operation ID
-within that same scope. Before writing plaintext, the encrypted participant
+within that same scope. Fresh staging and publication require a positive
+consent decision, including publication of a prepared retry. A previously
+published object can recover its receipt from verified identity and digest
+when the offer is no longer available. Before writing plaintext, the encrypted participant
 journal records the selected destination, private staging directory, expected
 size and checksum. Publication uses an exclusive same-filesystem rename.
 Interrupted writes restart from retained inputs. A prepared export verifies its
@@ -1100,10 +1103,13 @@ policy. A late recovery cannot supersede the recorded path of a newer save of
 the same attachment. The renderer refreshes the device-local path collection
 after success. It retains up to 500 entries per local user, account and device.
 
-Incoming file, folder and video manifests are offers. The node stores a manual-by-default
-receive policy in an encrypted, account-local sidecar; an explicit file decision overrides
-the global policy and the sender-account override. Raster images sent as media are
-automatic up to 16 MiB; SVG and larger images require approval. The recipient checks
+Incoming file, folder and video manifests are offers. The node stores the
+[receiving policy](features/settings.md#receiving-and-saving-files) in the
+encrypted participant database. An authenticated direct offer uses its sender
+account preference only when the parent has no channel evidence. Group offers
+use the signed parent conversation, including when another member supplies
+the bytes. Raster images sent as media are automatic up to 16 MiB. SVG and
+larger images require approval. The recipient checks
 the first decrypted chunk against the claimed raster signature before durably ingesting it,
 while text and legacy ID-only stickers remain ordinary message events. New
 [sticker media](features/CUSTOMIZATION_PACKS.md#sticker-message-delivery) uses the same
@@ -2148,8 +2154,12 @@ projections create no incoming effect. Signed same-account certification retains
 own-device attribution across recovery; retry preserves the first durable effect.
 
 The attachment receive-policy owner uses source 17 of the shared publisher and
-account-qualified SQL facts. Global automatic receive defaults to false; exact
-latest decisions across validated aliases override contact/global preferences.
+account-qualified SQL facts. Global automatic receipt defaults to false. The
+latest explicit decision across validated aliases overrides conversation and
+size preferences. A private edit shadows the original contact row, including
+a reset to inheritance. An inherited group keeps only the original row's
+request to ask. An explicit group choice supersedes that safeguard. Indexed
+lookups avoid startup enumeration and keep the old contact rows intact.
 The sequence and policy generation commit with each decision, so failed writes
 cannot advance scheduling or supersede a durable decline. Warm open reads no
 historical decision frames or maps. Adoption starts a fresh policy namespace and

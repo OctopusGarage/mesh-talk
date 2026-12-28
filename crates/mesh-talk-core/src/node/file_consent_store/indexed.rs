@@ -1365,7 +1365,12 @@ mod tests {
         assert_eq!(READ_GUARDS.get() - before, 2 * offers.len());
 
         // Count the complete decision, including any default or contact rule.
-        for class in [Attachment, Video, Automatic] {
+        let attachment = Attachment {
+            group: None,
+            size: 1,
+        };
+        let video = Video { group: None };
+        for class in [attachment, video, Automatic] {
             let before = READ_GUARDS.get();
             for &(file, _) in &offers {
                 let result = policy.publication_policy(file, class, &contact).unwrap();
@@ -1387,21 +1392,21 @@ mod tests {
             snapshot.action_sequence
         };
         policy.set_contact_auto(&contact, Some(false)).unwrap();
-        check(&policy, Attachment, Pending);
-        check(&policy, Video, Pending);
+        check(&policy, attachment, Pending);
+        check(&policy, video, Pending);
         policy.set_global_auto(false).unwrap();
         policy.set_contact_auto(&contact, Some(true)).unwrap();
-        check(&policy, Attachment, Accepted);
+        check(&policy, attachment, Accepted);
         drop(policy);
         node.set_video_auto(false).unwrap();
         let mut policy = node.attachment_consent.lock().unwrap();
-        check(&policy, Video, Pending);
+        check(&policy, video, Pending);
         for accept in [true, false] {
             policy.decide(event, accept).unwrap();
             let expected = if accept { Accepted } else { Declined };
             let sequence = u64::try_from(policy.decision(event).unwrap().unwrap().1).unwrap();
-            assert_eq!(check(&policy, Attachment, expected), sequence);
-            assert_eq!(check(&policy, Video, expected), sequence);
+            assert_eq!(check(&policy, attachment, expected), sequence);
+            assert_eq!(check(&policy, video, expected), sequence);
             assert_eq!(check(&policy, Automatic, Accepted), sequence);
         }
     }

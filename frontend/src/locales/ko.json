@@ -1581,7 +1581,7 @@
     "retentionConfirm": "오래된 기록 삭제",
     "retentionBackupFirst": "먼저 백업 만들기",
     "devicePresetCustom": "사용자 지정 · 개별 조정됨",
-    "attachmentOverrides": "각 대화의 첨부 파일 설정에서 이 기본 수신 설정을 따로 변경할 수 있습니다.",
+    "attachmentOverrides": "개인 채팅과 그룹의 수신 설정은 서로 독립적입니다. 승인된 파일은 다운로드 폴더에 저장됩니다.",
     "refreshFailed": "변경 사항은 저장되었지만 현재 값을 다시 불러오지 못했습니다: {{error}}. 설정을 다시 불러와 확인하세요.",
     "reload": "설정 다시 불러오기",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "첨부 파일 수신 승인을 변경하지 못했습니다: {{error}}",
     "globalReceiveMode": "파일 및 폴더 수신",
     "receiveAction": "파일 받기",
-    "contactReceiveMode": "이 연락처의 파일 및 폴더",
+    "contactReceiveMode": "이 개인 채팅의 파일 및 폴더",
     "contactSettings": "연락처 설정",
     "receiveModeDesc": "첨부 파일 전송을 자동으로 시작할지 선택합니다. 이미지, 스티커 및 메시지는 정상적으로 수신됩니다.",
-    "contactReceiveDesc": "이 연락처의 설정이 전체 기본 설정보다 우선합니다.",
+    "contactReceiveDesc": "이 설정은 이 개인 채팅에만 적용됩니다.",
     "receiveInherit": "전체 설정 사용",
     "receiveAsk": "받기 전에 확인",
     "receiveAuto": "자동으로 받기",
@@ -1834,7 +1834,11 @@
     "noTextFound": "텍스트를 찾을 수 없습니다",
     "textRecognitionFailed": "텍스트 인식에 실패했습니다. 다시 시도하세요.",
     "copyAllText": "모든 텍스트 복사",
-    "videoPolicy": "파일 승인 여부와 별도로 동영상 설정을 적용합니다. 특정 연락처에 대해 먼저 묻기를 선택하면 해당 연락처의 동영상도 자동 수신하지 않습니다."
+    "groupReceiveMode": "이 그룹의 파일 및 폴더",
+    "groupReceiveDesc": "모든 멤버에게서 받는 첨부 파일에 적용됩니다. 전체 설정을 사용하면 업데이트 전에 특정 발신자에게 지정한 수신 전 확인 설정이 유지됩니다.",
+    "autoLimit": "자동 수신 크기 제한",
+    "autoLimitHint": "자동 수신을 설정한 채팅에서도 제한을 초과하는 파일과 폴더는 승인이 필요합니다.",
+    "videoPolicy": "동영상은 별도로 설정합니다. 개인 채팅이나 그룹에서 수신 전 확인을 선택하면 해당 대화의 동영상도 승인이 필요합니다."
   },
   "linkDevice": {
     "phone": "휴대폰 연결",

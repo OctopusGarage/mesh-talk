@@ -1581,7 +1581,7 @@
     "retentionConfirm": "Eliminar historial antiguo",
     "retentionBackupFirst": "Crear una copia de seguridad primero",
     "devicePresetCustom": "Personalizado · ajustado individualmente",
-    "attachmentOverrides": "Cada conversación puede cambiar este valor predeterminado desde sus ajustes de archivos adjuntos.",
+    "attachmentOverrides": "Los chats privados y los grupos tienen ajustes de recepción independientes. Los archivos aprobados se guardan en la carpeta de descargas.",
     "refreshFailed": "El cambio se guardó, pero no se pudo volver a cargar su valor actual: {{error}}. Recarga los ajustes para confirmarlo.",
     "reload": "Recargar ajustes",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "No se pudo actualizar la aprobación: {{error}}",
     "globalReceiveMode": "Recibir archivos y carpetas",
     "receiveAction": "Recibir archivos",
-    "contactReceiveMode": "Archivos y carpetas de este contacto",
+    "contactReceiveMode": "Archivos y carpetas en este chat privado",
     "contactSettings": "Configuración del contacto",
     "receiveModeDesc": "Elige si los adjuntos se transfieren automáticamente. Las imágenes y los mensajes llegan normalmente.",
-    "contactReceiveDesc": "La opción de este contacto prevalece sobre la global.",
+    "contactReceiveDesc": "Esta opción solo se aplica a este chat privado.",
     "receiveInherit": "Usar opción global",
     "receiveAsk": "Preguntar antes de recibir",
     "receiveAuto": "Recibir automáticamente",
@@ -1834,7 +1834,11 @@
     "noTextFound": "No se encontró texto",
     "textRecognitionFailed": "No se pudo reconocer el texto. Inténtalo de nuevo.",
     "copyAllText": "Copiar todo el texto",
-    "videoPolicy": "Los vídeos tienen su propio ajuste aunque los archivos requieran aprobación. Pedir permiso para un contacto también impide recibir sus vídeos automáticamente."
+    "groupReceiveMode": "Archivos y carpetas en este grupo",
+    "groupReceiveDesc": "Se aplica a lo que recibes de todos los miembros. Con el ajuste global se mantienen las solicitudes de confirmación anteriores para remitentes específicos.",
+    "autoLimit": "Tamaño máximo de recepción automática",
+    "autoLimitHint": "Los archivos y carpetas más grandes requieren aprobación, incluso en chats con recepción automática.",
+    "videoPolicy": "Los vídeos tienen su propio ajuste. Si eliges preguntar en un chat privado o grupo, los vídeos también requerirán aprobación allí."
   },
   "linkDevice": {
     "phone": "Vincular un teléfono",

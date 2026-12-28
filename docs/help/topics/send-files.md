@@ -151,7 +151,17 @@ A channel member can supply retained attachments when both devices have accepted
 
 ## Control incoming transfers
 
-Open **More → Settings → Files & downloads** to choose the default receiving policy. Individual conversations can override it through their attachment receiving settings. Review the conversation's policy when its behavior differs from the default.
+Open **More → Settings → Files & downloads** to choose the default on this
+device. Use **Automatic file size limit** to require approval for larger files
+and folders, even in chats where you receive files automatically.
+
+In a private chat or group, open **More → Receive files**. A private chat
+choice applies only there. A group choice applies to files you receive from
+all its members. Choose **Use global setting** to reset the conversation.
+After an upgrade, groups using the global setting still ask for senders you
+previously set to ask. Select **Receive automatically** in a specific group
+to allow files from all its members within your size limit. Changing the
+setting preserves files already saved and your decisions on individual offers.
 
 In **Files & downloads**, turn off **Automatically receive chat videos up to
 50 MiB** to review incoming clips. A conversation set to ask also requires

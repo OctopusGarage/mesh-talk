@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep file approval specific to the receiving conversation
+
+A private chat grant used to allow the same sender's files in every group.
+Resolve [receipt preferences](features/settings.md#receiving-and-saving-files)
+from the authenticated conversation. Preserve pre-upgrade requests to ask in
+inherited groups so upgrading cannot silently grant permission. Require an
+accepted offer for each new automatic publication. A verified receipt can
+still recover an existing copy after the transfer data has been reclaimed.
+
 ## Preserve interrupted Control priority across local deferral
 
 The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)

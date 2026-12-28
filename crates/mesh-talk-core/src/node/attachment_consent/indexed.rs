@@ -22,6 +22,14 @@ pub(in crate::node) struct PublicationPolicy {
     pub(in crate::node) action_sequence: u64,
 }
 
+// Keep the original contact table as a read-only upgrade baseline after
+// legacy import. A private edit (including reset to NULL) shadows it only
+// in DMs. No contact enumeration or history rewrite is needed at startup.
+const SCOPE_SCHEMA: &str = "
+CREATE TABLE attachment_direct_policy(account TEXT NOT NULL REFERENCES attachment_policy_state(account),contact TEXT NOT NULL CHECK(length(contact)=32),auto INTEGER CHECK(auto IN(0,1)),PRIMARY KEY(account,contact)) WITHOUT ROWID;
+CREATE TABLE attachment_group_policy(account TEXT NOT NULL REFERENCES attachment_policy_state(account),channel BLOB NOT NULL CHECK(length(channel)=32),auto INTEGER NOT NULL CHECK(auto IN(0,1)),PRIMARY KEY(account,channel)) WITHOUT ROWID;
+CREATE TABLE attachment_auto_limits(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),max_mib INTEGER NOT NULL CHECK(max_mib IN(10,50,100,500))) WITHOUT ROWID;
+";
 const VIDEO_SCHEMA: &str = "CREATE TABLE attachment_video_policy(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),auto INTEGER NOT NULL CHECK(auto IN(0,1))) WITHOUT ROWID;";
 const SCHEMA: &str = "
 CREATE TABLE attachment_policy_state(account TEXT PRIMARY KEY REFERENCES participant_account_namespaces(account_id),global_auto INTEGER NOT NULL CHECK(global_auto IN(0,1)),generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=0),next_sequence INTEGER NOT NULL CHECK(typeof(next_sequence)='integer' AND next_sequence>=0)) WITHOUT ROWID;
@@ -136,7 +144,11 @@ impl IndexedAttachmentConsent {
             if !c.table_exists(None, "attachment_video_policy")? {
                 c.execute_batch(VIDEO_SCHEMA)?;
             }
-            crate::storage::profile::manifest::validate_ddl(c, VIDEO_SCHEMA)
+            crate::storage::profile::manifest::validate_ddl(c, VIDEO_SCHEMA)?;
+            if !c.table_exists(None, "attachment_direct_policy")? {
+                c.execute_batch(SCOPE_SCHEMA)?;
+            }
+            crate::storage::profile::manifest::validate_ddl(c, SCOPE_SCHEMA)
         })?;
         let source = PublishedHistorySource::open(
             profile,
@@ -231,14 +243,80 @@ impl IndexedAttachmentConsent {
             .read(|c| Self::video_auto_on(c, self.check_on(c)?))
     }
 
-    pub(super) fn set_video_auto(&mut self, auto: bool) -> Result<(), LogError> {
+    fn change_preference(
+        &self,
+        apply: impl FnOnce(&Connection, &str) -> Result<(), LogError>,
+    ) -> Result<(), LogError> {
         self.source.check_write()?;
         self.source.profile().database().transaction(|c| {
             let owner = self.check_on(c)?;
-            if c.execute("UPDATE attachment_policy_state SET generation=generation+1 WHERE account=?1 AND generation<9223372036854775807", [owner.namespace()])? != 1 {
+            let account = owner.namespace();
+            if c.execute("UPDATE attachment_policy_state SET generation=generation+1 WHERE account=?1 AND generation<9223372036854775807", [&account])? != 1 {
                 return Err(LogError::RepositoryCounterExhausted);
             }
-            c.execute("INSERT INTO attachment_video_policy VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET auto=excluded.auto", params![owner.namespace(),auto])?;
+            apply(c, &account)
+        })
+    }
+
+    pub(super) fn set_video_auto(&mut self, auto: bool) -> Result<(), LogError> {
+        self.change_preference(|c, account| {
+            c.execute("INSERT INTO attachment_video_policy VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET auto=excluded.auto", params![account,auto])?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn group_auto(&self, group: ConversationId) -> Result<Option<bool>, LogError> {
+        self.source.profile().database().read(|c| {
+            let owner = self.check_on(c)?;
+            Ok(c.query_row(
+                "SELECT auto FROM attachment_group_policy WHERE account=?1 AND channel=?2",
+                params![owner.namespace(), group.as_bytes().as_slice()],
+                |row| row.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    pub(super) fn set_group_auto(
+        &mut self,
+        group: ConversationId,
+        auto: Option<bool>,
+    ) -> Result<(), LogError> {
+        self.change_preference(|c, account| {
+            let id = group.as_bytes().as_slice();
+            if let Some(auto) = auto {
+                c.execute("INSERT INTO attachment_group_policy VALUES(?1,?2,?3) ON CONFLICT(account,channel) DO UPDATE SET auto=excluded.auto",params![account,id,auto])?;
+            } else {
+                c.execute("DELETE FROM attachment_group_policy WHERE account=?1 AND channel=?2",params![account,id])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn auto_limit(&self) -> Result<Option<u32>, LogError> {
+        self.source.profile().database().read(|c| {
+            let owner = self.check_on(c)?;
+            Ok(c.query_row(
+                "SELECT max_mib FROM attachment_auto_limits WHERE account=?1",
+                [owner.namespace()],
+                |row| row.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    pub(super) fn set_auto_limit(&mut self, mib: Option<u32>) -> Result<(), LogError> {
+        if !matches!(mib, None | Some(10 | 50 | 100 | 500)) {
+            return Err(LogError::Serialization(
+                "invalid attachment size limit".into(),
+            ));
+        }
+        self.change_preference(|c, account| {
+            if let Some(mib) = mib {
+                c.execute("INSERT INTO attachment_auto_limits VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET max_mib=excluded.max_mib",params![account,mib])?;
+            } else {
+                c.execute("DELETE FROM attachment_auto_limits WHERE account=?1",[account])?;
+            }
             Ok(())
         })
     }
@@ -253,23 +331,19 @@ impl IndexedAttachmentConsent {
             )?)
         })
     }
-    fn contact_auto_on(
-        c: &Connection,
-        owner: &ParticipantEventOwner,
-        contact: &str,
-    ) -> Result<Option<bool>, LogError> {
-        Ok(c.prepare_cached(
-            "SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2",
-        )?
-        .query_row(params![owner.namespace(), contact], |r| r.get(0))
-        .optional()?)
-    }
-
     pub(crate) fn contact_auto(&self, contact: &str) -> Result<Option<bool>, LogError> {
-        self.source
-            .profile()
-            .database()
-            .read(|c| Self::contact_auto_on(c, self.check_on(c)?, contact))
+        self.source.profile().database().read(|c| {
+            let owner = self.check_on(c)?;
+            Ok(c.query_row(
+                "SELECT CASE WHEN d.contact IS NULL THEN old.auto ELSE d.auto END
+                 FROM attachment_policy_state p
+                 LEFT JOIN attachment_contact_policy old ON old.account=p.account AND old.contact=?2
+                 LEFT JOIN attachment_direct_policy d ON d.account=p.account AND d.contact=?2
+                 WHERE p.account=?1",
+                params![owner.namespace(), contact],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     fn automatic_on(
@@ -278,15 +352,33 @@ impl IndexedAttachmentConsent {
         class: ReceiveClass,
         contact: &str,
     ) -> Result<bool, LogError> {
-        match class {
-            ReceiveClass::Automatic => Ok(true),
-            ReceiveClass::Video => Ok(Self::video_auto_on(c, owner)?
-                && Self::contact_auto_on(c, owner, contact)? != Some(false)),
-            ReceiveClass::Attachment => Ok(c.prepare_cached(
-                "SELECT COALESCE((SELECT auto FROM attachment_contact_policy WHERE account=?1 AND contact=?2),global_auto)
-                 FROM attachment_policy_state WHERE account=?1",
-            )?.query_row(params![owner.namespace(), contact], |r| r.get(0))?),
-        }
+        let group = match class {
+            ReceiveClass::Automatic => return Ok(true),
+            ReceiveClass::Video { group } | ReceiveClass::Attachment { group, .. } => group,
+        };
+        // One indexed snapshot for a single authenticated offer. An inherited
+        // group retains old "ask" restrictions, never an old automatic grant.
+        let (global, preference, video, limit): (bool, Option<bool>, bool, Option<u32>) =
+            c.prepare_cached("SELECT p.global_auto,
+                CASE WHEN ?3 IS NULL THEN CASE WHEN d.contact IS NULL THEN old.auto ELSE d.auto END
+                     WHEN g.auto IS NOT NULL THEN g.auto
+                     WHEN old.auto=0 THEN 0 END,
+                COALESCE(v.auto,1), l.max_mib
+             FROM attachment_policy_state p
+             LEFT JOIN attachment_contact_policy old ON old.account=p.account AND old.contact=?2
+             LEFT JOIN attachment_direct_policy d ON d.account=p.account AND d.contact=?2 AND ?3 IS NULL
+             LEFT JOIN attachment_group_policy g ON g.account=p.account AND g.channel=?3
+             LEFT JOIN attachment_video_policy v ON v.account=p.account
+             LEFT JOIN attachment_auto_limits l ON l.account=p.account
+             WHERE p.account=?1")?.query_row(params![owner.namespace(),contact,group.as_ref().map(|g|g.as_bytes().as_slice())], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        Ok(match class {
+            ReceiveClass::Automatic => true,
+            ReceiveClass::Video { .. } => video && preference != Some(false),
+            ReceiveClass::Attachment { size, .. } => {
+                preference.unwrap_or(global)
+                    && limit.is_none_or(|mib| size <= u64::from(mib) * 1024 * 1024)
+            }
+        })
     }
 
     pub(in crate::node) fn resolve(
@@ -380,9 +472,17 @@ impl IndexedAttachmentConsent {
         account: &str,
         auto: Option<bool>,
     ) -> Result<(), LogError> {
-        self.write(Record::Contact {
-            account: account.into(),
-            auto,
+        if account.len() != 32 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(LogError::Serialization("invalid account id".into()));
+        }
+        self.change_preference(|c, owner| {
+            // Only a legacy row needs a NULL shadow after a reset.
+            if auto.is_none() && !c.query_row("SELECT EXISTS(SELECT 1 FROM attachment_contact_policy WHERE account=?1 AND contact=?2)",params![owner,account], |row|row.get::<_,bool>(0))? {
+                c.execute("DELETE FROM attachment_direct_policy WHERE account=?1 AND contact=?2",params![owner,account])?;
+            } else {
+                c.execute("INSERT INTO attachment_direct_policy VALUES(?1,?2,?3) ON CONFLICT(account,contact) DO UPDATE SET auto=excluded.auto",params![owner,account,auto])?;
+            }
+            Ok(())
         })
     }
     pub(crate) fn decide(&mut self, event: EventId, accept: bool) -> Result<(), LogError> {
@@ -395,7 +495,10 @@ impl IndexedAttachmentConsent {
         contact: &str,
     ) -> Result<ReceiveDecision, LogError> {
         self.resolve(
-            ReceiveClass::Attachment,
+            ReceiveClass::Attachment {
+                group: None,
+                size: 1,
+            },
             self.decision(event)?.map(|(accepted, _)| accepted),
             contact,
         )
@@ -431,6 +534,119 @@ pub(super) mod tests {
         profile
     }
     #[test]
+    fn scoped_receive_migration_preserves_old_asks_and_never_extends_private_grants() {
+        use ReceiveDecision::{Accepted, Pending};
+        let root = tempfile::tempdir().unwrap();
+        let profile = profile(
+            root.path(),
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+        );
+        let path = root.path().join("consent.log");
+        let sender = "a".repeat(32);
+        let other = "b".repeat(32);
+        let channel = ConversationId::new([7; 32]);
+        let group = ReceiveClass::Attachment {
+            group: Some(channel),
+            size: 1,
+        };
+        let dm = ReceiveClass::Attachment {
+            group: None,
+            size: 1,
+        };
+        let mut legacy = super::super::AttachmentConsent::open(&path, "pw").unwrap();
+        legacy.set_contact_auto(&sender, Some(true)).unwrap();
+        legacy.set_contact_auto(&other, Some(false)).unwrap();
+        drop(legacy);
+        let open = || IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
+        let mut store = open();
+        assert_eq!(store.resolve(dm, None, &sender).unwrap(), Accepted);
+        assert_eq!(store.resolve(group, None, &sender).unwrap(), Pending);
+        assert_eq!(store.group_auto(channel).unwrap(), None);
+        store.set_contact_auto(&sender, None).unwrap();
+        assert_eq!(store.resolve(dm, None, &sender).unwrap(), Pending);
+        store.set_global_auto(true).unwrap();
+        store.set_contact_auto(&other, Some(true)).unwrap();
+        assert_eq!(store.resolve(dm, None, &other).unwrap(), Accepted);
+        assert_eq!(store.resolve(group, None, &other).unwrap(), Pending);
+        assert_eq!(
+            store
+                .resolve(
+                    ReceiveClass::Video {
+                        group: Some(channel)
+                    },
+                    None,
+                    &other
+                )
+                .unwrap(),
+            Pending
+        );
+        store.set_group_auto(channel, Some(true)).unwrap();
+        assert_eq!(store.resolve(group, None, &other).unwrap(), Accepted);
+        let second = ReceiveClass::Attachment {
+            group: Some(ConversationId::new([8; 32])),
+            size: 1,
+        };
+        assert_eq!(store.resolve(second, None, &other).unwrap(), Pending);
+        drop(store);
+        let mut store = open();
+        assert_eq!(store.contact_auto(&sender).unwrap(), None);
+        assert_eq!(store.group_auto(channel).unwrap(), Some(true));
+        store.set_group_auto(channel, None).unwrap();
+        assert_eq!(store.resolve(group, None, &other).unwrap(), Pending);
+    }
+
+    #[test]
+    fn scoped_receive_size_limit_is_inclusive_and_independent_of_media_and_exact_actions() {
+        use ReceiveDecision::{Accepted, Declined, Pending};
+        let root = tempfile::tempdir().unwrap();
+        let profile = profile(
+            root.path(),
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+        );
+        let path = root.path().join("consent.log");
+        let sender = "a".repeat(32);
+        let mut store =
+            IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
+        assert_eq!(store.auto_limit().unwrap(), None);
+        store.set_global_auto(true).unwrap();
+        store.set_contact_auto(&sender, Some(true)).unwrap();
+        store
+            .set_group_auto(ConversationId::new([2; 32]), Some(true))
+            .unwrap();
+        store.set_auto_limit(Some(10)).unwrap();
+        let generation = store.generation().unwrap();
+        assert!(store.set_auto_limit(Some(11)).is_err());
+        assert_eq!(store.generation().unwrap(), generation);
+        drop(store);
+        let mut store = IndexedAttachmentConsent::from_profile(profile, &path, "pw").unwrap();
+        assert_eq!(store.auto_limit().unwrap(), Some(10));
+        for group in [None, Some(ConversationId::new([2; 32]))] {
+            let at = ReceiveClass::Attachment {
+                group,
+                size: 10 << 20,
+            };
+            let over = ReceiveClass::Attachment {
+                group,
+                size: (10 << 20) + 1,
+            };
+            assert_eq!(store.resolve(at, None, &sender).unwrap(), Accepted);
+            assert_eq!(store.resolve(over, None, &sender).unwrap(), Pending);
+            assert_eq!(store.resolve(over, Some(true), &sender).unwrap(), Accepted);
+            assert_eq!(store.resolve(at, Some(false), &sender).unwrap(), Declined);
+            assert_eq!(
+                store
+                    .resolve(ReceiveClass::Video { group }, None, &sender)
+                    .unwrap(),
+                Accepted
+            );
+        }
+        store.set_auto_limit(None).unwrap();
+        assert_eq!(store.auto_limit().unwrap(), None);
+    }
+
+    #[test]
     fn indexed_attachment_policy_preserves_accounts_and_stale_generations() {
         let root = tempfile::tempdir().unwrap();
         let device = DeviceIdentity::generate();
@@ -442,6 +658,9 @@ pub(super) mod tests {
         let contact = "a".repeat(32);
         let mut old = IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
         assert!(old.video_auto().unwrap());
+        let group = ConversationId::new([3; 32]);
+        old.set_group_auto(group, Some(true)).unwrap();
+        old.set_auto_limit(Some(50)).unwrap();
         old.set_video_auto(false).unwrap();
         old.set_global_auto(true).unwrap();
         old.set_contact_auto(&contact, Some(false)).unwrap();
@@ -451,6 +670,8 @@ pub(super) mod tests {
         participant::finish_adoption(profile.database(), &b.public()).unwrap();
         let mut other =
             IndexedAttachmentConsent::from_profile(profile.clone(), &path, "pw").unwrap();
+        assert_eq!(other.group_auto(group).unwrap(), None);
+        assert_eq!(other.auto_limit().unwrap(), None);
         assert!(other.video_auto().unwrap());
         assert!(!other.global_auto().unwrap());
         assert_eq!(other.contact_auto(&contact).unwrap(), None);
@@ -462,7 +683,10 @@ pub(super) mod tests {
         assert!(matches!(
             old.publication_policy(
                 ConversationId::new([1; 32]),
-                ReceiveClass::Attachment,
+                ReceiveClass::Attachment {
+                    group: None,
+                    size: 1
+                },
                 &contact
             ),
             Err(LogError::StaleCursor)
@@ -475,6 +699,8 @@ pub(super) mod tests {
         participant::finish_adoption(profile.database(), &a.public()).unwrap();
         let resumed = IndexedAttachmentConsent::from_profile(profile, &path, "pw").unwrap();
         assert_eq!(resumed.generation().unwrap(), generation);
+        assert_eq!(resumed.group_auto(group).unwrap(), Some(true));
+        assert_eq!(resumed.auto_limit().unwrap(), Some(50));
         assert!(!resumed.video_auto().unwrap());
         assert!(resumed.global_auto().unwrap());
         assert_eq!(resumed.contact_auto(&contact).unwrap(), Some(false));

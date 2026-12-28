@@ -786,6 +786,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           Object.assign(localAgentAccess, patch);
       let nativeLocked = false;
       let attachmentGlobalAuto = false;
+      let attachmentMaxMib: number | null = null;
+      const attachmentGroupAuto: Record<string, boolean> = {};
       let videoAuto = true;
       const attachmentContactAuto: Record<string, boolean> = {};
       const attachmentDecisions: Record<string, boolean> = {};
@@ -1949,6 +1951,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             })),
           attachment_receive_policy: (a) => ({
             global_auto: attachmentGlobalAuto,
+            max_mib: attachmentMaxMib,
+            group_auto: attachmentGroupAuto[String(a.group)] ?? null,
             video_auto: videoAuto,
             contact_auto:
               a.account &&
@@ -1962,6 +1966,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           set_attachment_global_auto: (a) => {
             if (a.video) videoAuto = Boolean(a.auto);
             else attachmentGlobalAuto = Boolean(a.auto);
+            return null;
+          },
+          set_attachment_auto_limit: (a) => {
+            attachmentMaxMib = a.mib === null ? null : Number(a.mib);
+            return null;
+          },
+          set_attachment_group_auto: (a) => {
+            if (a.auto === null) delete attachmentGroupAuto[String(a.group)];
+            else attachmentGroupAuto[String(a.group)] = Boolean(a.auto);
             return null;
           },
           set_attachment_contact_auto: (a) => {

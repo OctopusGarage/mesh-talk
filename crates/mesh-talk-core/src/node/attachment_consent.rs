@@ -187,8 +187,13 @@ impl AttachmentConsent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReceiveClass {
     Automatic,
-    Video,
-    Attachment,
+    Video {
+        group: Option<ConversationId>,
+    },
+    Attachment {
+        group: Option<ConversationId>,
+        size: u64,
+    },
 }
 
 impl ReceiveClass {
@@ -301,8 +306,9 @@ impl Node {
             if sender.is_some_and(|peer| proof.public() != *peer) {
                 continue;
             }
-            if event.conversation_id
-                == super::conversation::dm_conversation_id(&own, &proof.public())
+            let direct = event.conversation_id
+                == super::conversation::dm_conversation_id(&own, &proof.public());
+            if direct
                 && self.certified_sibling(&proof.public())
                 && !self.device_sync_policy().attachments
             {
@@ -317,30 +323,39 @@ impl Node {
                 .as_ref()
                 .is_none_or(|(_, _, previous, _)| id < *previous)
             {
-                selected = Some((
-                    if super::media_store::automatic_inline_image(&manifest)
-                        || super::forwarding::inline_record(
-                            &manifest,
-                            super::forwarding::IMAGE_RECORD,
-                        )
-                        || super::media_store::inline_voice(&manifest)
-                        || account == self.account_id()
-                    {
-                        ReceiveClass::Automatic
-                    } else if super::media_store::inline_video(&manifest)
+                let class = if super::media_store::automatic_inline_image(&manifest)
+                    || super::forwarding::inline_record(&manifest, super::forwarding::IMAGE_RECORD)
+                    || super::media_store::inline_voice(&manifest)
+                    || account == self.account_id()
+                {
+                    ReceiveClass::Automatic
+                } else {
+                    // A device-pair id can also carry channel membership. Only an
+                    // unambiguous direct host may inherit a private auto grant.
+                    let group = if direct && {
+                        let log = self.log.lock().expect("log lock");
+                        self.channel_checkpoints
+                            .direct_offer_only(log.repository()?, event.conversation_id)?
+                    } {
+                        None
+                    } else {
+                        Some(event.conversation_id)
+                    };
+                    if super::media_store::inline_video(&manifest)
                         || (super::forwarding::inline_record(
                             &manifest,
                             super::forwarding::VIDEO_RECORD,
                         ) && manifest.size() <= super::media_store::INLINE_VIDEO_LIMIT)
                     {
-                        ReceiveClass::Video
+                        ReceiveClass::Video { group }
                     } else {
-                        ReceiveClass::Attachment
-                    },
-                    account,
-                    id,
-                    proof.public(),
-                ));
+                        ReceiveClass::Attachment {
+                            group,
+                            size: manifest.original_size(),
+                        }
+                    }
+                };
+                selected = Some((class, account, id, proof.public()));
             }
         }
         Ok(selected.map(|offer| (offer, manifest)))
@@ -474,8 +489,12 @@ impl Node {
             .offers(Some(file), None);
         let mut selected = None;
         for offer in offers {
-            if let Some((ReceiveClass::Attachment | ReceiveClass::Video, _, event, _)) =
-                self.incoming_offer(file, Some(offer?.event), None)?
+            if let Some((
+                ReceiveClass::Attachment { .. } | ReceiveClass::Video { .. },
+                _,
+                event,
+                _,
+            )) = self.incoming_offer(file, Some(offer?.event), None)?
             {
                 selected = Some(event);
                 break;
@@ -539,6 +558,43 @@ impl Node {
             .contact_auto(account)
     }
 
+    pub fn attachment_group_auto(&self, group: ConversationId) -> Result<Option<bool>, LogError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .group_auto(group)
+    }
+
+    pub fn set_attachment_group_auto(
+        &self,
+        group: ConversationId,
+        auto: Option<bool>,
+    ) -> Result<(), NodeError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .set_group_auto(group, auto)?;
+        self.queue_approved_incomplete_files();
+        Ok(())
+    }
+
+    /// Maximum original size in MiB for automatic ordinary file and folder receipt.
+    pub fn attachment_auto_limit(&self) -> Result<Option<u32>, LogError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .auto_limit()
+    }
+
+    pub fn set_attachment_auto_limit(&self, mib: Option<u32>) -> Result<(), NodeError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .set_auto_limit(mib)?;
+        self.queue_approved_incomplete_files();
+        Ok(())
+    }
+
     pub fn set_attachment_global_auto(&self, auto: bool) -> Result<(), NodeError> {
         self.attachment_consent
             .lock()
@@ -573,7 +629,13 @@ mod tests {
         use ReceiveClass::{Attachment, Automatic, Video};
         use ReceiveDecision::{Accepted, Declined};
         let failed = || Err(LogError::StaleCursor);
-        for class in [Attachment, Video] {
+        for class in [
+            Attachment {
+                group: None,
+                size: 1,
+            },
+            Video { group: None },
+        ] {
             assert!(matches!(
                 class.resolve_with(None, failed),
                 Err(LogError::StaleCursor)

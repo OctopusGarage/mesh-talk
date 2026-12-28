@@ -1584,7 +1584,7 @@
     "retentionConfirm": "刪除較早的歷史記錄",
     "retentionBackupFirst": "先建立備份",
     "devicePresetCustom": "自訂 · 已個別調整",
-    "attachmentOverrides": "各個對話可在其附件設定中覆寫此預設接收方式。",
+    "attachmentOverrides": "私訊和群組可分別設定接收方式。獲准接收的檔案會儲存至下載資料夾。",
     "refreshFailed": "變更已儲存，但無法重新載入目前值：{{error}}。請重新載入設定以確認。",
     "reload": "重新載入設定",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "無法更新附件接收決定：{{error}}",
     "globalReceiveMode": "接收檔案和資料夾",
     "receiveAction": "檔案接收",
-    "contactReceiveMode": "來自此聯絡人的檔案和資料夾",
+    "contactReceiveMode": "此私訊中的檔案和資料夾",
     "contactSettings": "聯絡人設定",
     "receiveModeDesc": "選擇是否自動開始傳輸附件。圖片和訊息仍會正常接收。",
-    "contactReceiveDesc": "此聯絡人的設定優先於全域設定。",
+    "contactReceiveDesc": "此設定僅適用於目前的私訊。",
     "receiveInherit": "使用全域設定",
     "receiveAsk": "接收前詢問",
     "receiveAuto": "自動接收",
@@ -1834,7 +1834,11 @@
     "noTextFound": "未發現文字",
     "textRecognitionFailed": "文字辨識失敗，請重試",
     "copyAllText": "複製全部文字",
-    "videoPolicy": "影片使用獨立設定，即使檔案需要確認也適用。對個別聯絡人設定先詢問，也會停止自動接收其影片。"
+    "groupReceiveMode": "此群組中的檔案和資料夾",
+    "groupReceiveDesc": "此設定適用於你接收的所有群組成員的附件。使用全域設定時，升級前為特定傳送者設定的「先詢問」仍然有效。",
+    "autoLimit": "自動接收大小上限",
+    "autoLimitHint": "超過上限的檔案和資料夾需要確認，即使該對話已開啟自動接收。",
+    "videoPolicy": "影片有獨立的接收設定。若在某個私訊或群組中選擇「先詢問」，該對話的影片也需要確認。"
   },
   "linkDevice": {
     "phone": "連接手機",

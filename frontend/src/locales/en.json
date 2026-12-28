@@ -1584,7 +1584,7 @@
     "retentionConfirm": "Delete older history",
     "retentionBackupFirst": "Create a backup first",
     "devicePresetCustom": "Custom · adjusted individually",
-    "attachmentOverrides": "Individual conversations can override this receiving default from their attachment settings.",
+    "attachmentOverrides": "Private chats and groups have separate receiving settings. Approved files save to your download folder.",
     "refreshFailed": "The change was saved, but its current value could not be reloaded: {{error}}. Reload settings to confirm.",
     "reload": "Reload settings",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "Couldn't update attachment approval: {{error}}",
     "globalReceiveMode": "Receive files and folders",
     "receiveAction": "Receive files",
-    "contactReceiveMode": "Files and folders from this contact",
+    "contactReceiveMode": "Files and folders in this private chat",
     "contactSettings": "Contact settings",
     "receiveModeDesc": "Choose whether attachments start transferring automatically. Images, stickers, and messages arrive normally.",
-    "contactReceiveDesc": "This contact's setting overrides the global default.",
+    "contactReceiveDesc": "This choice applies only to this private chat.",
     "receiveInherit": "Use global setting",
     "receiveAsk": "Ask before receiving",
     "receiveAuto": "Receive automatically",
@@ -1834,7 +1834,11 @@
     "noTextFound": "No text found",
     "textRecognitionFailed": "Text recognition failed. Try again.",
     "copyAllText": "Copy all text",
-    "videoPolicy": "Video uses this separate setting even when files require approval. Asking first for a specific contact also stops automatic video reception from them."
+    "groupReceiveMode": "Files and folders in this group",
+    "groupReceiveDesc": "This controls what you receive from all members. When using the global setting, earlier requests to ask for specific senders still apply.",
+    "autoLimit": "Automatic file size limit",
+    "autoLimitHint": "Larger files and folders need approval, even in chats set to receive automatically.",
+    "videoPolicy": "Videos use a separate setting. Choosing Ask in a private chat or group also stops automatic video reception there."
   },
   "linkDevice": {
     "phone": "Link a phone",

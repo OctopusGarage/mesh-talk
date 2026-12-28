@@ -4590,6 +4590,32 @@ mod indexed_file_payload_tests {
     }
 
     #[test]
+    fn automatic_export_requires_current_consent_for_new_publication_only() {
+        for phase in [None, Some("prepared"), Some("renamed"), Some("published")] {
+            let profile = tempfile::tempdir().unwrap();
+            let downloads = tempfile::tempdir().unwrap();
+            let (node, file) = retained_file(profile.path(), 1);
+            node.set_attachment_global_auto(true).unwrap();
+            if phase.is_some() {
+                export::INTERRUPT.set(phase);
+                assert!(
+                    node.save_automatic_download("alice", file, downloads.path())
+                        .is_err()
+                );
+            }
+            *node.roster.lock().unwrap() = Default::default();
+            assert_eq!(node.attachment_consent_status(file).unwrap(), None);
+            let result = node.save_automatic_download("alice", file, downloads.path());
+            let published = matches!(phase, Some("renamed" | "published"));
+            assert_eq!(result.is_ok(), published, "{phase:?}: {result:?}");
+            assert_eq!(downloads.path().join("retained.bin").exists(), published);
+            if phase.is_none() {
+                assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+            }
+        }
+    }
+
+    #[test]
     fn automatic_export_recovers_each_durable_boundary_after_reopening() {
         for phase in ["planned", "prepared", "renamed", "published", "reclaimed"] {
             let profile = tempfile::tempdir().unwrap();
@@ -4598,12 +4624,8 @@ mod indexed_file_payload_tests {
             node.set_attachment_global_auto(true).unwrap();
             let (ed, x) = node.identity.secret_bytes();
             let account = node.account.secret_bytes();
-            let proof = Announce::new_with_account(
-                &DeviceIdentity::generate(),
-                &Account::generate(),
-                "source",
-                4000,
-            );
+            let (_, _, _, author) = node.incoming_offer(file, None, None).unwrap().unwrap();
+            let proof = node.historical_author(&author.ed25519_pub).unwrap();
             export::INTERRUPT.set(Some(phase));
             assert!(
                 node.save_automatic_download("alice", file, downloads.path())

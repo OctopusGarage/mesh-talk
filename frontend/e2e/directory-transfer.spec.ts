@@ -74,6 +74,7 @@ test("received folder waits until ready and automatically extracts through save-
           done: win.__folderReady ? 2 : 1,
           total: 2,
           ready: win.__folderReady,
+          consent: "accepted",
         }));
       if (cmd === "save_file_to_dir") {
         win.__folderSave = {

@@ -569,13 +569,26 @@ preference while making it inactive. See [privacy controls](privacy-controls.md)
 
 ## Receiving and saving files
 
-Receiving approval and destination are separate decisions. The receiving default
-chooses whether attachment transfers need consent. A conversation's attachment
-settings can override that default. The download destination chooses where files
-are saved; it does not grant transfer consent. After an accepted attachment has
-finished transferring, the desktop saves it automatically to the configured
-folder (or the system Downloads folder). Completed file cards reveal the local
-copy; a failed write provides a retry action.
+The default for ordinary files and folders is **Ask before receiving**.
+Preferences belong to the active account on this device. A private chat
+override applies only to that contact's direct messages. Each group has its
+own override for all senders. With **Use global setting**, a group also honors
+pre-upgrade requests to ask for particular senders. A new private chat edit
+has no effect on groups. Explicitly selecting a group policy replaces this
+fallback until the group returns to inheritance.
+
+The automatic size limit applies to each file or folder in private chats and
+groups, including those set to receive automatically. Choices are 10, 50, 100
+or 500 MiB, inclusive, or **All sizes** by default. Use the original size in
+the manifest. The latest explicit decision for a transfer takes precedence.
+Chat videos use their own switch and size limit. An explicit chat setting to
+ask also requires approval for videos. Inline images, voice messages and
+Message Yourself keep their separate rules.
+
+Choosing a download folder does not grant transfer consent. After an accepted
+attachment finishes transferring, the desktop saves it automatically to the
+configured folder or the system Downloads folder. Completed file cards reveal
+the local copy. A failed write provides a retry action.
 
 An unavailable receiving policy displays an unknown state with Retry. It does
 not show an assumed Ask/Automatic choice as the persisted setting.

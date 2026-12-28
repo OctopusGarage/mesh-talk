@@ -4646,6 +4646,11 @@ does not identify the authorized device. The [temporary chat transition test](..
 keeps both siblings eligible and accepts on the signed invitation target.
 
 Retained attachment bytes and a committed offer do not establish receive consent.
+Exercise the same sender in private and group contexts through the
+[group delivery fixture](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs).
+Check pending status, ingress and signed replies together. For automatic
+exports, remove author evidence both before and after publication. Only an
+already published, verified object may recover a receipt without approval.
 Before testing export publication or recovery, record acceptance through the
 normal receive decision path. When a case injects a failure after publication,
 assert the intended failure reason or the published output so an earlier consent

@@ -1584,7 +1584,7 @@
     "retentionConfirm": "删除较早的历史记录",
     "retentionBackupFirst": "先创建备份",
     "devicePresetCustom": "自定义 · 已单独调整",
-    "attachmentOverrides": "各个会话可在其附件设置中覆盖此默认接收方式。",
+    "attachmentOverrides": "私聊和群聊可分别设置接收方式。获准接收的文件会保存到下载目录。",
     "refreshFailed": "更改已保存，但无法重新加载当前值：{{error}}。请重新加载设置以确认。",
     "reload": "重新加载设置",
     "sections": {
@@ -1774,10 +1774,10 @@
     "approvalFailed": "无法更新附件接收决定：{{error}}",
     "globalReceiveMode": "接收文件和文件夹",
     "receiveAction": "文件接收",
-    "contactReceiveMode": "来自此联系人的文件和文件夹",
+    "contactReceiveMode": "此私聊中的文件和文件夹",
     "contactSettings": "联系人设置",
     "receiveModeDesc": "选择是否自动开始传输附件。图片和消息仍会正常接收。",
-    "contactReceiveDesc": "此联系人的设置优先于全局设置。",
+    "contactReceiveDesc": "此设置仅对当前私聊生效。",
     "receiveInherit": "使用全局设置",
     "receiveAsk": "接收前询问",
     "receiveAuto": "自动接收",
@@ -1834,7 +1834,11 @@
     "noTextFound": "未发现文字",
     "textRecognitionFailed": "文字识别失败，请重试",
     "copyAllText": "复制全部文字",
-    "videoPolicy": "视频使用单独设置，即使文件需要确认也适用。若对某个联系人设置先询问，也不会自动接收对方的视频。"
+    "groupReceiveMode": "此群中的文件和文件夹",
+    "groupReceiveDesc": "此设置仅影响你在本群接收的附件，对所有发送者生效。使用全局设置时，升级前为特定发送者设置的「接收前询问」仍然有效。",
+    "autoLimit": "自动接收大小上限",
+    "autoLimitHint": "超出上限的文件和文件夹需要确认，即使该会话已开启自动接收。",
+    "videoPolicy": "视频有独立的接收设置。若在某个私聊或群聊中选择「接收前询问」，该会话的视频也需要确认。"
   },
   "linkDevice": {
     "phone": "连接手机",

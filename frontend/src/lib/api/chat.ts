@@ -817,10 +817,10 @@ export const chat = {
       },
     ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
-  attachmentReceivePolicy: (account?: string) =>
+  attachmentReceivePolicy: (account?: string, group?: string) =>
     invoke<import("../types").AttachmentReceivePolicy>(
       "attachment_receive_policy",
-      { account: account ?? null },
+      { account: account ?? null, group: group ?? null },
     ),
   setAttachmentGlobalAuto: (auto: boolean) =>
     invoke<void>("set_attachment_global_auto", { auto }),
@@ -828,6 +828,10 @@ export const chat = {
     invoke<void>("set_attachment_global_auto", { auto, video: true }),
   setAttachmentContactAuto: (account: string, auto: boolean | null) =>
     invoke<void>("set_attachment_contact_auto", { account, auto }),
+  setAttachmentGroupAuto: (group: string, auto: boolean | null) =>
+    invoke<void>("set_attachment_group_auto", { group, auto }),
+  setAttachmentAutoLimit: (mib: number | null) =>
+    invoke<void>("set_attachment_auto_limit", { mib }),
   decideAttachment: (fileConv: string, accept: boolean) =>
     invoke<void>("decide_attachment", { fileConv, accept }),
   saveFileToDir: (

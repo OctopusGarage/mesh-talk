@@ -727,9 +727,16 @@ export function ConversationView() {
 
   const more = (verify: React.ReactNode, settings?: React.ReactElement) =>
     !isPersonal &&
-    (settings || recipient || (owner && myAccountId && !readOnly)) ? (
+    (settings ||
+      recipient ||
+      (isChannel && !readOnly) ||
+      (owner && myAccountId && !readOnly)) ? (
       <ConversationMore key={conversationScope} triggerRef={moreTrigger}>
-        {recipient && <AttachmentReceiveSettings account={recipient.account} />}
+        {active.kind === "channel"
+          ? !readOnly && <AttachmentReceiveSettings group={active.id} />
+          : recipient && (
+              <AttachmentReceiveSettings account={recipient.account} />
+            )}
         {owner && myAccountId && !readOnly && (
           <CloseMore asChild>
             <Button
