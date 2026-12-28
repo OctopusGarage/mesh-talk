@@ -1545,6 +1545,7 @@
             "pinned_private_probe_keeps_routes_without_online_presence_or_new_grants",
             "private_probe_does_not_multiply_handshakes_for_one_devices_cached_addresses",
             "invisible_cached_group_routes_do_not_hydrate_stamp_inputs",
+            "account_maintenance_resolves_live_and_cached_members_in_one_pass",
             "personal_message_caches_new_sibling_binding_before_enqueue",
             "private_probe_refreshes_public_presence_before_its_lease_expires",
             "failed_private_probe_is_paced_but_replaced_route_is_immediately_eligible",

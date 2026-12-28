@@ -3557,6 +3557,10 @@ snapshot winner excludes its cached fallback. Multiple IPs share one decision
 within that lookup. Recheck after eviction or policy changes. Exercise
 `invisible_cached_group_routes_do_not_hydrate_stamp_inputs` with a live winner
 and a cached fallback, and keep alternate addresses available to the dialer.
+When the consumer already checks every candidate for membership, include
+fallback devices in the same pass. Preserve the distinction between an
+optional hint and a required decision on a partial read. Exercise both
+origins with `account_maintenance_resolves_live_and_cached_members_in_one_pass`.
 
 Filter impossible candidates before canonical history or protection projection;
 an empty attachment query must not build an unrelated history index. Keep current

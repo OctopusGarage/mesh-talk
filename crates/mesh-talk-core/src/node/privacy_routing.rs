@@ -216,7 +216,9 @@ impl Node {
         self.cached_routing_peers_for(CachedRoutes::AllAddresses)
     }
 
-    fn cached_routing_peers_for(&self, selection: CachedRoutes<'_>) -> Vec<PeerRecord> {
+    // These are private candidates, not authorized routes. Release the policy
+    // and proof guard before either caller consults current group membership.
+    fn cached_routing_candidates(&self, selection: CachedRoutes<'_>) -> Vec<(bool, PeerRecord)> {
         // The pinned dial selects among all verified endpoints. The routing
         // winner and its authority are per device, independent of IP count.
         let (user_id, addresses_per_device) = match selection {
@@ -233,7 +235,7 @@ impl Node {
         let Some(state) = guard.as_ref() else {
             return Vec::new();
         };
-        let candidates: Vec<_> = state
+        state
             .routes
             .device_routes_for(user_id)
             .filter(|(public, _)| {
@@ -266,11 +268,11 @@ impl Node {
                     },
                 ))
             })
-            .collect();
-        // No policy/proof guard while consulting the joined-channel book. The
-        // eventual pinned dial independently rechecks current admission.
-        drop(guard);
-        candidates
+            .collect()
+    }
+
+    fn cached_routing_peers_for(&self, selection: CachedRoutes<'_>) -> Vec<PeerRecord> {
+        self.cached_routing_candidates(selection)
             .into_iter()
             .filter_map(|(account_allowed, peer)| {
                 (account_allowed
@@ -285,6 +287,58 @@ impl Node {
                 .then_some(peer)
             })
             .collect()
+    }
+
+    /// Capability maintenance already requires a shared group or departure
+    /// for every non-sibling. Resolve live and fallback candidates together.
+    pub(in crate::node) fn account_maintenance_peers(
+        &self,
+    ) -> Result<Vec<PeerRecord>, crate::eventlog::LogError> {
+        let live = self
+            .roster
+            .lock()
+            .expect("roster lock not poisoned")
+            .peers();
+        // Even a live post office shadows an older ordinary route.
+        let winners = live.iter().map(|peer| peer.public.user_id()).collect();
+        let cached = self.cached_routing_candidates(CachedRoutes::MissingFrom(&winners));
+        let account = self.account_id();
+        let mut unresolved = std::collections::HashMap::new();
+        let mut peers = Vec::with_capacity(live.len() + cached.len());
+        for (required, peer) in live.into_iter().map(|peer| (true, peer)).chain(cached) {
+            if peer.post_office {
+                continue;
+            }
+            if peer.account_id.as_deref() != Some(account.as_str()) {
+                unresolved.insert((peer.public.ed25519_pub, peer.public.x25519_pub), required);
+            }
+            peers.push(peer);
+        }
+        if unresolved.is_empty() {
+            return Ok(peers);
+        }
+        let scan = self.visit_shared_group_members(|members| {
+            for member in members {
+                unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
+            }
+            unresolved.is_empty()
+        });
+        // Live and account-allowed routes require a complete decision. An
+        // unproven private fallback alone was never an admitted route. Defer
+        // it on error without granting a departure from a partial scan.
+        let complete = match scan {
+            Ok(_) => true,
+            Err(error) if unresolved.values().any(|required| *required) => return Err(error),
+            Err(_) => {
+                log::warn!("cached group routes deferred during account maintenance");
+                false
+            }
+        };
+        peers.retain(|peer| {
+            !unresolved.contains_key(&(peer.public.ed25519_pub, peer.public.x25519_pub))
+                || (complete && self.group_departure_peer(&peer.public))
+        });
+        Ok(peers)
     }
 
     pub(in crate::node) fn routing_peers(&self) -> Vec<PeerRecord> {

@@ -505,30 +505,7 @@ impl Node {
             {
                 work.eligibility_reads += 1;
             }
-            let mut peers = self.routing_peers();
-            // Capability maintenance serves existing group relationships and siblings,
-            // not every discovery entry. Unrelated probes compete with ordinary DMs
-            // and must not initiate a pull connection before contact authorization.
-            peers.retain(|peer| !peer.post_office);
-            let account = self.account_id();
-            let mut unresolved: std::collections::HashSet<_> = peers
-                .iter()
-                .filter(|peer| peer.account_id.as_deref() != Some(account.as_str()))
-                .map(|peer| (peer.public.ed25519_pub, peer.public.x25519_pub))
-                .collect();
-            if !unresolved.is_empty() {
-                self.visit_shared_group_members(|members| {
-                    for member in members {
-                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
-                    }
-                    unresolved.is_empty()
-                })?;
-                peers.retain(|peer| {
-                    !unresolved.contains(&(peer.public.ed25519_pub, peer.public.x25519_pub))
-                        || peer.account_id.as_deref() == Some(account.as_str())
-                        || self.group_departure_peer(&peer.public)
-                });
-            }
+            let mut peers = self.account_maintenance_peers()?;
             work.peers
                 .retain(|_, value| peers.iter().any(|peer| peer.public == value.public));
             peers.sort_unstable_by_key(|peer| peer.public.user_id());
@@ -3272,6 +3249,89 @@ mod tests {
             counts,
             "a scheduling stamp must not authorize raw cached hints"
         );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_resolves_live_and_cached_members_in_one_pass() {
+        let group = Group::new().await;
+        let node = &group.nodes[0];
+        let first = &group.nodes[1];
+        let second = &group.nodes[3];
+        let channel = node
+            .create_channel(
+                "shared routes",
+                vec![first.identity.public(), second.identity.public()],
+            )
+            .await
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+        node.configure_privacy(
+            &group._dir.path().join("0"),
+            "pw",
+            &node.signed_announce("owner", 1),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        node.set_invisible(true).await.unwrap();
+        *node.roster.lock().unwrap() = Roster::default();
+        {
+            let mut state = node.privacy.state.write().unwrap();
+            let state = state.as_mut().unwrap();
+            for peer in [first, second] {
+                let proof = peer.signed_announce("cached member", 47475);
+                state.proofs.record(&proof).unwrap();
+                state
+                    .routes
+                    .record(&proof.public(), Ipv4Addr::LOCALHOST.into())
+                    .unwrap();
+            }
+        }
+        assert!(!node.known_account_allowed(&first.identity.public()));
+        assert!(!node.known_account_allowed(&second.identity.public()));
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1, "share the signed membership read");
+        assert_eq!(peers.len(), 2);
+        for peer in [first, second] {
+            assert!(peers.iter().any(|p| p.public == peer.identity.public()));
+        }
+
+        // The live relay shadows its old cached route. The unrelated device
+        // shares an account with first but has no group grant of its own.
+        let relay = Announce::new_post_office_with_account(
+            &second.identity,
+            &second.account,
+            "relay",
+            47476,
+        );
+        let other = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &first.account,
+            "non-member",
+            47477,
+        );
+        {
+            let mut roster = node.roster.lock().unwrap();
+            for proof in [&relay, &other] {
+                roster.update(proof, Ipv4Addr::LOCALHOST.into(), &node.user_id());
+            }
+        }
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1);
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].public, first.identity.public());
+
+        node.roster
+            .lock()
+            .unwrap()
+            .forget(&second.identity.public());
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1);
+        assert_eq!(peers.len(), 2, "check the fallback again after eviction");
+        assert!(peers.iter().any(|p| p.public == second.identity.public()));
     }
 
     #[tokio::test]

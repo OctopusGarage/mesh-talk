@@ -3065,6 +3065,16 @@ can still require a new local selection.
 
 ### Account channel invalidations
 
+Within one eligibility turn, merge live and cached devices before checking
+shared membership. Retain roster precedence even for post offices. Skip the
+scan when only siblings remain. Resolve both device keys with one shared
+preparation allowance. Two cached members of one current group require one
+state decode, including when an unrelated live device shares a member's
+account. Defer unresolved private hints on error. Propagate incomplete
+required decisions to the usual retry owner. No membership decision
+survives the turn or replaces pinned dial authorization. Exercise
+`account_maintenance_resolves_live_and_cached_members_in_one_pass`.
+
 Before an existing retry or refresh deadline, notification handling may
 reuse the repository's last committed source and destructive revisions.
 Copy the pair before trying the leased writer's in-memory epoch check.

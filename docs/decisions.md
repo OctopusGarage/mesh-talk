@@ -49,7 +49,11 @@ and keeps the existing first-failure workflow as the only automated retry owner.
 A cached device can have eight IPs. Merge it once, only when the captured
 roster or persisted snapshot has no winner for its ID. Verify the full device
 binding and current permissions on fallback. The pinned dial still owns
-endpoint selection. See the [routing limits](performance-requirements.md).
+endpoint selection. During account maintenance, resolve all remaining
+non-sibling devices in the same signed membership pass. A private fallback
+without account permission is deferred on an incomplete read. An unresolved
+live or account-allowed peer still requires a retry.
+See the [routing limits](performance-requirements.md).
 
 ## Distinguish live sends from journal recovery
 
