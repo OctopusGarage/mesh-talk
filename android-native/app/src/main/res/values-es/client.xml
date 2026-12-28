@@ -268,4 +268,12 @@
     <string name="discovery_read_error">No se pudo leer el ajuste. La detección automática está desactivada.</string>
     <string name="discovery_reset">Volver a la detección manual</string>
     <string name="discovery_save_error">No se pudo guardar el ajuste de detección. Revísalo antes de volver a iniciar sesión.</string>
+    <string name="copy_messages">Copiar texto</string>
+    <string name="copy_selected">Copiar (%1$d)</string>
+    <string name="copy_detail">Otras aplicaciones pueden leer el portapapeles. Los mensajes se copiarán en el orden del chat.</string>
+    <string name="copy_done">Texto copiado</string>
+    <string name="copy_failed">No se pudo copiar. Revisa los mensajes o selecciona menos.</string>
+    <string name="code_format">Formatear como código</string>
+    <string name="code_remove">Quitar formato de código</string>
+    <string name="code_label">Código</string>
 </resources>

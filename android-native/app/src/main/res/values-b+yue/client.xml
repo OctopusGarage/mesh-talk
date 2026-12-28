@@ -268,4 +268,12 @@
     <string name="discovery_read_error">讀唔到設定，已關閉自動搜尋。</string>
     <string name="discovery_reset">恢復手動搜尋</string>
     <string name="discovery_save_error">儲存唔到附近搜尋設定。請喺下次登入前檢查。</string>
+    <string name="copy_messages">複製文字</string>
+    <string name="copy_selected">複製 (%1$d)</string>
+    <string name="copy_detail">其他應用程式可能讀到系統剪貼簿。訊息會按聊天次序複製。</string>
+    <string name="copy_done">已複製文字</string>
+    <string name="copy_failed">複製唔到，請檢查訊息或揀少啲。</string>
+    <string name="code_format">設為程式碼片段</string>
+    <string name="code_remove">移除程式碼格式</string>
+    <string name="code_label">程式碼</string>
 </resources>

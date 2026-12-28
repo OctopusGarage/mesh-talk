@@ -187,6 +187,12 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
     assert!(peer.inbox().unwrap().new_alerts.is_empty());
     assert_eq!(unread(), 1);
     assert!(peer.group_history(group.clone(), None).unwrap().messages[0].unread);
+    assert_eq!(
+        peer.copy_messages(group.clone(), None, vec![reply_to.clone()])
+            .unwrap(),
+        ["Mont Blanc"]
+    );
+    assert_eq!(unread(), 1);
     let matches = peer
         .find_group_messages(group.clone(), "BLANC".into())
         .unwrap();
@@ -305,6 +311,10 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
                     .any(|m| m.id == reply_to && m.recalled && m.text.is_empty())
             })
     });
+    assert!(
+        peer.copy_messages(group.clone(), None, vec![reply_to.clone()])
+            .is_err()
+    );
     assert!(
         peer.find_group_messages(group.clone(), "Blanc".into())
             .unwrap()

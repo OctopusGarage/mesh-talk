@@ -21,7 +21,8 @@ internal fun pickerStart(ids: List<String>, initial: String) = (ids.indexOf(init
 @Composable
 internal fun MessagePicker(
     initial: String, rows: List<Message>, close: () -> Unit,
-    title: Int = R.string.favorite_many, confirm: Int = R.string.favorite_selected, save: (Set<String>) -> Unit,
+    title: Int = R.string.favorite_many, confirm: Int = R.string.favorite_selected,
+    detail: Int? = null, busy: Boolean = false, save: (Set<String>) -> Unit,
 ) {
     val options = rows.filterNot { it.unavailable }
     var selected by remember(initial) { mutableStateOf(setOf(initial)) }
@@ -37,6 +38,10 @@ internal fun MessagePicker(
         title = { Text(stringResource(title)) },
         text = {
             Column {
+                detail?.let {
+                    Text(stringResource(it), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 8.dp))
+                }
                 if (!allowed && selected.isNotEmpty()) {
                     Text(stringResource(R.string.favorite_selection_changed), color = MaterialTheme.colorScheme.error)
                 }
@@ -45,7 +50,7 @@ internal fun MessagePicker(
                         val checked = row.id in selected
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .toggleable(checked, role = Role.Checkbox) {
+                                .toggleable(checked, enabled = !busy, role = Role.Checkbox) {
                                     selected = if (it) selected + row.id else selected - row.id
                                 }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -59,7 +64,7 @@ internal fun MessagePicker(
             }
         },
         confirmButton = {
-            TextButton(enabled = allowed, onClick = { save(selected) }) {
+            TextButton(enabled = allowed && !busy, onClick = { save(selected) }) {
                 Text(stringResource(confirm, selected.size))
             }
         },

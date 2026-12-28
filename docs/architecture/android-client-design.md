@@ -787,6 +787,39 @@ steps. A pending page cannot contribute counts. Restart a stale cursor
 once, then offer explicit continuation or retry. Release results on
 window, revision, account or session changes. No timer owns this query.
 
+### Copy messages and format code
+
+Tap or long-press ordinary text in a private conversation, Message Yourself
+or a permanent group. **Copy text** starts with that message checked.
+Select other messages in the current window and confirm the system
+clipboard handoff. Pause visible reads behind the picker. Leaving the
+conversation or dismissing the picker cancels outstanding work.
+
+The [selection adapter](../../crates/mesh-talk-mobile-ffi/src/chat/selection.rs)
+also serves Favorites and forwarding. On confirmation resolve logical IDs
+in the current window, in history order. Reject duplicate or missing IDs,
+inactive membership, temporary groups and any unavailable row. Copy
+additionally excludes timed text. Never substitute a preview, saved
+snapshot, quote, call, attachment or forwarded record. Cap the entire
+UTF-8 selection at 128 KiB including one newline between messages.
+Resolve it once on the existing session dispatcher. Recheck the foreground
+session, conversation, anchor and visible selection before writing.
+There is no clipboard reader, expiry worker, second draft or retained
+selection after leaving the picker.
+
+Mark plain text [sensitive](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#sensitive-content)
+before handing it to Android. The flag limits previews. Other apps can
+still receive clipboard content. Always show the confirmation and let
+Android own the clip after the write. Use system copy feedback on API 33
+and later and an in-app acknowledgement on earlier releases.
+
+The composer code button wraps the current draft or removes whole-message
+fences. Keep the reply target and the existing 8 KiB text limit including
+fences. Follow the [desktop grammar](../../frontend/src/lib/codeBlock.ts)
+for optional language tags and longer fences around embedded backticks.
+Render the body as literal monospaced text. Copy it without the fence or
+language tag. Leave prose containing partial or multiple blocks unchanged.
+
 ### Save and browse Favorites
 
 Save one message or a group of texts from one conversation window. The
@@ -819,7 +852,7 @@ route. A draft alone cannot establish a recipient. Only an active member
 can forward into or out of a group. Pause visible reads behind every step.
 
 The [Android adapter](../../crates/mesh-talk-mobile-ffi/src/chat/forwarding.rs)
-shares the Favorites selection check. Require every selected logical ID
+shares the [text selection check](#copy-messages-and-format-code). Require every selected logical ID
 exactly once in a window of up to 49 rows, re-read it in transcript order
 and reject missing, protected, expired, recalled and unsupported messages.
 Only pass identifiers to [Core](../../crates/mesh-talk-core/src/node/forwarding.rs).

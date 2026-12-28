@@ -268,4 +268,12 @@
     <string name="discovery_read_error">無法讀取設定，自動探索已關閉。</string>
     <string name="discovery_reset">恢復手動探索</string>
     <string name="discovery_save_error">無法儲存附近探索設定。請在下次登入前檢查。</string>
+    <string name="copy_messages">複製文字</string>
+    <string name="copy_selected">複製 (%1$d)</string>
+    <string name="copy_detail">其他應用程式可能讀取系統剪貼簿。訊息將依聊天順序複製。</string>
+    <string name="copy_done">已複製文字</string>
+    <string name="copy_failed">複製失敗，請檢查訊息或減少選取數量。</string>
+    <string name="code_format">設為程式碼片段</string>
+    <string name="code_remove">移除程式碼格式</string>
+    <string name="code_label">程式碼</string>
 </resources>

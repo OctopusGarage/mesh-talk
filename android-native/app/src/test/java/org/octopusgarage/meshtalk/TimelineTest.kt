@@ -37,6 +37,16 @@ class TimelineTest {
         emptyList(), false, false, ids.isEmpty(), 0uL,
     )
 
+    @Test fun clipboardOnlyOffersOrdinaryRetainedText() {
+        val row = page("one").messages.single()
+        assertTrue(row.copyable())
+        assertFalse(row.copy(unavailable = true).copyable())
+        assertFalse(row.copy(recalled = true).copyable())
+        assertFalse(row.copy(expiresInMs = 100uL).copyable())
+        assertFalse(row.copy(forwardedCount = 1u).copyable())
+        assertFalse(row.copy(text = "").copyable())
+    }
+
     @Test fun callLinesDoNotBecomeMessagesOrMoveSearchTargets() {
         val source = page("a", "b")
         val messages = source.messages.mapIndexed { index, message ->

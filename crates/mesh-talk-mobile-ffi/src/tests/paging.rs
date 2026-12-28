@@ -2,6 +2,54 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn copy_rechecks_the_entire_window_in_history_order_without_saving_a_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Alice");
+    let account = phone.identity().unwrap().account_id;
+    let send = |n, text| {
+        phone
+            .send(account.clone(), text, None, format!("{n:064x}"))
+            .unwrap()
+    };
+    let first = send(1, "First\nline".into());
+    let last = send(2, "Last".into());
+    let ids = vec![last.clone(), first.clone()];
+    let copy = |ids| phone.copy_messages(account.clone(), Some(first.clone()), ids);
+    assert_eq!(copy(ids.clone()).unwrap(), ["First\nline", "Last"]);
+    assert!(copy(vec![]).is_err());
+    assert!(copy(vec![first.clone(); 2]).is_err());
+    assert!(copy(vec![last.clone(), "aa".repeat(32)]).is_err());
+    assert!(
+        phone
+            .copy_messages("ab".repeat(16), None, ids.clone())
+            .is_err()
+    );
+    phone.erase_local_text(account.clone(), last).unwrap();
+    assert!(copy(ids).is_err());
+    assert!(phone.favorites(String::new(), 0).unwrap().items.is_empty());
+    let mut large = Vec::new();
+    for n in 3..19 {
+        large.push(send(n, "語".repeat(2730) + "ab"));
+    }
+    // Sixteen 8 KiB messages fit only without the separators.
+    assert!(
+        phone
+            .copy_messages(account.clone(), None, large.clone())
+            .is_err()
+    );
+    large.pop();
+    assert_eq!(
+        phone
+            .copy_messages(account.clone(), None, large)
+            .unwrap()
+            .len(),
+        15
+    );
+    phone.lock().unwrap();
+    assert!(copy(vec![first.clone()]).is_err());
+}
+
+#[test]
 fn erase_is_local_bound_to_exact_history_and_preserves_drafts_and_favorites() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Alice");

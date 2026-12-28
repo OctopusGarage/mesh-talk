@@ -57,7 +57,7 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 @Composable
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
-    files: AttachmentController, online: Boolean,
+    files: AttachmentController, clipboard: MessageClipboard, online: Boolean,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -74,6 +74,7 @@ internal fun GroupChat(
     var saving by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Int?>(null) }
     var picking by remember(info?.role) { mutableStateOf<String?>(null) }
+    var copying by remember(info?.role, page.anchor) { mutableStateOf<String?>(null) }
     var forwardingId by remember(info?.role) { mutableStateOf<String?>(null) }
     var record by remember(ui.id, info?.role) { mutableStateOf<String?>(null) }
     var recalling by remember(info?.role) { mutableStateOf<String?>(null) }
@@ -85,6 +86,9 @@ internal fun GroupChat(
                 notice = if (groups.favorite(info.id, page.anchor, ids)) R.string.favorite_saved else R.string.favorite_error
             } finally { saving = false }
         }
+    }
+    copying?.let { initial ->
+        CopyPicker(initial, checkNotNull(ui.id), page, visible, clipboard, { copying = null }) { notice = it }
     }
     picking?.let { initial ->
         MessagePicker(initial, visible, close = { picking = null }) { ids ->
@@ -116,7 +120,8 @@ internal fun GroupChat(
     var searching by remember(info?.role) { mutableStateOf(false) }
 
     if (info?.role?.readable == true && available && !searching && !menu && !members && record == null &&
-        confirm == null && !reload && picking == null && forwardingId == null && recalling == null && page.messages.any { it.unread }) {
+        confirm == null && !reload && picking == null && copying == null && forwardingId == null &&
+        recalling == null && page.messages.any { it.unread }) {
         VisibleReads(info.id, page, list, groups::markVisible)
     }
 
@@ -218,6 +223,7 @@ internal fun GroupChat(
                         react = if (info.role.active) ({ emoji, remove -> groups.react(row.id, emoji, remove) }) else null,
                         recall = if (info.role.active) ({ recalling = row.id }) else null,
                         pick = if (info.role.active && info.temporary == null) ({ picking = row.id }) else null,
+                        copy = if (info.role.active && info.temporary == null) ({ copying = row.id }) else null,
                         favorite = if (info.role.active && info.temporary == null) ({ favorite(setOf(row.id)) }) else null,
                         forward = if (info.role.active && info.temporary == null) ({ forwardingId = row.id }) else null,
                         reply = if (!row.unavailable && ui.editor != null && available)

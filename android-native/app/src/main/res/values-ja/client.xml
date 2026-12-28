@@ -268,4 +268,12 @@
     <string name="discovery_read_error">設定を読み取れないため、自動検出はオフです。</string>
     <string name="discovery_reset">手動検出に戻す</string>
     <string name="discovery_save_error">周辺の端末の検出設定を保存できませんでした。次のログイン前に確認してください。</string>
+    <string name="copy_messages">テキストをコピー</string>
+    <string name="copy_selected">コピー (%1$d)</string>
+    <string name="copy_detail">他のアプリがクリップボードを読み取る可能性があります。メッセージはチャット順にコピーされます。</string>
+    <string name="copy_done">コピーしました</string>
+    <string name="copy_failed">コピーできませんでした。内容を確認するか、選択数を減らしてください。</string>
+    <string name="code_format">コードとして書式設定</string>
+    <string name="code_remove">コード書式を解除</string>
+    <string name="code_label">コード</string>
 </resources>

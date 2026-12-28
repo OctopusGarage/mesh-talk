@@ -257,6 +257,26 @@ for the radio, power and process-lifetime results.
 | React on one device and recall on another. Page across the recalled message and open a saved copy. | Resolve the same logical ID with no original text in the timeline or quote. Keep the independent Favorite. |
 | Transfer ownership, remove a member or dissolve during catch-up. | Recheck account and group identity at confirmation. Old controls and stale drafts cannot authorize a new send. Retained history follows Core policy. |
 
+### Clipboard and code
+
+Exercise [text selection](../architecture/android-client-design.md#copy-messages-and-format-code)
+with `tests::paging::copy_rechecks`, `tests::linking::groups::`,
+`tests::linking::temporary::`, `ChatCodeTest`, `TimelineTest` and
+`NativeProfileTest.offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft`.
+
+1. Use synthetic data. Long-press a message. Dismiss the picker and check
+   that the previous clipboard is untouched. Confirm a reverse-order
+   selection. Check chat order, exact whitespace and the sensitive flag.
+   Check feedback below API 33 and on a current Android release.
+2. Recall, erase or expire a selected row on another device where
+   applicable. Repeat with lock, conversation change and membership loss
+   before confirmation. No stale or partial selection may reach the
+   clipboard. Verify that copying changes no unread count or shared draft.
+3. Exchange whole-message code with desktop in both directions. Include
+   indentation, embedded fences, non-ASCII input near the 8 KiB boundary
+   and mixed prose. Check the exact body on copy, the reply on send and
+   that disabling code formatting restores the draft.
+
 ### Discovery on sign-in
 
 Run `DiscoveryConsentTest` and `PhoneModelSwitchTest` for the

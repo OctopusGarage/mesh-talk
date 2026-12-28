@@ -105,6 +105,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-conversations-and-follow-replies"
           },
           {
+            "name": "Revalidate a complete selection before copying to the foreground clipboard. Exclude temporary or timed content and preserve desktop code bodies without changing shared drafts.",
+            "reference": "docs/architecture/android-client-design.md#copy-messages-and-format-code"
+          },
+          {
             "name": "Capture complete eligible text selections in Core, bind notes to logical IDs and require revision and writer identity on edits and deletion.",
             "reference": "docs/architecture/android-client-design.md#save-and-browse-favorites"
           },

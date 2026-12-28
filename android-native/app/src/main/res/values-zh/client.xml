@@ -268,4 +268,12 @@
     <string name="discovery_read_error">无法读取设置，自动发现已关闭。</string>
     <string name="discovery_reset">恢复手动发现</string>
     <string name="discovery_save_error">无法保存附近发现设置。请在下次登录前检查。</string>
+    <string name="copy_messages">复制文本</string>
+    <string name="copy_selected">复制 (%1$d)</string>
+    <string name="copy_detail">其他应用可能读取系统剪贴板。消息将按聊天顺序复制。</string>
+    <string name="copy_done">已复制文本</string>
+    <string name="copy_failed">复制失败，请检查消息或减少选择数量。</string>
+    <string name="code_format">设为代码片段</string>
+    <string name="code_remove">取消代码格式</string>
+    <string name="code_label">代码</string>
 </resources>

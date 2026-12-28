@@ -120,6 +120,10 @@ fn temporary_group_discloses_the_rule_before_join_and_disappears_on_early_close(
         .pop()
         .unwrap();
     assert!(
+        peer.copy_messages(group.clone(), None, vec![row.id.clone()])
+            .is_err()
+    );
+    assert!(
         peer.favorite_group_messages(group.clone(), None, vec![row.id])
             .is_err()
     );

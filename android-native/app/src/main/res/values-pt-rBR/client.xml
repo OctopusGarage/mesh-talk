@@ -268,4 +268,12 @@
     <string name="discovery_read_error">Não foi possível ler a configuração. A descoberta automática está desativada.</string>
     <string name="discovery_reset">Voltar à descoberta manual</string>
     <string name="discovery_save_error">Não foi possível salvar a configuração de descoberta. Confira antes de entrar novamente.</string>
+    <string name="copy_messages">Copiar texto</string>
+    <string name="copy_selected">Copiar (%1$d)</string>
+    <string name="copy_detail">Outros apps podem ler a área de transferência. As mensagens serão copiadas na ordem da conversa.</string>
+    <string name="copy_done">Texto copiado</string>
+    <string name="copy_failed">Falha ao copiar. Verifique as mensagens ou selecione menos.</string>
+    <string name="code_format">Formatar como código</string>
+    <string name="code_remove">Remover formatação de código</string>
+    <string name="code_label">Código</string>
 </resources>

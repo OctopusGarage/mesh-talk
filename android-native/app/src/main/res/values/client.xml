@@ -268,4 +268,12 @@
     <string name="discovery_read_error">Couldn’t read the saved setting. Automatic discovery is off.</string>
     <string name="discovery_reset">Reset to manual discovery</string>
     <string name="discovery_save_error">Couldn’t save the Nearby setting. Check it before signing in again.</string>
+    <string name="copy_messages">Copy text</string>
+    <string name="copy_selected">Copy (%1$d)</string>
+    <string name="copy_detail">Other apps may read the system clipboard. Messages will be copied in chat order.</string>
+    <string name="copy_done">Text copied</string>
+    <string name="copy_failed">Could not copy. Check the messages or select fewer.</string>
+    <string name="code_format">Format as code</string>
+    <string name="code_remove">Remove code formatting</string>
+    <string name="code_label">Code</string>
 </resources>

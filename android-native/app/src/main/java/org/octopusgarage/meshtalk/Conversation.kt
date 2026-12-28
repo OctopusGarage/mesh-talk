@@ -2,6 +2,7 @@ package org.octopusgarage.meshtalk
 
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +59,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     val active = ui.network == NetworkState.Active
     val online = peer.nearby && active
     val page = ui.timeline
+    var copying by remember(ui.lockGeneration, peer.accountId, page.anchor) { mutableStateOf<String?>(null) }
     val visible = visibleRows(page, phone::refreshTimeline)
     val calls = page.window?.calls.orEmpty()
     val rows = remember(visible, calls) { personalRows(visible, calls).asReversed() }
@@ -72,7 +75,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
     }
     if (!ui.loading && !page.busy && !detail && !searching && picking == null && forwarding == null &&
-        record == null && erasing == null && recalling == null && page.messages.any { it.unread }) {
+        record == null && copying == null && erasing == null && recalling == null && page.messages.any { it.unread }) {
         VisibleReads(peer.accountId, page, list, phone::markVisible)
     }
 
@@ -86,6 +89,9 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                 saving = false
             }
         }
+    }
+    copying?.let { initial ->
+        CopyPicker(initial, peer.accountId, page, visible, phone.clipboard, { copying = null }) { notice = it }
     }
     picking?.let { initial ->
         MessagePicker(initial, visible, close = { picking = null }) { ids ->
@@ -191,6 +197,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     phone::jumpTo, saving || page.busy, reactions.batch,
                     openRecord = { record = row.id },
                     openFile = { phone.files.open(peer.accountId, title, row) },
+                    copy = { copying = row.id },
                     react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
                     recall = { recalling = row.id }, favorite = {
                         saveFavorite { phone.favorites.save(peer.accountId, row.id) }
@@ -285,7 +292,15 @@ internal fun ChatEditor(
                         },
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                if (editable && composer.text.isNotBlank()) {
+                    val code = remember(composer.text) { chatCode(composer.text) != null }
+                    val label = stringResource(if (code) R.string.code_remove else R.string.code_format)
+                    val next = remember(composer) { composer.toggleCode() }
+                    IconButton(onClick = { next?.let(edit) }, enabled = next != null && !sending && !paging,
+                        modifier = Modifier.semantics { contentDescription = label }) {
+                        Text("</>", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                    }
+                } else Spacer(Modifier.width(8.dp))
                 FilledIconButton(onClick = send, enabled = canSend, modifier = Modifier.size(48.dp)) {
                     if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_message))
@@ -311,6 +326,7 @@ internal fun MessageBubble(
     jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
     openRecord: () -> Unit,
     openFile: () -> Unit,
+    copy: (() -> Unit)? = null,
     recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
     forward: (() -> Unit)? = null, erase: (() -> Unit)? = null, group: Boolean = false, reply: (() -> Unit)?,
 ) {
@@ -328,8 +344,10 @@ internal fun MessageBubble(
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
-                .clickable(enabled = !message.recalled &&
+                .combinedClickable(enabled = !message.recalled &&
                     (message.forwardedCount > 0u || message.attachment != null || !group || reply != null),
+                    onLongClickLabel = stringResource(R.string.actions),
+                    onLongClick = if (!message.unavailable) ({ showActions = true }) else null,
                     onClickLabel = if (message.forwardedCount > 0u || message.attachment != null)
                         message.preview() else stringResource(R.string.actions)) {
                     when {
@@ -355,7 +373,16 @@ internal fun MessageBubble(
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
                 }
-                Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
+                val code = remember(message.unavailable, message.text) {
+                    if (message.unavailable) null else chatCode(message.text)
+                }
+                if (code == null) {
+                    Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
+                } else {
+                    Text(code.language.ifEmpty { stringResource(R.string.code_label) },
+                        color = colors.muted_foreground, style = MaterialTheme.typography.labelMedium)
+                    Text(code.body, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
+                }
                 if (!message.unavailable && counts.isNotEmpty()) {
                     Text(counts.joinToString("   ") { it.emoji + " " + it.count + if (it.mine) " ✓" else "" },
                         color = colors.primary, style = MaterialTheme.typography.labelMedium,
@@ -396,6 +423,10 @@ internal fun MessageBubble(
                 showActions = false
                 reply()
             })
+            if (copy != null && message.copyable()) DropdownMenuItem(
+                text = { Text(stringResource(R.string.copy_messages)) }, enabled = !saving,
+                onClick = { showActions = false; copy() },
+            )
             if (favorite != null && !message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.favorite_add)) }, enabled = !saving,
                 onClick = { showActions = false; favorite() },

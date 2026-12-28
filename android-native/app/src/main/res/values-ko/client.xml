@@ -268,4 +268,12 @@
     <string name="discovery_read_error">설정을 읽을 수 없어 자동 검색을 껐습니다.</string>
     <string name="discovery_reset">수동 검색으로 초기화</string>
     <string name="discovery_save_error">주변 기기 검색 설정을 저장할 수 없습니다. 다음 로그인 전에 확인하세요.</string>
+    <string name="copy_messages">텍스트 복사</string>
+    <string name="copy_selected">복사 (%1$d)</string>
+    <string name="copy_detail">다른 앱이 클립보드를 읽을 수 있습니다. 메시지는 대화 순서대로 복사됩니다.</string>
+    <string name="copy_done">텍스트를 복사했습니다</string>
+    <string name="copy_failed">복사하지 못했습니다. 메시지를 확인하거나 더 적게 선택하세요.</string>
+    <string name="code_format">코드로 서식 지정</string>
+    <string name="code_remove">코드 서식 지우기</string>
+    <string name="code_label">코드</string>
 </resources>

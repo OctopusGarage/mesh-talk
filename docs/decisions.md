@@ -55,6 +55,9 @@ to page across recalls and resolve quotes and search results. Apply phone
 visibility rules before ranking matches. Keep local admission independent
 of the current contact page and listener lifetime. Restore authenticated
 routing state on demand and attach transport only with permission.
+Confirm [Android clipboard writes](architecture/android-client-design.md#copy-messages-and-format-code)
+against the same current-window selection as Favorites and forwarding.
+Exclude timed content and mark the resulting system clip sensitive.
 [Starting Nearby after sign-in](architecture/android-client-design.md#start-nearby-after-sign-in)
 is a phone-local choice for one account and device. Require a foreground
 session and current LAN permission. Disconnect lasts for the session and

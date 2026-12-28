@@ -124,6 +124,12 @@ class NativeProfileTest {
                 val other = quote.messages.last().id
                 val sameText = quote.messages.last().text
                 val twin = quote.messages.first { it.id != other && it.text == sameText }
+                val copied = phone.copyMessages(own, first, listOf(other, first))
+                assertEquals(listOf("Original", sameText), copied)
+                val clip = privateClip("Mesh Talk", requireNotNull(clipboardText(copied)))
+                assertEquals("Original\n$sameText", clip.getItemAt(0).text.toString())
+                assertTrue(clip.description.extras!!.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+                assertEquals("Still writing", phone.draft(own).text)
                 phone.favoriteMessages(own, first, listOf(other, first))
                 phone.favoriteMessages(own, first, listOf(first, other))
                 val group = phone.favorites("", 0u).items.single()
@@ -132,6 +138,9 @@ class NativeProfileTest {
                 val annotated = phone.favorites("", 0u).items.single()
                 assertEquals(mapOf(other to "Pack"), annotated.notes)
                 phone.eraseLocalText(own, other)
+                assertThrows(MobileException.Unavailable::class.java) {
+                    phone.copyMessages(own, first, listOf(first, other))
+                }
                 assertTrue(phone.messageWindow(own, other).missing)
                 assertEquals(sameText, phone.messageWindow(own, twin.id).messages.single { it.id == twin.id }.text)
                 assertEquals(other, phone.favorites("", 0u).items.single().messages.last().messageId)

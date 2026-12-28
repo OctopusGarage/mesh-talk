@@ -114,6 +114,17 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
         alias, reason -> finishSession(alias, reason)
     }
+    val clipboard = MessageClipboard(app, messageAccess) { source ->
+        val group = groups.view
+        when {
+            foregroundLan == null || switching.busy -> null
+            group != null -> group.timeline.takeIf {
+                group.id == source && group.info?.role?.active == true && group.info.temporary == null
+            }
+            ui.peer?.accountId == source -> ui.timeline
+            else -> null
+        }
+    }
     val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
         val ticket = ++generation
         ui = PhoneState(lockGeneration = ticket)

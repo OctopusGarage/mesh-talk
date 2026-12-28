@@ -19,6 +19,7 @@ pub(crate) mod groups;
 pub(crate) use directory::Contacts;
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
+mod selection;
 mod submissions;
 pub use submissions::PendingSend;
 pub(crate) use submissions::Submissions;
