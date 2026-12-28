@@ -2275,6 +2275,7 @@
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
             "prepared_channel_reads_each_use_one_fresh_source",
+            "runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalidates",
             "channel_rank_queries_bound_execution_and_keep_replica_separate",
             "presentation_stamps_share_one_checked_read_and_reject_stale_sources",
             "channel_completed_causal_cut_",
@@ -2302,7 +2303,7 @@
         "guide": "docs/ARCHITECTURE.md",
         "invariants": [
           {
-            "name": "Prepared channel metadata demand, history policy and presentation each use one fresh read guard. One cached statement seeks the latest rank of each required kind, keeping replica activity separate from control changes. Account changes and retired sources invalidate the result. Writes and independently supplied sources require their own validation.",
+            "name": "Prepared channel metadata demand, history policy and presentation each use one fresh read guard. Receive binds the local name and source in one read. Completion validates the account once per guard and repeats validation on write. One cached statement seeks the latest rank of each required kind, keeping replica activity separate from control changes. Account changes and retired sources invalidate the result. Writes and independently supplied sources require their own validation.",
             "reference": "docs/performance-requirements.md#channel-presentation-ranks"
           },
           {

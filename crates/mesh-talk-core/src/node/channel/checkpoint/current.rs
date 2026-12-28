@@ -122,6 +122,17 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<Option<ChannelState>, LogError> {
+        Ok(self
+            .current_state_with_source(channel)?
+            .map(|(state, _)| state))
+    }
+
+    /// Bind local metadata to the exact publication that supplied it. Callers
+    /// still validate the source at completion after releasing this guard.
+    pub(in crate::node) fn current_state_with_source(
+        &self,
+        channel: ConversationId,
+    ) -> Result<Option<(ChannelState, ChannelSource)>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
             let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
@@ -135,7 +146,8 @@ impl ChannelCheckpointStore {
             let job = row
                 .get(0)
                 .map_err(|_| invalid("invalid current channel job"))?;
-            replay::require_source_on(c, channel, job, row.get(1)?)?;
+            let revision = row.get(1)?;
+            replay::require_source_on(c, channel, job, revision)?;
             // Decode directly from the live row. Only the compiled query survives this read.
             let bytes = row
                 .get_ref(2)?
@@ -143,9 +155,8 @@ impl ChannelCheckpointStore {
                 .map_err(|_| invalid("invalid current channel state"))?;
             #[cfg(test)]
             STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
-            ChannelState::decode_current(bytes)
-                .map(Some)
-                .map_err(|e| invalid(&e.to_string()))
+            let state = ChannelState::decode_current(bytes).map_err(|e| invalid(&e.to_string()))?;
+            Ok(Some((state, self.channel_source(channel, job, revision))))
         })
     }
 

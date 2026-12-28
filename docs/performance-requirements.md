@@ -3177,6 +3177,11 @@ published path, one per independent load, append invalidation and owner turnover
 For direct local membership checks, four hits and four misses must share
 one compiled statement across eight executions with no recompilation.
 Read the current account and source on every hit before decoding the row.
+Use that same row for the receive name and publication. Finish each runtime
+turn with one account check per guard, including an absent queue entry.
+Repeat validation in the deletion transaction. Check eight quiet completions
+against eight account statement executions in
+`runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalidates`.
 No new cache, background wake or durable mutation is needed.
 
 ### Channel presentation ranks

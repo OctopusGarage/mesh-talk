@@ -3705,15 +3705,12 @@ impl Node {
         if !self.prepare_channel_metadata_turn(conv)? {
             return Ok(());
         }
-        let Some(state) = self.channel_checkpoints.current_state(conv)? else {
+        let Some((state, source)) = self.channel_checkpoints.current_state_with_source(conv)?
+        else {
             pending.lanes.remove(&conv);
             return Ok(());
         };
         let name = state.name().to_owned();
-        let source = self
-            .channel_checkpoints
-            .source_binding(conv)?
-            .ok_or(LogError::StaleCursor)?;
         // A deferred startup may expose current display metadata, but no
         // plaintext handoff precedes the admitted recall attempt boundary.
         let (recalls_ready, recall_work) = self.process_channel_recalls(conv)?;

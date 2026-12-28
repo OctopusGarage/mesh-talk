@@ -3440,17 +3440,18 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             .unwrap()
             .unwrap();
         assert!(fixture.store.source_binding(missing).unwrap().is_none());
-        assert!(
-            fixture
-                .store
-                .current_state(fixture.channel)
-                .unwrap()
-                .is_some()
-        );
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        let (_, paired) = fixture
+            .store
+            .current_state_with_source(fixture.channel)
+            .unwrap()
+            .unwrap();
+        assert!(paired == binding);
+        assert_eq!(READ_GUARDS.get() - before, 1, "state and publication");
         assert!(fixture.store.current_state(missing).unwrap().is_none());
         let current = fixture.store.control_stamp(&binding).unwrap();
         assert_eq!(*stamp.get_or_insert(current), current);
-        use crate::storage::database::observations::READ_GUARDS;
         let before = READ_GUARDS.get();
         assert!(
             fixture
@@ -3564,15 +3565,13 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .unwrap()
         .unwrap();
     assert!(fixture.store.control_stamp(&renamed).unwrap() > stamp.unwrap());
-    assert_eq!(
-        fixture
-            .store
-            .current_state(fixture.channel)
-            .unwrap()
-            .unwrap()
-            .name(),
-        "fresh title"
-    );
+    let (state, paired) = fixture
+        .store
+        .current_state_with_source(fixture.channel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.name(), "fresh title");
+    assert!(paired == renamed && paired != source);
 
     // Reusing bytecode must not revive an event owner after A -> B -> A.
     use crate::storage::profile::participant::{finish_adoption, prepare_adoption};
@@ -3613,6 +3612,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
     // One statement per stamp, still one covering seek per control kind.
     assert_eq!(runs[7], (4, 0));
     assert_eq!(runs[8], (8, 0), "four local hits and four missing states");
+    assert_eq!(runs[3], (16, 0), "only explicit bindings and projections");
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(
@@ -3929,11 +3929,34 @@ fn runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalid
     );
     fixture.project();
     fixture.store.finish_runtime(fixture.channel, None).unwrap();
-    let mut stale = fixture
+    let source = fixture
         .store
         .source_binding(fixture.channel)
         .unwrap()
         .unwrap();
+    let owner_runs = || {
+        use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+        db.read(|c| {
+            Ok(c.prepare_cached(CHECK_EVENT_OWNER_SQL)?
+                .get_status(rusqlite::StatementStatus::Run))
+        })
+        .unwrap()
+    };
+    let before_runs = owner_runs();
+    for _ in 0..8 {
+        assert!(
+            !fixture
+                .store
+                .finish_runtime(fixture.channel, Some(&source))
+                .unwrap()
+        );
+    }
+    assert_eq!(
+        owner_runs() - before_runs,
+        8,
+        "one account check per quiet completion"
+    );
+    let mut stale = source;
     stale.revision += 1;
     assert!(matches!(
         fixture.store.finish_runtime(fixture.channel, Some(&stale)),
