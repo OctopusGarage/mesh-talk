@@ -414,17 +414,17 @@ function assertCornerOnly(base, stamped, size, leg) {
   }
   const before = pixels(base);
   const after = pixels(stamped);
-  let changed = 0;
+  let amber = 0;
   for (let y = 0; y < size; ++y) {
     for (let x = 0; x < size; ++x) {
       const i = 4 * (y * size + x);
       if (before.readUInt32LE(i) === after.readUInt32LE(i)) continue;
       assert.ok(x + y < size * leg, "Change outside the top-left triangle");
       assert.ok(before[i + 1] < 60 && before[i + 2] < 60, "Badge covers the Classic mark");
-      changed++;
+      if (after[i] > 240 && after[i + 1] > 160 && after[i + 2] < 70) amber++;
     }
   }
-  assert.ok(changed > size * size * 0.04, "Missing development corner");
+  assert.ok(amber > size * size * 0.04, "Missing high-contrast amber development corner");
 }
 
 test("only development installation artwork, labels and their digests differ across PWA channels", async (t) => {

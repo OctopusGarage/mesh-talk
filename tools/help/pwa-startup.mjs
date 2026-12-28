@@ -64,8 +64,8 @@ function developmentCorner(maskable) {
     : "M0 42V21.53A21.53 21.53 0 0 1 21.53 0H42Z";
   // Inset the lettering on the full-bleed tile for circular launcher masks.
   const center = maskable ? 21.5 : 16.3;
-  return `<path fill="#65f1cb" d="${corner}"/>
-    <path fill="#05242a" fill-rule="evenodd"
+  return `<path fill="#ffbf24" d="${corner}"/>
+    <path fill="#151921" fill-rule="evenodd"
       transform="translate(${center} ${center}) rotate(-45) scale(.114 .12) translate(-153 -67)" d="
       M39 29H70C124 29 124 105 70 105H39Z M60 47V87H69C94 87 94 47 69 47Z
       M121 29H177V46H142V58H174V75H142V88H178V105H121Z
