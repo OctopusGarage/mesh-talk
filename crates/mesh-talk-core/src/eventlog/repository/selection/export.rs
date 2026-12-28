@@ -72,36 +72,218 @@ impl EventRepository {
         // Another owner may change state after the preflight; the write path
         // independently revalidates and rereads progress before publishing it.
         self.database.selection_work_transaction(|c| {
-            self.require_selection_on(c,selection)?;self.validate_network_on(c,view)?;
-            let (mut after,mut edge_after,mut sibling_closed,mut own_closed):(i64,Option<Vec<u8>>,bool,bool)=c.query_row("SELECT rank,parent_after,sibling_closed,own_closed FROM participant_work.participant_sync_export_work WHERE view=?1",[selection.id.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-            let original = (after, edge_after.clone(), sibling_closed, own_closed);
-            let mut step=PreparationStep::default();
-            while step.rows<budget.rows&&step.edges<budget.edges&&step.bytes+64<=budget.bytes {
-                let row:Option<(Vec<u8>,i64,bool,bool,bool)>=c.query_row("SELECT id,rank,candidate,selected,own FROM participant_work.participant_sync_rows WHERE view=?1 AND rank>?2 ORDER BY rank LIMIT 1",params![selection.id.as_slice(),after],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-                let Some((id,rank,candidate,selected,own))=row else {step.ready=true;break;};
-                if candidate&&(sibling_closure||own_closure) {
-                    let limit=(budget.edges-step.edges).min((budget.bytes-step.bytes)/64);
-                    if limit==0{break;}
-                    let mut stmt=c.prepare("SELECT p.parent,EXISTS(SELECT 1 FROM participant_work.participant_sync_have h WHERE h.view=?3 AND h.id=p.parent),COALESCE((SELECT sibling FROM participant_work.participant_sync_rows r WHERE r.view=?3 AND r.id=p.parent AND r.rank<?4),0),COALESCE((SELECT outgoing FROM participant_work.participant_sync_rows r WHERE r.view=?3 AND r.id=p.parent AND r.rank<?4),0) FROM retained_event_parents p WHERE p.domain=?1 AND p.child=?2 AND p.parent>COALESCE(?5,x'') ORDER BY p.parent LIMIT ?6")?;
-                    let parents=stmt.query_map(params![self.domain.0.as_slice(),id,selection.id.as_slice(),rank,edge_after,limit as i64],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?)))?.collect::<Result<Vec<_>,_>>()?;
-                    for (_,have,sibling,outgoing) in &parents {sibling_closed&=*have||*sibling;own_closed&=*have||*outgoing;}
-                    step.edges+=parents.len();step.bytes+=parents.len()*64;
-                    if parents.len()==limit {
-                        edge_after=parents.last().map(|(id,_,_,_)|id.clone());
+            self.require_selection_on(c, selection)?;
+            self.validate_network_on(c, view)?;
+            let key = selection.id.as_slice();
+            let (mut after, mut edge_after, mut sibling_closed, mut own_closed):
+                (i64, Option<[u8; 32]>, bool, bool) = c.query_row(
+                "SELECT rank,parent_after,sibling_closed,own_closed
+                 FROM participant_work.participant_sync_export_work WHERE view=?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            let original = (after, edge_after, sibling_closed, own_closed);
+            // The selection authorizer changes at transaction boundaries. Keep
+            // these programs local and rebind each rank under this guard. As
+            // in selection preparation, cast parameters for stable STAT4 plans.
+            let mut next = c.prepare(
+                "SELECT id,rank,candidate,selected,own FROM participant_work.participant_sync_rows
+                 WHERE view=CAST(?1 AS BLOB) AND rank>CAST(?2 AS INTEGER) ORDER BY rank LIMIT 1",
+            )?;
+            let mut parents = None;
+            let mut update = c.prepare(
+                "UPDATE participant_work.participant_sync_rows SET sibling=?3,outgoing=?4
+                 WHERE view=CAST(?1 AS BLOB) AND id=CAST(?2 AS BLOB) AND (sibling<>?3 OR outgoing<>?4)",
+            )?;
+            let mut step = PreparationStep::default();
+            while step.rows < budget.rows && step.edges < budget.edges && step.bytes + 64 <= budget.bytes {
+                let row: Option<([u8; 32], i64, bool, bool, bool)> = next
+                    .query_row(params![key, after], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                    .optional()?;
+                let Some((id, rank, candidate, selected, own)) = row else {
+                    step.ready = true;
+                    break;
+                };
+                if candidate && (sibling_closure || own_closure) {
+                    let limit = (budget.edges - step.edges).min((budget.bytes - step.bytes) / 64);
+                    if parents.is_none() {
+                        parents = Some(c.prepare(
+                            "SELECT p.parent,
+                             EXISTS(SELECT 1 FROM participant_work.participant_sync_have h
+                                    WHERE h.view=CAST(?3 AS BLOB) AND h.id=p.parent),
+                             COALESCE((SELECT sibling FROM participant_work.participant_sync_rows r
+                                       WHERE r.view=CAST(?3 AS BLOB) AND r.id=p.parent AND r.rank<CAST(?4 AS INTEGER)),0),
+                             COALESCE((SELECT outgoing FROM participant_work.participant_sync_rows r
+                                       WHERE r.view=CAST(?3 AS BLOB) AND r.id=p.parent AND r.rank<CAST(?4 AS INTEGER)),0)
+                             FROM retained_event_parents p WHERE p.domain=CAST(?1 AS BLOB)
+                               AND p.child=CAST(?2 AS BLOB) AND p.parent>COALESCE(CAST(?5 AS BLOB),x'')
+                             ORDER BY p.parent LIMIT CAST(?6 AS INTEGER)",
+                        )?);
+                    }
+                    let mut rows = parents.as_mut().expect("prepared parent lookup").query(
+                        params![self.domain.0.as_slice(), id, key, rank, edge_after, limit as i64],
+                    )?;
+                    let mut examined = 0;
+                    while let Some(row) = rows.next()? {
+                        // Validate every column even after an earlier parent
+                        // excluded this row or the receiver already has it.
+                        let parent = row.get::<_, [u8; 32]>(0)?;
+                        let have = row.get::<_, bool>(1)?;
+                        let sibling = row.get::<_, bool>(2)?;
+                        let outgoing = row.get::<_, bool>(3)?;
+                        sibling_closed &= have || sibling;
+                        own_closed &= have || outgoing;
+                        edge_after = Some(parent);
+                        examined += 1;
+                    }
+                    step.edges += examined;
+                    step.bytes += examined * 64;
+                    if examined == limit {
                         continue;
                     }
                 }
-                let sibling=candidate&&(!sibling_closure||selected&&sibling_closed);
-                let outgoing=sibling&&(!own_closure||own&&own_closed);
-                c.execute("UPDATE participant_work.participant_sync_rows SET sibling=?3,outgoing=?4 WHERE view=?1 AND id=?2 AND (sibling<>?3 OR outgoing<>?4)",params![selection.id.as_slice(),id,sibling,outgoing])?;
-                after=rank;edge_after=None;sibling_closed=true;own_closed=true;step.rows+=1;step.bytes+=64;
+                let sibling = candidate && (!sibling_closure || selected && sibling_closed);
+                let outgoing = sibling && (!own_closure || own && own_closed);
+                update.execute(params![key, id, sibling, outgoing])?;
+                after = rank;
+                edge_after = None;
+                sibling_closed = true;
+                own_closed = true;
+                step.rows += 1;
+                step.bytes += 64;
             }
             // Terminal polling retains fresh selection/source checks above but
             // has no new cursor to publish, for either network consumer.
-            if original != (after, edge_after.clone(), sibling_closed, own_closed) {
-                c.execute("UPDATE participant_work.participant_sync_export_work SET rank=?2,parent_after=?3,sibling_closed=?4,own_closed=?5 WHERE view=?1",params![selection.id.as_slice(),after,edge_after,sibling_closed,own_closed])?;
+            if original != (after, edge_after, sibling_closed, own_closed) {
+                c.execute(
+                    "UPDATE participant_work.participant_sync_export_work
+                     SET rank=?2,parent_after=?3,sibling_closed=?4,own_closed=?5 WHERE view=?1",
+                    params![key, after, edge_after, sibling_closed, own_closed],
+                )?;
+            }
+            #[cfg(test)]
+            {
+                use rusqlite::StatementStatus::{RePrepare, Run};
+                EXPORT_RUNS.set([Some(&next), parents.as_ref(), Some(&update)].map(|stmt| {
+                    stmt.map(|s| (s.get_status(Run), s.get_status(RePrepare)))
+                }));
             }
             Ok(step)
         })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static EXPORT_RUNS: std::cell::Cell<[Option<(i32, i32)>; 3]> = const { std::cell::Cell::new([None; 3]) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eventlog::repository::tests::{database, event};
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn export_reuses_statements_and_resumes_at_each_parent() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let author = DeviceIdentity::generate();
+        let mut events: Vec<_> = (1..=15)
+            .map(|n| event(&author, n, vec![], n, EventKind::Message))
+            .collect();
+        let mut parents = [events[0].id, events[1].id];
+        parents.sort();
+        events.push(event(&author, 16, parents.to_vec(), 16, EventKind::Message));
+        for e in &events {
+            repo.append(e).unwrap();
+        }
+        db.transaction(|c| {
+            c.execute_batch("ANALYZE retained_event_parents")?;
+            Ok(())
+        })
+        .unwrap();
+        let view = repo.open_view(&events[0].conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let rows: Vec<_> = events
+            .iter()
+            .enumerate()
+            .map(|(rank, e)| SelectionRow {
+                header: repo.header(&e.id).unwrap().unwrap(),
+                rank: rank as i64,
+                candidate: true,
+                selected: e.id != parents[0],
+                own: true,
+                receipt: false,
+            })
+            .collect();
+        repo.save_selection_batch(&selection, &view, &rows, b"export")
+            .unwrap();
+        let budget = PreparationBudget::default();
+        let reset = || {
+            assert!(
+                repo.reset_selected_export_step(&selection, &view, budget)
+                    .unwrap()
+                    .ready
+            )
+        };
+        let run = |b| repo.selected_export_step(&selection, &view, true, true, b);
+        let outgoing = |i: usize| {
+            repo.selected_upload_contains(&selection, &view, events[i].id, 16)
+                .unwrap()
+        };
+        reset();
+        let first = run(PreparationBudget { rows: 14, ..budget }).unwrap();
+        assert_eq!((first.rows, first.edges), (14, 0));
+        // Each actual VM ran once per rank without a single recompile.
+        assert_eq!(EXPORT_RUNS.get(), [Some((14, 0)); 3]);
+        assert!(outgoing(13));
+        assert!(!outgoing(14));
+
+        // The first parent already excludes the child. Still decode the second
+        // parent and roll back the preceding rank if its flags are malformed.
+        let corrupt = |bad: bool| {
+            db.selection_work_transaction(|c| {
+                let changed = c.execute(
+                    "UPDATE participant_work.participant_sync_rows
+                     SET outgoing=CASE WHEN ?3 THEN 'invalid' ELSE 1 END
+                     WHERE view=?1 AND id=?2",
+                    params![
+                        selection.id.as_slice(),
+                        parents[1].as_bytes().as_slice(),
+                        bad
+                    ],
+                )?;
+                assert_eq!(changed, 1);
+                Ok(())
+            })
+            .unwrap()
+        };
+        corrupt(true);
+        assert!(matches!(run(budget), Err(LogError::Database(_))));
+        assert!(!outgoing(14));
+        corrupt(false);
+        let one = PreparationBudget { edges: 1, ..budget };
+        let page = run(one).unwrap();
+        assert_eq!((page.rows, page.edges, page.bytes), (1, 1, 128));
+        let page = run(one).unwrap();
+        assert_eq!((page.rows, page.edges, page.bytes), (0, 1, 64));
+        let end = run(one).unwrap();
+        assert!(end.ready);
+        assert_eq!((end.rows, end.edges), (1, 0));
+        assert!(outgoing(14));
+        assert!(!outgoing(15));
+
+        reset();
+        assert!(
+            repo.selected_export_step(&selection, &view, false, false, budget)
+                .unwrap()
+                .ready
+        );
+        assert_eq!(EXPORT_RUNS.get(), [Some((17, 0)), None, Some((16, 0))]);
+        assert!(outgoing(15));
     }
 }

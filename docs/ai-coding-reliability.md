@@ -2135,6 +2135,9 @@ Apply this rule at shared lower owners too: terminal export polling must retain
 current selection/authority checks without republishing the same cursor for each
 ID page. The direct and mailbox consumers share that rule in
 [selected export](../crates/mesh-talk-core/src/eventlog/repository/selection/export.rs).
+For an active page, keep reusable statements inside the authorized transaction.
+A negative decision on the first parent must not mask a later read error.
+Check that the flags and both cursor positions roll back together.
 When measuring completed work, first assert its durable queue lane is absent;
 an existing lane can make insertion idempotent while hiding recreate/retire
 churn. The settled account-maintenance regression exercises actual reception

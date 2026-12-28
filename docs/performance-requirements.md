@@ -263,8 +263,17 @@ check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.
 Changing the bound rank, child or cutoff must incur zero SQLite reprepares, retain
 indexed searches and return the correct row without a temporary sort.
-Do not retain membership results across policy changes. Scalar channel
-authority lookups reuse one parameterized statement in the connection cache.
+Do not retain membership results across policy changes.
+
+In each active export transaction, prepare the next-rank and flag-update
+statements once. Prepare the parent query only if a candidate needs closure.
+Release all three before the selection authorizer changes. Stream parent
+edges in order and preserve the edge cursor on a full page. Verify statement
+reuse, error rollback and resumption in
+`export_reuses_statements_and_resumes_at_each_parent`.
+
+Scalar channel authority lookups reuse one parameterized statement in the
+connection cache.
 Each lookup checks the current source under the same guard. Exercise a miss,
 a subsequent insert and a stale revision in
 `legacy_member_pages_preserve_sparse_facts_and_source_guards`.
