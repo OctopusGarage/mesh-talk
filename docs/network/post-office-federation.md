@@ -1064,6 +1064,9 @@ Coalesce notifications during the existing refresh window and keep at most
 one pending follow-up per active chat. Preserve the recipient keys and draft.
 Only a changed snapshot triggers replica publication from an open chat.
 A directory notification alone must not trigger a message pull.
+Recheck connectivity before each replica request, including after a challenge
+and while a backup route is being saved. An offline transition stops new
+requests without discarding the saved route or the verified local directory.
 
 The paired computer supplies verified contact identities and its local
 projection of signed account avatars. Select one certified device per account,

@@ -68,7 +68,7 @@
             "reference": "docs/help/topics/link-devices.md#configure-a-desktop-gateway-for-the-preview"
           },
           {
-            "name": "A signed phone directory retains authorized offline contacts with verified history and applies the host visibility policy before pagination. A recent conversation alone cannot restore a removed contact.",
+            "name": "A signed phone directory retains authorized offline contacts with verified history and applies the host visibility policy before pagination. A recent conversation alone cannot restore a removed contact. Replica requests stop on disconnect even after a challenge or during route persistence.",
             "reference": "docs/network/post-office-federation.md#phone-directory-replicas"
           },
           {

@@ -2254,6 +2254,14 @@ route and pending work before replacing the active editor or remembered recipien
 The [offline selection regression](../scripts/e2e-pwa-enrollment.mjs) checks a
 duplicate click, a failed read and restoration of the controls.
 
+An online check at admission can expire while a directory exchange waits for
+a lock or signs a challenge. Recheck at the transport boundary for every
+request, including replicas started by a route save. The
+[phone pair fixture](../scripts/validation/pwa-phone-pair.mjs) disconnects
+after the challenge and verifies both the absence of a late request and
+successful recovery. The [office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+also disconnects during route persistence.
+
 Keep explicit navigation choices authoritative during asynchronous rendering.
 The public language owner in `site/i18n.js` carries the requested URL language
 through reader links while the first dictionary loads. The displayed language

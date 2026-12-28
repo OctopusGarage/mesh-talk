@@ -350,6 +350,12 @@ export async function directoryExchange(
   guard: Guard,
 ) {
   if (!offices.length || !navigator.onLine) return;
+  // A route can go offline while waiting for the lock or signing a challenge.
+  // Check each send, including publication started by a previous route save.
+  const beforeRequest = () => {
+    guard?.();
+    if (!navigator.onLine) throw new DOMException("Offline", "AbortError");
+  };
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
@@ -385,7 +391,7 @@ export async function directoryExchange(
         mailRequest(
           {
             ...office,
-            beforeRequest: guard,
+            beforeRequest,
             signal: AbortSignal.timeout(4500),
           },
           device,

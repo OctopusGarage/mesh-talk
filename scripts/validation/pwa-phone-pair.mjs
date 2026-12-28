@@ -351,6 +351,28 @@ export async function phoneProfiles(browser, origin) {
           throw Error("Gateway-only recovery or revision check failed");
         const snapshot = { revision: Date.now(), contacts: [peer] };
         await directoryExchange([office], peer, snapshot, () => {});
+        // Take the phone offline after a real challenge, before the signed
+        // directory request. A missing reply alone cannot prove no HTTP send.
+        const original = window.fetch;
+        let dropped = false, late = false;
+        window.fetch = async (input, ...args) => {
+          const url = new URL(input.url ?? input, location.href);
+          if (url.origin !== new URL(office.url).origin) return original(input, ...args);
+          if (dropped && url.pathname === "/v1/directory") late = true;
+          const response = await original(input, ...args);
+          if (url.pathname === "/v1/challenge" && response.ok) {
+            dropped = true;
+            Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+          }
+          return response;
+        };
+        try {
+          const offline = await directoryExchange([office], undefined, undefined, () => {});
+          if (!dropped || late || offline) throw Error("Directory request escaped after disconnect");
+        } finally {
+          window.fetch = original;
+          delete navigator.onLine;
+        }
         const restored = await directoryExchange([office], undefined, undefined, () => {});
         if (restored?.contacts[0]?.device !== peer.device ||
             restored.revision !== snapshot.revision)
