@@ -121,10 +121,6 @@ serde_json = "1"
 # normal (non-test) dependency and so doesn't inherit the core crate's own `cfg(test)` cheap path.
 mesh-talk-core = { path = "../crates/mesh-talk-core", features = ["fast-test-kdf"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-# Exercise the exact parser used by the Tauri plugins alongside the native v6 client.
-zbus5 = { package = "zbus", version = "5" }
-
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "NSDictionary"] }
