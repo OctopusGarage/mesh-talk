@@ -16,6 +16,8 @@ foto = "foto"
 cliente = "cliente"
 
 [default.extend-identifiers]
+# libc::msghdr stores the ancillary data length in this field.
+msg_controllen = "msg_controllen"
 # WebAuthn credential keys and their library identifiers (CBOR Object Signing and Encryption).
 cose = "cose"
 COSEAlgorithm = "COSEAlgorithm"

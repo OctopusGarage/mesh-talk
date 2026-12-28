@@ -1311,9 +1311,10 @@ async fn file_result_roundtrip(mode: u8) {
     let mut peer_runtimes = Vec::new();
     let mut origin_wake_start = None;
     for (target, listener) in [&source, &origin, &external].into_iter().zip(listeners) {
-        // Only the deliberately held reverse probe isolates bootstrap Wake.
-        // Keep the requester serving and pulling throughout the hold.
-        let runtime = if mode == 6 && Arc::ptr_eq(target, &origin) {
+        // The ordinary roundtrip exercises simultaneous startup. For cache
+        // and retry races, keep serving and pulling on both devices, but
+        // release requester Wake only after the reverse Control child retires.
+        let runtime = if mode != 0 && Arc::ptr_eq(target, &origin) {
             let (start, gate) = tokio::sync::oneshot::channel();
             origin_wake_start = Some(start);
             IndependentPeerRuntime::start_multithreaded_with(
@@ -1393,8 +1394,10 @@ async fn file_result_roundtrip(mode: u8) {
         panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse}");
     });
     *source.account_client_test_hook.lock().unwrap() = None;
-    if let Some(start) = origin_wake_start {
+    if mode == 6 {
         *origin.account_session_test_hook.lock().unwrap() = None;
+    }
+    if let Some(start) = origin_wake_start {
         start.send(()).expect("requester must survive the reverse File probe");
     }
     let initial_trace = Arc::new(Mutex::new(InitialFileTrace::default()));

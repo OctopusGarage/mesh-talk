@@ -263,6 +263,16 @@ pause optional group history, attachment and group call assistance on this
 device. Your own transfers, post-office settings, linked devices and saved
 group choices remain independent. Re-enable it to restore those choices.
 
+Choose **Pause Network Assistance for 1 Hour** in the tray for a short
+break, or **Resume Network Assistance** to end it early. This also pauses
+local mailbox hosting without clearing unexpired messages. Changes you make
+to sharing choices during the pause still apply when it ends.
+
+In **Network assistance**, choose **Refresh** to check how much this device
+has uploaded for others since sign-in. For messages you sent via a trusted
+device, check **Messaging & delivery** for the latest permission and storage
+confirmations. Open the chat to check whether the recipient got the message.
+
 You can share messages without sharing attachments. **Automatic** protects
 attachment uploads on restricted or unknown networks. **Always allow**
 can use metered data. A group that has stopped sharing still cannot serve

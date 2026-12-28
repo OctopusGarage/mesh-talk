@@ -98,6 +98,11 @@ pub(super) async fn install<R: tauri::Runtime>(
             ),
         )));
     }
+    let pause_node = runtime.handle();
+    runtime.register_host_task(tokio::spawn(after_install(
+        installation.clone(),
+        crate::tray::observe_pause(app_handle.clone(), pause_node, authority.clone()),
+    )));
     let cost_node = runtime.handle();
     runtime.register_host_task(tokio::spawn(after_install(
         installation.clone(),

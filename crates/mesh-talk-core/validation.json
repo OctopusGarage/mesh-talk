@@ -138,7 +138,7 @@
         "guide": "docs/architecture/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. A decline affects only that device. The first valid acceptance selects one recipient and withdraws the other offers. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/architecture/attachment-transfer.md#live-direct-transfer"
           }
         ]
@@ -816,6 +816,7 @@
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "interrupted_control_keeps_resume_priority_only_through_local_deferral",
+            "control_admission_preserves_negotiated_scope_and_both_digests",
             "removing_one_control_peer_clears_only_its_deferred_resume",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
@@ -900,6 +901,9 @@
             "profile_recovery_requires_the_matching_retry_and_preserves_control_failure",
             "reverse_file_demand_waits_for_the_live_page_and_never_proves_readiness",
             "file_fixture_waits_for_reverse_authenticated_file_capability_before_admission",
+            "reference_file_and_fresh_sibling_retry_save_the_original_bytes_without_optional_history",
+            "concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result",
+            "matching_file_retry_preserves_a_result_adopted_during_lookup_admission",
             "reference_only_legacy_account_leave_uses_original_source_over_noise_with_history_off",
             "incoming_request_overtakes_a_naturally_hinted_control_and_repays_its_background_turn",
             "incoming_wake_yields_one_natural_turn_but_protects_replacement_and_resume",
@@ -907,9 +911,14 @@
             "node::account_sync::wake::tests::control_wakes_bound_full_identities_and_prune_changed_bindings",
             "a_new_terminal_publication_retries_a_locally_busy_wake_without_remote_cooldown",
             "local_capacity_retry_requires_a_new_publication_but_remote_failure_keeps_its_cooldown",
+            "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
+            "account_wake_reclaims_a_peer_slot_without_a_new_publication",
+            "account_wake_stops_after_one_saturated_peer_wait",
+            "account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint",
             "selected_source_lower_key_receipt_preserves_both_partial_control_comparisons",
             "another_selected_executor_overtakes_a_completed_operations_paired_background_page",
             "same_source_cold_preparation_replaces_a_retired_partial_candidate",
+            "executor_setup_waits_for_both_directions_before_the_natural_hold",
             "selected_executor_preparation_waits_for_real_a_inputs_and_pair_retirement",
             "incoming_operation_wake_runs_after_paid_pair_pages_before_unrelated_continuation",
             "paid_pair_credit_is_spent_after_prefix_and_original_resume_without_followup_renewal",
@@ -920,6 +929,7 @@
             "paired_control_new_publication_reuses_completed_background_without_dropping_partial_foreground",
             "paired_control_recycles_parked_completed_background_only_for_genuine_followup",
             "queued_setup_retires_wake_replacement_before_arming_the_natural_hold",
+            "queued_setup_retains_quiet_peer_evidence_through_other_peer_churn",
             "queued_setup_waits_for_inflight_pages_and_immediate_continuations_only",
             "queued_setup_accepts_retired_completion_racing_cross_source_cancel_intent",
             "queued_padding_requires_current_consumed_input_and_retired_terminal_comparison",
@@ -962,6 +972,10 @@
           {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
+          },
+          {
+            "name": "Queued-source setup retains the current child lifetime and original dispatch time per sibling across shared trace eviction. A replacement must supply its own retirement and post-Wake request evidence.",
+            "reference": "docs/ai-coding-reliability.md#fixtures-that-bypass-production-paths"
           },
           {
             "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal.",
@@ -1068,7 +1082,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Wake local-admission capacity failures retain their unacknowledged revision and existing ten-second retry; only a newer local publication bypasses that local cooldown, while remote failure cooldowns and sender/TCP bounds remain unchanged.",
+            "name": "Before the first V2 Wake write, a local peer socket rejection permits one device-specific wait of at most two seconds inside the five-second exchange. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -1156,7 +1170,7 @@
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
           {
-            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
+            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
           {
@@ -2310,6 +2324,7 @@
             "directory_admission_bounds_inventory_retries_then_preserves_backoff",
             "group_inventory_worker_shares_two_legacy_groups_without_owner_and_survives_restart",
             "group_inventory_worker_keeps_directory_when_all_optional_categories_are_off",
+            "inventory_setup_requires_both_sibling_directions_before_the_source_wake",
             "group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"
           ]
         }
@@ -2329,6 +2344,10 @@
           {
             "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
+          {
+            "name": "The held-peer inventory fixture requires terminal Control and Directory pages in both sibling directions and a source Wake acknowledgement before discovery of the unrelated peer. The new signed Directory must still arrive within eight seconds while the same authenticated exchange remains held.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
             "name": "A finite ordered cut visits at most 32 existing channel IDs and prepares/distributes at most one pending group per turn, retains an unfinished tail and coalesced resweep, rereads current recipients after preparation and retries only failed groups without restarting healthy or settled local lanes. Durable replay flags are not acknowledgements; departed-group outbound control, current authority, cancellation and held-remote local progress remain intact.",
@@ -3443,6 +3462,10 @@
         "summary": "Pause optional third-party group attachment export on restricted or unknown host-observed networks without changing signed preferences, consent or retention.",
         "guide": "docs/network-design-reference.md#cost-aware-group-attachment-sharing",
         "invariants": [
+          {
+            "name": "Session traffic counts successful third-party payload sends. A temporary pause preserves saved restrictions and incoming help. Mailbox custody cannot advance recipient delivery.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
           {
             "name": "Both sync directions and existing stores recheck file-only export; original sends and group text/control/offer recovery continue, and cached chunks survive pause/resume.",
             "reference": "docs/network-design-reference.md#cost-aware-group-attachment-sharing"

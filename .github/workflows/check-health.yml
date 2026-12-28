@@ -237,6 +237,7 @@ jobs:
         run: |
           typos
           cargo deny check
+          python3 scripts/ci/check-zbus-backport.py
           cargo machete
           shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/*
           actionlint

@@ -13694,15 +13694,12 @@ async fn signed_avatar_retries_after_relay_publication_is_reenabled() {
     use crate::node::runtime::NodeRuntime;
 
     let dir = tempfile::tempdir().unwrap();
-    let discovery = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let discovery_port = discovery.local_addr().unwrap().port();
-    drop(discovery);
     let runtime = NodeRuntime::start(
         &dir.path().join("sender"),
         "alice",
         "Alice",
         "pw",
-        discovery_port,
+        0,
         |_| {},
         |_| {},
         |_| {},
@@ -13711,6 +13708,7 @@ async fn signed_avatar_retries_after_relay_publication_is_reenabled() {
     )
     .await
     .unwrap();
+    assert_ne!(runtime.discovery_port(), 0);
     let sender = runtime.handle();
     sender.set_post_office_permissions(false, true);
     let avatar = b"data:image/jpeg;base64,QUJD".to_vec();

@@ -29,9 +29,9 @@ pub async fn owner_drive(
     admission
         .blocking_at_commit(move |runtime, session, revision| {
             let _permit = permit;
-            let result = runtime.handle().drive(action, |commit| {
-                session.authorize_at_lock_revision(runtime, revision, commit)
-            })?;
+            let result = runtime
+                .handle()
+                .drive(action, session.commit_guard(runtime, revision))?;
             session.checked_at_lock_revision(runtime, revision, || Ok(result))
         })
         .await
@@ -55,11 +55,12 @@ pub async fn owner_drive_send_copy(
         .clone()
         .blocking_at_commit(move |runtime, session, lock| {
             let dir = tempfile::tempdir().map_err(|e| CommandError::Internal(e.to_string()))?;
-            let path = runtime
-                .handle()
-                .drive_copy_to(id, revision, dir.path(), |commit| {
-                    session.authorize_at_lock_revision(runtime, lock, commit)
-                })?;
+            let path = runtime.handle().drive_copy_to(
+                id,
+                revision,
+                dir.path(),
+                session.commit_guard(runtime, lock),
+            )?;
             Ok((dir, path, lock, permit))
         })
         .await?;
@@ -76,7 +77,7 @@ pub async fn owner_drive_send_copy(
                             FileKind::File,
                             |_| {},
                             None,
-                            |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                            session.commit_guard(runtime, lock),
                         )
                         .await?;
                 } else {
@@ -86,7 +87,7 @@ pub async fn owner_drive_send_copy(
                             &path,
                             FileKind::File,
                             |_| {},
-                            |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                            session.commit_guard(runtime, lock),
                         )
                         .await?;
                 }
@@ -206,7 +207,7 @@ pub async fn owner_drive_remote(
                             alternatives,
                             sha256,
                             &path,
-                            |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                            session.commit_guard(runtime, lock),
                         )
                         .await?;
                     Ok((dir, path, permit))
@@ -218,12 +219,12 @@ pub async fn owner_drive_remote(
                 let _keep = (dir, permit);
                 session.checked_at_lock_revision(runtime, lock, || Ok(()))?;
                 if let Some((peer, remote)) = receipt {
-                    let page =
-                        runtime
-                            .handle()
-                            .drive_sync_import(&peer, &remote, &path, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })?;
+                    let page = runtime.handle().drive_sync_import(
+                        &peer,
+                        &remote,
+                        &path,
+                        session.commit_guard(runtime, lock),
+                    )?;
                     return session.checked_at_lock_revision(runtime, lock, || Ok(page));
                 }
                 let page = runtime.handle().drive(
@@ -234,7 +235,7 @@ pub async fn owner_drive_remote(
                             path,
                         },
                     },
-                    |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                    session.commit_guard(runtime, lock),
                 )?;
                 session.checked_at_lock_revision(runtime, lock, || Ok(page))
             })
@@ -251,25 +252,19 @@ pub async fn owner_drive_remote(
                     }
                     RemoteAction::OpenLink { link, path } => {
                         handle
-                            .drive_open_link(&link, &path, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })
+                            .drive_open_link(&link, &path, session.commit_guard(runtime, lock))
                             .await?;
                         DrivePage::default()
                     }
                     RemoteAction::Place { id, revision } => {
                         handle
-                            .drive_place(&id, revision, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })
+                            .drive_place(&id, revision, session.commit_guard(runtime, lock))
                             .await?;
                         DrivePage::default()
                     }
                     RemoteAction::Resume { id, revision } => {
                         handle
-                            .drive_resume(&id, revision, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })
+                            .drive_resume(&id, revision, session.commit_guard(runtime, lock))
                             .await?;
                         DrivePage::default()
                     }
@@ -279,9 +274,13 @@ pub async fn owner_drive_remote(
                         operation,
                     } => {
                         handle
-                            .drive_replica(&device, &id, revision, operation, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })
+                            .drive_replica(
+                                &device,
+                                &id,
+                                revision,
+                                operation,
+                                session.commit_guard(runtime, lock),
+                            )
                             .await?;
                         DrivePage::default()
                     }
@@ -308,7 +307,7 @@ pub async fn owner_drive_remote(
                                 alternatives,
                                 sha256,
                                 &path,
-                                |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                                session.commit_guard(runtime, lock),
                             )
                             .await?;
                         DrivePage::default()

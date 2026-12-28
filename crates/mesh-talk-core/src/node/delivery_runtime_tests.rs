@@ -15555,6 +15555,8 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
         ..Default::default()
     });
     assert!(a.try_peer_deposit(&d).await.is_none());
+    assert_eq!(a.assistance_status().grant, 0);
+    assert_eq!(a.assistance_status().held, 0);
     b.fetch_peer_mail(&a.user_id()).await.expect("grant");
     a.set_peer_mailbox(Default::default());
     assert!(a.try_peer_deposit(&d).await.is_none());
@@ -15579,6 +15581,9 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
             .unwrap()
     };
     assert_eq!(count(), 1);
+    assert!(a.assistance_status().grant > 0);
+    assert!(a.assistance_status().held > 0);
+    assert_eq!(c.assistance_status().mailbox, 0);
     a.try_peer_deposit(&d).await.expect("idempotent deposit");
     assert_eq!(count(), 1);
     assert!(!c.log.lock().unwrap().has(&d.event.id).unwrap());
@@ -15589,6 +15594,7 @@ async fn peer_mailbox_requires_three_consents_and_delivers_after_sender_stops() 
     assert_eq!(count(), 1);
     b.set_peer_mailbox(receive);
     b.fetch_peer_mail(&sender).await.expect("fetch");
+    assert!(c.assistance_status().mailbox > 0);
     assert_eq!(inbox.try_recv().unwrap().text, b"offline via helper");
     assert_eq!(count(), 0);
     b.fetch_peer_mail(&sender).await.unwrap();

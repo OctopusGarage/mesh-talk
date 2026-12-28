@@ -184,7 +184,9 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations",
+            "runtime_admission::integration_lease_tests::drive_commands_preserve_local_bytes_across_rejected_transfers",
+            "runtime_admission::integration_lease_tests::optional_features_retire_drive_commits_across_reactivation"
           ]
         }
       ],
@@ -512,6 +514,7 @@
     {
       "id": "desktop-group-file-network-cost",
       "paths": [
+        "src-tauri/src/tray.rs",
         "src-tauri/src/network_cost/",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
@@ -540,6 +543,10 @@
           {
             "name": "Unknown startup protection precedes participant producers; observers cannot retain a retired Node, and lock/replacement or mismatched cost rejects override mutations.",
             "reference": "docs/architecture/module-boundaries.md#network-cost-protection"
+          },
+          {
+            "name": "The tray pauses only outgoing assistance for one hour in the installed runtime. The unlocked local snapshot separates helper uploads and mailbox confirmations from recipient delivery.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {
             "name": "Network cost never leaves this device in signed group controls or remote-member projections.",
@@ -1657,6 +1664,8 @@
     {
       "id": "desktop-package",
       "paths": [
+        "vendor/zbus-5/",
+        "src-tauri/src/dbus_tests.rs",
         "package.json",
         "package-lock.json",
         "src-tauri/src/lib.rs",
@@ -1680,6 +1689,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "dbus_tests::",
             "desktop_session::",
             "commands::tests::",
             "chat_commands::",

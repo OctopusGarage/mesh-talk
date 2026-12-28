@@ -1,7 +1,7 @@
 //! A real short operation prefix leaves a queued suffix that cannot witness new demand.
 use super::selected_same_source_control_latency::{
-    BTrace, ColdControlScope, ControlTestDispatch, ControlTestPages, record_b_trace,
-    record_control_frame, result_snapshot, send_boundary_wake,
+    BTrace, ColdControlScope, ControlTestDispatch, ControlTestPage, ControlTestPages,
+    record_b_trace, record_control_frame, result_snapshot, send_boundary_wake,
 };
 use super::*;
 use crate::node::account_documents::wire::DocumentRequest;
@@ -15,26 +15,17 @@ use tokio::sync::{Notify, Semaphore, oneshot};
 struct QueuedSetupComparison {
     scope: ColdControlScope,
     task: Option<tokio::task::Id>,
+    // The shared page ledger can roll over while the other sibling is busy.
+    // Retain only the current child's weak lifetime and verified page origin.
+    lifetime: Option<std::sync::Weak<()>>,
+    dispatched_at: Option<std::time::Instant>,
     page_finished: bool,
     terminal_control_page: bool,
     requested_settlement: bool,
-    directory_busy: bool,
-    optional_busy: bool,
 }
 
 impl QueuedSetupComparison {
     fn observe(&mut self, phase: &str, task: Option<tokio::task::Id>) {
-        // Each peer has a separate cursor for each scope. A page can release
-        // its socket while the same pass still has an immediate continuation.
-        if phase.starts_with("page_begin ") || phase.starts_with("page_end ") {
-            let has = |field| phase.split_ascii_whitespace().any(|part| part == field);
-            let busy = phase.starts_with("page_begin ") || has("pending=true");
-            if has("scope=Directory") {
-                self.directory_busy = busy;
-            } else if has("scope=Optional") {
-                self.optional_busy = busy;
-            }
-        }
         if phase.starts_with("control_cancel ")
             && !self
                 .task
@@ -49,6 +40,8 @@ impl QueuedSetupComparison {
                 self.requested_settlement = false;
             }
             self.task = task;
+            self.lifetime = crate::node::account_session::observed_control_task_lifetime();
+            self.dispatched_at = None;
             self.page_finished = false;
             self.terminal_control_page = false;
         } else if phase.starts_with("control_cancel ") && phase.ends_with("reason=same_source") {
@@ -72,12 +65,14 @@ impl QueuedSetupComparison {
         }
     }
 
-    fn ready(&self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
-        self.scope.ready() && self.ready_for_inputs(true, lifetime)
+    fn dispatched_since(&self, at: std::time::Instant) -> bool {
+        // Drain only the cold passes already competing for B's sockets.
+        // Do not require global convergence or gate the measured turn.
+        self.scope.setup_lanes_idle() && self.dispatched_at.is_some_and(|start| start >= at)
     }
 
-    fn setup_lanes_idle(&self) -> bool {
-        !self.directory_busy && !self.optional_busy
+    fn ready(&self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
+        self.scope.ready() && self.ready_for_inputs(true, lifetime)
     }
 
     fn take_unsettled_pull(&mut self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
@@ -101,15 +96,32 @@ impl QueuedSetupComparison {
     }
 }
 
-fn queued_setup_ready(
+// Use the same decoded request and original dispatch as the demand observer.
+// Release the shared ledger before updating the peer's current comparison.
+fn observe_queued_input(
     comparison: &Mutex<QueuedSetupComparison>,
     pages: &Mutex<ControlTestPages>,
-) -> bool {
+    phase: &str,
+) -> Option<ControlTestPage> {
+    let task = tokio::task::try_id();
+    let page = if phase.starts_with("control_request_body=") {
+        task.and_then(|task| pages.lock().unwrap().task(task))
+    } else {
+        None
+    };
+    let mut comparison = comparison.lock().unwrap();
+    comparison.observe(phase, task);
+    if let Some(page) = &page
+        && Some(page.task) == comparison.task
+    {
+        comparison.dispatched_at = Some(page.dispatched_at);
+    }
+    page
+}
+
+fn queued_setup_ready(comparison: &Mutex<QueuedSetupComparison>) -> bool {
     let comparison = comparison.lock().unwrap();
-    let lifetime = comparison
-        .task
-        .and_then(|task| pages.lock().unwrap().lifetime(task));
-    comparison.ready(lifetime.as_ref())
+    comparison.ready(comparison.lifetime.as_ref())
 }
 
 // SessionReady is observed before commit. Bind the accepted revision trace to
@@ -198,34 +210,111 @@ fn queued_input_ready(
     requester: &Node,
     key: &crate::node::AccountDocumentKey,
     comparison: &Mutex<QueuedSetupComparison>,
-    pages: &Mutex<ControlTestPages>,
+    after_wake: Option<std::time::Instant>,
 ) -> bool {
     let current_consumed = source.account_document_meta(key).is_some_and(|meta| {
         requester.account_document_meta(key).as_ref() == Some(&meta)
             && requester.operation_input_consumed_for_test(&meta)
     });
     let comparison = comparison.lock().unwrap();
-    let lifetime = comparison
-        .task
-        .and_then(|task| pages.lock().unwrap().lifetime(task));
-    comparison.ready_for_inputs(current_consumed, lifetime.as_ref())
+    comparison.ready_for_inputs(current_consumed, comparison.lifetime.as_ref())
+        && after_wake.is_none_or(|at| comparison.dispatched_since(at))
 }
 
 #[test]
 fn queued_setup_waits_for_inflight_pages_and_immediate_continuations_only() {
     let mut comparison = QueuedSetupComparison::default();
-    assert!(comparison.setup_lanes_idle());
+    assert!(comparison.scope.setup_lanes_idle());
     comparison.observe("page_begin scope=Directory pending=false", None);
     comparison.observe("page_begin scope=Optional pending=false", None);
     comparison.observe("page_end scope=Directory pending=true", None);
     comparison.observe("page_end scope=Optional pending=false", None);
     comparison.observe("page_end scope=Control pending=false", None);
-    assert!(!comparison.setup_lanes_idle());
+    assert!(!comparison.scope.setup_lanes_idle());
     comparison.observe("page_begin scope=Optional pending=false", None);
     comparison.observe("page_end scope=Directory pending=false", None);
-    assert!(!comparison.setup_lanes_idle());
+    assert!(!comparison.scope.setup_lanes_idle());
     comparison.observe("page_end scope=Optional pending=false deferred=true", None);
-    assert!(comparison.setup_lanes_idle());
+    assert!(comparison.scope.setup_lanes_idle());
+}
+
+#[tokio::test]
+async fn queued_setup_retains_quiet_peer_evidence_through_other_peer_churn() {
+    let directory = tempfile::tempdir().unwrap();
+    let requester = node(directory.path(), &Account::generate());
+    let peer_b = DeviceIdentity::generate().public();
+    let peer_a = DeviceIdentity::generate().public();
+    let pages = Arc::new(Mutex::new(ControlTestPages::default()));
+    let comparison = Arc::new(Mutex::new(QueuedSetupComparison::default()));
+    *requester.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let pages = pages.clone();
+        let comparison = comparison.clone();
+        let peer_b = peer_b.clone();
+        move |peer, phase| {
+            pages.lock().unwrap().observe(&phase);
+            if peer == peer_b {
+                observe_queued_input(&comparison, &pages, &phase);
+            }
+        }
+    }));
+    let request = DocumentRequest {
+        version: 5,
+        account_id: requester.account_id(),
+        domain: AccountDocumentDomain::GroupControl,
+        after: None,
+        known_digest: [0; 32],
+        operation: None,
+    };
+    let body = format!(
+        "control_request_body={}",
+        hex::encode(serde_json::to_vec(&request).unwrap())
+    );
+    let read = |peer, include_request: bool| {
+        let requester = requester.clone();
+        let body = body.clone();
+        tokio::spawn(async move {
+            let owner = Arc::new(());
+            requester.trace_control_task(
+                &peer,
+                "control_task paired=false protected=false".into(),
+                Arc::downgrade(&owner),
+            );
+            if include_request {
+                requester.trace_account_client(&peer, || body);
+            }
+            requester.trace_account_client(&peer, || "document_scope_settled scope=Control".into());
+            requester.trace_account_client(&peer, || "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false".into());
+            (tokio::task::id(), owner)
+        })
+    };
+    let (task, owner) = read(peer_b.clone(), true).await.unwrap();
+    assert!(!queued_setup_ready(&comparison));
+    drop(owner);
+    assert!(queued_setup_ready(&comparison));
+    let dispatched_at = pages.lock().unwrap().task(task).unwrap().dispatched_at;
+    // A's retired pages must roll out of the shared trace without erasing
+    // B's last successful comparison or moving its dispatch past a Wake.
+    for _ in 0..65 {
+        drop(read(peer_a.clone(), true).await.unwrap());
+    }
+    assert!(pages.lock().unwrap().lifetime(task).is_none());
+    assert!(pages.lock().unwrap().task(task).is_none());
+    assert!(queued_setup_ready(&comparison), "quiet B is still retired");
+    assert!(comparison.lock().unwrap().dispatched_since(dispatched_at));
+    assert!(
+        !comparison
+            .lock()
+            .unwrap()
+            .dispatched_since(dispatched_at + Duration::from_nanos(1))
+    );
+    let (_, next_owner) = read(peer_b, false).await.unwrap();
+    assert!(!queued_setup_ready(&comparison));
+    drop(next_owner);
+    assert!(queued_setup_ready(&comparison));
+    assert!(
+        !comparison.lock().unwrap().dispatched_since(dispatched_at),
+        "a replacement without a decoded request cannot reuse B's dispatch"
+    );
 }
 
 #[tokio::test]
@@ -1471,32 +1560,26 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             if peer == peer_a || peer == peer_b {
                 pages.lock().unwrap().observe(&phase);
             }
-            if peer == peer_b
-                && phase.starts_with("control_request_body=")
-                && let Some(page) = pages.lock().unwrap().task(tokio::task::id())
-                && operation
-                    .lock()
-                    .unwrap()
-                    .is_some_and(|id| page.contains_demand(id))
-            {
-                if gate_local_maintenance
-                    && local_maintenance.held()
-                    && let Some(sender) = held_dispatch_tx.lock().unwrap().take()
-                {
-                    let _ = sender.send(());
-                }
-                // Open the window at the exact committed-demand dispatch.
-                // Later recovery pages remain observable after it completes.
-                demand_dispatch
-                    .lock()
-                    .unwrap()
-                    .get_or_insert(page.dispatched_at);
-            }
             if peer == peer_b {
-                b_readiness
-                    .lock()
-                    .unwrap()
-                    .observe(&phase, tokio::task::try_id());
+                if let Some(page) = observe_queued_input(&b_readiness, &pages, &phase)
+                    && operation
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|id| page.contains_demand(id))
+                {
+                    if gate_local_maintenance
+                        && local_maintenance.held()
+                        && let Some(sender) = held_dispatch_tx.lock().unwrap().take()
+                    {
+                        let _ = sender.send(());
+                    }
+                    // Open the window at the exact committed-demand dispatch.
+                    // Later recovery pages remain observable after it completes.
+                    demand_dispatch
+                        .lock()
+                        .unwrap()
+                        .get_or_insert(page.dispatched_at);
+                }
                 if phase.starts_with("control_task ")
                     || phase.starts_with("control_cancel ")
                     || phase.starts_with("document_scope_")
@@ -1739,7 +1822,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                                 &requester,
                                 &padding_key,
                                 &b_readiness,
-                                &pages,
+                                None,
                             )
                         })
                     {
@@ -2212,7 +2295,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         // without waiting for periodic work or accepting stale settlement.
         let a_settled = || {
             let mut comparison = a_setup_comparison.lock().unwrap();
-            let lifetime = comparison.task.and_then(|task| pages.lock().unwrap().lifetime(task));
+            let lifetime = comparison.lifetime.clone();
             let ready = comparison.ready(lifetime.as_ref());
             let request = comparison.take_unsettled_pull(lifetime.as_ref());
             drop(comparison);
@@ -2223,7 +2306,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         };
         loop {
             let a_ready = a_settled();
-            let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages);
+            let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, None);
             if a_ready && b_ready && reference.account_document_meta(&key) == a.account_document_meta(&key) {
                 break;
             }
@@ -2244,16 +2327,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         record_b_trace(&causal_trace, clock, "B_setup_sender_joined", format!("revision={b_setup_revision}"));
         super::observe_account_fixture_condition(|| {
             let received = b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision);
-            let after_wake = received.is_some_and(|(_, at)| {
-                let comparison = b_readiness.lock().unwrap();
-                // Drain only the cold passes already competing for B's sockets.
-                // Do not require global convergence or gate the measured turn.
-                comparison.setup_lanes_idle()
-                    && comparison.task.and_then(|task| pages.lock().unwrap().task(task))
-                        .is_some_and(|page| page.dispatched_at >= at)
-            });
-            after_wake
-                && queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages)
+            received.is_some_and(|(_, at)| queued_input_ready(&b, &reference, &padding_key, &b_readiness, Some(at)))
                 && a_settled()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
@@ -2288,14 +2362,14 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     })
         .await
         .unwrap_or_else(|error| {
-            let ready = queued_setup_ready(&b_readiness, &pages);
-            let named_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages);
+            let ready = queued_setup_ready(&b_readiness);
+            let named_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, None);
             let observed = pages.lock().unwrap().summary();
             let setup = setup_trace.lock().unwrap().clone();
             let wake = *setup_wake_observed.lock().unwrap();
             let (a_task, a_page_finished, a_ready) = {
                 let comparison = a_setup_comparison.lock().unwrap();
-                (comparison.task, comparison.page_finished, comparison.ready(comparison.task.and_then(|task| pages.lock().unwrap().lifetime(task)).as_ref()))
+                (comparison.task, comparison.page_finished, comparison.ready(comparison.lifetime.as_ref()))
             };
             panic!("natural A read must precede real B publication: {error:?}; A_wake={wake:?} A_task={a_task:?} A_page_finished={a_page_finished}; B_named_input_ready={named_ready} B_global_scope_settled={ready} B_partial={}; A_setup_ready={}; armed={}; rejected_unarmed_B_unready_ineligible_not_live_pre_wake_missing_dispatch={:?}; pages={observed:?}; setup={setup:?}", b_partial.load(std::sync::atomic::Ordering::Acquire), a_ready, first_hold_armed.load(std::sync::atomic::Ordering::Acquire), *first_rejections.lock().unwrap());
         })
@@ -2387,8 +2461,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     })
         .await
         .unwrap_or_else(|error| {
-            let ready = queued_setup_ready(&b_readiness, &pages);
-            let named_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages);
+            let ready = queued_setup_ready(&b_readiness);
+            let named_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, None);
             let roles = origins.lock().unwrap().clone();
             let observed = pages.lock().unwrap().summary();
             let setup = setup_trace.lock().unwrap().clone();

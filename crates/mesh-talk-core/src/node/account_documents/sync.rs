@@ -1294,6 +1294,11 @@ impl Node {
             .await;
         let mut channel = match exchange {
             Ok(channel) => channel,
+            // Local admission exchanged no document frames. Keep the negotiated
+            // scope alongside the cursor and digests for the same page retry.
+            Err(error) if super::super::account_sync::local_sync_capacity_busy(&error) => {
+                return Err(error);
+            }
             Err(error) => {
                 if request.version == 7 {
                     cursor.personal_supported = false;
@@ -2282,6 +2287,80 @@ mod group_control_tests {
         assert!(!cursor.begin_refresh());
         drop(held);
         fixture.servers.shutdown().await;
+    }
+    #[tokio::test]
+    async fn control_admission_preserves_negotiated_scope_and_both_digests() {
+        let mut fixture = UpgradeFixture::inbound_only().await;
+        let mut cursor = DocumentSyncCursor::control();
+        fixture.poll(&mut cursor).await;
+        assert!(
+            cursor.personal_supported,
+            "the authenticated v5 probe must enable v7"
+        );
+
+        // Force the next page through a fresh dial with all four peer slots held.
+        fixture.target.sessions.clear();
+        let held: Vec<_> = (0..4)
+            .map(|_| {
+                fixture
+                    .target
+                    .sessions
+                    .peer_socket(&fixture.peer.public, false)
+                    .unwrap()
+            })
+            .collect();
+        let domain = AccountDocumentDomain::GroupControl as usize;
+        let after = AccountDocumentKey::GroupOperation {
+            channel: "08".repeat(32),
+            source_device: fixture.source.user_id(),
+        };
+        cursor.after = Some(after.clone());
+        cursor.digests[domain] = [7; 32];
+        cursor.operation_digest = [9; 32];
+        let error = fixture
+            .target
+            .pull_account_documents_page(&fixture.peer, &mut cursor)
+            .await
+            .unwrap_err();
+        assert!(super::super::super::account_sync::local_sync_capacity_busy(
+            &error
+        ));
+        assert!(
+            cursor.personal_supported,
+            "local pressure cannot downgrade the resumed page"
+        );
+        assert!(cursor.admission_deferred() && !cursor.begin_refresh());
+        assert!(cursor.retry_at.is_some());
+        drop(held);
+
+        // Inspect the actual admitted request at SessionReady, before its reply.
+        let observed = Arc::new(std::sync::Mutex::new(None));
+        *fixture
+            .target
+            .account_document_read_test_hook
+            .lock()
+            .unwrap() = Some(Arc::new({
+            let observed = observed.clone();
+            move |_, request| {
+                *observed.lock().unwrap() = Some(request);
+                Box::pin(async {})
+            }
+        }));
+        cursor.retry_at = Some(Instant::now());
+        fixture.poll(&mut cursor).await;
+        let request = observed
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the resumed page must reach SessionReady");
+        assert_eq!(request.version, 7);
+        assert_eq!(request.domain, AccountDocumentDomain::GroupControl);
+        assert_eq!(request.known_digest, [7; 32]);
+        let operation = request.operation.unwrap();
+        assert_eq!(operation.after.unwrap().key(), after);
+        assert_eq!(operation.known_digest, [9; 32]);
+        assert!(cursor.page_completed && !cursor.admission_deferred());
+        fixture.stop_provider().await;
     }
     #[tokio::test]
     async fn fresh_refresh_during_backoff_does_not_create_a_no_io_continuation() {

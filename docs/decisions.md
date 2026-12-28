@@ -19,6 +19,8 @@ The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-accoun
 keeps the existing per-peer resume marker with the checkpoint. Dispatch can
 return without obtaining a socket. Retain the marker across local deferral
 only, preserving backoff and the separate paired comparison rules.
+The document client also retains the negotiated v7 scope with the cursor
+and digests. Local admission failure cannot establish a peer downgrade.
 
 ## Allow live channel sends to reach reserved TCP capacity
 
@@ -54,6 +56,19 @@ Mixed-version probes retain their existing fallback order.
 An authenticated Wake can arrive while the requester is still cooling down.
 The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
+The queued-source fixture keeps the latest comparison evidence per peer so
+one busy sibling cannot evict another sibling's proof of retirement.
+The selected executor fixture lets both directions finish unrelated setup
+pages before the Wake and the natural read. Both spend the same peer socket
+budget, even when only one direction owns the Control comparison.
+An unsuccessful startup Wake can also leave the same route cooling down
+across a later measurement. The [held-peer and single-executor fixtures](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+order the existing publisher around setup without changing production
+cooldowns or retrying measured operations.
+The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+owns one bounded wait for a peer socket before the first Wake write. A
+fixture-only retry would hide lost progress when an unchanged publication
+otherwise waits ten seconds for reconciliation.
 
 ## Keep first recovery within the active operation
 
@@ -1252,6 +1267,10 @@ evidence advances delivery. See [client mailboxes](network-design-reference.md#c
 ## Separate offering help from accepting it
 
 Keep group assistance permissions local to each account on each device.
+Apply a tray pause over the current permissions for one runtime. Never restore
+an earlier settings snapshot. Count successful helper sends locally without
+persisting peer activity. Keep sender-side grant and storage observations
+separate from recipient receipts.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.
 Enforce the effective permissions at the node, including revocation for active
@@ -1263,8 +1282,9 @@ Apply `overscroll-behavior: none` to each independent scroll pane, including
 the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
-against reverse movement when the virtualizer changes mounted rows between
-wheel steps. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
+against reverse movement when the virtualizer mounts or remeasures rows
+between wheel steps. A late size update must preserve the settled reading
+position. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 
@@ -2295,6 +2315,8 @@ The six other built-in presets retain that geometry with their own palettes
 and backgrounds. The menu bar uses a separate monochrome template.
 
 The macOS default-icon selection keeps its preset separate from imported themes.
+The renderer owns built-in preview pixels, so the host sends only the preset
+identifier for those previews and retains native Dock artwork separately.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.
@@ -3250,3 +3272,10 @@ focus while checking when the current user's loaded settings disable both
 automatic triggers. Cover the shell and portals while checking any automatic
 or unknown policy, since native locking can precede notification. A failed
 status read still locks the session.
+
+## Preserve the plugin D-Bus API during the security migration
+
+Use the [reviewed D-Bus backport](ci-maintenance.md#linux-d-bus-dependency-review)
+only for Linux plugins still tied to the blocking 5.x API. Use the fixed
+upstream release for the native asynchronous clients. Retire the backport
+when the final plugin migrates. Keep new security advisories blocking review.

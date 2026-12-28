@@ -60,6 +60,7 @@
         ]
       },
       "escalation": [
+        "Run cargo test -p mesh-talk-protocol --test legacy_round for response and followup accounting on failed writes and retries.",
         "Run full protocol tests, core session regressions and desktop compile for compatibility changes."
       ]
     }

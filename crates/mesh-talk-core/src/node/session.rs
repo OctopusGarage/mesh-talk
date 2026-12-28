@@ -518,12 +518,17 @@ async fn serve_wire_backend<B: SessionBackend>(
             let reply = |event| {
                 encode_attachment(&AttachmentWire::SignedChunkResponse { file, index, event })
             };
+            let meter = backend.export_meter(&view, event.as_slice());
             let mut response = reply(event)?;
-            if response.len() > MAX_PLAINTEXT {
+            let fits = response.len() <= MAX_PLAINTEXT;
+            if !fits {
                 response = reply(None)?;
             }
             backend.validate_view(&view)?;
             channel.send(&response).await?;
+            if fits {
+                meter.sent();
+            }
             drop(backend.retain_custody_view(view)?);
             Ok(Served::Handled(file))
         }

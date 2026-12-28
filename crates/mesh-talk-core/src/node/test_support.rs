@@ -111,6 +111,27 @@ pub(super) fn settle_group_metadata(node: &Node, group: crate::eventlog::Convers
     panic!("fixture channel metadata did not settle within {turns} bounded turns");
 }
 
+// The cursor may already point at the following domain. Use the worker's
+// scope and require a successful terminal page, including no local deferral.
+pub(super) fn terminal_document_scope(phase: &str) -> Option<&str> {
+    if !phase.starts_with("page_end ")
+        || ![
+            "outcome=ok",
+            "completed=true",
+            "pending=false",
+            "after=false",
+            "deferred=false",
+        ]
+        .iter()
+        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+    {
+        return None;
+    }
+    phase
+        .split_ascii_whitespace()
+        .find_map(|part| part.strip_prefix("scope="))
+}
+
 // Each simulated remote host owns its reactor and retirement independently.
 pub(super) struct IndependentPeerRuntime {
     launch: Option<tokio::sync::oneshot::Sender<()>>,

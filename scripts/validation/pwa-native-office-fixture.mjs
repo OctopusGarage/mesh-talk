@@ -33,6 +33,26 @@ async function checkRepliesUntil(page, matches, advance) {
   }
 }
 
+export function forwardNativeOfficeRequest(base, req, body) {
+  // The native hop owns its Host and body framing. Forward the JSON and
+  // browser policy headers without duplicating fetch's Content-Length.
+  const headers = new Headers();
+  for (const name of [
+    "content-type",
+    "origin",
+    "access-control-request-method",
+    "access-control-request-headers",
+    "access-control-request-private-network",
+  ]) {
+    if (req.headers[name] !== undefined) headers.set(name, req.headers[name]);
+  }
+  return fetch(base + req.url, {
+    method: req.method,
+    headers,
+    ...(body.length ? { body } : {}),
+  });
+}
+
 export async function verifyNativeOffice({
   endpoint,
   page,
@@ -144,10 +164,11 @@ export async function verifyNativeOffice({
       const chunks = [];
       try {
         for await (const b of req) chunks.push(b);
+        const body = Buffer.concat(chunks);
         if (
           req.url === "/v1/watch" &&
           req.method === "POST" &&
-          JSON.parse(Buffer.concat(chunks)).device === grant.device
+          JSON.parse(body).device === grant.device
         )
           phoneWatch = true;
         if (rejectPresence && req.url === "/v1/presence") {
@@ -155,16 +176,12 @@ export async function verifyNativeOffice({
           res.writeHead(503).end();
           return;
         }
-        const reply = await fetch(url + req.url, {
-          method: req.method,
-          headers: req.headers,
-          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-        });
+        const reply = await forwardNativeOfficeRequest(url, req, body);
         if (
           loseDeposit &&
           req.method === "POST" &&
           req.url === "/v1/deposit" &&
-          JSON.parse(Buffer.concat(chunks)).mailbox === grant.mailbox &&
+          JSON.parse(body).mailbox === grant.mailbox &&
           reply.ok
         ) {
           loseDeposit = false;

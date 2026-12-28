@@ -1567,6 +1567,7 @@ mod tests {
                     crate::chat_commands::probe_peer_endpoint,
                     crate::chat_commands::rename_channel,
                     crate::chat_commands::set_channel_replica_enabled,
+                    crate::chat_commands::group_file_sharing_status,
                     crate::chat_commands::set_group_file_sharing_override,
                     crate::chat_commands::set_channel_history_policy,
                     crate::chat_commands::channel_metadata,
@@ -3435,6 +3436,22 @@ mod tests {
         let fixture = Fixture::new();
         let handle = fixture.node.0.blocking_read().as_ref().unwrap().handle();
         handle.set_network_cost(NetworkCost::Restricted);
+        let snapshot = || {
+            fixture.invoke(
+                "group_file_sharing_status",
+                serde_json::json!({"owner":"alice"}),
+            )
+        };
+        assert_eq!(snapshot().unwrap()["activity"]["history"], 0);
+        handle.toggle_assistance_pause();
+        assert!(
+            snapshot().unwrap()["activity"]["pause_until"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        handle.toggle_assistance_pause();
+        assert_eq!(snapshot().unwrap()["activity"]["pause_until"], 0);
         let body = serde_json::json!({"owner":"alice","networkCost":"restricted","enabled":true});
         fixture
             .invoke("set_group_file_sharing_override", body.clone())
@@ -3453,6 +3470,7 @@ mod tests {
             fixture.webview.state::<crate::app_lock::AppLock>(),
         )
         .unwrap();
+        assert_eq!(snapshot().unwrap_err()["kind"], "authorization");
         assert_eq!(
             fixture
                 .invoke("set_group_file_sharing_override", body.clone())

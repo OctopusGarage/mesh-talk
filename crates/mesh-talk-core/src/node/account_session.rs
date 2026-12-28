@@ -3,7 +3,7 @@
 use super::Node;
 use super::account_sync_wire::{AccountHistoryFrame, AccountSessionRequest, AccountSyncVersion};
 use super::node::NodeError;
-use super::session_pool::{InboundReuse, SessionProtocol, retryable_transport_error};
+use super::session_pool::{DialFailure, InboundReuse, SessionProtocol, retryable_transport_error};
 use crate::discovery::PeerRecord;
 use crate::transport::{SecureChannel, TransportError};
 use rand_core::RngCore;
@@ -289,30 +289,55 @@ impl Node {
             super::session_pool::AuthenticationPriority::Ordinary
         };
         for fresh in [false, true] {
-            *phase = "checkout";
-            #[cfg(test)]
-            self.trace_account_client(&peer.public, || {
-                format!("session_checkout_begin fresh={fresh}")
-            });
-            let pooled = if fresh {
-                None
-            } else {
-                self.checkout_reusable_channel(SessionProtocol::Account, peer.addr, &peer.public)
+            let mut can_wait = !fresh && matches!(&body, AccountSessionRequest::Wake { .. });
+            let (mut channel, reused) = loop {
+                *phase = "checkout";
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || {
+                    format!("session_checkout_begin fresh={fresh}")
+                });
+                let pooled = if fresh {
+                    None
+                } else {
+                    self.checkout_reusable_channel(
+                        SessionProtocol::Account,
+                        peer.addr,
+                        &peer.public,
+                    )
                     .await
                     .map_err(transport)?
-            };
-            let reused = pooled.is_some();
-            #[cfg(test)]
-            self.trace_account_client(&peer.public, || {
-                format!("session_checkout_end reused={reused}")
-            });
-            let mut channel = match pooled {
-                Some(channel) => channel,
-                None => {
-                    *phase = "authenticated_dial";
-                    self.privacy_dial_priority(peer.addr, &peer.public, authentication_priority)
-                        .await
-                        .map_err(transport)?
+                };
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || {
+                    format!("session_checkout_end reused={}", pooled.is_some())
+                });
+                if let Some(channel) = pooled {
+                    break (channel, true);
+                }
+                *phase = "authenticated_dial";
+                let error = match self
+                    .privacy_dial_priority(peer.addr, &peer.public, authentication_priority)
+                    .await
+                {
+                    Ok(channel) => break (channel, false),
+                    Err(error) => error,
+                };
+                // Only before the first Wake write, after the failed dial released
+                // its permits. A socket return can also make a channel reusable.
+                if !can_wait || !DialFailure::peer_busy(&error) {
+                    return Err(transport(error));
+                }
+                can_wait = false;
+                *phase = "wake_peer_capacity";
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || "wake_peer_capacity".into());
+                if !self.sessions.wait_for_peer_socket(&peer.public).await {
+                    return Err(transport(error));
+                }
+                if !self.certified_sibling(&peer.public) {
+                    return Err(NodeError::Authorization(
+                        "account session requires a certified sibling".into(),
+                    ));
                 }
             };
             #[cfg(test)]

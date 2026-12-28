@@ -11,10 +11,10 @@
     "test": "node --test custody.test.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.0-rc.9",
-    "cf": "1.0.0-rc.7",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "cf": "1.4.0",
     "esbuild": "^0.28.2",
-    "miniflare": "4.20260730.0",
+    "miniflare": "5.20261217.1",
     "vite": "8.4.1"
   },
   "dependencies": {

@@ -534,6 +534,44 @@ artifacts. GitHub's download action reports a digest mismatch as a warning;
 the evidence consumer must explicitly reject it. See [artifact validation](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
 for the platform behavior.
 
+## Linux D-Bus dependency review
+
+Keep the desktop and portal clients on zbus 6.9.0 or newer. The released
+Tauri notification, opener and single-instance plugins still require the
+[5.x blocking API](https://github.com/tauri-apps/plugins-workspace/issues/3716).
+The Cargo patch in [vendor/zbus-5](../vendor/zbus-5/Cargo.toml) preserves that
+API and the existing execution model until those consumers migrate.
+
+The source is the [zbus 5.19.0 registry archive](https://static.crates.io/crates/zbus/zbus-5.19.0.crate),
+SHA-256 `5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907`.
+Compare its `src/`, README and MIT license with the vendored files. The
+normalized manifest omits upstream development targets and dependencies,
+disables publication and marks the local build with `+mesh.1`. Review the
+message and Unix socket changes below. Other source edits fix comment spelling.
+
+Under `src/message/`, following [the upstream fix](https://github.com/z-galaxy/zbus/pull/2251),
+`field_code.rs` and `fields.rs` consume unknown fields without losing known
+ones. In 5.x, `header.rs` must also mask unsupported flag bits. Linux
+`dbus_tests::` checks both extensions and rejection of invalid known fields.
+
+In `src/connection/socket/unix.rs`, accept a [password database lookup](https://man7.org/linux/man-pages/man3/getpwuid.3.html)
+only when the call succeeds and identifies the caller's record. The
+[peer name helper](../vendor/zbus-5/src/connection/socket/unix/peer_name.rs)
+borrows a terminated name within the existing 16 KiB buffer. Omit optional
+group information on lookup failure and keep names out of diagnostics.
+The `dbus_tests::peer_name_` cases exercise the same helper with invalid
+records, boundary offsets, missing terminators and non-UTF-8 names.
+
+Cargo omits a registry checksum for a path patch. After `cargo deny check`,
+[the backport check](../scripts/ci/check-zbus-backport.py) verifies the
+reviewed files, lock identity and the zbus advisories in the same RustSec
+checkout. Review any additional record against the backport before accepting
+it. Keep [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
+active for every registry dependency. When the last plugin migrates, remove
+the patch, its sources, the test-only alias and the additional check together.
+Verify the Linux dependency tree and exercise notifications, file reveal,
+single-instance activation, screenshots and network cost observation.
+
 ## Frontend dependency audit exceptions
 
 The existing `frontend/audit-ci.json` owner blocks high and critical advisories,
@@ -1163,15 +1201,21 @@ and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-
 
 On Linux the held sibling receipt, cold reference member send, interrupted
 same-source preparation, hidden-contact delivery, retired file copy, concurrent public
-chunk, reference invitation decline, legacy owner policy and held inventory
-wake fixtures each start at high priority and reserve all
-four default Nextest slots during their Noise exchanges. The held inventory
-wake fixture also reserves all four slots on macOS, where it can otherwise
-overlap the positive wake fixture and a large inventory test. Keep operation,
-checkpoint recovery and Inventory recovery deadlines intact. Verify each
-exact case in its Linux default shard and check
-the complete union. Isolation limits contention without establishing the cause
-of an individual recovery timeout.
+chunk, reference invitation decline, reference-only legacy leave, legacy and
+modern reference owner controls, inventory publication during a held peer sync,
+and held inventory wake fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. Keep the legacy leave's
+15-second commit window and signed departure proof with history off.
+On macOS reserve all four slots for the held inventory wake, legacy reference
+owner control, failed private send copy and custody during held History.
+The latter two keep their peers running together inside each test while
+unrelated inventory and file transfers wait. The private copy must still
+retry the same signed frame within the original completion budget. Custody
+must still reach the sibling during the live History hold and survive release.
+Keep operation, checkpoint recovery and Inventory recovery deadlines intact.
+Verify each case in its applicable default shard and check the complete union.
+Isolation limits contention without establishing the cause of an individual
+recovery timeout.
 
 ## Fix instability at the owning boundary
 

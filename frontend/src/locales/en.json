@@ -1619,6 +1619,15 @@
       "hostHelp": "Approve both endpoints. Up to 16 MB for 72 hours. Switching off clears stored messages."
     },
     "assist": {
+      "uploaded": "Uploaded for others · {{size}}",
+      "trafficHint": "This session only. Counts successful payload sends, including retries. Excludes personal traffic and network overhead.",
+      "refresh": "Refresh",
+      "until": "Paused until {{time}}. Resume from the tray.",
+      "confirmations": "Outgoing mailbox · this session",
+      "grant": "Last permission verified",
+      "held": "Last storage confirmed",
+      "none": "No confirmation",
+      "deliveryHint": "Storage confirms only that a trusted device accepted a copy. Check delivery in the chat.",
       "sharersOnly": "Only share cached files with declared sharers",
       "sharersOnlyHelp": "Trust each member’s declaration in group settings without checking contributions. Your own sends are unaffected.",
       "enabled": "Help other members",

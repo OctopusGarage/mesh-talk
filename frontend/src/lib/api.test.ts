@@ -930,3 +930,30 @@ it("opts into video-specific IPC only for the corresponding user actions", async
     ["save_file", { fileConv: "clip", dest: "/tmp/clip.mov" }],
   ]);
 });
+
+it("reads local assistance activity and mailbox observations with only the session owner", async () => {
+  const snapshot = {
+    network_cost: "unrestricted",
+    paused: false,
+    override_enabled: false,
+    activity: {
+      history: 7,
+      files: 8,
+      calls: 9,
+      mailbox: 10,
+      grant: 1700000000,
+      held: 0,
+      pause_until: 0,
+    },
+  };
+  invoke.mockResolvedValueOnce(snapshot);
+  await expect(chat.groupFileSharingStatus("alice")).resolves.toEqual(snapshot);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("group_file_sharing_status", {
+    owner: "alice",
+  });
+  invoke.mockRejectedValueOnce(new Error("locked"));
+  await expect(chat.groupFileSharingStatus("bob")).rejects.toThrow("locked");
+  expect(invoke).toHaveBeenLastCalledWith("group_file_sharing_status", {
+    owner: "bob",
+  });
+});
