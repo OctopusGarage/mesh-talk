@@ -1,4 +1,4 @@
-import { Availability } from "./availability.mjs";
+import { Availability, DirectoryInterests, directoryPins } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
@@ -265,6 +265,7 @@ export function accountClass(Base, checks) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.availability = new Availability(checks.availability);
+      this.interests = new DirectoryInterests(checks.availability);
       this.busy = new WeakSet();
       // A receive permit belongs to this socket generation, never to storage.
       this.live = new WeakMap();
@@ -390,6 +391,7 @@ export function accountClass(Base, checks) {
           tags.push("presence-hints");
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
+          if (b.directoryHints === 2) tags.push("directory-v2");
           if (b.directional === true) tags.push("directional");
         }
         for (const socket of this.ctx.getWebSockets(tag))
@@ -624,6 +626,26 @@ export function accountClass(Base, checks) {
         }
       }
     }
+    queryParticipants(source, data) {
+      const pins = directoryPins(this.config);
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins || pins.source !== source ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(source))))
+        return;
+      const bridges = new Map();
+      for (const socket of this.ctx.getWebSockets("directory-v2")) {
+        const tags = this.ctx.getTags(socket);
+        const device = pins.devices.find(id => tags.includes("device/" + id));
+        if (device && tags.includes("account/" + source) && tags.includes("inventory") &&
+            socket.readyState === 1 && this.bridge({device})) bridges.set(device, socket);
+      }
+      return this.interests.request(data, bridges, (socket, frame) => this.sendSocket(socket, frame));
+    }
+    async federatedParticipants(owner, data) {
+      const pins = directoryPins(this.config);
+      if (!pins) return;
+      const target = owner === pins.source ? this : this.config.MAIL.getByName(pins.source);
+      return target.queryParticipants(pins.source, data);
+    }
     readAvailability(owner, viewer) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT ||
           !validId(owner) || !validId(viewer) || owner === viewer ||
@@ -637,7 +659,7 @@ export function accountClass(Base, checks) {
       const sql = this.sql;
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
-          this.leases.clear(); this.availability.clear();
+          this.leases.clear(); this.availability.clear(); this.interests.clear();
           clear(sql);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
@@ -672,7 +694,7 @@ export function accountClass(Base, checks) {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
             sql.exec("DELETE FROM challenge");
-            this.leases.clear(); this.availability.clear();
+            this.leases.clear(); this.availability.clear(); this.interests.clear();
             pruneAlerts(sql);
           });
           for (const socket of this.ctx.getWebSockets("phone"))
@@ -842,7 +864,7 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
-            ...(writer === "AccountPhone" ? { availability: 1, contactNotes: 1 } : {}),
+            ...(writer === "AccountPhone" ? { availability: 1, participant: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
@@ -872,7 +894,7 @@ export function accountClass(Base, checks) {
         payload = hex(await digest(text(b.packet)));
         if (action === "directory") noteGrant = permitted || (await certified(b));
       } else if (action === "presence" || action === "presence-bridge") {
-        if (typeof b.packet !== "string" || b.packet.length > 8192)
+        if (typeof b.packet !== "string" || b.packet.length > (action === "presence-bridge" ? 96 * 1024 : 8192))
           return [400, {}];
         try {
           packet = JSON.parse(b.packet);
@@ -1019,8 +1041,8 @@ export function accountClass(Base, checks) {
             } catch {
               return [400, {}];
             }
-            if (item?.availability === 1) {
-              if (writer !== "AccountPhone" || b.packet.length > 20 * 1024)
+            if (item?.availability === 1 || item?.availability === 2) {
+              if (writer !== "AccountPhone" || b.packet.length > 24 * 1024)
                 return [403, {}];
               return [202, item];
             }
@@ -1069,6 +1091,13 @@ export function accountClass(Base, checks) {
           return [202, {}];
         }
         if (packet) {
+          if (action === "presence-bridge" && packet.directoryTicket !== undefined) {
+            const pins = directoryPins(this.config);
+            if (!pins || pins.source !== b.account || !pins.devices.includes(b.device) ||
+                b.mailbox !== control || !this.bridge(b) || !validId(packet.directoryTicket))
+              return [403, {}];
+            return [this.interests.accept(b.device, packet.directoryTicket, packet.peers) ? 200 : 409, {}];
+          }
           if (action === "presence-bridge" && packet.discover === true) {
             if (!this.bridge(b) || b.mailbox !== control) return [403, {}];
             return [
@@ -1204,7 +1233,8 @@ export function accountClass(Base, checks) {
       if (action === "directory" && answer[0] === 202) {
         if (!(await certified(b))) return [403, {}];
         return this.availability.exchange(this.config,b,answer[1],
-          () => allowed() && this.writer(b) === "AccountPhone");
+          () => allowed() && this.writer(b) === "AccountPhone",
+          data => this.federatedParticipants(b.account, data));
       }
       if (action === "mobile" && answer[0] === 202) {
         let data;

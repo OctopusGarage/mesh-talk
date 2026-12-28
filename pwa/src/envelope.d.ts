@@ -49,6 +49,8 @@ export interface RatchetProfile {
 export function ratchetProfile(): Promise<RatchetProfile>;
 export function availabilityChecks(): Promise<{
   notesWriter(now: bigint, account:string, device:string, mailbox:string, write:boolean, permit:string, proof:string): string|undefined;
+  participant(now: bigint, message: string, proof: string): boolean;
+  participantReference(owner: string, viewer: string, through: bigint): string;
   grant(now: bigint, message: string, proof: string): boolean;
   lease(now: bigint, message: string, proof: string): boolean;
   reference(owner: string, viewer: string, through: bigint): string;

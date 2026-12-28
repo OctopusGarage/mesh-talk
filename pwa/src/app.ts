@@ -1719,7 +1719,7 @@ reloadContacts.onclick = () => loadContacts();
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new Map<string, number>();
 type Permission = NonNullable<Contact["availability"]>;
-let permissions = new Map<string,Permission>();
+let permissions = new Map<string,Permission | undefined>();
 const visibleAccounts = new Set<string>();
 const visibility = new IntersectionObserver(entries => {
   for (const entry of entries) {
@@ -1732,13 +1732,13 @@ const visibility = new IntersectionObserver(entries => {
 function setPermissions(contacts: Contact[]) {
   permissions = new Map();
   for (const peer of contacts)
-    if (peer.availability) permissions.set(peer.account, peer.availability);
+    permissions.set(peer.account, peer.availability);
 }
 function presenceInterests() {
-  const selected = new Map<string,Permission>();
+  const selected = new Map<string,Permission | undefined>();
   const add = (id:string) => {
     const permission = permissions.get(id);
-    if (permission && selected.size < 64) selected.set(id,permission);
+    if (permissions.has(id) && selected.size < 64) selected.set(id,permission);
   };
   if (recipient) add(recipient.account);
   for (const id of visibleAccounts) add(id);
@@ -1830,10 +1830,13 @@ function scheduleLease() {
     if (nodes.length) {
       const grants = permissions;
       await renewPhone(
-        nodes,
+        nodes.map(o => ({
+          ...o,
+          participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
+        })),
         peer,
         () => {
-          if (!ready()) throw new DOMException("Inactive", "AbortError");
+          if (grants !== permissions || !ready()) throw new DOMException("Inactive", "AbortError");
         },
         (until) => {
           observe(peer.account, until);

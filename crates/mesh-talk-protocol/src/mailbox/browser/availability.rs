@@ -1,10 +1,11 @@
 //! Account consent and short-lived device proofs for the presence directory.
-//! A mailbox certificate alone never authorizes disclosure.
+//! Account grants and voluntary device participation have distinct signed domains.
 use crate::device::DeviceIdentity;
 use sha2::{Digest, Sha256};
 
 pub const MAX_INTERESTS: usize = 64;
 const GRANT: &str = "mesh-talk-availability-grant-v1";
+const PARTICIPANT: &str = "mesh-talk-directory-participant-v2";
 const LEASE: &str = "mesh-talk-availability-lease-v1";
 
 fn key(value: &str) -> bool {
@@ -23,6 +24,20 @@ pub fn availability_reference(owner: &str, viewer: &str, through: u64) -> String
     )))
 }
 
+/// Match a public participant by the same account id stored in an existing
+/// verified phone roster. Private account grants keep their v1 references.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn participant_reference(owner: &str, viewer_key: &str, through: u64) -> String {
+    let mut bytes = [0; 32];
+    if hex::decode_to_slice(viewer_key, &mut bytes).is_err() {
+        return String::new();
+    }
+    availability_reference(owner, &crate::IDENTITY.account_id(&bytes), through)
+}
+
 pub fn grant_text(
     owner: &str,
     device: &str,
@@ -31,7 +46,42 @@ pub fn grant_text(
     audience: &str,
     rights: &str,
 ) -> String {
-    format!("{GRANT}\n{owner}\n{device}\n{generation}\n{through}\n{audience}\n{rights}")
+    let domain = if rights == "dps" { PARTICIPANT } else { GRANT };
+    format!("{domain}\n{owner}\n{device}\n{generation}\n{through}\n{audience}\n{rights}")
+}
+
+/// Explicit opt-in to public discovery by a certified device. A device
+/// signature is never valid in place of a private account grant. A host
+/// must separately authorize the caller and check live device revocations.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn verify_participant(now: u64, input: &str, proof: &str) -> bool {
+    if input.len() > 320 || proof.len() != 256 || !super::lower_hex(proof) {
+        return false;
+    }
+    let fields: Vec<_> = input.split('\n').collect();
+    let [PARTICIPANT, owner, device, "1", through, audience, "dps"] = fields.as_slice() else {
+        return false;
+    };
+    if !key(owner)
+        || !key(device)
+        || !key(audience)
+        || !valid_signed_number(through)
+        || !through
+            .parse::<u64>()
+            .is_ok_and(|end| end > now && end <= now.saturating_add(86400))
+    {
+        return false;
+    }
+    let (cert, signature) = proof.split_at(128);
+    let (Ok(account), Ok(phone), Ok(cert)) =
+        (hex::decode(owner), hex::decode(device), hex::decode(cert))
+    else {
+        return false;
+    };
+    super::verify_certificate(&account, &phone, &cert) && verify(device, input, signature)
 }
 
 fn valid_signed_number(value: &str) -> bool {
@@ -115,6 +165,33 @@ pub fn verify_availability_lease(now: u64, input: &str, proof: &str) -> bool {
 mod tests {
     use super::*;
     use crate::account::Account;
+    #[test]
+    fn voluntary_discovery_requires_both_certificate_and_scoped_device_signature() {
+        let owner = Account::generate();
+        let phone = DeviceIdentity::generate();
+        let peer = Account::generate();
+        let device = phone.public().ed25519_pub;
+        let root = hex::encode(owner.public().ed25519_pub);
+        let tag = participant_reference(&root, &hex::encode(peer.public().ed25519_pub), 124);
+        assert_eq!(tag, availability_reference(&root, &peer.account_id(), 124));
+        let input = grant_text(&root, &hex::encode(device), "1", 124, &tag, "dps");
+        let sig = hex::encode(phone.sign(input.as_bytes()));
+        let proof = format!("{}{sig}", hex::encode(owner.certify(&device).signature));
+        assert!(verify_participant(100, &input, &proof));
+        assert!(!verify_participant(124, &input, &proof));
+        assert!(!verify_availability_grant(100, &input, &proof));
+        assert!(!verify_participant(
+            100,
+            &input.replace(&tag, &"bb".repeat(32)),
+            &proof
+        ));
+        assert!(!verify_participant(
+            100,
+            &input,
+            &format!("{}{sig}", hex::encode(peer.certify(&device).signature))
+        ));
+        assert!(!verify_participant(100, &input, &sig));
+    }
     #[test]
     fn presence_needs_an_audience_specific_grant_and_a_live_device() {
         let account = Account::generate();

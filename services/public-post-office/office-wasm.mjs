@@ -77,6 +77,8 @@ export function officeVerifier(binding, module) {
     availability: {
       reference: binding.availability_reference,
       lease: binding.verify_availability_lease,
+      participant: binding.verify_participant,
+      participantReference: binding.participant_reference,
       grant: binding.verify_availability_grant,
     },
     presenceUpdate(now, expiry, current, active) {

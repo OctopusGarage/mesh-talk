@@ -904,7 +904,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"participant":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -1035,10 +1035,10 @@ async fn handle(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
-        if packet["availability"] == 1 {
+        if packet["availability"] == 1 || packet["availability"] == 2 {
             if !account_access
                 || !valid_certificate(&scope, certificate)
-                || field(&body, "packet")?.len() > 20 * 1024
+                || field(&body, "packet")?.len() > 24 * 1024
             {
                 return Err(StatusCode::FORBIDDEN);
             }
@@ -1489,15 +1489,46 @@ impl Office {
             return Err(StatusCode::FORBIDDEN);
         }
         let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
-        let peer = directory.register_phone(
+        // The optional interest list is separately signed so deployed bridges
+        // that deny unknown fields in the original lease can still serve it.
+        let page = if self.accounts.admits(&id) && value.get("watch").is_some() {
+            let watch = field(&value, "watch")?;
+            let signature = decode::<64>(field(&value, "watchSignature")?)?;
+            if !DeviceIdentity::verify(
+                &a.ed25519_pub,
+                format!("mesh-talk-office-watch-v2\n{raw}\n{watch}").as_bytes(),
+                &signature,
+            ) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let (through, rows): (u64, Vec<String>) =
+                serde_json::from_str(watch).map_err(|_| StatusCode::BAD_REQUEST)?;
+            if rows.len() > mesh_talk_protocol::mailbox::browser::availability::MAX_INTERESTS
+                || rows.iter().any(|tag| decode::<32>(tag).is_err())
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some((
+                through,
+                rows.into_iter().collect::<std::collections::HashSet<_>>(),
+            ))
+        } else {
+            None
+        };
+        let (peer, peers) = directory.register_phone_page(
             a,
             lease.expires,
             &lease.target,
             value["targetAccount"]
                 .as_str()
                 .filter(|id| decode::<16>(id).is_ok()),
+            page.as_ref().map(|(through, rows)| (*through, rows)),
         );
-        Ok(Json(json!({"peer":peer,"expires":lease.expires})))
+        let mut result = json!({"peer":peer,"expires":lease.expires});
+        if page.is_some() {
+            result["peers"] = json!(peers);
+        }
+        Ok(Json(result))
     }
 
     fn subscribe_mail_changes(&self) -> tokio::sync::watch::Receiver<u64> {

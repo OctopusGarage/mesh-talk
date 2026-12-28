@@ -22,7 +22,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, watch},
+    sync::{Notify, mpsc, watch},
     time::{Instant, sleep, sleep_until, timeout},
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -105,6 +105,7 @@ struct Hints {
 
 #[derive(Default)]
 struct Wake {
+    directory: Option<mpsc::Sender<String>>,
     hints: Mutex<Hints>,
     changed: Notify,
 }
@@ -120,6 +121,15 @@ impl Wake {
     }
 
     fn note(&self, message: &str) -> io::Result<()> {
+        if let Some(request) = message.strip_prefix("directory/") {
+            if let Some(queue) = &self.directory
+                && request.len() <= 24 * 1024 + 65
+            {
+                // A missed hint is retried by the next foreground lease.
+                let _ = queue.try_send(request.to_owned());
+            }
+            return Ok(());
+        }
         let mut hints = self.hints.lock().expect("upstream wake");
         match message.split_once('/') {
             Some(("mail" | "presence" | "changed", mailbox)) => {
@@ -191,12 +201,65 @@ impl AccountUpstream {
     }
 
     pub(super) async fn run(self, mut stop: watch::Receiver<bool>) {
-        let wake = Wake::default();
+        let (directory, mut interests) = mpsc::channel(8);
+        let wake = Wake {
+            directory: (self.publish && self.gate.is_none()).then_some(directory),
+            ..Default::default()
+        };
         let (retire, listener_stop) = watch::channel(false);
-        tokio::join!(self.listen(&wake, listener_stop), async {
-            self.write(&wake, &mut stop).await;
-            retire.send_replace(true);
-        });
+        let mut ending = listener_stop.clone();
+        tokio::join!(
+            self.listen(&wake, listener_stop),
+            async {
+                tokio::select! {
+                    biased;
+                    _ = stopped(&mut ending) => {}
+                    _ = async {
+                        while let Some(query) = interests.recv().await {
+                            self.answer_directory(query).await;
+                        }
+                    } => {}
+                }
+            },
+            async {
+                self.write(&wake, &mut stop).await;
+                retire.send_replace(true);
+            }
+        );
+    }
+
+    // Verify public interests off the socket reader. Only the signed control
+    // reply crosses this account. Neither the inventory nor custody is touched.
+    async fn answer_directory(&self, query: String) {
+        if self.check_account().is_err() {
+            return;
+        }
+        let office = self.office.clone();
+        let Ok(Some((owner, device, expiry, packet))) =
+            tokio::task::spawn_blocking(move || office.answer_directory(&query)).await
+        else {
+            return;
+        };
+        let allowed = || {
+            self.office
+                .directory_viewer_allowed(&owner, &device, expiry)
+                && self.check_account().is_ok()
+        };
+        if !allowed() {
+            return;
+        }
+        let hash = hex::encode(Sha256::digest(packet.as_bytes()));
+        let Ok(mut body) = self
+            .remote
+            .proof(&self.control, "presence-bridge", &hash)
+            .await
+        else {
+            return;
+        };
+        if allowed() {
+            body["packet"] = json!(packet);
+            let _ = self.remote.http.post("presence-bridge", &body).await;
+        }
     }
 
     async fn listen(&self, wake: &Wake, mut stop: watch::Receiver<bool>) {
@@ -233,7 +296,7 @@ impl AccountUpstream {
         let socket = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            socket = self.remote.subscribe(&self.control, true) => socket?,
+            socket = self.remote.subscribe(&self.control, true, wake.directory.is_some()) => socket?,
         };
         let mut socket = MailSocket::new(socket);
         let mut requests = self.remote.account_socket.connect();

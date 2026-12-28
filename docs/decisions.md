@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep public discovery independent of mailbox bridging
+
+An approved, certified phone can renew [foreground participation](network/post-office-federation.md#authorized-foreground-availability)
+from its verified contacts without a daily desktop projection. A LAN office
+can answer an authorized interest through an explicitly pinned public
+connection whose inventory belongs to another account. A successful mail
+bridge on its own establishes neither directory coverage nor permission to
+read the viewer's mail.
+
 ## Admit both hosted PWA origins on every managed office
 
 Keep the development and stable sites on the same

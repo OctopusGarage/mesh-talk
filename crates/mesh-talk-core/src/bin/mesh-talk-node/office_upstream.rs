@@ -255,12 +255,20 @@ impl Remote {
             .await
     }
 
-    async fn subscribe(&self, mailbox: &str, directional: bool) -> io::Result<Socket> {
+    async fn subscribe(
+        &self,
+        mailbox: &str,
+        directional: bool,
+        directory: bool,
+    ) -> io::Result<Socket> {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
         body["packet"] = json!(SUBSCRIBE);
         if directional {
             body["directional"] = json!(true);
+        }
+        if directory {
+            body["directoryHints"] = json!(2);
         }
         self.http.bridge_socket(&body).await
     }
@@ -598,7 +606,7 @@ impl OfficeUpstream {
         let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            result = self.remote.subscribe(&self.mailbox, self.gate.is_some()) => result,
+            result = self.remote.subscribe(&self.mailbox, self.gate.is_some(), false) => result,
         };
         let mut socket = match subscription {
             Ok(socket) => Some(MailSocket::new(socket)),

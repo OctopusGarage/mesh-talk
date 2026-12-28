@@ -5,6 +5,7 @@ export interface Office {
   url: string;
   presence?: boolean;
   availabilityOnly?: true;
+  participantOnly?: true;
   notesOnly?: true;
   signal?: AbortSignal;
   beforeRequest?: () => void;
@@ -97,6 +98,7 @@ export function mailRequest(
 ): Promise<{
   expires: number;
   peer?: { announce: Announcement; expires_at_secs: number };
+  peers?: { announce: Announcement; expires_at_secs: number }[];
 }>;
 export function mailRequest(
   office: Office,

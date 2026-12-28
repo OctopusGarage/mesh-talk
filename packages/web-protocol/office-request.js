@@ -228,10 +228,11 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, availability, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, availability, participant, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (office.notesOnly && (action !== "directory" || contactNotes !== 1 || accountAccess !== true)) return;
+  if (office.availabilityOnly && office.participantOnly && participant !== 1) return;
   if (office.availabilityOnly &&
       (action !== "directory" || availability !== 1 || accountAccess !== true)) return;
   if (capabilities) {

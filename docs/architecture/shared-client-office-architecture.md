@@ -272,6 +272,13 @@ bootstrap and desktop publication through a standalone office remain separate.
 ### Expiring presence across accounts
 
 Use the existing foreground connection owner for two independent operations.
+For [public directory participation](../network/post-office-federation.md#authorized-foreground-availability),
+the certified device signs its own rotating interests. The publishing
+authority is either the reciprocal participant or a current public
+announcement from the approved federation. A pinned directory carrier
+can answer on behalf of a different inventory account without introducing
+a mailbox bridge for the viewer. Private account projections retain
+their original grant and expiry requirements.
 
 - **Publish once per device and selected route.** An eligible desktop or
   unlocked foreground PWA publishes one signed availability lease, independent

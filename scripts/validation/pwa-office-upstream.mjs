@@ -38,6 +38,9 @@ const binary = resolve(
 const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
 const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
 const discover = nativePublic || process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
+const testDirectory = discover && !nativePublic && !gated;
+const viewer = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+const viewerId = hex(new Uint8Array(await crypto.subtle.exportKey("raw", viewer.publicKey)));
 const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
   "sign",
   "verify",
@@ -193,7 +196,7 @@ fixture: try {
         String(relay.port),
         "--office-http-grants",
         relay.grants,
-        ...(gated ? ["--bridge"] : []),
+        ...(gated || testDirectory ? ["--bridge"] : []),
         ...extra,
       ],
       { stdio: ["ignore", "ignore", "inherit"] },
@@ -216,6 +219,7 @@ fixture: try {
     relay.key = identity.publicKey;
     return child;
   }
+  await stop(await start());
   const rules = [{ role: "revocation-source", account, key: account }];
   let publicRelay;
   if (nativePublic) {
@@ -232,7 +236,8 @@ fixture: try {
       resourcePersistencePath: join(dir, name),
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
-        ACCOUNT_KEYS: account,
+        ACCOUNT_KEYS: testDirectory ? [account, viewerId].join(",") : account,
+        ...(testDirectory ? { DIRECTORY_BRIDGES: [account,local.key].join(",") } : {}),
         PWA_ORIGIN: "https://phone.test",
         NODE_SIGNING_PKCS8: target.secret,
       },
@@ -253,7 +258,6 @@ fixture: try {
     else assert.equal((await call("grant", rule, true)).status, 200);
   }
 
-  await stop(await start());
   for (const key of [device, local.key])
     await grant({ role: "bridge", device: key, mailbox });
   async function enrollPhone() {
@@ -310,6 +314,7 @@ fixture: try {
       tamper = false,
       invalidAnnouncement = false,
       route = mailbox,
+      post = call,
     } = {}) {
       const lease = JSON.stringify({
         account,
@@ -331,7 +336,7 @@ fixture: try {
         ),
       });
       const scope = { mailbox: route, device, certificate: hex(certificate) };
-      const challenge = await call("challenge", scope);
+      const challenge = await post("challenge", scope);
       assert.equal(challenge.status, 200);
       const { nonce } = await challenge.json();
       const proof = await officeRequestText(
@@ -342,7 +347,7 @@ fixture: try {
         nonce,
         hex(await digest(text(packet))),
       );
-      const reply = await call("presence", {
+      const reply = await post("presence", {
         ...scope,
         packet,
         nonce,
@@ -495,6 +500,7 @@ fixture: try {
         relay.grants,
         JSON.stringify([
           { role: "account", account },
+          ...(testDirectory ? [{role:"account",account:viewerId}] : []),
           { role: "account-bridge", account, device: relay.key },
           { role: "revocation-source", account, key: endpoint.key },
           ...[mailbox, otherMailbox].map((mailbox) => ({
@@ -552,6 +558,55 @@ fixture: try {
       () => endpoint.subscribed && endpoint.inventoryReads >= 3,
       "Empty account inventory",
     );
+    if (testDirectory) {
+      // Only the relay's original account owns an inventory stream. Its
+      // foreign viewer has a certified phone and no bridge grant.
+      await grant({account: viewerId, role:"account"});
+      const signed = async (key, data) => hex(new Uint8Array(
+        await crypto.subtle.sign("Ed25519",key,data)));
+      const certificate = await signed(viewer.privateKey, concat(
+        text("mesh-talk-device-cert-v1"),bytes(viewerId,32),bytes(phone.device,32)));
+      const other = {account:viewerId,device:phone.device,certificate,mailbox:otherMailbox};
+      assert.equal((await call("challenge", { account:viewerId,device:local.key,
+        mailbox:"4d544633"+"00".repeat(28) })).status,403);
+      const through = Math.floor(Date.now()/1000)+3600;
+      const id = await fingerprint("mesh-talk-account-v1",bytes(account,32));
+      const tag = hex(await digest(text(["mesh-talk-availability-audience-v1",viewerId,id,through].join("\n"))));
+      const consent = ["mesh-talk-directory-participant-v2",viewerId,phone.device,1,through,tag,"dps"].join("\n");
+      const grantProof = certificate + await signed(phone.signing.privateKey,text(consent));
+      let sequence = 0;
+      async function lookup(tamper=false) {
+        const challenge = await call("challenge",other);
+        assert.equal(challenge.status,200);
+        const {nonce} = await challenge.json();
+        const lease = ["mesh-talk-availability-lease-v1",viewerId,phone.device,1,through,
+          "de".repeat(32),++sequence,Math.floor(Date.now()/1000)+15].join("\n");
+        const packet = JSON.stringify({availability:2,lease,
+          signature:await signed(phone.signing.privateKey,text(lease)),
+          grants:[[tag,"dps",tamper ? "00".repeat(128) : grantProof]]});
+        const proof = await officeRequestText("directory",viewerId,phone.device,
+          otherMailbox,nonce,hex(await digest(text(packet))));
+        const result = await call("directory",{...other,nonce,packet,
+          signature:await signed(phone.signing.privateKey,text(proof))});
+        assert.equal(result.status,tamper ? 403 : 200);
+        return result.json();
+      }
+      await phone.renew({post:localPost});
+      await lookup(true);
+      assert.equal((await lookup()).peers,undefined);
+      const peers = await awaitValue(async () => {
+        await delay(600);
+        const result = await lookup();
+        assert.deepEqual(result.proofs,[]);
+        return result.peers;
+      },"Independent federated presence across different bridge accounts");
+      assert.equal(peers.length,1);
+      assert.equal(hex(Uint8Array.from(peers[0].announce.ed25519_pub)),phone.device);
+      assert.ok(peers[0].expires_at_secs*1000>Date.now());
+      await call("revoke",{account:viewerId,device:phone.device},true);
+      assert.equal((await call("challenge",other)).status,403);
+      console.log("Cross-account directory matched a live LAN peer without a mail bridge and rejected tamper and revocation.");
+    }
     const prior = await deposit(localPost);
     const unauthorized = await deposit(localPost, otherMailbox);
     const incoming = await deposit(call, mailbox, phone);

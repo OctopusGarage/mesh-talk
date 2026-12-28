@@ -20,7 +20,8 @@ export async function verifyIndependentAvailability(page, dir) {
     const { hex, utf8, join, fingerprint, createExchangePair } =
       await import("./wire.js");
     const { availabilityChecks } = await import("./envelope.js");
-    const { availabilityTurn } = await import("./availability.js");
+    const { availabilityTurn, participantPage } =
+      await import("./availability.js");
     const checks = await availabilityChecks();
     const raw = async (keys) =>
       new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
@@ -234,9 +235,103 @@ export async function verifyIndependentAvailability(page, dir) {
         window.fetch = original;
       }
     };
+    // Advance only the phone clock. Neither a grant nor an account signing
+    // key is passed to the renewal path, even after two expiry windows.
+    const enrolled = phones[0],
+      clock = Date.now;
+    const renewPage = () =>
+      participantPage(
+        { certificate: enrolled.certificate },
+        enrolled,
+        [enrolled.id],
+        () => {},
+      );
+    const prior = await renewPage();
+    try {
+      Date.now = () => clock() + 2 * 86400000;
+      const next = await renewPage();
+      if (
+        prior.get(enrolled.id).tag === next.get(enrolled.id).tag ||
+        next.get(enrolled.id).through <= Date.now() / 1000
+      )
+        throw Error("Stale device permission");
+    } finally {
+      Date.now = clock;
+    }
+    window.testDirectoryWatch = async (key) => {
+      const { announceAtOffice } = await import("./directory.js");
+      const original = window.fetch,
+        found = [];
+      let broken = false,
+        denied = false;
+      window.fetch = async (url, init) => {
+        if (url.origin !== "https://presence.invalid")
+          return original(url, init);
+        const result = await window.officeAvailability(url.pathname, init.body);
+        if (broken && result.body.peers?.length)
+          result.body.peers[0].announce.sig[0] ^= 1;
+        return Response.json(result.body, { status: result.status });
+      };
+      const renew = async (phone, watch, alter = false) => {
+        const binding = {
+          certificate: phone.certificate,
+          source: { ed25519_pub: phone.certificate.device_ed25519_pub },
+        };
+        const page = await participantPage(
+          binding,
+          phone,
+          [phone.id],
+          () => {},
+        );
+        if (alter) {
+          const saved = window.fetch;
+          window.fetch = async (url, init) => {
+            if (url.pathname === "/v1/presence") {
+              const request = JSON.parse(init.body),
+                packet = JSON.parse(request.packet);
+              packet.watchSignature = "00".repeat(64);
+              request.packet = JSON.stringify(packet);
+              init = { ...init, body: JSON.stringify(request) };
+            }
+            return saved(url, init);
+          };
+        }
+        return announceAtOffice(
+          { url: "https://presence.invalid", key, presence: true },
+          phone,
+          binding,
+          { device: "ef".repeat(16), account: "ab".repeat(16) },
+          {
+            id: new Uint8Array([77, 84, 70, 51, ...new Uint8Array(28).fill(6)]),
+          },
+          watch
+            ? {
+                page,
+                receive: (id, until) =>
+                  found.push(id === phone.id && until > Date.now()),
+              }
+            : undefined,
+        );
+      };
+      try {
+        await renew(phones[2], false);
+        await renew(phones[0], true);
+        broken = true;
+        await renew(phones[0], true);
+        try {
+          await renew(phones[0], true, true);
+        } catch (e) {
+          denied = e.status === 403;
+        }
+        return { found, denied };
+      } finally {
+        window.fetch = original;
+      }
+    };
     window.testAvailability = async (key, index, mode) => {
       const phone = phones[index],
         accepted = [];
+      const publicMode = mode?.startsWith("participant");
       const permission = { ...phone.permission };
       if (mode === "forged") permission.proof = "00".repeat(64);
       const original = window.fetch;
@@ -253,6 +348,24 @@ export async function verifyIndependentAvailability(page, dir) {
         const result = await window.officeAvailability(url.pathname, init.body);
         if (mode === "legacy" && url.pathname === "/v1/challenge")
           delete result.body.availability;
+        if (mode === "participant-old" && url.pathname === "/v1/challenge")
+          delete result.body.participant;
+        if (mode?.startsWith("participant-lan") && result.body.proofs) {
+          const { phoneAnnouncement } = await import("./recipient.js");
+          const publisher = phones[mode.endsWith("other") ? 1 : 2];
+          const announce = await phoneAnnouncement(
+            publisher,
+            publisher.certificate,
+            443,
+            "Test",
+          );
+          if (mode.endsWith("tamper")) announce.sig[0] ^= 1;
+          const expires_at_secs =
+            Math.floor(Date.now() / 1000) + (mode.endsWith("stale") ? -1 : 12);
+          result.body.peers = [{ announce, expires_at_secs }];
+        }
+        if (mode === "participant-tamper" && result.body.proofs?.length)
+          result.body.proofs[0].grant[2] = "00".repeat(128);
         if (mode === "tamper" && result.body.proofs?.length)
           result.body.proofs[0].signature = "00".repeat(64);
         return Response.json(result.body, { status: result.status });
@@ -263,10 +376,18 @@ export async function verifyIndependentAvailability(page, dir) {
           { certificate: phone.certificate },
           phone,
           "4d544633" + "ac".repeat(28),
-          new Map([[phone.id, permission]]),
+          publicMode
+            ? await participantPage(
+                { certificate: phone.certificate },
+                phone,
+                [phone.id],
+                () => {},
+              )
+            : new Map([[phone.id, permission]]),
           () => {},
           (id, expires) =>
             accepted.push(id === phone.id && expires > Date.now()),
+          publicMode,
         );
         return { accepted, packets, bytes };
       } finally {
@@ -379,10 +500,19 @@ export async function verifyIndependentAvailability(page, dir) {
     console.log(
       "Verified sealed sibling change, replay, tamper, outsider, direction and legacy refusal",
     );
-    const initial = await turn(key, 0);
+    const initial = await turn(key, 0, "participant");
     assert.deepEqual(initial.accepted, []);
     assert.equal(initial.packets, 1);
-    assert.deepEqual((await turn(key, 2)).accepted, [true]);
+    assert.deepEqual((await turn(key, 0, "participant-lan")).accepted, [true]);
+    for (const bad of ["other", "tamper", "stale"])
+      assert.deepEqual(
+        (await turn(key, 0, "participant-lan-" + bad)).accepted,
+        [],
+      );
+    assert.deepEqual((await turn(key, 2, "participant")).accepted, [true]);
+    assert.deepEqual((await turn(key, 1, "participant")).accepted, [true]);
+    assert.deepEqual((await turn(key, 2, "participant-tamper")).accepted, []);
+    // Both grant formats can coexist during the upgrade.
     assert.deepEqual((await turn(key, 1)).accepted, [true]);
     assert.deepEqual((await turn(key, 0, "forged")).packets, 0);
     assert.deepEqual((await turn(key, 2, "tamper")).accepted, []);
@@ -438,7 +568,8 @@ export async function verifyIndependentAvailability(page, dir) {
     }
     await runtime.dispose();
     runtime = launch();
-    assert.deepEqual((await turn(key, 2)).accepted, []);
+    assert.deepEqual((await turn(key, 2, "participant")).accepted, []);
+    assert.equal((await turn(key, 2, "participant-old")).packets, 0);
     assert.equal((await turn(key, 2, "legacy")).packets, 0);
     if (process.env.PWA_TEST_NATIVE_OFFICE !== "1") return;
     const grants = join(dir, "availability.json");
@@ -461,6 +592,7 @@ export async function verifyIndependentAvailability(page, dir) {
           "--password",
           "temporary",
           "--post-office",
+          ...(profile === "lan" ? ["--bridge"] : []),
           "--port",
           "0",
           "--discovery-port",
@@ -495,6 +627,18 @@ export async function verifyIndependentAvailability(page, dir) {
           profile + " availability host unavailable",
         );
         await verify(identity.body.publicKey);
+        if (profile === "lan") {
+          assert.deepEqual(
+            await page.evaluate(
+              (k) => window.testDirectoryWatch(k),
+              identity.body.publicKey,
+            ),
+            { found: [true], denied: true },
+          );
+          console.log(
+            "Verified signed non-chat office subscription and rejected a changed reply and request.",
+          );
+        }
       } finally {
         child.kill();
         await exit;

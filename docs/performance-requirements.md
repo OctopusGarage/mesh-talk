@@ -1321,6 +1321,18 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+[Independent directory queries](network/post-office-federation.md#public-discovery-through-a-lan-office)
+reuse the foreground renewal and inventory socket. Bound a carrier to 64
+volatile viewer tickets, four pinned bridges, one dispatch per viewer
+device per three seconds, 64 signed interests and 64 KiB of returned
+records per page. Retire tickets on the next operation after their 15-second
+deadline. Each native connector buffers at most eight 24 KiB requests,
+verifies one at a time outside the socket reader and drops overflow until
+the next lease. Idle and startup require no additional network requests,
+timers or storage scans. Measure active forwarding separately from idle
+mailbox reads. Verify a positive match with a different inventory account
+and confirm that revoke or hide stops fresh observations.
+
 Build indexed offices with the default 512 MiB or explicitly select
 `MESH_TALK_INDEXED_RELAY_MIB=1024` at compile time. Use the same admission
 and maintenance owners on startup, append, expiry and return to idle. No

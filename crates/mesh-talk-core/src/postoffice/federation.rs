@@ -223,6 +223,24 @@ impl FederationDirectory {
         target: &str,
         account: Option<&str>,
     ) -> Option<FederatedPresence> {
+        self.register_phone_page(announce, expires, target, account, None)
+            .0
+    }
+
+    /// The same authenticated registration may request a bounded subset of
+    /// opted-in public announcements. Matching never extends the origin lease.
+    pub fn register_phone_page(
+        &self,
+        announce: crate::discovery::Announce,
+        expires: u64,
+        target: &str,
+        account: Option<&str>,
+        page: Option<(u64, &HashSet<String>)>,
+    ) -> (Option<FederatedPresence>, Vec<FederatedPresence>) {
+        let owner = announce
+            .account_cert
+            .as_ref()
+            .map(|cert| hex::encode(cert.account_ed25519_pub));
         let now = unix_now();
         if expires <= now
             || expires > now.saturating_add(15)
@@ -230,7 +248,7 @@ impl FederationDirectory {
             || announce.post_office
             || announce.account_cert.is_none()
         {
-            return None;
+            return (None, Vec::new());
         }
         let mut directory = self.0.lock().expect("directory lock not poisoned");
         directory.import_federated(
@@ -240,13 +258,87 @@ impl FederationDirectory {
             }],
             now,
         );
-        directory
-            .export_federated(Instant::now(), now)
-            .into_iter()
+        let live = directory.export_federated(Instant::now(), now);
+        drop(directory);
+        let peer = live
+            .iter()
             .find(|p| {
                 p.announce.user_id == target
                     || account.is_some_and(|id| p.announce.account_id().as_deref() == Some(id))
             })
+            .cloned();
+        let (Some(owner), Some((through, tags))) = (owner, page) else {
+            return (peer, vec![]);
+        };
+        (peer, Self::matching_page(live, &owner, through, tags, now))
+    }
+
+    /// Read-only lookup. An upstream directory request must never register a
+    /// phone, activate export or create a mailbox route on behalf of a viewer.
+    pub fn participant_page(
+        &self,
+        owner: &str,
+        through: u64,
+        tags: &HashSet<String>,
+    ) -> Vec<FederatedPresence> {
+        let now = unix_now();
+        let live = self
+            .0
+            .lock()
+            .expect("directory lock not poisoned")
+            .export_federated(Instant::now(), now);
+        Self::matching_page(live, owner, through, tags, now)
+    }
+
+    fn matching_page(
+        live: Vec<FederatedPresence>,
+        owner: &str,
+        through: u64,
+        tags: &HashSet<String>,
+        now: u64,
+    ) -> Vec<FederatedPresence> {
+        use mesh_talk_protocol::mailbox::browser::availability::{
+            MAX_INTERESTS, availability_reference,
+        };
+        if tags.is_empty()
+            || tags.len() > MAX_INTERESTS
+            || through <= now
+            || through > now.saturating_add(86400)
+        {
+            return vec![];
+        }
+        let mut found: HashMap<String, FederatedPresence> = HashMap::new();
+        for proof in live {
+            if proof.announce.post_office || proof.expires_at_secs > now + 15 {
+                continue;
+            }
+            let Some(id) = proof.announce.account_id() else {
+                continue;
+            };
+            if tags.contains(&availability_reference(owner, &id, through))
+                && found
+                    .get(&id)
+                    .is_none_or(|prior| prior.expires_at_secs < proof.expires_at_secs)
+            {
+                found.insert(id, proof);
+            }
+        }
+        // Leave room for the original request, primary peer and escaped bridge
+        // envelope. Prefer the requested order at the caller when rendering.
+        let mut bytes = 0;
+        let mut peers: Vec<_> = found.into_values().collect();
+        peers.sort_by(|a, b| a.announce.user_id.cmp(&b.announce.user_id));
+        peers.retain(|proof| {
+            let Ok(encoded) = serde_json::to_vec(proof) else {
+                return false;
+            };
+            if bytes + encoded.len() > 64 * 1024 {
+                return false;
+            }
+            bytes += encoded.len();
+            true
+        });
+        peers
     }
 
     pub fn has_live_presence(&self) -> bool {

@@ -1054,7 +1054,18 @@ Without this option the operator requests the entire retained backlog.
 
 An account office can advertise `availability: 1` on a phone challenge.
 Use the signed directory transport with an explicit availability packet.
-A legacy mailbox grant is insufficient. The paired desktop seals a separate
+A legacy mailbox grant is insufficient. An account office advertising
+`participant: 1` supports version 2. When directory participation is enabled
+on an approved account office, a certified device signs its own interests
+using verified roster account IDs. Its certificate and device signature
+bind a rotating reference and the public participation rights (`dps`).
+The phone can rotate the references with the desktop disconnected.
+This does not authorize contact writes, disclose a nickname or change the
+account's private grants. For two participating phones the publisher must
+also include the viewer. Denied requests and network timeouts never trigger
+a downgrade.
+
+On a legacy host without this capability the paired desktop seals a separate
 account-signed permit to the phone for each eligible contact. Only verified
 history or explicit permission qualifies. Exclusions, personal restrictions
 and invisible mode take precedence at issuance. The grant binds the device,
@@ -1075,12 +1086,43 @@ expired entries on the next read or publication. A device revocation
 invalidates that publisher independently of its siblings.
 
 The current pilot sends up to 64 interests with the active chat and visible
-rows first. Both peers must include one another. The Worker can contact at
+rows first. For reciprocal phone proofs the Worker can contact at
 most 64 admitted account owners per turn, four at a time. The native host
 bounds retained registrations to 64 per account and 4,096 per process.
 Existing bridge introductions remain available for native desktops. Verify
 both paths with the [three-device fixture](../../scripts/validation/pwa-availability.mjs)
 and the [office integration](../../scripts/validation/pwa-native-office-fixture.mjs).
+
+#### Public discovery through a LAN office
+
+A LAN office can match a signed watch against its existing live public
+federation directory. Keep the legacy signed announcement and primary
+target response intact. The phone verifies each returned signature,
+certificate, membership and original lifetime before showing a match.
+
+For an independent Worker path, an operator can configure
+`DIRECTORY_BRIDGES` as the existing inventory account public key followed
+by one to four pinned LAN office public keys, comma-separated in lowercase
+hex. Leave it unset to disable cross-account forwarding. Only a current
+account bridge on that inventory with directory support can receive a
+ticket. Enable discovery and publication on the LAN office. A connector
+gated by a specific phone cannot answer independent queries. The LAN office
+must already admit the viewer's account and device.
+
+The Worker sends only the certified version 2 lease and signed interests.
+A pinned office verifies the viewer again and matches current public
+announcements without registering the viewer, reading mail or activating
+a route. The authenticated control reply consumes the bridge's ticket.
+The next foreground turn can collect matching unexpired entries. No
+answer and an empty answer both leave unobserved contacts unknown.
+This exchange reveals device and account public keys and correlatable
+audience references to the selected operators. It contains no mailbox,
+conversation target, private contact fields or directory replica.
+
+Exercise independent carrier and viewer accounts with
+`PWA_TEST_UPSTREAM_DISCOVER=1 node scripts/validation/pwa-office-upstream.mjs`.
+Include a live match, an unauthorized bridge challenge, a tampered
+participant record and viewer revocation.
 
 ### Phone directory replicas
 
