@@ -558,6 +558,31 @@ struct UploadEntry {
     repair_progress: std::time::Instant,
 }
 impl UploadEntry {
+    fn resumable_selection(&self) -> Option<[u8; 16]> {
+        if self.complete || !(self.history_publication || self.file_dispatch_remote.is_some()) {
+            return None;
+        }
+        self.stamp.as_ref()?;
+        self.last?;
+        self.view.as_ref()?.ready_selection_id()
+    }
+
+    fn take_publication_prefix(&mut self) -> Option<PublicationPrefix> {
+        // Cancellation between admission and the first delta leaves the old
+        // prefix unconsumed. Return it without inventing any new progress.
+        if self.view.is_none() {
+            return self.displaced_prefix.take();
+        }
+        Some(PublicationPrefix {
+            selection: self.resumable_selection()?,
+            stamp: self.stamp.clone()?,
+            rank: self.rank,
+            last: self.last?,
+            pending_dispatch: self.pending_dispatch.take(),
+            file_dispatch_remote: self.file_dispatch_remote.clone(),
+        })
+    }
+
     fn has_history_cursor(&self) -> bool {
         self.rank >= 0 || self.last.is_some()
     }
@@ -830,34 +855,15 @@ impl UploadCache {
             if let Some(oldest) = victim {
                 retired = entries.remove(&oldest);
                 if let Some(owner) = &retired
-                    && let Ok(entry) = owner.try_lock()
-                    && (entry.history_publication || entry.file_dispatch_remote.is_some())
+                    && let Ok(mut entry) = owner.try_lock()
                 {
-                    if !entry.complete
-                        && let (Some(stamp), Some(last), Some(selection)) = (
-                            entry.stamp.clone(),
-                            entry.last,
-                            entry
-                                .view
-                                .as_ref()
-                                .and_then(HistoryUpload::ready_selection_id),
-                        )
-                    {
+                    if let Some(prefix) = entry.take_publication_prefix() {
                         if self.publication_prefixes.len() == MAX_PUBLICATION_PREFIXES {
                             self.publication_prefixes.pop_front();
                         }
-                        self.publication_prefixes.push_back((
-                            oldest,
-                            PublicationPrefix {
-                                pending_dispatch: entry.pending_dispatch.clone(),
-                                file_dispatch_remote: entry.file_dispatch_remote.clone(),
-                                selection,
-                                stamp,
-                                rank: entry.rank,
-                                last,
-                            },
-                        ));
-                    } else if oldest.len() <= MAX_UNSELECTED_SCOPE_BYTES
+                        self.publication_prefixes.push_back((oldest, prefix));
+                    } else if (entry.history_publication || entry.file_dispatch_remote.is_some())
+                        && oldest.len() <= MAX_UNSELECTED_SCOPE_BYTES
                         && let Some(receipt) = &entry.receipt
                         && receipt.completed.is_some()
                         && receipt.cursor.is_none()
@@ -1283,6 +1289,32 @@ fn cache_key(p: &OpaqueMailboxProgress) -> Result<Vec<u8>, session::SessionError
     Ok(key)
 }
 impl Node {
+    #[cfg(test)]
+    pub(super) fn displace_history_uploads_for_test(&self) {
+        let now = std::time::Instant::now() + UNFINISHED_IDLE;
+        let generation = self.privacy.generation.load(Ordering::Acquire);
+        let mut held = Vec::new();
+        for slot in 0..MAX_VIEWS {
+            let (lease, retired) = self
+                .opaque_upload_cache
+                .lock()
+                .unwrap()
+                .acquire(&[slot as u8], UploadScope::History, generation, now)
+                .unwrap();
+            held.push(lease);
+            self.retire_mailbox_upload_entry(retired);
+        }
+        // Remove the four empty placeholders. The next two relays must
+        // coexist in hot slots, otherwise evicting the second relay could
+        // accidentally give the first one its original SQL plan back.
+        drop(held);
+        let mut cache = self.opaque_upload_cache.lock().unwrap();
+        for slot in 0..MAX_VIEWS {
+            let empty = cache.entries.remove([slot as u8].as_slice()).unwrap();
+            assert!(empty.lock().unwrap().view.is_none());
+        }
+    }
+
     /// Removed entry ownership arrives only after the global admission guard is
     /// released. Keep optional plan retirement outside both cache/entry locks.
     fn retire_mailbox_upload_entry(&self, retired: Option<UploadEntryOwner>) {
@@ -1293,13 +1325,14 @@ impl Node {
             return;
         };
         let mut retired = retired.into_inner().expect("upload entry");
+        let resume = retired.resumable_selection();
         if let Some(upload) = retired.view.take() {
             let recipient = upload.recipient().clone();
             let owner = self.sync_store(&recipient);
             if let Err(error) = owner
                 .lock()
                 .expect("projection")
-                .retain_history_upload(upload)
+                .retain_history_upload_for(upload, resume)
             {
                 log::debug!("retired history preparation not reusable: {error}");
             }
@@ -3305,7 +3338,8 @@ impl Node {
             }
             if e.view.is_none() {
                 self.observe_mailbox_work(reason::VIEW_ABSENT, None);
-                e.view = Some(store.open_history_upload(&conv)?);
+                let resume = e.displaced_prefix.as_ref().map(|prefix| prefix.selection);
+                e.view = Some(store.open_history_upload_for(&conv, resume)?);
                 e.rank = -1;
                 e.last = None;
                 e.complete = false;
@@ -4053,6 +4087,23 @@ mod upload_admission_tests {
                 .rank,
             0
         );
+        // Cancel before loading the receipt. With all other slots leased,
+        // force a second eviction of the still-unopened owner.
+        drop(lease);
+        let later = now + UNFINISHED_IDLE;
+        let (other, _) = cache
+            .acquire(&[2, 1], UploadScope::History, 1, later)
+            .unwrap();
+        assert_eq!(cache.publication_prefixes.len(), MAX_PUBLICATION_PREFIXES);
+        drop(other);
+        let (again, _) = cache
+            .acquire(&[2, 0], UploadScope::History, 1, later)
+            .unwrap();
+        let entry = again.0.lock().unwrap();
+        let prefix = entry.displaced_prefix.as_ref().unwrap();
+        assert_eq!(prefix.selection, selection);
+        assert_eq!(prefix.rank, 0);
+        assert_eq!(prefix.last, last);
     }
 
     #[test]

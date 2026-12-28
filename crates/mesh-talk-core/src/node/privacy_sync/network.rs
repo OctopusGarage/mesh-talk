@@ -733,7 +733,7 @@ impl GuardedSyncStore<'_> {
             return Ok(None);
         }
         // Reacquire before observing the current cut or checking out an idle plan.
-        let compaction_lease = (purpose != Purpose::History)
+        let compaction_lease = (!purpose.is_history())
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
         // Ordinary checkout selects by scope. Only an exact-key lookup
@@ -921,7 +921,7 @@ impl GuardedSyncStore<'_> {
         purpose: Purpose,
     ) -> Result<Option<ParticipantView>, LogError> {
         // Pending uninvited ancestry remains operation-owned, never node-wide.
-        let history = purpose == Purpose::History
+        let history = purpose.is_history()
             || view
                 .preparation
                 .get_mut()
@@ -1133,11 +1133,26 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<HistoryUpload, LogError> {
-        if !self.denied
-            && self.pending_channels.is_empty()
-            && let Some(CheckedOutSelection { retained, .. }) =
-                self.take_node_prepared_selection(conversation, Purpose::History)?
-        {
+        self.open_history_upload_for(conversation, None)
+    }
+
+    pub(in crate::node) fn open_history_upload_for(
+        &self,
+        conversation: &ConversationId,
+        resume: Option<[u8; 16]>,
+    ) -> Result<HistoryUpload, LogError> {
+        let mut requested = resume.map_or(Purpose::History, Purpose::HistoryResume);
+        let mut cached = None;
+        if !self.denied && self.pending_channels.is_empty() {
+            cached = self.take_node_prepared_selection(conversation, requested)?;
+            if cached.is_none() && resume.is_some() {
+                // A missing prefix owner can still reuse an ordinary history
+                // plan. The caller checks the selection ID before using ranks.
+                requested = Purpose::History;
+                cached = self.take_node_prepared_selection(conversation, requested)?;
+            }
+        }
+        if let Some(CheckedOutSelection { retained, .. }) = cached {
             let RetainedSelection {
                 purpose,
                 denied,
@@ -1145,7 +1160,7 @@ impl GuardedSyncStore<'_> {
                 pull_only,
                 view,
             } = retained;
-            if purpose == Purpose::History
+            if purpose == requested
                 && denied == self.denied
                 && inbound == self.inbound
                 && pull_only == self.pull_only
@@ -1199,11 +1214,17 @@ impl GuardedSyncStore<'_> {
         Ok(upload)
     }
 
+    #[cfg(test)]
+    fn retain_history_upload(&self, upload: HistoryUpload) -> Result<(), LogError> {
+        self.retain_history_upload_for(upload, None)
+    }
+
     /// Return only an exact, ready local plan. Remote upload progress and proof
     /// remain in their mailbox owner; this cache never certifies delivery/custody.
-    pub(in crate::node) fn retain_history_upload(
+    pub(in crate::node) fn retain_history_upload_for(
         &self,
         upload: HistoryUpload,
+        resume: Option<[u8; 16]>,
     ) -> Result<(), LogError> {
         let Some(_work) = self.node.runtime_work.admit() else {
             return Ok(());
@@ -1232,7 +1253,8 @@ impl GuardedSyncStore<'_> {
         if current.is_none() || current.as_ref() != upload.view.metadata_stamp.as_ref() {
             return Ok(());
         }
-        drop(self.cache_prepared_view(upload.view, Purpose::History)?);
+        let purpose = resume.map_or(Purpose::History, Purpose::HistoryResume);
+        drop(self.cache_prepared_view(upload.view, purpose)?);
         Ok(())
     }
 

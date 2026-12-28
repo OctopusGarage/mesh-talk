@@ -3797,12 +3797,14 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
     assert_history_budget_continuation(HistoryRetry::Control).await;
     assert_history_budget_continuation(HistoryRetry::Profile).await;
     assert_history_budget_continuation(HistoryRetry::AccountHandoff).await;
+    assert_history_budget_continuation(HistoryRetry::RelayRotation).await;
 }
 
 enum HistoryRetry {
     Control,
     Profile,
     AccountHandoff,
+    RelayRotation,
 }
 
 async fn assert_history_budget_continuation(retry: HistoryRetry) {
@@ -3877,6 +3879,25 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
             ));
             assert!(budget.resume_at().is_some());
             assert_eq!(replay.history.refused_at(), budget.resume_at());
+            if matches!(retry, HistoryRetry::RelayRotation) {
+                // Retire all hot entries, then publish the very same history
+                // through another authenticated endpoint. It needs its own
+                // checks and cannot consume this relay's partial selection.
+                node.displace_history_uploads_for_test();
+                let (_, other, _) = recorded_scope_exchange(
+                    &node,
+                    office.clone(),
+                    &DeviceIdentity::generate(),
+                    &peer,
+                    conversation,
+                    true,
+                    None,
+                    MailboxIntent::HistoryPublication,
+                )
+                .await;
+                assert_eq!(other.len(), limit + 7);
+                assert!(other.iter().all(|(_, _, held)| *held));
+            }
         } else {
             assert!(result.is_ok());
         }

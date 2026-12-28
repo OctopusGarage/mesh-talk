@@ -382,7 +382,8 @@ against measured desktop reads. A missing row alone does not prove pressure.
 Exercise runtime rotation with all four history owners occupied and both
 queues full (128 completions and 64 continuations). A refused admission must
 consume neither hint. On success the requested head moves to its owner before
-the victim fills that slot. Exercise
+the victim fills that slot. A second eviction before first use must
+preserve the original cursor within the same capacity. Exercise
 `full_publication_queues_reclaim_the_requested_scope_before_retirement`.
 
 When another completed publication would evict a primary hint, consult
@@ -466,7 +467,10 @@ still requires a current proof. Exercise
 The 71-row fixture checks 64, seven and zero pre-upload probes on successive
 attempts. Repeat with an independent account allowance while the original
 control window is still blocked. Require disjoint probes across both turns
-on the same mailbox. Compare the sparse budget cursor counters with
+on the same mailbox. Also evict all four upload owners after the first
+64 probes. A different relay must check all 71 while the original relay
+checks only its remaining seven if its exact plan is still cached.
+Compare the sparse budget cursor counters with
 admission counts, keeping distinct units for selections and probes.
 The allowance bounds bursts. Long DM catch-up can span several windows.
 
@@ -2746,7 +2750,10 @@ turn a retained group into a full replay.
 
 Exercise `control_retry_targets_` for mixed healthy and failed members
 and for 33 unfinished groups with 33 members across hint expiry. Keep
-one numeric offset with each existing pending group. Expiry or overflow
+one numeric offset and an optional retry deadline with each existing
+pending group. A 500 ms continuation in one group must perform zero
+preparations for another group on its five-minute limit, including when
+the skipped IDs span a page. Expiry or overflow
 may cause a fresh check, but cannot restart every sweep at the same peer.
 A retry should make zero new connections to the completed direct peer.
 A fresh sweep must reach it. The control worker can hold at most 1,024

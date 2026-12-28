@@ -87,6 +87,14 @@ requested chunk.
 Replaying an unchanged sent scope leaves projection revisions intact.
 See the [dispatch limits](performance-requirements.md).
 
+## Keep interrupted uploads bound to their prepared selections
+
+A recipient and conversation can have multiple relay attempts in flight.
+Keep the exact selection of a displaced, unfinished upload in the
+existing bounded plan cache. A competing relay can use an ordinary plan
+without taking the selection needed by the interrupted cursor. Retain no
+new durable state. See the [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Repair cached file segments in one pass
 
 For a known two-part file wrapper, continue at the missing part under

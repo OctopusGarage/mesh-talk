@@ -3689,7 +3689,10 @@ in tail-first order without repeating earlier probes. Each newly written
 part still needs its own durable confirmation. Eviction discards the shape
 with its mapping. File dispatch retains the last accepted row when a competing upload
 evicts its prepared view. It shares the existing 64-prefix limit with history
-publication. Resumption requires the same ready selection, source stamp and
+publication. Park a resumable plan under its local selection ID in the
+existing bounded plan cache. Ordinary checkouts for the same recipient and
+conversation cannot consume that plan. Cancellation before checkout returns
+the unused prefix on eviction. Resumption requires the same ready selection, source stamp and
 authenticated relay binding, with both relay progress counters at or above
 their saved floors. Replacement, rollback or a changed source restarts the scan. The target still requires an authenticated custody check. A missing or unreadable hint follows
 the existing authenticated send path.

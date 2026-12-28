@@ -3793,6 +3793,12 @@ the victim. Otherwise a full queue can evict the exact hint about to be
 used on every rotation. Test both refusal with all owners leased and the
 successful handoff of the oldest hint in
 `full_publication_queues_reclaim_the_requested_scope_before_retirement`.
+Cancel between admission and first use, evict again and check the original
+position. When a cursor also needs a cached plan, exercise both owners.
+Let another destination consume the same logical input between attempts.
+In `control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page`,
+the first destination must resume on its own selection and the second must
+establish its own progress.
 
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard
