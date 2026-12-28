@@ -263,4 +263,9 @@
     <string name="share_unavailable">无法打开分享内容。请尝试分享单个文件或一段简短的纯文本。</string>
     <string name="share_rejected">消息未发送。</string>
     <string name="share_uncertain">无法确认是否已发送。再次分享前，请先查看聊天记录。</string>
+    <string name="discovery_after_unlock">登录后自动发现附近设备</string>
+    <string name="discovery_after_unlock_detail">此账号解锁后，在任何 Wi-Fi 下都可自动发现。断开连接后，下次登录时恢复。</string>
+    <string name="discovery_read_error">无法读取设置，自动发现已关闭。</string>
+    <string name="discovery_reset">恢复手动发现</string>
+    <string name="discovery_save_error">无法保存附近发现设置。请在下次登录前检查。</string>
 </resources>

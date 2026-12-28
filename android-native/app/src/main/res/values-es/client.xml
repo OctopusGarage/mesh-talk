@@ -263,4 +263,9 @@
     <string name="share_unavailable">No se pudo abrir el contenido. Comparte un archivo o un texto breve sin formato.</string>
     <string name="share_rejected">No se envió el mensaje.</string>
     <string name="share_uncertain">No se pudo confirmar el envío. Revisa el chat antes de volver a compartir.</string>
+    <string name="discovery_after_unlock">Activar Cerca al iniciar sesión</string>
+    <string name="discovery_after_unlock_detail">En cualquier red Wi-Fi con esta cuenta desbloqueada. Al desconectar, se pausa hasta el próximo inicio de sesión.</string>
+    <string name="discovery_read_error">No se pudo leer el ajuste. La detección automática está desactivada.</string>
+    <string name="discovery_reset">Volver a la detección manual</string>
+    <string name="discovery_save_error">No se pudo guardar el ajuste de detección. Revísalo antes de volver a iniciar sesión.</string>
 </resources>

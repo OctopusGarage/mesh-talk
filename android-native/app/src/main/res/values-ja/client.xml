@@ -263,4 +263,9 @@
     <string name="share_unavailable">共有内容を開けません。ファイルを 1 つ、または短いプレーンテキストを共有してください。</string>
     <string name="share_rejected">メッセージは送信されませんでした。</string>
     <string name="share_uncertain">送信を確認できませんでした。再び共有する前にチャットを確認してください。</string>
+    <string name="discovery_after_unlock">ログイン時に周辺の端末を検出</string>
+    <string name="discovery_after_unlock_detail">このアカウントのロック解除中はすべての Wi-Fi で検出します。切断すると次のログインまで停止します。</string>
+    <string name="discovery_read_error">設定を読み取れないため、自動検出はオフです。</string>
+    <string name="discovery_reset">手動検出に戻す</string>
+    <string name="discovery_save_error">周辺の端末の検出設定を保存できませんでした。次のログイン前に確認してください。</string>
 </resources>

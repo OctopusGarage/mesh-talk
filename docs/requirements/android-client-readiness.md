@@ -257,6 +257,23 @@ for the radio, power and process-lifetime results.
 | React on one device and recall on another. Page across the recalled message and open a saved copy. | Resolve the same logical ID with no original text in the timeline or quote. Keep the independent Favorite. |
 | Transfer ownership, remove a member or dissolve during catch-up. | Recheck account and group identity at confirmation. Old controls and stale drafts cannot authorize a new send. Retained history follows Core policy. |
 
+### Discovery on sign-in
+
+Run `DiscoveryConsentTest` and `PhoneModelSwitchTest` for the
+[local preference](../architecture/android-client-design.md#start-nearby-after-sign-in).
+Verify a missing marker does no write. Exercise wrong account, different
+device, changed nickname, truncation, bad content, a failed replacement,
+reset, permission refusal and sign-in while paused.
+
+On a populated installation upgrade without opting in. Verify offline
+sign-in, the existing draft and no automatic connection. Enable discovery,
+opt in from the menu, disconnect and rotate. After signing in again,
+require one active participant on eligible Wi-Fi. Check hidden mode
+and confirm other connection grants stayed off. Disable the preference,
+lock and sign in again. Repeat after process death. Check for zero
+discovery workers while locked and compare sign-in time on hardware
+with and without the preference.
+
 ### Sharing from Android
 
 Run `tests::linking::sharing::`, `tests::linking::temporary::`,

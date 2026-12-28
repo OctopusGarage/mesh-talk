@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (needsPermission() && phone.state.value.network == NetworkState.Active) phone.permissionDenied()
+        phone.foregroundAccess(!needsPermission())
         phone.alerts.recheck()
     }
 
@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        phone.foregroundAccess(null)
         prompt.end()
         super.onPause()
     }

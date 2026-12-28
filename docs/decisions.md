@@ -55,6 +55,10 @@ to page across recalls and resolve quotes and search results. Apply phone
 visibility rules before ranking matches. Keep local admission independent
 of the current contact page and listener lifetime. Restore authenticated
 routing state on demand and attach transport only with permission.
+[Starting Nearby after sign-in](architecture/android-client-design.md#start-nearby-after-sign-in)
+is a phone-local choice for one account and device. Require a foreground
+session and current LAN permission. Disconnect lasts for the session and
+never restores a separate routing or relay grant.
 Keep the [unconfirmed send](architecture/android-client-design.md#send-a-message-and-recover-a-lost-result)
 on the submitting device until Core confirms acceptance or the user discards
 it. A shared draft can change independently while the user types again.

@@ -42,6 +42,8 @@ internal data class PhoneState(
     val changingAppearance: Boolean = false,
     val appearanceUnavailable: Boolean = false,
     val network: NetworkState = NetworkState.Off,
+    val discoveryMode: DiscoveryMode = DiscoveryMode.Manual,
+    val savingDiscovery: Boolean = false,
     val directory: DirectoryPage = DirectoryPage(),
     val people: List<Person> = emptyList(),
     val unreadFull: Boolean = false,
@@ -95,6 +97,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var networkRevision = 0L
     private var appearanceRevision = 0L
     private var wifi: WifiDiscovery? = null
+    private var foregroundLan: Boolean? = null
+    private var resumeNearby = false
     private var save: Job? = null
     private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
     val favorites = FavoriteController(messageAccess)
@@ -279,8 +283,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var opened: MobileSession? = null
             try {
-                val me = withContext(io + NonCancellable) {
-                    when {
+                val (me, mode) = withContext(io + NonCancellable) {
+                    val identity = when {
                         name != null -> MobileSession.register(root.absolutePath, checkNotNull(alias), password, name)
                         binding != null -> MobileSession.signInOnDevice(
                             root.absolutePath, checkNotNull(alias), password, proof, binding,
@@ -288,16 +292,19 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         alias != null -> MobileSession.signIn(root.absolutePath, alias, password, proof)
                         else -> MobileSession.open(root.absolutePath, password, null)
                     }.also { opened = it }.identity()
+                    identity to DiscoveryConsent(root, identity).read()
                 }
                 if (ticket != generation) return@launch
                 val owner = checkNotNull(opened)
                 session = owner
                 opened = null
-                ui = PhoneState(lockGeneration = ticket, me = me)
+                ui = PhoneState(lockGeneration = ticket, me = me, discoveryMode = mode)
+                resumeNearby = mode == DiscoveryMode.AfterUnlock
                 profile.resumePicker()
                 security.resumeDestination()
                 files.resumePicker()
                 refreshes.trySend(owner)
+                resumeDiscovery()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val profile = signedOut(ticket)
@@ -325,6 +332,44 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // null means the activity is paused. A rotation or a permission window
+    // must never restart a connection the user explicitly stopped.
+    fun foregroundAccess(allowed: Boolean?) {
+        foregroundLan = allowed
+        resumeDiscovery()
+    }
+
+    private fun resumeDiscovery() {
+        val allowed = foregroundLan ?: return
+        if (session == null) return
+        if (!allowed && (resumeNearby || wifi != null)) {
+            permissionDenied()
+        } else if (allowed && resumeNearby && ui.network == NetworkState.Off) {
+            startDiscovery()
+        }
+    }
+
+    fun discoverAfterUnlock(enabled: Boolean) {
+        val owner = session ?: return
+        val me = ui.me ?: return
+        if (ui.savingDiscovery || enabled && ui.network != NetworkState.Active) return
+        ui = ui.copy(savingDiscovery = true, problem = ui.problem?.takeUnless { it == R.string.discovery_save_error })
+        viewModelScope.launch {
+            val (saved, mode) = withContext(io) {
+                val choice = DiscoveryConsent(root, me)
+                try {
+                    choice.save(enabled)
+                    true to if (enabled) DiscoveryMode.AfterUnlock else DiscoveryMode.Manual
+                } catch (_: Exception) {
+                    false to choice.read()
+                }
+            }
+            if (session !== owner) return@launch
+            ui = ui.copy(discoveryMode = mode, savingDiscovery = false,
+                problem = if (saved) ui.problem else R.string.discovery_save_error)
+        }
+    }
+
     fun permissionDenied() {
         if (session == null) {
             ui = ui.copy(problem = R.string.error_lan)
@@ -333,6 +378,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun startDiscovery() {
         val owner = session ?: return
+        resumeNearby = false
         if (wifi != null) {
             if (ui.network == NetworkState.Active) viewModelScope.launch {
                 try { withContext(io) { owner.rescan() } }
@@ -398,6 +444,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopDiscovery(next: NetworkState = NetworkState.Off) {
+        resumeNearby = false
         calls.reset()
         val owner = session ?: return
         if (switching.busy) return lock()
@@ -817,6 +864,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        resumeNearby = false
         shares.close()
         calls.reset()
         archives.close(keepPicker = true)

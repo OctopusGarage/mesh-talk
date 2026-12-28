@@ -263,4 +263,9 @@
     <string name="share_unavailable">Não foi possível abrir o conteúdo. Compartilhe um arquivo ou um texto curto sem formatação.</string>
     <string name="share_rejected">Mensagem não enviada.</string>
     <string name="share_uncertain">Não foi possível confirmar o envio. Confira a conversa antes de compartilhar de novo.</string>
+    <string name="discovery_after_unlock">Ativar Por perto ao entrar</string>
+    <string name="discovery_after_unlock_detail">Em qualquer rede Wi-Fi com esta conta desbloqueada. Desconectar pausa a descoberta até o próximo acesso.</string>
+    <string name="discovery_read_error">Não foi possível ler a configuração. A descoberta automática está desativada.</string>
+    <string name="discovery_reset">Voltar à descoberta manual</string>
+    <string name="discovery_save_error">Não foi possível salvar a configuração de descoberta. Confira antes de entrar novamente.</string>
 </resources>

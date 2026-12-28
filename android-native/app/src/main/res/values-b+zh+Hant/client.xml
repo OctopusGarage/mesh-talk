@@ -263,4 +263,9 @@
     <string name="share_unavailable">無法開啟分享內容。請嘗試分享單一檔案或一小段純文字。</string>
     <string name="share_rejected">訊息未傳送。</string>
     <string name="share_uncertain">無法確認是否已傳送。再次分享前，請先查看聊天記錄。</string>
+    <string name="discovery_after_unlock">登入後自動探索附近裝置</string>
+    <string name="discovery_after_unlock_detail">此帳號解鎖後，連上任何 Wi-Fi 都會自動探索。中斷連線後，下次登入時恢復。</string>
+    <string name="discovery_read_error">無法讀取設定，自動探索已關閉。</string>
+    <string name="discovery_reset">恢復手動探索</string>
+    <string name="discovery_save_error">無法儲存附近探索設定。請在下次登入前檢查。</string>
 </resources>

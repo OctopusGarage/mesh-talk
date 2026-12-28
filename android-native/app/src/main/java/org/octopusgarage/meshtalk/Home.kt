@@ -253,6 +253,8 @@ internal fun Home(
     val directory = ui.directory
     val showNearby = directory.nearby
     var menu by remember { mutableStateOf(false) }
+    var showStartup by remember { mutableStateOf(false) }
+    if (showStartup) DiscoveryStartupDialog(ui, phone) { showStartup = false }
     var showAlerts by remember { mutableStateOf(false) }
     if (ui.network == NetworkState.Active && showAlerts) {
         MessageAlertDialog(phone.alerts) { showAlerts = false }
@@ -298,6 +300,12 @@ internal fun Home(
                     menu = false
                     phone.security.open()
                 })
+                if (ui.network == NetworkState.Active || ui.discoveryMode != DiscoveryMode.Manual) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.discovery_after_unlock)) },
+                        onClick = { menu = false; showStartup = true },
+                    )
+                }
                 if (ui.network == NetworkState.Active) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.message_alerts)) },
@@ -451,6 +459,36 @@ internal fun Avatar(displayName: String, nearby: Boolean, self: Boolean, descrip
         if (nearby) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(colors.card, CircleShape)
             .padding(2.dp).background(colors.presence_online, CircleShape))
     }
+}
+
+@Composable
+private fun DiscoveryStartupDialog(ui: PhoneState, phone: PhoneModel, close: () -> Unit) {
+    val label = stringResource(R.string.discovery_after_unlock)
+    val enabled = ui.discoveryMode == DiscoveryMode.AfterUnlock
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(label) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.discovery_after_unlock_detail))
+                if (ui.discoveryMode == DiscoveryMode.Unreadable) {
+                    Text(stringResource(R.string.discovery_read_error), color = LocalMeshColors.current.destructive)
+                    TextButton(enabled = !ui.savingDiscovery, onClick = { phone.discoverAfterUnlock(false) }) {
+                        Text(stringResource(R.string.discovery_reset))
+                    }
+                } else {
+                    Switch(checked = enabled, onCheckedChange = phone::discoverAfterUnlock,
+                        enabled = !ui.savingDiscovery && (enabled || ui.network == NetworkState.Active),
+                        modifier = Modifier.semantics { contentDescription = label })
+                }
+                if (ui.savingDiscovery) LinearProgressIndicator()
+                if (ui.problem == R.string.discovery_save_error) {
+                    Text(stringResource(ui.problem), color = LocalMeshColors.current.destructive)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 @Composable

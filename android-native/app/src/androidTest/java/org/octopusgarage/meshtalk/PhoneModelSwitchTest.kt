@@ -88,12 +88,16 @@ class PhoneModelSwitchTest {
             }
             switch()
             assertNull(phone.files.view)
+            withContext(Dispatchers.IO) {
+                DiscoveryConsent(root, checkNotNull(first)).save(true)
+            }
             withContext(Dispatchers.Main) {
                 phone.selectForm(AccountForm.Create)
                 phone.unlock("Two", "bob", password, null)
             }
             openNotes()
             assertNotEquals(first, phone.state.value.me)
+            assertEquals(DiscoveryMode.Manual, phone.state.value.discoveryMode)
             withContext(Dispatchers.Main) {
                 phone.shares.send(share)
                 assertNull(phone.shares.review)
@@ -116,6 +120,20 @@ class PhoneModelSwitchTest {
             assertEquals(first, phone.state.value.me)
             assertEquals("es", await { it.appearance != null }.appearance?.language)
             assertEquals("Only Alice", phone.state.value.composer.text)
+            assertEquals(DiscoveryMode.AfterUnlock, phone.state.value.discoveryMode)
+            assertEquals(NetworkState.Off, phone.state.value.network)
+            withContext(Dispatchers.Main) {
+                phone.foregroundAccess(false)
+                assertEquals(NetworkState.Denied, phone.state.value.network)
+                phone.foregroundAccess(null)
+                phone.foregroundAccess(true)
+                assertEquals(NetworkState.Denied, phone.state.value.network)
+                phone.discoverAfterUnlock(false)
+            }
+            await { !it.savingDiscovery && it.discoveryMode == DiscoveryMode.Manual }
+            withContext(Dispatchers.IO) {
+                assertEquals(DiscoveryMode.Manual, DiscoveryConsent(root, checkNotNull(first)).read())
+            }
             switch()
         } finally {
             withContext(Dispatchers.Main) { store.clear() }

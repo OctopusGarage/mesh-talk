@@ -1358,6 +1358,34 @@ participant starts. Missing state grants nothing. Preserve unreadable
 records and disable automatic private pulls while retaining access to
 local history. Repeated inbox reads perform no verification writes.
 
+### Start Nearby after sign-in
+
+Discovery starts manually on a new installation or upgrade. With Nearby
+active, open the main menu and choose **Start Nearby after sign-in** to
+enable it for this account on this phone. The choice applies to any
+eligible Wi-Fi while unlocked. It never grants routed discovery, post-office
+access, message notifications or a visibility change. Turn it off from the
+same menu, including while offline. **Disconnect** stops discovery until
+the next sign-in or manual start.
+
+The [Android preference](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/DiscoveryConsent.kt)
+belongs to the installation. After successful authentication the serial
+phone dispatcher checks one device slot in [no-backup storage](https://developer.android.com/identity/data/autobackup).
+Its 32-byte marker identifies the exact account and device. It contains
+no login, credentials, route or network name. A missing, damaged or
+mismatched marker cannot enable discovery. Publish a confirmed change
+with one same-directory replacement and check the result before updating
+the switch. The marker and its single staging path stay outside account
+sync, portable archives and WebView storage. Reset an unreadable choice
+from the menu without blocking offline sign-in.
+
+Only a successful sign-in creates a one-shot start request. The foreground
+activity supplies the current permission state. Consume the request once,
+including on denial. Never request a permission from this automatic path.
+A pause defers an unconsumed request. A manual start, disconnect, lock or
+user switch retires it. Reuse the existing Wi-Fi callback and participant,
+with no observer or timer for the preference.
+
 ### Android network adapter
 
 - Declare internet access. On Android 17 and later when targeting API 37 or
@@ -1394,10 +1422,9 @@ writer before reopening offline. Lock also drops the in-memory credential.
 The desktop and phone share Core's encrypted `NameDirectory` implementation.
 Record verified device names while nearby. Use the last known account name
 offline without granting a route or indicating current presence.
-The prototype locks on backgrounding and requires a fresh discovery request
-after unlock. The target preserves explicit visibility, discovery and lock
-preferences per device. Resume discovery after unlock only with consent and
-current OS permission. Keep the suspended state free of LAN activity.
+The phone locks on backgrounding. [Resuming discovery](#start-nearby-after-sign-in)
+after unlock requires device consent and current OS permission. Keep the
+suspended state free of LAN activity.
 
 The foreground Activity distinguishes the first
 [leave hint](https://developer.android.com/reference/android/app/Activity#onUserLeaveHint())
@@ -1455,7 +1482,8 @@ The local artifact uses the debug signer, the internal application ID
 or create one with a login name, nickname and password. To test two distinct
 accounts, open **Nearby** and choose **Enable discovery** on both devices.
 Select the other account and send a message. Moving the app to the background locks it.
-Unlock and enable discovery again to resume. Retain the same debug key for
+Unlock and enable discovery again, or [opt in to automatic startup](#start-nearby-after-sign-in).
+Retain the same debug key for
 reinstalls. Removing the app also removes its local profile.
 
 The [Gradle tasks](../../android-native/app/build.gradle.kts) build the

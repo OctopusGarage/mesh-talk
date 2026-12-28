@@ -263,4 +263,9 @@
     <string name="share_unavailable">開唔到分享內容。請試下分享一個檔案或一小段純文字。</string>
     <string name="share_rejected">訊息未傳送。</string>
     <string name="share_uncertain">未能確認係咪已傳送。再次分享前，請先睇下聊天記錄。</string>
+    <string name="discovery_after_unlock">登入後自動搵附近裝置</string>
+    <string name="discovery_after_unlock_detail">呢個帳戶解鎖後，連上任何 Wi-Fi 都會自動搜尋。中斷連線後，下次登入先恢復。</string>
+    <string name="discovery_read_error">讀唔到設定，已關閉自動搜尋。</string>
+    <string name="discovery_reset">恢復手動搜尋</string>
+    <string name="discovery_save_error">儲存唔到附近搜尋設定。請喺下次登入前檢查。</string>
 </resources>
