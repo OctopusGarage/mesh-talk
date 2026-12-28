@@ -3464,6 +3464,12 @@ On a clean hit require one guarded read and no write transaction. Recheck
 the source before deleting residual progress. Exercise both paths with
 `prepared_channel_cache_avoids_empty_delete_and_retires_residual_work`.
 
+Count the runtime scheduling decision in the same single read on a full
+local presentation hit. Check the canonical tail and local membership with
+the matching book, even when no runtime entry exists. A miss still runs
+the scheduling check before any selector work or stale return. Exercise
+`presentation_turn_keeps_repair_demand_on_incomplete_or_stale_projection`.
+
 ### Channel decision replacement
 
 Within one header reduction, keep at most eight predicate keys with at most

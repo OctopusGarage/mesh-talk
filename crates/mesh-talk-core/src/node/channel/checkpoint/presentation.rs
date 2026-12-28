@@ -461,6 +461,7 @@ mod readiness_tests {
                 PreparationBudget::default(),
             )
         };
+        store.finish_runtime(channel, None).unwrap();
         // Row counters cannot detect a DELETE that matched no work.
         let query_only = |enabled: bool| {
             db.read(|c| {
@@ -506,6 +507,57 @@ mod readiness_tests {
         assert!(!remaining);
         repository.drop_conversation(&channel).unwrap();
         assert!(matches!(step(), Err(LogError::StaleCursor)));
+    }
+
+    #[test]
+    fn presentation_turn_keeps_repair_demand_on_incomplete_or_stale_projection() {
+        let fixture = super::super::tests::Fixture::new(0);
+        prepare(&fixture);
+        let store = &fixture.store;
+        let channel = fixture.channel;
+        let step = || {
+            store.prepare_presentation_step(
+                fixture.log.repository().unwrap(),
+                &fixture.me,
+                channel,
+                PreparationBudget::default(),
+            )
+        };
+        store.finish_runtime(channel, None).unwrap();
+        step().unwrap();
+        assert!(store.next_runtime(None).unwrap().is_none());
+
+        // A matching book alone cannot certify that the canonical tail is complete.
+        store
+            .profile
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "UPDATE channel_current SET next_rank=0 WHERE channel=?1 AND next_rank>0",
+                        [channel.as_bytes().as_slice()],
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        step().unwrap();
+        assert_eq!(store.next_runtime(None).unwrap().unwrap().0, channel);
+        store.finish_runtime(channel, None).unwrap();
+        store
+            .profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE channel_current SET source_revision=source_revision+1 WHERE channel=?1",
+                    [channel.as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(step(), Err(LogError::StaleCursor)));
+        assert_eq!(store.next_runtime(None).unwrap().unwrap().0, channel);
     }
 
     #[test]

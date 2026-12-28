@@ -2285,6 +2285,7 @@
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
             "prepared_channel_cache_avoids_empty_delete_and_retires_residual_work",
+            "presentation_turn_keeps_repair_demand_on_incomplete_or_stale_projection",
             "prepared_channel_reads_each_use_one_fresh_source",
             "runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalidates",
             "channel_rank_queries_bound_execution_and_keep_replica_separate",

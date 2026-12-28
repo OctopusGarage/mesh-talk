@@ -703,6 +703,10 @@ separate so replica activity cannot change the control stamp. Revalidate
 at publication and retain no result across
 calls. See the [read budget](performance-requirements.md#channel-presentation-ranks).
 
+A local presentation hit may also satisfy the adjacent scheduling check
+when its projection covers the current log. Keep the separate checks across
+canonical installation, and leave any queued receiver work with its owner.
+
 ## Save channel predicate progress only when replay needs to resume
 
 A channel checkpoint reduction owns the answers for one event. Stage bounded

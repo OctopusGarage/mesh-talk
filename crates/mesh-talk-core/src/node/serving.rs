@@ -3357,7 +3357,6 @@ impl Node {
         }
         let step = {
             let log = self.log.lock().expect("log lock");
-            self.channel_checkpoints.queue_metadata_runtime(conv)?;
             self.channel_checkpoints.prepare_presentation_step(
                 log.repository()?,
                 &self.identity,
