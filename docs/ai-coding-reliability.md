@@ -5165,7 +5165,10 @@ matrix only after its build succeeds, as in the
 An unexpanded skipped matrix records that consumers never started. Preserve
 that distinction when deciding whether to retry an unallocated producer.
 The [PR recovery tests](../scripts/diagnostics/pr-first-failure.test.mjs)
-require provider evidence and reject conflicting execution records.
+and [manual main recovery tests](../scripts/diagnostics/main-first-failure.test.mjs)
+require the same provider evidence for a lost macOS archive and reject
+conflicting execution records. Preserve each workflow's separate trigger
+and source checks.
 
 Bounded subprocess output discovery must fail on truncation, not infer an empty
 patch from a saturated buffer. Size Git diff transport for the supported source

@@ -4,11 +4,11 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
+import {
+  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, unallocated,
+} from "./runner-recovery.mjs";
 
-const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
-const macArchive = "macOS remaining archive";
 const macShards = archiveProfile("macos-remaining").partitions;
-const macMatrix = "macOS remaining tests (${{ matrix.shard }}/" + macShards.length + ")";
 const macShardPattern = macShards.join("|");
 const responsePaths = new Map([["CI", ".github/workflows/ci.yml"], ["Sanitizers", ".github/workflows/sanitizers.yml"]]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
@@ -27,12 +27,6 @@ const windowsShards = archiveProfile("windows").partitions;
 const windowsTests = windowsShards.map(i => `windows / Windows workspace tests (${i}/${windowsShards.length})`);
 const asanBuild = "Build ASan test archive";
 
-function failedOnlyAt(job, stepName) {
-  if (job.conclusion !== "failure" || !Array.isArray(job.steps)) return false;
-  const errors = job.steps.filter(step => !["success", "skipped"].includes(step.conclusion));
-  return errors.length === 1 && errors[0].conclusion === "failure" && errors[0].name === stepName;
-}
-
 // A provider disconnect can leave one unfinished step. Never treat a completed
 // test failure, a timeout or a log string as a runner interruption.
 function interrupted(job, label, stepName) {
@@ -46,7 +40,6 @@ function interrupted(job, label, stepName) {
 
 function recoveryEvidence(run, job, jobs, other) {
   if (!Array.isArray(job.steps) || !["failure", "cancelled"].includes(job.conclusion)) return;
-  const unallocated = job.runner_id === 0 && job.runner_name === "" && job.steps.length === 0;
   const unique = (name, conclusion) => {
     const matches = jobs.filter(item => item.name === name);
     return matches.length === 1 && matches[0].conclusion === conclusion;
@@ -60,27 +53,14 @@ function recoveryEvidence(run, job, jobs, other) {
         shards[0].conclusion !== "skipped" || other.length !== 1 ||
         other[0].name !== "ASan + LeakSanitizer (core)" ||
         !failedOnlyAt(other[0], "Verify every actual shard and complete exact-source union")) return;
-    if (unallocated) return allocationMessage;
+    if (unallocated(job)) return allocationMessage;
     if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
     return;
   }
-  if (job.name === macArchive) {
-    // An unallocated producer cannot have executed consumers. GitHub records
-    // the unexpanded matrix once, with no runner or steps.
-    const shards = jobs.filter(item => item.name.startsWith("macOS remaining tests"));
-    const [matrix] = shards;
-    if (run.conclusion !== "failure" || !unallocated ||
-        job.labels?.length !== 1 || job.labels[0] !== "macos-latest" ||
-        !unique("scope", "success") || !unique("macOS native Host", "success") ||
-        shards.length !== 1 || matrix.name !== macMatrix || matrix.conclusion !== "skipped" ||
-        matrix.runner_id !== null || matrix.runner_name !== null ||
-        !Array.isArray(matrix.steps) || matrix.steps.length !== 0 ||
-        other.length !== 1 || !unique("checks (macos-latest)", "failure") ||
-        !failedOnlyAt(other[0], "Require every actual macOS lane before collection")) return;
-    return allocationMessage;
-  }
+  if (job.name === macArchive)
+    return isolatedMacArchiveLoss(run, job, jobs, other) ? allocationMessage : undefined;
   if (job.name === "macOS native Host") {
-    if (unallocated && unique("scope", "success") && other.length === 1 &&
+    if (unallocated(job) && unique("scope", "success") && other.length === 1 &&
         isDependentGuard(job, other[0], jobs)) return allocationMessage;
     return;
   }
@@ -101,11 +81,11 @@ function recoveryEvidence(run, job, jobs, other) {
   if (windowsTests.includes(job.name)) {
     if (other.length || !unique("windows / Windows workspace build", "success") ||
         !windowsTests.every(name => name === job.name || unique(name, "success"))) return;
-    if (unallocated) return allocationMessage;
+    if (unallocated(job)) return allocationMessage;
     if (interrupted(job, "windows-latest", "Run validated serial shard and export partial coverage")) return disconnectMessage;
     return;
   }
-  if (unallocated && recoverable.test(job.name) &&
+  if (unallocated(job) && recoverable.test(job.name) &&
       (!other.length || (other.length === 1 && isDependentGuard(job, other[0], jobs)))) return allocationMessage;
 }
 
@@ -186,14 +166,8 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
     } catch {
       lines.push("", "GitHub annotations were unavailable. Inspect the original job.");
     }
-    const errors = notes.filter((note) => note.annotation_level === "failure");
-    if (
-      errors.length === 1 &&
-      errors[0].message === expected &&
-      (job.name !== macArchive || errors[0].path === ".github") &&
-      (expected !== disconnectMessage || (run.conclusion === "failure" && errors[0].path === ".github")) &&
-      notes.every((note) => ["failure", "notice"].includes(note.annotation_level))
-    ) rerunJob = job.id;
+    if ((expected !== disconnectMessage || run.conclusion === "failure") &&
+        confirmedRunnerError(notes, expected, job)) rerunJob = job.id;
   }
   lines.push(
     "",

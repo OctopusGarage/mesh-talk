@@ -102,8 +102,12 @@ on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the
 corresponding collector may also have failed solely at its upstream-result guard
-when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
-and mixed failures leave the original run for operator review.
+when all other prerequisite lanes passed. A manual dispatch can also recover a
+macOS archive that never acquired a runner. The PR and main inspectors share the
+[archive checks](../scripts/ci/runner-recovery.mjs) above. The retry regenerates
+the archive and runs all four partitions and their collector. A push alone
+cannot initiate recovery. Concurrent reruns, ambiguous metadata and mixed
+failures leave the original run for operator review.
 
 UI E2E publishes both frontend reports on main pushes. Check the unit and
 browser uploads independently of the Rust jobs. Linux crash diagnostics
