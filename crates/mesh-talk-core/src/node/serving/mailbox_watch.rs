@@ -1,6 +1,7 @@
 //! Participant-owned mailbox watches; hints invalidate, existing drains ingest.
 use super::*;
 use crate::node::work_observation::reason as work;
+use crate::storage::work_summary::{self, WatchChange};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
 
@@ -29,28 +30,39 @@ impl Observation {
     // The session already validated token count, order and conversation IDs.
     // A replacement store, destructive change or equal repair response
     // requires another full pass. Either mailbox selects the whole peer.
-    // Return true only for another revision-only wake of the same peer set.
+    // Only another revision-only wake of the same peer set can be paced.
     // A changed eligibility floor can expose older work and stays immediate.
-    fn advance(&mut self, next: Vec<MailboxWatchToken>) -> bool {
+    fn advance(&mut self, next: Vec<MailboxWatchToken>) -> Option<WatchChange> {
         let mut mask = 0u64;
-        let mut same_floor = true;
+        let mut change = None;
         for ((old, new), owner) in self.tokens.iter().zip(&next).zip(&self.owners) {
-            if old.store_uuid != new.store_uuid
-                || old.epoch != new.epoch
-                || new.revision < old.revision
-            {
-                mask = 0;
-                break;
+            if old == new {
+                continue;
             }
-            if old != new {
-                same_floor &= old.first_seen == new.first_seen;
-                mask |= 1u64 << owner;
-            }
+            mask |= 1u64 << owner;
+            change = change.max(Some(if old.store_uuid != new.store_uuid {
+                WatchChange::Store
+            } else if old.epoch != new.epoch {
+                WatchChange::Epoch
+            } else if new.revision < old.revision {
+                WatchChange::Rewind
+            } else if old.first_seen != new.first_seen {
+                WatchChange::FirstSeen
+            } else {
+                WatchChange::Revision
+            }));
         }
-        let repeat = mask != 0 && same_floor && self.changed == Some(mask);
-        self.changed = (mask != 0).then_some(mask);
+        if change == Some(WatchChange::Revision) && self.changed == Some(mask) {
+            change = Some(WatchChange::Repeat);
+        }
+        self.changed = match change {
+            Some(WatchChange::Revision | WatchChange::Repeat | WatchChange::FirstSeen) => {
+                Some(mask)
+            }
+            _ => None,
+        };
         self.tokens = next;
-        repeat
+        change
     }
 
     fn changed_peers(&self, source: u64, now: tokio::time::Instant) -> Option<u64> {
@@ -483,8 +495,14 @@ impl Node {
                                                 drop(channel);
                                                 match reply {
                                                     Ok(Ok(next)) => {
-                                                        node.observe_mailbox_work(if next == state.tokens { work::RECEIVE_WAIT_EQUAL } else { work::RECEIVE_WAIT_CHANGED }, None);
-                                                        if state.advance(next) {
+                                                        let change = state.advance(next);
+                                                        if let Some(cause) = change {
+                                                            work_summary::watch_changed(cause);
+                                                            node.record_work_trace(work::RECEIVE_WAIT_CHANGED, None);
+                                                        } else {
+                                                            node.record_work_trace(work::RECEIVE_WAIT_EQUAL, None);
+                                                        }
+                                                        if change == Some(WatchChange::Repeat) {
                                                             node.pace_watch_delta(&state, armed_at).await;
                                                         }
                                                         Completion::Watch(Some(state))
@@ -636,24 +654,21 @@ mod tests {
         let mut next = state.tokens.clone();
         next[0].revision += 1;
         next[3].first_seen = Some(7);
-        assert!(!state.advance(next));
+        assert_eq!(state.advance(next), Some(WatchChange::FirstSeen));
         let mask = state.changed_peers(5, now);
         assert_eq!(selected_turns(2..5, 3, mask).collect::<Vec<_>>(), vec![4]);
         assert_eq!(state.changed_peers(6, now), None);
         let mut next = state.tokens.clone();
         next[2].revision += 1;
         next[1].revision += 1;
-        assert!(!state.advance(next), "a new peer set wakes immediately");
+        assert_eq!(state.advance(next), Some(WatchChange::Revision));
         assert_eq!(state.changed_peers(5, now), Some(5));
         assert_eq!(state.changed_peers(5, now + WATCH_REPAIR), None);
         let mut next = state.tokens.clone();
         next[2].first_seen = Some(3);
         next[1].revision += 1;
-        assert!(
-            !state.advance(next),
-            "a change in eligibility bypasses pacing"
-        );
-        assert!(!state.advance(state.tokens.clone()));
+        assert_eq!(state.advance(next), Some(WatchChange::FirstSeen));
+        assert_eq!(state.advance(state.tokens.clone()), None);
         assert_eq!(state.changed_peers(5, now), None);
         for change in 0..3 {
             let mut next = state.tokens.clone();
@@ -663,7 +678,8 @@ mod tests {
                 1 => next[4].epoch += 1,
                 _ => next[4].revision = 0,
             }
-            assert!(!state.advance(next));
+            let expected = [WatchChange::Store, WatchChange::Epoch, WatchChange::Rewind][change];
+            assert_eq!(state.advance(next), Some(expected));
             assert_eq!(state.changed_peers(5, now), None);
         }
         assert_eq!(
@@ -760,12 +776,9 @@ mod tests {
         });
         let mut next = state.tokens.clone();
         next[0].revision = 2;
-        assert!(
-            !state.advance(next.clone()),
-            "first notification is immediate"
-        );
+        assert_eq!(state.advance(next.clone()), Some(WatchChange::Revision));
         next[0].revision = 3;
-        assert!(state.advance(next.clone()));
+        assert_eq!(state.advance(next.clone()), Some(WatchChange::Repeat));
         tokio::time::advance(Duration::from_millis(750)).await;
         node.pace_watch_delta(&state, start).await;
         assert!(

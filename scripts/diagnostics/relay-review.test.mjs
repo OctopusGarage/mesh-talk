@@ -65,6 +65,45 @@ test("federation keeps the original cause across retries and reads legacy classe
   }
 });
 
+test("federation store classes survive deferral and recovery without forwarding private fields", () => {
+  for (const cause of [
+    "admission_rejected",
+    "missing_parents",
+    "author_equivocation",
+    "invalid_event",
+    "event_too_large",
+    "page_budget",
+    "counter_exhausted",
+    "incompatible_schema",
+    "serialization",
+    "invalid_store",
+  ]) {
+    const [run] = service([
+      start,
+      event(1).replace("transport", cause),
+      event(2, "recovered").replace("transport", cause) + " reason=private_detail",
+    ]);
+    assert.equal(run.invalid, 0);
+    assert.equal(run.episodes[0].initialClass, cause);
+    assert.equal(run.episodes[0].class, cause);
+    assert.equal(run.episodes[0].state, "recovered");
+    assert.ok(!JSON.stringify(run).includes("private"));
+  }
+});
+
+test("federation flags conflicting store classes and redacts unknown variants", () => {
+  const [run] = service([
+    start,
+    event(1).replace("transport", "admission_rejected"),
+    event(1).replace("transport", "missing_parents"),
+    event(2, "recovered").replace("transport", "admission_rejected_private"),
+  ]);
+  assert.equal(run.invalid, 1);
+  assert.equal(run.episodes[0].initialClass, "admission_rejected");
+  assert.equal(run.episodes[0].class, "unknown");
+  assert.ok(!JSON.stringify(run).includes("private"));
+});
+
 test("interleaved peers and operations have independent lifetimes", () => {
   const [run] = service([
     start,
@@ -124,13 +163,16 @@ test("client distinguishes watch scheduling from completed drains across sparse 
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=0 drain_timeout=0 ${details}`;
   const { totals, windows } = client([
     row("12:00:30", "drain_source_wake=1 drain_dirty=2 drain_watch_changed=3 drain_delta=4 drain_watch_paced=1 drain_watch_covered=5"),
-    row("12:01:00", "drain_watch_paced=2 drain_watch_covered=1 drain_watch_private=7"),
+    row("12:01:00", "drain_watch_paced=2 drain_watch_covered=1 drain_watch_private=7 drain_watch_changed=6 drain_watch_revision=1 drain_watch_repeat=1 drain_watch_first_seen=1 drain_watch_rewind=1 drain_watch_epoch=1 drain_watch_store=1"),
     row("12:01:30", ""),
   ]);
   assert.equal(windows, 3);
   assert.equal(totals.drain_source_wake, 1);
   assert.equal(totals.drain_dirty, 2);
-  assert.equal(totals.drain_watch_changed, 3);
+  assert.equal(totals.drain_watch_changed, 9);
+  for (const reason of ["revision", "repeat", "first_seen", "rewind", "epoch", "store"]) {
+    assert.equal(totals[`drain_watch_${reason}`], 1);
+  }
   assert.equal(totals.drain_delta, 4);
   assert.equal(totals.drain_watch_paced, 3);
   assert.equal(totals.drain_watch_covered, 6);

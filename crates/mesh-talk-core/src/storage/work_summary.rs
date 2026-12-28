@@ -399,6 +399,12 @@ impl fmt::Display for Summary {
             (Activity::WatchDelta, "delta"),
             (Activity::WatchPaced, "watch_paced"),
             (Activity::WatchCovered, "watch_covered"),
+            (Activity::WatchRevision, "watch_revision"),
+            (Activity::WatchRepeat, "watch_repeat"),
+            (Activity::WatchFirstSeen, "watch_first_seen"),
+            (Activity::WatchRewind, "watch_rewind"),
+            (Activity::WatchEpoch, "watch_epoch"),
+            (Activity::WatchStore, "watch_store"),
             (Activity::TimeoutDial, "timeout_dial"),
             (Activity::TimeoutHistory, "timeout_history"),
             (Activity::TimeoutExchange, "timeout_exchange"),
@@ -967,6 +973,17 @@ impl PublicationRejection {
     }
 }
 
+// Highest priority wins within a reply, independent of scope order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WatchChange {
+    Revision,
+    Repeat,
+    FirstSeen,
+    Rewind,
+    Epoch,
+    Store,
+}
+
 pub(crate) enum Activity {
     Drain,
     Failed,
@@ -1001,6 +1018,12 @@ pub(crate) enum Activity {
     WatchDelta,
     WatchPaced,
     WatchCovered,
+    WatchRevision,
+    WatchRepeat,
+    WatchFirstSeen,
+    WatchRewind,
+    WatchEpoch,
+    WatchStore,
     TimeoutDial,
     TimeoutHistory,
     TimeoutExchange,
@@ -1195,6 +1218,21 @@ impl Window {
         }
     }
 
+    fn record_watch_change(&mut self, change: WatchChange) {
+        self.record_activity(Activity::WatchChanged, 1);
+        self.record_activity(
+            match change {
+                WatchChange::Revision => Activity::WatchRevision,
+                WatchChange::Repeat => Activity::WatchRepeat,
+                WatchChange::FirstSeen => Activity::WatchFirstSeen,
+                WatchChange::Rewind => Activity::WatchRewind,
+                WatchChange::Epoch => Activity::WatchEpoch,
+                WatchChange::Store => Activity::WatchStore,
+            },
+            1,
+        );
+    }
+
     fn record_activity(&mut self, event: Activity, amount: u64) {
         let counter = &mut self.work[event as usize];
         *counter = counter.saturating_add(amount);
@@ -1243,6 +1281,12 @@ pub(crate) fn consent_removals(pruned: u64, evicted: u64) {
 pub(crate) fn file_history_clear(reason: impl FnOnce() -> Activity, kept: bool) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| w.record_file_clear(reason(), kept));
+    }
+}
+
+pub(crate) fn watch_changed(change: WatchChange) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| w.record_watch_change(change));
     }
 }
 
@@ -1545,13 +1589,32 @@ mod tests {
         let mut w = Window::new(now);
         w.record_activity(Activity::SourceWake, 1);
         w.record_activity(Activity::Dirty, 2);
-        w.record_activity(Activity::WatchChanged, 3);
+        for change in [
+            WatchChange::Revision,
+            WatchChange::Repeat,
+            WatchChange::FirstSeen,
+            WatchChange::Rewind,
+            WatchChange::Epoch,
+            WatchChange::Store,
+        ] {
+            w.record_watch_change(change);
+        }
         w.record_activity(Activity::WatchDelta, 4);
         w.record_activity(Activity::WatchPaced, 1);
         w.record_activity(Activity::WatchCovered, 5);
         w.record_activity(Activity::WatchCovered, 1);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
-        assert!(text.contains("drain_source_wake=1 drain_dirty=2 drain_watch_changed=3"));
+        assert!(text.contains("drain_source_wake=1 drain_dirty=2 drain_watch_changed=6"));
+        for label in [
+            "revision",
+            "repeat",
+            "first_seen",
+            "rewind",
+            "epoch",
+            "store",
+        ] {
+            assert!(text.contains(&format!("drain_watch_{label}=1")));
+        }
         assert!(text.contains("drain_delta=4 drain_watch_paced=1 drain_watch_covered=6"));
         assert!(text.contains("drains=0 drain_failed=0"));
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();

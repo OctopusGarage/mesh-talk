@@ -462,7 +462,6 @@ impl Node {
             reason::RECEIVE_DRAIN_SUCCESS => activity(Activity::Success),
             reason::RECEIVE_SOURCE_WAKE => activity(Activity::SourceWake),
             reason::RECEIVE_DRAIN_DIRTY => activity(Activity::Dirty),
-            reason::RECEIVE_WAIT_CHANGED => activity(Activity::WatchChanged),
             reason::RECEIVE_WATCH_ABORT => activity(Activity::WatchAbort),
             reason::RECEIVE_EXPLICIT_RESTART => activity(Activity::Explicit),
             reason::RECEIVE_WAIT_ERROR => activity(Activity::WatchError),

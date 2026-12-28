@@ -3526,7 +3526,12 @@ reads saved. The detailed trace appends resource, capacity
 and stale counts after yield. Existing labels retain their positions.
 Source wakes (`drain_source_wake`), dirty follow-ups (`drain_dirty`), changed
 watch tokens (`drain_watch_changed`), watch aborts, explicit restarts and
-watch errors use separate sparse counters. A source wake alone
+watch errors use separate sparse counters. Each changed reply also increments
+one `drain_watch_` category in descending priority: `store` (replacement),
+`epoch`, `rewind` (revision decreased), `first_seen` (eligibility floor),
+`repeat` (revision only, same affected peers as the previous delta), or
+`revision` (other revision increase). No token values or peer identities
+are recorded. Repetition alone does not imply pacing. A source wake alone
 does not imply that a drain ran.
 
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
