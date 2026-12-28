@@ -534,6 +534,9 @@ connection's committed source stamp. A receipt lookup does not require a
 policy index. Display invalidation keeps its raw destructive revision
 because it must also observe semantic compactions.
 
+Incoming repair and consent checks also use the repair component of this
+pair. Classification writes still read both raw counters in the transaction.
+
 ## Route sync frames before decoding optional probes
 
 Both the opening request and subsequent sync frames use the same dispatcher.

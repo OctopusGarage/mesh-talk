@@ -1088,6 +1088,10 @@ steps to the binding statement. A busy hint or an uncommitted transaction
 reads the live tables. Check append, erase, semantic compaction, rollback,
 missing tables and invalid counters in `participant_receive_repair_revision_`.
 
+Start with a repair-only read as well. It must populate the same pair.
+Alternate 32 repair and receipt checks without additional binding statement
+steps. Check fresh reads under contention and after another handle commits.
+
 Use the reference fixture above and a tenfold history variant to evaluate a
 storage or connection-model change. Use a production build with production key
 derivation. Record database open, first actionable conversation, first history

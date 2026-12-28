@@ -125,20 +125,11 @@ impl EventRepository {
             nonnegative(revision.unwrap_or(0))
         })
     }
-    /// Global destructive changes that can invalidate cross-conversation
-    /// authority. Classified Profile compaction deletes only unreferenced leaves;
-    /// each affected view still checks its own physical destructive epoch.
-    /// Missing or corrupt classification is an error, never reusable evidence.
-    pub(crate) fn authority_destructive_revision(&self) -> Result<i64, LogError> {
-        self.database.read(|c| {
-            let (destructive, classified) = self.compaction_revisions_on(c)?;
-            Ok(destructive - classified)
-        })
-    }
-    /// Incoming traversal survives the same classified leaf retirement, while
-    /// every other destructive change still invalidates its coverage.
+    /// Incoming traversal survives classified Profile leaf retirement.
+    /// Reuse the receipt's committed observation, including both counter
+    /// checks. Each view still verifies its own physical destructive epoch.
     pub(crate) fn receive_repair_revision(&self) -> Result<i64, LogError> {
-        self.authority_destructive_revision()
+        self.mailbox_revisions().map(|(repair, _)| repair)
     }
     /// Called exactly once after each affected conversation's destructive epoch
     /// update in the SAME Profile publication transaction. This classifies the
@@ -719,20 +710,29 @@ mod tests {
             })
             .unwrap()
         };
-        let empty = repository.mailbox_revisions().unwrap();
+        let repair = repository.receive_repair_revision().unwrap();
         let cold = steps();
-        assert!(cold > 0);
+        assert!(
+            cold > 0,
+            "a repair-only read must populate the shared binding"
+        );
+        let empty = repository.mailbox_revisions().unwrap();
+        assert_eq!(repair, empty.0);
         // Loading network policy after a receipt must not reread its binding.
         let authority = repository.network_authority_revisions().unwrap();
         assert_eq!((authority.1, authority.0), empty);
         for _ in 0..32 {
+            assert_eq!(repository.receive_repair_revision().unwrap(), repair);
             assert_eq!(repository.mailbox_revisions().unwrap(), empty);
         }
         assert_eq!(steps(), cold);
         let busy = repository.mailbox_revisions.lock().unwrap();
+        assert_eq!(repository.receive_repair_revision().unwrap(), repair);
+        let busy_repair = steps();
+        assert!(busy_repair > cold);
         assert_eq!(repository.mailbox_revisions().unwrap(), empty);
         drop(busy);
-        assert!(steps() > cold);
+        assert!(steps() > busy_repair);
 
         // The same lease can have more than one repository handle. A write
         // through the other handle invalidates both cached observations.
@@ -752,7 +752,9 @@ mod tests {
         assert_eq!(repository.mailbox_revisions().unwrap(), appended);
         assert_eq!(steps(), after);
         writer.drop_conversation(&first.conversation_id).unwrap();
-        assert!(repository.mailbox_revisions().unwrap().0 > appended.0);
+        let retired = repository.receive_repair_revision().unwrap();
+        assert!(retired > appended.0);
+        assert_eq!(repository.mailbox_revisions().unwrap().0, retired);
     }
 
     #[test]
