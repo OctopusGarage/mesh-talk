@@ -500,6 +500,9 @@ session generation and network. Only sustained failures reach the one-minute
 cap. Scheduled probes skip reservation and launch when every candidate is
 paused. A skipped attempt never renews the pause. Success clears it. Foreground work and
 alternate endpoints remain eligible under their own admission rules.
+Treat a host or network unreachable error as a slow route failure only
+before TCP connects and after the same two-second threshold. Local admission
+failures and errors on protected delivery paths cannot spend this retry budget.
 After two slow failures on that route, limit only speculative TCP establishment
 to four seconds. Leave the enclosing adaptive authentication deadline intact.
 Every fourth failure allows a full attempt next time. Forget the streak after

@@ -1120,6 +1120,10 @@ pending. Release the sockets and verify immediate retry. Change the privacy
 generation while a custody reply is in flight. Reject the obsolete reply,
 keep the message pending and allow a fresh operation on the same relay.
 A remote authentication failure must still trigger the cooldown.
+Classify an unreachable endpoint by connection phase, elapsed time and
+admission class before recording a slow route. Check both sides of the
+threshold in `slow_route_cooldown_` and preserve the separate historical
+probe policy.
 
 For a live direct send, occupy every socket for the exact device while
 leaving global capacity available. Release one after the first local

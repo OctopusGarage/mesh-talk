@@ -1951,6 +1951,8 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Keep the real fallback and cancellation cases for stalled handshakes.
    Reuse bounded endpoint history across producers. Skip fully cooled speculative
    work before launch and recheck at admission without a per-route timer.
+   Test host and network unreachable at 1,999 and 2,000 ms, both sides of
+   TCP establishment and protected admission in `slow_route_cooldown_`.
    Test a stalled scheduled historical TCP connect against its eight-second
    limit within the ten-second round. Preserve the handshake budget on connect,
    and leave fresh, forced and ordinary dials outside this shorter limit.

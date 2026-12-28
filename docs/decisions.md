@@ -2376,6 +2376,10 @@ See [account channel invalidations](performance-requirements.md#account-channel-
 
 ## Check network deadlines before resuming a suspended turn
 
+Slow TCP establishment can return a host or network unreachable error
+before the outer deadline. Count it in the existing [speculative route
+pause](network-design-reference.md) only for current background routes.
+
 The route timing owner checks the clock before each poll. A timer and a
 socket can become ready together after a scheduling delay. Recheck any
 earned extension before resuming a control exchange or mailbox drain.

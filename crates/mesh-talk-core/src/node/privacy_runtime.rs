@@ -1,7 +1,9 @@
 //! Serialized durable privacy decisions and authenticated disclosure boundaries.
 use super::peer_directory::PeerDirectory;
 use super::route_timing::poll_before;
-use super::session_pool::DialFailure;
+use super::session_pool::{
+    AuthenticationAdmission, AuthenticationPriority, DialFailure, HistoricalPacing,
+};
 use super::*;
 use crate::discovery::{Announce, visibility::DiscoveryVisibility};
 use crate::eventlog::LogError;
@@ -133,16 +135,31 @@ enum ConnectBudget {
 }
 
 impl DialPurpose<'_> {
+    fn pacing(
+        self,
+        priority: AuthenticationPriority,
+        admission: AuthenticationAdmission,
+    ) -> HistoricalPacing {
+        if matches!(self, Self::Ordinary | Self::ScheduledProbe)
+            && priority == AuthenticationPriority::Ordinary
+            && matches!(admission, AuthenticationAdmission::Backpressure)
+        {
+            HistoricalPacing::Speculative
+        } else {
+            HistoricalPacing::Standard
+        }
+    }
+
     fn connect_budget(
         self,
         historical: bool,
-        pacing: super::session_pool::HistoricalPacing,
+        pacing: HistoricalPacing,
         short_retry: impl FnOnce() -> bool,
     ) -> ConnectBudget {
         if historical && self == Self::ScheduledProbe {
             ConnectBudget::HistoricalProbe
         } else if !historical
-            && pacing == super::session_pool::HistoricalPacing::Speculative
+            && pacing == HistoricalPacing::Speculative
             && matches!(self, Self::Ordinary | Self::ScheduledProbe)
             && short_retry()
         {
@@ -150,6 +167,34 @@ impl DialPurpose<'_> {
         } else {
             ConnectBudget::Adaptive
         }
+    }
+}
+
+const SLOW_AUTHENTICATION: Duration = Duration::from_secs(2);
+
+fn should_pause_slow_route(
+    error: &TransportError,
+    elapsed: Duration,
+    tcp_ready: Option<Duration>,
+    historical: bool,
+    pacing: HistoricalPacing,
+) -> bool {
+    if elapsed < SLOW_AUTHENTICATION || historical || pacing != HistoricalPacing::Speculative {
+        return false;
+    }
+    match error {
+        TransportError::Io(error) => match error.kind() {
+            io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::UnexpectedEof => true,
+            // Only a failed TCP connect can qualify a route as unreachable.
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
+                tcp_ready.is_none()
+            }
+            _ => false,
+        },
+        _ => super::session_pool::remote_dial_timed_out(error),
     }
 }
 
@@ -1885,17 +1930,7 @@ impl Node {
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
         let peer_account = announce.as_ref().and_then(Announce::account_id);
-        use super::session_pool::{
-            AuthenticationAdmission, AuthenticationPriority, HistoricalPacing,
-        };
-        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
-            && priority == AuthenticationPriority::Ordinary
-            && matches!(admission, AuthenticationAdmission::Backpressure)
-        {
-            HistoricalPacing::Speculative
-        } else {
-            HistoricalPacing::Standard
-        };
+        let pacing = purpose.pacing(priority, admission);
         let waiting_for_socket = super::session_pool::DialGauge::default();
         let attempt = |candidate| {
             let waiting_for_socket = &waiting_for_socket;
@@ -2112,15 +2147,14 @@ impl Node {
                         )
                     });
                     let elapsed = started.elapsed();
-                    if elapsed >= Duration::from_secs(2) {
+                    if let Err(error) = &result
+                        && should_pause_slow_route(error, elapsed, tcp_ready, historical, pacing)
+                    {
+                        self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
+                    }
+                    if elapsed >= SLOW_AUTHENTICATION {
                         if result.is_err() {
                             use crate::storage::work_summary::{Activity, activity};
-                            if !historical && pacing == HistoricalPacing::Speculative
-                                && (result.as_ref().is_err_and(super::session_pool::remote_dial_timed_out)
-                                    || matches!(&result, Err(TransportError::Io(e)) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof)))
-                            {
-                                self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
-                            }
                             activity(match (historical, tcp_ready.is_some()) {
                                 (true, true) => Activity::SlowCachedHandshake,
                                 (true, false) => Activity::SlowCachedConnect,

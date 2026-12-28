@@ -146,6 +146,82 @@ async fn dial_deadline_distinguishes_route_expiry_from_whole_dial_cancellation()
     }
 }
 
+#[test]
+fn slow_route_cooldown_covers_only_unreachable_connects_before_tcp() {
+    let slow = Duration::from_secs(2);
+    for purpose in [DialPurpose::Ordinary, DialPurpose::ScheduledProbe] {
+        let pacing = purpose.pacing(
+            AuthenticationPriority::Ordinary,
+            AuthenticationAdmission::Backpressure,
+        );
+        let pause = |error: &TransportError, elapsed, tcp_ready, historical| {
+            should_pause_slow_route(error, elapsed, tcp_ready, historical, pacing)
+        };
+        for kind in [
+            io::ErrorKind::HostUnreachable,
+            io::ErrorKind::NetworkUnreachable,
+        ] {
+            let error = TransportError::Io(kind.into());
+            assert!(pause(&error, slow, None, false), "{kind:?}");
+            assert!(!pause(&error, Duration::from_millis(1999), None, false));
+            assert!(!pause(&error, slow, Some(slow), false));
+            assert!(!pause(&error, slow, None, true));
+        }
+        // Existing remote timeouts and resets still count during the handshake.
+        for error in [
+            DialFailure::RemoteTimeout.transport(),
+            TransportError::Io(io::ErrorKind::ConnectionReset.into()),
+        ] {
+            assert!(pause(&error, slow, Some(slow), false));
+        }
+    }
+}
+
+#[test]
+fn slow_route_cooldown_excludes_protected_dials_and_local_failures() {
+    use super::session_pool::AuthenticationAdmission::{
+        Backpressure, Mailbox, PhoneSubmit, Receive, RecipientDelivery, RouteProgress,
+    };
+    let slow = Duration::from_secs(3);
+    let ordinary = AuthenticationPriority::Ordinary;
+    let unreachable = TransportError::Io(io::ErrorKind::HostUnreachable.into());
+    for pacing in [
+        DialPurpose::Interactive.pacing(ordinary, Backpressure),
+        DialPurpose::ForcedProbe.pacing(ordinary, Backpressure),
+        DialPurpose::MailboxWatch.pacing(ordinary, Backpressure),
+        DialPurpose::Ordinary.pacing(AuthenticationPriority::Control, Backpressure),
+        DialPurpose::Ordinary.pacing(ordinary, RouteProgress),
+        DialPurpose::Ordinary.pacing(ordinary, RecipientDelivery),
+        DialPurpose::Ordinary.pacing(ordinary, Receive),
+        DialPurpose::Ordinary.pacing(ordinary, Mailbox),
+        DialPurpose::Ordinary.pacing(ordinary, PhoneSubmit),
+    ] {
+        assert!(pacing == HistoricalPacing::Standard);
+        assert!(!should_pause_slow_route(
+            &unreachable,
+            slow,
+            None,
+            false,
+            pacing
+        ));
+    }
+    for error in [
+        TransportError::AdmissionDenied,
+        TransportError::Io(io::ErrorKind::PermissionDenied.into()),
+        DialFailure::Tcp.transport(),
+        DialFailure::DialDeadline.transport(),
+        DialFailure::SlowRouteCooldown.transport(),
+    ] {
+        assert!(!should_pause_slow_route(
+            &error,
+            slow,
+            None,
+            false,
+            HistoricalPacing::Speculative
+        ));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn private_probe_connect_stall_finishes_before_round_cancellation() {
     use super::session_pool::HistoricalPacing::{Speculative, Standard};

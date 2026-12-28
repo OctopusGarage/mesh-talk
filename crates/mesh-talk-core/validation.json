@@ -1515,6 +1515,8 @@
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "private_probe_connect_stall_finishes_before_round_cancellation",
+            "node::privacy_runtime::tests::slow_route_cooldown_",
+            "slow_route_sustained_failure_limits_speculative_attempts_without_renewing_on_skip",
             "node::privacy_runtime::tests::dial_deadline_",
             "adaptive_exchange_",
             "node::opaque_relay::drain_budget_tests::",
