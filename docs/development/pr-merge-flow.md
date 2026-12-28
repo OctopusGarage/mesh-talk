@@ -1,7 +1,7 @@
 # Merging a pull request
 
 1. Branch from an up-to-date `origin/main`. Run the affected tests and open the PR with `./scripts/create-pr.sh -- <gh pr create options>`. Record what you tested and which checks still need CI.
-2. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
+2. For a [draft against main](../ci-maintenance.md#pull-request-admission-and-capacity), mark it ready to start protected platform verification. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
 3. Inspect the first failing job. Fix a source or fixture defect on the PR. For a confirmed infrastructure failure, rerun the affected jobs and inspect their new results. Squash merge after the current candidate satisfies protection.
 4. Follow the push workflows for the resulting main SHA. Inspect the job summaries to identify each accepted PR result and any lane that executed again. Coverage is published against the main commit. See the per-workflow rules below.
 5. For Stable, wait for all required main evidence on the intended commit and follow the [release procedure](../updates.md). The PR result alone cannot authorize publication.

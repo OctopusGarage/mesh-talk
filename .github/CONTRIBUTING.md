@@ -92,6 +92,17 @@ when changing discovery or transport.
 
 ## Commit & pull request guidelines
 
+Run `make verify-plan` and `make verify-changed` locally or in your own fork.
+To validate the committed branch without publishing, update `origin/main` and
+run `./scripts/create-pr.sh --check-only --`. While iterating against `main`, use `./scripts/create-pr.sh -- --draft --fill`.
+For a fork, include the local results and wait for a maintainer to approve hosted
+execution. That permission only starts CI.
+Mark the PR ready for review when you want the full candidate checks to start.
+A PR to `main` needs passing checks and one approval from someone other than
+the author with write access or higher. Request another review after pushing
+changes to the diff.
+See [PR checks and capacity](../docs/ci-maintenance.md#pull-request-admission-and-capacity).
+
 - Sign commits with GPG (`git commit -S`). See [signing and hooks](../docs/development/git-workflow.md#signing--hooks) for key setup and enforcement.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) with scopes,
   e.g. `feat(network): …`, `fix(contacts): …`. See

@@ -8,12 +8,18 @@ cd "$repo_root"
 preflight_args=()
 affected_args=()
 full_preflight=0
+check_only=0
 separator=0
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--" ]; then
         separator=1
         shift
         break
+    fi
+    if [ "$1" = "--check-only" ]; then
+        check_only=1
+        shift
+        continue
     fi
     if [ "$1" = "--full-preflight" ]; then
         full_preflight=1
@@ -33,7 +39,11 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 if [ "$separator" -ne 1 ]; then
-    echo "Usage: scripts/create-pr.sh [--full-preflight] [--owner ID --reason TEXT] [preflight selectors and UI specs] -- [gh pr create options]" >&2
+    echo "Usage: scripts/create-pr.sh [--check-only] [--full-preflight] [--owner ID --reason TEXT] [preflight selectors and UI specs] -- [gh pr create options]" >&2
+    exit 2
+fi
+if [ "$check_only" -eq 1 ] && [ "$#" -ne 0 ]; then
+    echo "Do not pass publication options after -- in check-only mode." >&2
     exit 2
 fi
 if [ -n "${GH_REPO:-}" ]; then
@@ -89,5 +99,9 @@ node scripts/validation/patch-coverage.mjs --pre-pr "$base_ref"
 if [ "$(git rev-parse HEAD)" != "$candidate" ] || [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse --verify "$base_ref")" != "$base_sha" ]; then
     echo "The candidate or comparison base changed during PR checks. Retry with the committed revision." >&2
     exit 1
+fi
+if [ "$check_only" -eq 1 ]; then
+    printf 'Verified candidate %s against %s at %s. No PR created.\n' "$candidate" "$base_ref" "$base_sha"
+    exit 0
 fi
 exec gh pr create --base "$pr_base" "$@"

@@ -13,6 +13,17 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate draft feedback from merge evidence
+
+[PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
+security checks on drafts and defers platform matrices until review. Deferred
+jobs cannot claim protected names. Runner pressure controls parallelism only.
+Keep fork execution approval separate from review. Repository write access
+determines review eligibility. Require one independent approval on the current
+diff and dismiss stale approvals when that diff changes.
+[Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+need complete verification of their own commit before enabling a queue.
+
 ## Group files by the task they support
 
 The root README maps source and tools. The [documentation map](README.md)
@@ -59,6 +70,13 @@ for the entire legacy cooldown. Keep one bounded retry on the dedicated
 [Directory cursor](performance-requirements.md#bound-recovery-after-scoped-changes).
 Mixed-version probes retain their existing fallback order.
 
+## Preserve the replacement turn across local admission pressure
+
+A sibling Wake can interrupt a read just as other lanes occupy the sender's
+sockets. The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+ties the interrupted resume to the replacement's first short retry. Repeated
+capacity refusals must leave the interrupted peer free to progress.
+
 ## Distinguish Wake acknowledgement from Control eligibility
 
 An authenticated Wake can arrive while the requester is still cooling down.
@@ -77,6 +95,16 @@ The [account session](network-design-reference.md#g-linking-and-ongoing-account-
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication
 otherwise waits ten seconds for reconciliation.
+The publisher admits its startup snapshot on the first poll. Waiting for
+the interval's initial tick can give competing document pulls the available
+sockets. Simultaneous request and result publishers each need a real WakeAck
+before an explicit fixture role pull. The periodic repair cadence and
+remote failure cooldown stay unchanged.
+
+The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+qualifies both executors before each admission. GroupControl can retire a
+previously authenticated capability while the public effect is in flight.
+Only a fresh authenticated observation can restore missing support.
 
 ## Keep first recovery within the active operation
 
@@ -136,12 +164,26 @@ one additional early attempt on the existing directory cursor. Keep optional
 pages, remote errors and sustained contention on their existing schedules.
 See the [admission regression](ai-coding-reliability.md).
 
+The document worker also preserves the cursor's one 250 ms retry when a
+Directory inventory or Optional control or custody exchange closes before
+the first reply. Applying the generic five-second delay here consumed the
+entire mandatory wake window. Count the failure and retain the normal
+cooldown for repeated closure. See the
+[document retry rules](network-design-reference.md#person-presence-contract).
+
 ## Keep preference admission within the policy change window
 
 When Appearance is enabled with History off, one local capacity rejection
 could consume the entire five-second observation window. Give that peer one
 500 ms retry on the existing history scheduler. Repeated pressure retains
 the five-second delay. Ordinary history and remote failures keep their budgets.
+
+Concurrent document transfers can occupy all peer sockets across that retry.
+Let an Appearance-only V2 read wait once for an existing socket before
+its first write, within the negotiation deadline. Reuse the Wake admission
+owner. A Wake probing a legacy device shares one wait across the probe and
+the permitted one-shot dial. See the
+[sibling admission contract](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
 
 ## Isolate delivery control scheduling state
 
@@ -1292,7 +1334,9 @@ protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
 against reverse movement when the virtualizer mounts or remeasures rows
 between wheel steps. A late size update must preserve the settled reading
-position. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
+position. Round the scroll request and keep the same reader offset across
+fractional remeasurements until the first visible row or reader intent changes.
+See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 

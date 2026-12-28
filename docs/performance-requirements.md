@@ -24,10 +24,15 @@ limit and four member readers. Session retirement and personal invalidation
 supersede the recheck. Never schedule it for deletion of a known row or idle
 full refresh. See `channelRefresh.test.ts`.
 
-For preference-only history admission, keep one short retry per peer cursor
-after local pressure. A second denial waits five seconds. A successful page,
-route replacement or policy change restores the allowance. No new task,
-startup read or idle timer is needed.
+For an Appearance read with History, Attachments and Contacts off, a full
+peer socket budget may delay the first V2 dial by up to two seconds within
+the existing five-second negotiation. Release all dial permits before
+waiting. Use the same admission owner as Wake. The scheduler retains one
+500 ms retry per preference-only cursor after local pressure. A second
+denial waits five seconds. A successful page, route replacement or policy
+change restores the allowance. Bulk history keeps immediate peer denial.
+The `preference_only_history_` tests cover release and saturation without
+an extra worker, socket or idle timer.
 
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.
@@ -70,8 +75,12 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
-For a sibling Wake, hold all four peer sockets and release one after the
-first local rejection. Require the original revision's authenticated reply
+For a sibling Wake, start the publisher between timer ticks with a reachable
+certified sibling. Require sender admission on the first poll and retirement
+on cancellation. Use the existing two senders and a single five-minute
+repair interval without a duplicate startup tick.
+Hold all four peer sockets and release one after the first local rejection.
+Require the original revision's authenticated reply
 without a second publication. Under sustained pressure, the single wait ends
 at two seconds within the five-second exchange. The two existing senders
 hold no global TCP or authentication permits while waiting. Cancellation
@@ -97,6 +106,12 @@ For a deferred Control page, occupy all four peer sockets after negotiating
 v7. On the next eligible turn, verify that the first admitted request uses
 v7 with the saved cursor and both digests. Local pressure requires no extra
 capability round trip, worker or idle timer. Keep the original retry schedule.
+
+For a cross-peer [Control replacement](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+verify that only the interrupted background resume shares the first 250 ms
+deadline. A second refusal must leave that peer eligible during the longer
+backoff. Check that explicit selection can still proceed and that the
+replacement state retires on admission, remote failure or identity loss.
 
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must

@@ -240,3 +240,4 @@ jobs:
           cargo machete
           bash scripts/ci/shellcheck.sh
           actionlint
+          node --test scripts/ci/pr-capacity.test.mjs scripts/diagnostics/{merge-queue,required-checks}.test.mjs

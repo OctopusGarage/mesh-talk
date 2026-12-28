@@ -572,9 +572,17 @@
     {
       "id": "ci-verification",
       "capability": {
-        "summary": "Identify the current PR attempt and triage observed failures without changing checks.",
+        "summary": "Stage PR verification, bound matrix concurrency and identify the current attempt without weakening protected checks.",
         "guide": "docs/ci-maintenance.md",
         "invariants": [
+          {
+            "name": "Defer draft matrices without producing protected results. Change concurrency without changing the inventory, coverage or runner trust.",
+            "reference": "docs/ci-maintenance.md#pull-request-admission-and-capacity"
+          },
+          {
+            "name": "Match protected apps and merge group suites to the actual queue head before rollout.",
+            "reference": "docs/testing-feedback-loop.md#merge-queues-and-required-merge-checks"
+          },
           {
             "name": "Require a complete exact native fixture result before inferring delivery and exclude raw output from replay reports.",
             "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
@@ -663,6 +671,7 @@
         ".github/workflows/ai-eval.yml",
         "scripts/ci/required-checks.mjs",
         "scripts/ci/migrate-required-checks.mjs",
+        "scripts/ci/verify-merge-group.mjs",
         "scripts/diagnostics/required-checks.test.mjs",
         "scripts/evals/backend-runner.mjs",
         "scripts/validation/native-scenario.mjs",
@@ -706,6 +715,8 @@
         ".github/actions/ci-scope/",
         ".github/workflows/ci-scope.yml",
         "scripts/ci/docs-scope.mjs",
+        "scripts/ci/pr-capacity.mjs",
+        "scripts/ci/pr-capacity.test.mjs",
         "scripts/release/version.mjs",
         ".github/workflows/dependency-acceptance.yml",
         ".github/dependabot.yml",
@@ -753,7 +764,8 @@
         "scripts/diagnostics/playwright-artifacts.test.mjs",
         "scripts/ci/rust-profile.test.mjs",
         "scripts/diagnostics/ci-inventory.test.mjs",
-        "scripts/diagnostics/ci-docs-scope.test.mjs"
+        "scripts/diagnostics/ci-docs-scope.test.mjs",
+        "scripts/ci/pr-capacity.test.mjs"
       ],
       "consumers": ["release-publication"],
       "escalation": [

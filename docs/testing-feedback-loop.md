@@ -1248,7 +1248,50 @@ directions inside that budget before observing readiness; a passive wait there
 would have no producer to satisfy it. No extra warmup exchange is added.
 
 Reference Text/Sticker, owner rename and private policy/dissolve scenarios use the
-same ordering. Keep role-bootstrap protocol tests and deliberate capability-refusal
+same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
+observe both existing startup Wake acknowledgements between the requester
+and selected executor alongside both capabilities. Keep the held cold
+case's delayed publisher.
+`cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
+checks proof stability and rejects another peer's acknowledgement, a send
+attempt, a receiver notification and a one-way acknowledgement. The live
+hosts retain the original post-admission deadline and receive no extra
+Wake or pull.
+
+Reuse the configured listener's signed announcement when refreshing presence
+in a partial Control comparison or introducing a fresh File requester. Finish
+initial discovery writes before starting the hosts. The simultaneous File
+case requires authenticated startup Wake acknowledgements in both directions
+before the explicit signed-role pull spends another peer socket. Check both
+File capabilities and retirement of the reverse page before admission.
+Keep the existing cold deadlines and all deliberately gated publishers.
+
+Before the first signed role pull in a same-source comparison, require every
+sibling direction to finish its active Directory and Optional setup pages.
+An immediate continuation still owns the pass. A deferred retry does not.
+Keep this check inside the existing cold budget. No idle condition applies
+to the held read, operation admission, private receipt or recovery.
+
+In the held-History custody fixture, cache only the two siblings' proofs
+before advertising the offline external member. Use independent reactors for
+all three hosts. Start both siblings together, gating only the source's
+outgoing Wake publisher until its first signed report for this event and
+sibling exists. A probe can report absence or possession. Both observations
+count as zero external holders. Require the exact same signed metadata on
+both devices, an authenticated acknowledgement at or above the revision
+observed when opening the gate, the outgoing copy and a committed History
+sweep on the sibling. Rows can be visible before import finishes. Require
+a matching custody digest and a successful terminal page of the same
+Optional pass within the original cold deadline. Observe ordinary traffic
+without driving extra pulls. Launch the external host only after the
+authenticated History request reaches the hold. Keep its route unavailable to the sibling and
+require real custody propagation within eight seconds, followed by History
+and custody recovery within eight seconds of release. The legacy inventory
+fixtures also persist discovery before launch. The target starts with neither
+group and must show both in a single listing within eight seconds of startup,
+including when all optional categories are disabled.
+
+Keep role-bootstrap protocol tests and deliberate capability-refusal
 cases focused on their original acceptance boundary rather than warming them.
 First public-fanout fault arrival also belongs to the cold owner: canonical
 publication-order tests still inspect the exact committed result and signed
@@ -1304,9 +1347,11 @@ boundary while still awaiting all caller-owned cleanup before the assertion.
 Never clear errors or wait for them to disappear. Validate the captured statuses
 with the unchanged no-document-error predicate; diagnostics follow the
 [sensitive diagnostic rules](development/conventions.md#sensitive-diagnostics).
-`account_fixture_health_snapshot_precedes_real_peer_shutdown` holds an acknowledged
-real document request, stops its peer and observes the resulting real sync error;
-it verifies that teardown cannot replace the previously captured health evidence.
+`account_fixture_health_snapshot_precedes_real_peer_shutdown` runs one pulling
+account worker against a real inbound peer. Hold the authenticated Draft response
+and require the client's matching SessionReady before the snapshot. Closing the
+peer must interrupt that same client task and publish a document error. Keep the
+original snapshot clean and join both sides before reporting the result.
 
 Modern self-control fixtures observe validated Directory and Control scope
 completions in both directions for the selected full peer identities. These
@@ -2381,19 +2426,27 @@ future selection is sound.
 
 ## Merge queues and required merge checks
 
-Required Actions workflows accept `merge_group: checks_requested`, including
-actual base/head dependency review. This prepares them for a queue without
-changing strict branch protection or enabling a queue. Check GitHub plan support,
-required external CodeQL/Codecov statuses, candidate SHA/evidence semantics and
-actual hosted completion before activation. Workflows cancel superseded candidate
-work where safe; publication/release operations retain their own policies.
+All eight protected Actions workflows accept `merge_group: checks_requested`.
+Validate the repository, queue ref and checked-out head against the event and
+compare its base and head for dependency review. Run the full selection for
+the combined commit. The [draft policy](ci-maintenance.md#pull-request-admission-and-capacity)
+and provider-specific prose shortcuts do not apply to merge groups.
 
-Protected platform/browser/native and health checks remain required before merge.
-Fast PR publication does not change workflow triggers, required checks or branch
-protection. Queueing protects combined changes against the latest base; it can
-add verification work and does not itself make tests faster. Keep agent tasks
-small, identify owner/acceptance commands before edits, and validate the combined
-diff after integration.
+Keep strict app-bound protection and [independent review](ci-maintenance.md#handling-incoming-contributions)
+on `main`. Qualify a queue with one build and
+one entry at a time, squash merges and only successful candidates. Verify a
+real hosted group from a trusted checkout using
+`node scripts/ci/verify-merge-group.mjs MERGE_GROUP_SHA`, replacing the argument
+with the full queue SHA. This read-only check requires every protected context
+including CodeQL and Codecov on that SHA and the expected successful Actions
+suites. Investigate missing, skipped or mismatched evidence before rollout.
+Never remove a required check to accommodate a provider. Retain the current
+protected PR path until the pilot passes. Measure additional builds and queue
+latency before raising concurrency.
+
+After squash, check the [main result reuse rules](development/pr-merge-flow.md#post-merge-test-results).
+A queue check does not replace the existing PR provenance proof. Run fresh
+work whenever that proof fails. Publication still needs exact main results.
 
 ## Fast PR creation and optional full local preparation
 
@@ -2408,6 +2461,12 @@ arguments, whitespace, structural standards and repository hygiene. It does not
 start Docker, SSH, browser suites or full health. Required hosted checks run
 after publication and must all pass before merge. Local results do not replace
 those checks.
+
+To run the same checks locally or on a fork without opening a PR, use
+`./scripts/create-pr.sh --check-only --`. It rejects publication options and
+prints the verified candidate and base commits after the final clean-tree
+check. When publishing with a separate client, match both commits again and
+repeat validation if either changed.
 
 To finish comprehensive local validation before creating a PR, opt in:
 
