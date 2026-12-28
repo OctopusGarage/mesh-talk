@@ -182,6 +182,14 @@ is prompt but delivery still stalls. Bound history scans by page and work
 turn, reuse unchanged verified results and defer unchanged failures through
 the existing retry owner. Never add a polling loop to reclaim capacity.
 
+For repeated network observations, keep one lazy 32-byte membership digest
+per live channel state. Include the genesis owner and every public key pair,
+including pending invitations. Discard the digest on member replacement,
+addition, departure or genesis change. A restored checkpoint starts cold.
+An unchanged observation must neither copy nor sort the roster again.
+Exercise `established_digest_tracks_full_keys_and_genesis_across_projection_changes`.
+Always observe current storage, policy and proof owners independently.
+
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
 and compare policy and source observations across the work. Each validation

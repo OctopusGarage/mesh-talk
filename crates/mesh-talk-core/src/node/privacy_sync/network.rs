@@ -1699,19 +1699,7 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("channels lock")
             .state(conversation)
-            .map(|state| {
-                use sha2::{Digest, Sha256};
-                let mut hash = Sha256::new();
-                hash.update(state.genesis_owner().len().to_le_bytes());
-                hash.update(state.genesis_owner().as_bytes());
-                let mut members = state.members().to_vec();
-                members.sort_unstable_by_key(|m| (m.ed25519_pub, m.x25519_pub));
-                for member in members {
-                    hash.update(member.ed25519_pub);
-                    hash.update(member.x25519_pub);
-                }
-                hash.finalize().into()
-            });
+            .map(|state| state.established_membership_digest());
         // Capture the published handle and release files before log -> database.
         // No file lock is acquired inside the shared revision read.
         let book = self.node.files.lock().expect("files lock").clone();

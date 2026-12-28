@@ -149,6 +149,9 @@ pub struct ChannelState {
     account_members: HashMap<String, String>,
     dissolved: bool,
     genesis_owner: String,
+    // Derived only from genesis_owner and the complete set of public keys.
+    // Never persisted or shared across channel states.
+    established_digest: std::sync::OnceLock<[u8; 32]>,
     pending_invite: bool,
     accepted_event_id: Option<EventId>,
     accepted_members: HashSet<String>,
@@ -172,6 +175,7 @@ impl ChannelState {
             account_owner: None,
             account_members: HashMap::new(),
             genesis_owner: meta.owner,
+            established_digest: Default::default(),
             pending_invite: false,
             accepted_event_id: None,
             accepted_members,
@@ -223,6 +227,7 @@ impl ChannelState {
             Ordering::Less => false,
         };
         if take {
+            self.established_digest.take();
             self.members = meta.members;
             self.epoch = meta.epoch;
         }
@@ -334,6 +339,7 @@ impl ChannelState {
             .map(|(member, account)| (member.user_id(), account.clone()))
             .collect();
         self.accepted_members = self.account_members.keys().cloned().collect();
+        self.established_digest.take();
         self.members = participants.into_iter().map(|(member, _)| member).collect();
         self.members.sort_unstable_by_key(PublicIdentity::user_id);
         self.members.dedup();
@@ -346,6 +352,7 @@ impl ChannelState {
         for (member, account) in participants {
             let uid = member.user_id();
             if !self.is_member(&uid) {
+                self.established_digest.take();
                 self.members.push(member);
             }
             self.account_members.entry(uid).or_insert(account);
@@ -367,6 +374,7 @@ impl ChannelState {
     pub(crate) fn install_membership_projection(&mut self, projected: Self) {
         self.name = projected.name;
         self.name_version = projected.name_version;
+        self.established_digest.take();
         self.members = projected.members;
         self.epoch = projected.epoch;
         self.owner = projected.owner;
@@ -384,10 +392,29 @@ impl ChannelState {
     pub fn dissolve(&mut self) {
         self.dissolved = true;
     }
+    /// Canonical input to a network observation, never a cached authorization.
+    /// Pending members are included. Acceptance and policy have separate owners.
+    pub(crate) fn established_membership_digest(&self) -> [u8; 32] {
+        *self.established_digest.get_or_init(|| {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(self.genesis_owner.len().to_le_bytes());
+            hash.update(self.genesis_owner.as_bytes());
+            let mut members: Vec<_> = self.members.iter().collect();
+            members.sort_unstable_by_key(|m| (m.ed25519_pub, m.x25519_pub));
+            for member in members {
+                hash.update(member.ed25519_pub);
+                hash.update(member.x25519_pub);
+            }
+            hash.finalize().into()
+        })
+    }
+
     pub fn genesis_owner(&self) -> &str {
         &self.genesis_owner
     }
     pub fn set_genesis_owner(&mut self, owner: String) {
+        self.established_digest.take();
         self.genesis_owner = owner;
     }
     pub fn pending_invite(&self) -> bool {
@@ -440,6 +467,7 @@ impl ChannelState {
         if user_id == self.owner || !self.is_member(user_id) {
             return false;
         }
+        self.established_digest.take();
         self.members.retain(|member| member.user_id() != user_id);
         self.accepted_members.remove(user_id);
         self.epoch = self.epoch.saturating_add(1);
@@ -717,6 +745,66 @@ mod tests {
         assert_eq!(ChannelMeta::decode(&junk), None);
         assert!(m.is_member(&a.public().user_id()));
         assert!(!m.is_member("nobody"));
+    }
+
+    #[test]
+    fn established_digest_tracks_full_keys_and_genesis_across_projection_changes() {
+        fn check_cold(state: &ChannelState) -> [u8; 32] {
+            use sha2::{Digest, Sha256};
+            assert!(state.established_digest.get().is_none());
+            let mut bytes = state.genesis_owner().len().to_le_bytes().to_vec();
+            bytes.extend_from_slice(state.genesis_owner().as_bytes());
+            let mut keys: Vec<_> = state
+                .members()
+                .iter()
+                .map(|m| (m.ed25519_pub, m.x25519_pub))
+                .collect();
+            keys.sort_unstable();
+            for (ed, x) in keys {
+                bytes.extend(ed);
+                bytes.extend(x);
+            }
+            let expected: [u8; 32] = Sha256::digest(bytes).into();
+            assert_eq!(state.established_membership_digest(), expected);
+            assert_eq!(state.established_digest.get(), Some(&expected));
+            expected
+        }
+
+        let a = DeviceIdentity::generate();
+        let b = DeviceIdentity::generate();
+        let id = new_channel_id();
+        let mut state = ChannelState::from_meta(id, meta("group", &[&a, &b], 1));
+        let before = state.encode_current().unwrap();
+        let initial = check_cold(&state);
+        assert_eq!(state.encode_current().unwrap(), before);
+        assert_eq!(
+            check_cold(&ChannelState::decode_current(&before).unwrap()),
+            initial
+        );
+        state.mark_invited(&b.public().user_id());
+        state.apply_meta(meta("stale", &[&a], 0));
+        assert_eq!(state.established_digest.get(), Some(&initial));
+        assert_eq!(state.established_membership_digest(), initial);
+
+        let mut rotated = meta("group", &[&a, &b], 2);
+        rotated.members[1].x25519_pub[0] ^= 1;
+        state.apply_meta(rotated);
+        assert_ne!(check_cold(&state), initial);
+        assert!(state.leave_member(&b.public().user_id()));
+        let solo = check_cold(&state);
+        state.install_account_invites(vec![(b.public(), "other".into())]);
+        assert_eq!(check_cold(&state), initial);
+        state.install_account_projection("own".into(), vec![(a.public(), "own".into())], 4);
+        assert_eq!(check_cold(&state), solo);
+        state.set_genesis_owner(b.public().user_id());
+        assert_ne!(check_cold(&state), solo);
+        let projected = ChannelState::from_meta(id, meta("group", &[&a, &b], 5));
+        assert_eq!(check_cold(&projected), initial);
+        state.install_indexed_membership_projection(projected);
+        // Projection replaces members but preserves the local genesis owner.
+        assert_ne!(check_cold(&state), initial);
+        state.set_genesis_owner(a.public().user_id());
+        assert_eq!(check_cold(&state), initial);
     }
 
     #[test]
