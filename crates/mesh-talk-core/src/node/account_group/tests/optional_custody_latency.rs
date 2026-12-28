@@ -10,7 +10,7 @@ use tokio::sync::{Semaphore, oneshot};
 // has been checked. Observe the live sibling pull without requesting a page.
 #[derive(Clone, Copy, Debug, Default)]
 struct CustodyProgress {
-    source_acks: usize,
+    source_ack_revision: Option<u64>,
     source_cooldowns: usize,
     history_sweeps: usize,
     wakes: usize,
@@ -23,13 +23,20 @@ struct CustodyProgress {
 }
 
 impl CustodyProgress {
-    fn ready(&self) -> bool {
-        self.source_acks > 0 && self.history_sweeps > 0 && self.compared && self.terminal
+    fn ready(&self, published: u64) -> bool {
+        self.source_ack_revision.is_some_and(|ack| ack >= published)
+            && self.history_sweeps > 0
+            && self.compared
+            && self.terminal
     }
 
     fn observe_source(&mut self, phase: &str) {
-        if phase.starts_with("wake_send_ack ") {
-            self.source_acks += 1;
+        if let Some(revision) = phase
+            .strip_prefix("wake_send_ack revision=")
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|revision| *revision > 0)
+        {
+            self.source_ack_revision = self.source_ack_revision.max(Some(revision));
         } else if phase.starts_with("remote_cooldown ") {
             self.source_cooldowns += 1;
         }
@@ -71,32 +78,42 @@ fn held_history_setup_requires_a_current_custody_comparison() {
     progress.observe("custody_setup_exchange_started");
     progress.observe("custody_setup_exchange_completed settled=false");
     progress.observe(terminal);
-    assert!(!progress.ready());
+    assert!(!progress.ready(2));
     progress.observe("custody_setup_exchange_started");
     progress.observe("custody_setup_exchange_completed settled=true");
     progress.observe(terminal);
     progress.observe("history_sweep_committed revision=1");
-    progress.observe("wake_send_ack revision=1");
+    progress.observe("wake_send_ack revision=2");
     assert!(
-        !progress.ready(),
+        !progress.ready(2),
         "a reverse Wake cannot qualify the source"
     );
+    progress.observe_source("wake_send_ack revision=invalid");
+    progress.observe_source("wake_send_ack revision=0");
+    assert_eq!(progress.source_ack_revision, None);
     progress.observe_source("wake_send_ack revision=1");
-    assert!(progress.ready());
+    assert!(progress.ready(1));
+    assert!(
+        !progress.ready(2),
+        "a startup acknowledgement can predate custody"
+    );
+    progress.observe_source("wake_send_ack revision=3");
+    progress.observe_source("wake_send_ack revision=1");
+    assert!(progress.ready(2));
     progress.observe("document_scope_started scope=Optional");
     progress.observe("wake_received revision=2");
     progress.observe("page_end outcome=capacity_busy scope=Optional");
-    assert!(!progress.ready());
+    assert!(!progress.ready(2));
     assert_eq!(progress.local_denials, 1);
     progress.observe("custody_setup_exchange_started");
     progress.observe("custody_setup_exchange_completed settled=true");
     progress.observe(&terminal.replace("pending=false", "pending=true"));
     progress.observe(&terminal.replace("Optional", "Directory"));
-    assert!(!progress.ready());
+    assert!(!progress.ready(2));
     progress.observe(terminal);
-    assert!(progress.ready());
+    assert!(progress.ready(2));
     progress.observe("custody_setup_exchange_started");
-    assert!(!progress.ready());
+    assert!(!progress.ready(2));
 }
 
 struct ReleaseHistoryOnDrop(Arc<Semaphore>);
@@ -179,8 +196,15 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     let source_listener = listeners.pop().unwrap();
     // The observer reads durable state synchronously. Each real peer owns
     // its reactor, including the external host that stays offline until held.
-    let mut source_host =
-        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    // Start the real host and its repair workers immediately. Only the
+    // outgoing Wake publisher waits for the source's first custody report.
+    let (start_wake, gate) = oneshot::channel();
+    let mut source_host = IndependentPeerRuntime::start_multithreaded_with(
+        source.clone(),
+        source_listener,
+        move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+    )
+    .await;
     let mut sibling_host =
         IndependentPeerRuntime::start_multithreaded(sibling.clone(), sibling_listener).await;
     let mut external_host =
@@ -218,13 +242,36 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
         .unwrap()
         .unwrap();
     let event = source.channel_history(group, 10).unwrap()[0].id;
+    let own_copy = crate::node::AccountDocumentKey::ChannelCustody {
+        channel: hex::encode(group.as_bytes()),
+        event: event.to_hex(),
+        holder: sibling.user_id(),
+    };
+    let writer = source.user_id();
+    let source_report = || {
+        source
+            .account_document_meta(&own_copy)
+            .filter(|meta| meta.writer_device == writer)
+    };
     let bootstrapped = super::cold_account_setup(async {
+        // A durable-have probe can record either a signed negative or the
+        // sibling's own copy. Neither counts as an external holder.
+        super::observe_account_fixture_condition(|| source_report().is_some()).await;
+        let early_ack = progress.lock().unwrap().source_ack_revision;
+        assert_eq!(early_ack, None, "source Wake ran before custody setup");
+        let published = source.account_wake_token_for_test().1;
+        start_wake
+            .send(())
+            .expect("source host must survive custody setup");
         loop {
             match sibling.channel_history(group, 10) {
                 Ok(rows)
                     if rows.iter().any(|row| row.id == event && row.from_me)
                         && sibling.channel_custody_count(group, event).unwrap() == Some(0)
-                        && progress.lock().unwrap().ready() =>
+                        && source_report().is_some_and(|meta| {
+                            sibling.account_document_meta(&own_copy).as_ref() == Some(&meta)
+                        })
+                        && progress.lock().unwrap().ready(published) =>
                 {
                     break;
                 }

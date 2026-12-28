@@ -4528,9 +4528,12 @@ during authentication. Preserve that proof across
 and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/files.rs).
 The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
 checks both cached sibling proofs before advertising the offline holder.
-Imported rows can be visible before the source's terminal custody digest
-has been verified. Require the source's acknowledged Wake, the sibling's
-first committed History sweep and the completion of the same Optional pass
+A startup Wake may precede the first signed custody report. Gate only
+the source publisher until that report exists. Require an acknowledgement
+covering the revision observed at release and identical signed metadata for
+the exact event and sibling, including a signed negative. Imported rows can
+be visible before digest verification. Require the sibling's first committed
+History sweep and the completion of the same Optional pass
 that compared custody with the source. A new pass or custody request
 invalidates the earlier comparison. Check the outgoing copy and zero
 external holders independently.
