@@ -11,6 +11,20 @@ use crate::session::{self, HaveError, HaveLimits, HaveSource, ReconciliationSess
 use std::collections::HashSet;
 use std::ops::Deref;
 
+/// A local counter reservation. Dropping it before a successful send charges nothing.
+#[derive(Default)]
+pub struct ExportMeter(Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, u64)>);
+impl ExportMeter {
+    pub fn new(counter: std::sync::Arc<std::sync::atomic::AtomicU64>, bytes: u64) -> Self {
+        Self(Some((counter, bytes)))
+    }
+    pub fn sent(self) {
+        if let Some((counter, bytes)) = self.0 {
+            counter.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 pub const MAX_SYNC_ROUNDS: usize = 10_000;
 pub const MAX_REJECTED_DETAIL: usize = 64;
 pub const FILE_FOLLOWUP_BURST: usize = 4;
@@ -123,6 +137,9 @@ pub struct ApplyReport {
 pub trait RoundBackend<E> {
     type Peer;
     type View;
+    fn export_meter(&self, _view: &Self::View, _events: &[Event]) -> ExportMeter {
+        Default::default()
+    }
     type RemoteHave: Deref<Target = HashSet<EventId>>;
 
     fn bind_session_peer(&self, peer: &Self::Peer);
@@ -576,6 +593,7 @@ impl SyncProgress {
             followups.push(Vec::new());
         }
         for events in followups {
+            let meter = backend.export_meter(&outgoing_view, &events);
             let followup = SyncFollowup {
                 conversation,
                 events,
@@ -594,6 +612,7 @@ impl SyncProgress {
                     SyncWire::Followup(followup)
                 })?)
                 .await?;
+            meter.sent();
         }
 
         self.total.applied += report.applied;
@@ -876,6 +895,7 @@ where
                     .await?;
                 return Ok(conversation);
             };
+            let meter = backend.export_meter(&view, &response);
             backend.validate_view(&view)?;
             channel
                 .send(&encode_frame(&SyncWire::Response(SyncResponse {
@@ -884,6 +904,7 @@ where
                     have: Vec::new(),
                 }))?)
                 .await?;
+            meter.sent();
             send_have_pages(backend, channel, &view, conversation, HaveSender::Responder).await?;
             drop(backend.retain_custody_view(view)?);
             Ok(conversation)

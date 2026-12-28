@@ -467,6 +467,24 @@ revocation if reachable. An unreachable helper can keep the previous grant
 until expiry. Disabling hosting clears its queue. Pausing assistance blocks
 access while keeping unexpired items. A stored copy does not mean delivered.
 
+When **Send via a trusted device** is enabled, open **Messaging & delivery**
+to check the last outgoing permission verified and the last storage confirmation
+in this session. These are separate observations across all contacts and can
+refer to different messages. Neither proves current storage or recipient
+delivery. Check the message in chat for recipient status.
+
+Open **Network assistance** to see uploads for others since this runtime
+started. Refresh to read the latest group history, cached attachment, call
+and local mailbox totals. These count successfully sent application data,
+including retransmissions. They exclude personal traffic and transport overhead.
+They are not a carrier data meter. No per-contact ledger is kept.
+
+While signed in and unlocked, choose **Pause Network Assistance for 1 Hour**
+from the tray. Choose **Resume Network Assistance** to end the pause early.
+Incoming help and personal sends continue. Resuming applies the latest saved
+choices, including restrictions added during the pause. Signing out or restarting
+clears the temporary pause, counters and confirmation times.
+
 **Help other members** controls contributions from this account on this device.
 Turning it off preserves the selected options and group permissions. Your own
 sends and linked-device sync keep their separate permissions. Other devices do

@@ -1803,6 +1803,55 @@ impl GuardedSyncStore<'_> {
 }
 
 impl NetworkSyncStore for GuardedSyncStore<'_> {
+    fn export_meter(
+        &self,
+        view: &Self::View,
+        events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        if view.policy.sibling || events.is_empty() {
+            return Default::default();
+        }
+        let own = self.node.identity.public().ed25519_pub;
+        let bytes = events
+            .iter()
+            .filter(|e| {
+                e.author.ed25519_pub() != &own && e.author.ed25519_pub() != &self.peer.ed25519_pub
+            })
+            .map(|e| e.ciphertext.len() as u64)
+            .sum();
+        if bytes == 0 {
+            return Default::default();
+        }
+        let activity = &self.node.assistance_activity;
+        let counter = if self
+            .node
+            .channels
+            .lock()
+            .expect("channels lock")
+            .state(&view.conversation)
+            .is_some()
+        {
+            &activity.history
+        } else if self
+            .node
+            .manifest_scopes(view.conversation)
+            .take(64)
+            .flatten()
+            .any(|scope| {
+                self.node
+                    .channels
+                    .lock()
+                    .expect("channels lock")
+                    .state(&scope.parent)
+                    .is_some()
+            })
+        {
+            &activity.files
+        } else {
+            return Default::default();
+        };
+        mesh_talk_protocol::legacy_round::ExportMeter::new(counter.clone(), bytes)
+    }
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
         if self.use_node_preparation {

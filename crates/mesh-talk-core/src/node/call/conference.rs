@@ -510,6 +510,7 @@ impl Node {
         if let Some(local) = &relay
             && publisher != self.user_id()
         {
+            local.meter_forwarding(self.assistance_activity.calls.clone());
             for (listener, cap) in host.listeners.iter().zip(&allocation.listeners) {
                 if *listener != self.user_id() {
                     local.observe_forwarding_to(&Capability(*cap));

@@ -42,6 +42,7 @@ struct Upstream {
     ready: watch::Sender<bool>,
 }
 struct Track {
+    meter: Option<Arc<std::sync::atomic::AtomicU64>>,
     closed: bool,
     publisher: Capability,
     publisher_enabled: bool,
@@ -96,6 +97,7 @@ impl FanoutRelay {
         let deadline = Instant::now() + lease;
         let (install_uplink, mut uplink_rx) = oneshot::channel::<Arc<UdpSocket>>();
         let track = Arc::new(Mutex::new(Track {
+            meter: None,
             closed: false,
             publisher: Capability::random(),
             publisher_enabled: true,
@@ -205,6 +207,9 @@ impl FanoutRelay {
             },
         );
         Ok(key)
+    }
+    pub(crate) fn meter_forwarding(&self, meter: Arc<std::sync::atomic::AtomicU64>) {
+        self.track.lock().expect("track lock").meter = Some(meter);
     }
     pub(crate) fn observe_forwarding_to(&self, key: &Capability) {
         if let Some(sub) = self
@@ -400,7 +405,10 @@ impl Track {
                 wire::sign(&mut self.output, &sub.key, selector);
                 let sent = socket.try_send_to(&self.output, addr);
                 if sub.report_activity {
-                    if sent.is_ok() {
+                    if let Ok(n) = sent {
+                        if let Some(meter) = &self.meter {
+                            meter.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
                         self.last_forward = Some(now);
                     } else {
                         self.last_pressure = Some(now);

@@ -1087,6 +1087,13 @@ Check public-grant ordering across pages and revalidation before link creation.
 
 ### Device assistance settings
 
+Keep four upload counters, two confirmation times and one pause deadline per
+runtime. Charge only completed writes, without duplicating payloads. Read
+snapshots on panel open, explicit refresh and pause changes. Use one
+runtime-owned waiter with no recurring timer or disk writes. End its deadline
+on resume or runtime retirement. Exercise the group chain, peer mailbox and
+member media fixtures and the NetworkSettings refresh and owner-change tests.
+
 The optional declared-sharer filter uses existing signed group preferences.
 When disabled it adds no offer lookup. When enabled, capture at most 64
 manifest scopes plus one overflow check per network view. Recheck the current

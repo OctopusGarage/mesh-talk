@@ -1267,6 +1267,10 @@ evidence advances delivery. See [client mailboxes](network-design-reference.md#c
 ## Separate offering help from accepting it
 
 Keep group assistance permissions local to each account on each device.
+Apply a tray pause over the current permissions for one runtime. Never restore
+an earlier settings snapshot. Count successful helper sends locally without
+persisting peer activity. Keep sender-side grant and storage observations
+separate from recipient receipts.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.
 Enforce the effective permissions at the node, including revocation for active
