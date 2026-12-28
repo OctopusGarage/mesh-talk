@@ -454,7 +454,11 @@ still requires a current proof. Exercise
 `profile_publication_quiet_retains_recovery_and_rejects_stale_owner` and
 `control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page`.
 The 71-row fixture checks 64, seven and zero pre-upload probes on successive
-attempts. This bounds bursts. Long DM catch-up can span several windows.
+attempts. Repeat with an independent account allowance while the original
+control window is still blocked. Require disjoint probes across both turns
+on the same mailbox. Compare the sparse budget cursor counters with
+admission counts, keeping distinct units for selections and probes.
+The allowance bounds bursts. Long DM catch-up can span several windows.
 
 Only an active history publication can have a window of up to eight
 outstanding exact checks on a host TCP stream. Keep the current page

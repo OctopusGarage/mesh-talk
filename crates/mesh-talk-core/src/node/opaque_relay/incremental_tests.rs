@@ -3690,11 +3690,18 @@ async fn control_history_budget_limits_account_recovery_even_with_a_confirmation
 
 #[tokio::test(start_paused = true)]
 async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
-    assert_history_budget_continuation(false).await;
-    assert_history_budget_continuation(true).await;
+    assert_history_budget_continuation(HistoryRetry::Control).await;
+    assert_history_budget_continuation(HistoryRetry::Profile).await;
+    assert_history_budget_continuation(HistoryRetry::AccountHandoff).await;
 }
 
-async fn assert_history_budget_continuation(profile: bool) {
+enum HistoryRetry {
+    Control,
+    Profile,
+    AccountHandoff,
+}
+
+async fn assert_history_budget_continuation(retry: HistoryRetry) {
     let limit = ControlHistoryBudget::LIMIT;
     let (_directory, node, remote, conversation, _) = cold_history((limit + 7) as u64);
     let root = tempfile::tempdir().unwrap();
@@ -3720,11 +3727,20 @@ async fn assert_history_budget_continuation(profile: bool) {
     .await;
     let relay = DeviceIdentity::generate();
     let budget = ControlHistoryBudget::default();
+    let account = ControlHistoryBudget::default();
     let mut checked = HashSet::new();
     for (turn, expected) in [limit, 7, 0].into_iter().enumerate() {
-        let replay =
-            crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
-        let mode = if profile {
+        use crate::node::channels::ControlReplayTargets;
+        let handoff = matches!(retry, HistoryRetry::AccountHandoff) && turn == 1;
+        let replay = if handoff {
+            // Independent allowance, same exclusive mailbox progress. The
+            // second sender must probe only the seven remaining wrappers.
+            assert!(budget.resume_at().is_some());
+            ControlReplayTargets::account_turn(&account, 0)
+        } else {
+            ControlReplayTargets::new(&budget, std::slice::from_ref(&peer))
+        };
+        let mode = if matches!(retry, HistoryRetry::Profile) {
             RoundObservation::Publication(&replay.history)
         } else {
             RoundObservation::ControlReplay(&replay)
@@ -3757,9 +3773,11 @@ async fn assert_history_budget_continuation(profile: bool) {
             ));
             assert!(budget.resume_at().is_some());
             assert_eq!(replay.history.refused_at(), budget.resume_at());
-            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         } else {
             assert!(result.is_ok());
+        }
+        if handoff || (turn == 0 && !matches!(retry, HistoryRetry::AccountHandoff)) {
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         }
     }
     assert_eq!(checked.len(), limit + 7);

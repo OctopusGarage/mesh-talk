@@ -3208,6 +3208,16 @@ a live user action. Window boundaries need not align with the rolling
 allowance and observer contention can lose samples. Older logs cannot
 distinguish these paths. No extra event, identifier or database read is
 needed for this classification.
+
+On a budgeted history publication that needs more work, count the local
+cursor once at checkout. `budget_cursor_kept` means a completed page rank
+or last accepted pair survived qualification. `budget_cursor_reset` means
+an existing cursor or displaced prefix did not survive. `budget_cursor_empty`
+means neither was available. These include profile publication and exclude
+finished checkouts. An empty slot can follow eviction. A reset can be required
+by an authority change. Neither proves a repeated probe. Record counts only,
+without retaining identifiers or reading storage for diagnostics.
+
 These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`

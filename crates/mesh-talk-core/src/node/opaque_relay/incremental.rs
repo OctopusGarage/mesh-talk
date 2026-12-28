@@ -558,6 +558,10 @@ struct UploadEntry {
     repair_progress: std::time::Instant,
 }
 impl UploadEntry {
+    fn has_history_cursor(&self) -> bool {
+        self.rank >= 0 || self.last.is_some()
+    }
+
     fn protect_unfinished(&self, generation: u64, now: std::time::Instant) -> bool {
         self.view.is_some()
             && !self.complete
@@ -3295,6 +3299,7 @@ impl Node {
                 }
             }
             let mut e = state(p).lease.0.lock().expect("upload entry");
+            let had_cursor = e.has_history_cursor() || e.displaced_prefix.is_some();
             if e.stamp.is_none() || e.stamp != stamp || e.view.is_none() {
                 e.pending_dispatch = None;
             }
@@ -3367,7 +3372,16 @@ impl Node {
             if pending.is_none() {
                 e.pending_dispatch = None;
             }
+            let kept_cursor = e.has_history_cursor();
             drop(e);
+            drop(store);
+            // Once per qualified budgeted selection, before the first page.
+            // This describes the local cursor, never a relay custody claim.
+            if !done && p.intent == MailboxIntent::HistoryPublication && p.control_history.is_some()
+            {
+                use crate::storage::work_summary::{Activity, activity};
+                activity(Activity::budget_cursor(had_cursor, kept_cursor));
+            }
             // A partial DM stream owns only its cursor. Its acknowledgements
             // may complete the receipt but cannot filter a new selection.
             if let Some(pending) = pending

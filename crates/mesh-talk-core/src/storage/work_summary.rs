@@ -567,6 +567,18 @@ impl fmt::Display for Summary {
                 w.work[Activity::PublicationWriteError as usize],
             ),
             (
+                "budget_cursor_empty",
+                w.work[Activity::BudgetCursorEmpty as usize],
+            ),
+            (
+                "budget_cursor_kept",
+                w.work[Activity::BudgetCursorKept as usize],
+            ),
+            (
+                "budget_cursor_reset",
+                w.work[Activity::BudgetCursorReset as usize],
+            ),
+            (
                 "range_source_ids",
                 w.work[Activity::RangeSourceIds as usize],
             ),
@@ -965,6 +977,9 @@ pub(crate) enum Activity {
     PublicationRefused,
     PublicationReserved,
     PublicationWriteError,
+    BudgetCursorEmpty,
+    BudgetCursorKept,
+    BudgetCursorReset,
     RangeSourceIds,
     RangeReceiverIds,
     RangeStarts,
@@ -1036,6 +1051,14 @@ pub(crate) enum Activity {
     FileHistorySkipped,
 }
 impl Activity {
+    pub(crate) fn budget_cursor(had_cursor: bool, kept_cursor: bool) -> Self {
+        match (had_cursor, kept_cursor) {
+            (_, true) => Self::BudgetCursorKept,
+            (true, false) => Self::BudgetCursorReset,
+            (false, false) => Self::BudgetCursorEmpty,
+        }
+    }
+
     // One bucket per admission. Reconstruct the parent counts at formatting
     // time so contention or window rollover cannot split an observation.
     pub(crate) fn publication_probe(budgeted: bool) -> Self {
@@ -1368,6 +1391,28 @@ mod tests {
         assert!(saturated.contains(&format!(" probe_account={} ", u64::MAX)));
         assert_eq!(saturated.len(), quiet.len() + 1068 + extra.len());
         assert!(saturated.len() < 1536);
+    }
+
+    #[test]
+    fn budget_cursor_counts_separate_empty_kept_and_reset_without_counting_probes() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.record_activity(Activity::budget_cursor(false, false), 1);
+        w.record_activity(Activity::budget_cursor(true, true), 2);
+        w.record_activity(Activity::budget_cursor(true, false), 3);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("budget_cursor_empty=1 budget_cursor_kept=2 budget_cursor_reset=3"));
+        assert!(text.contains(" probes=0 ") && !text.contains("probe_publication="));
+        w.record_activity(Activity::ViewReused, 1);
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("budget_cursor_"));
+        let n = u64::MAX;
+        w.work[Activity::BudgetCursorEmpty as usize..=Activity::BudgetCursorReset as usize].fill(n);
+        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        let fields =
+            format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
+        assert!(saturated.contains(&fields));
+        assert!(fields.len() <= 128);
     }
 
     #[test]
