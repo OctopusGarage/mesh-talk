@@ -2,6 +2,33 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "distributed-voice-benchmark",
+      "capability": {
+        "summary": "Compare distributed voice codecs on identical speech and replayable network conditions.",
+        "guide": "docs/evals/README.md#distributed-voice-benchmark",
+        "invariants": [
+          {
+            "name": "Use the current PCMU capture and playback table, count sealed packets and distinguish late frames from reordering.",
+            "reference": "docs/roadmap.md#group-voice-quality-automatic-selection-and-capacity"
+          }
+        ]
+      },
+      "paths": [
+        "scripts/evals/group_voice.py",
+        "scripts/evals/test_group_voice.py",
+        "scripts/evals/group-voice.mjs",
+        "scripts/diagnostics/group-voice.test.mjs",
+        "frontend/src/store/groupAudioCodecSamples.ts",
+        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoiceDistribution.ts",
+        "crates/mesh-talk-core/src/voice_fanout/wire.rs"
+      ],
+      "node": ["scripts/diagnostics/group-voice.test.mjs"],
+      "escalation": [
+        "Run the opt-in speech benchmark with libopus for codec or measurement changes. Review envelope sizes after packet changes. Offline replay cannot establish physical call latency or mixed-version interoperability."
+      ]
+    },
+    {
       "id": "directory-gateway-provenance",
       "paths": [
         "crates/mesh-talk-core/src/node/bridge_client.rs",
