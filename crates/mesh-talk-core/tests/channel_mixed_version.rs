@@ -1,5 +1,5 @@
 //! Exercise an actual pre-replica CLI binary against the current CLI. The
-//! old binary path is supplied by scripts/channel-compat-rehearsal.sh.
+//! old binary path is supplied by scripts/e2e/channel-compat-rehearsal.sh.
 
 #[path = "support/peer_observer.rs"]
 mod peer_observer;
@@ -111,7 +111,7 @@ impl Drop for CliNode {
 }
 
 #[test]
-#[ignore = "build the pre-replica binary with scripts/channel-compat-rehearsal.sh"]
+#[ignore = "build the pre-replica binary with scripts/e2e/channel-compat-rehearsal.sh"]
 fn old_binary_gets_legacy_messages_but_never_kind_14() {
     let old_binary = std::env::var("MESH_TALK_OLD_CLI").expect("old binary path");
     let dir = tempfile::tempdir().unwrap();

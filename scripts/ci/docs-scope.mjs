@@ -46,6 +46,19 @@ export function parseRawDiff(raw) {
   }
   return records;
 }
+// Policy and operational inputs keep full verification after guide moves.
+const fullVerificationGuides = new Set([
+  "docs/ci-maintenance.md",
+  "docs/quality-gates.md",
+  "docs/testing-feedback-loop.md",
+  "docs/ai-coding-reliability.md",
+  "docs/implementation-status.md",
+  "docs/development/documentation-guidelines.md",
+  "docs/development/conventions.md",
+  "docs/development/completion-criteria.md",
+  "docs/development/testing-guidelines.md",
+]);
+
 export function isProseChange(record, { nestedReadmes = false } = {}) {
   const file = record.path;
   return (
@@ -60,9 +73,7 @@ export function isProseChange(record, { nestedReadmes = false } = {}) {
     (file === "README.md" ||
       (nestedReadmes && /^(?:[\w-]+\/)+README\.md$/u.test(file)) || /^docs\/.+\.md$/u.test(file)) &&
     !/^docs\/(?:help|evals)(?:\/|$)/u.test(file) &&
-    !/^docs\/(?:ci-maintenance|quality-gates|testing-feedback-loop|ai-coding-reliability|DOCUMENTATION_GUIDELINES)\.md$/u.test(
-      file,
-    )
+    !fullVerificationGuides.has(file)
   );
 }
 // Dependency scope is an acceptance profile, never an actor-only exemption.

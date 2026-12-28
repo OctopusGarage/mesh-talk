@@ -1209,6 +1209,10 @@ test("dependency updates cannot generate or automatically merge PRs", async () =
       path,
     );
   }
+  const renovate = JSON.parse(
+    readFileSync(new URL("../../.github/renovate.json", import.meta.url), "utf8"),
+  );
+  assert.equal(renovate.enabled, false);
   const advisory = read("glib-0.20-watch.yml");
   assert.match(advisory, /contents: read/u);
   assert.doesNotMatch(

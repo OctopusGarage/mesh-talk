@@ -538,7 +538,7 @@ jobs:
           for arch in amd64 arm64; do
             docker buildx build --platform "linux/$arch" --load \
               -t "mesh-talk-post-office-smoke:$arch" \
-              -f docker/post-office/Dockerfile docker/post-office
+              -f services/native-post-office/container/Dockerfile services/native-post-office/container
             docker run --rm --platform "linux/$arch" \
               "mesh-talk-post-office-smoke:$arch" --help > /dev/null
           done
@@ -555,8 +555,8 @@ jobs:
       - name: Publish verified multi-platform post-office image
         uses: docker/build-push-action@v7
         with:
-          context: docker/post-office
-          file: docker/post-office/Dockerfile
+          context: services/native-post-office/container
+          file: services/native-post-office/container/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.image.outputs.name }}:${{ needs.preflight.outputs.tag }}

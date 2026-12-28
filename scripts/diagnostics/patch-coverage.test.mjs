@@ -6,7 +6,7 @@ import {
   summarizePatchCoverage,
   patchCoverageTarget,
   prePrPatchCoverage,
-} from "../patch-coverage.mjs";
+} from "../validation/patch-coverage.mjs";
 
 test("patch coverage counts added executable lines and ignores deleted hunks", () => {
   const diff = [
@@ -107,10 +107,10 @@ async function patchFixture(t, changes, lcov, evaluate) {
     );
   git("init", "-q");
   await put(
-    "codecov.yml",
+    ".github/codecov.yml",
     await (
       await import("node:fs/promises")
-    ).readFile(new URL("../../codecov.yml", import.meta.url), "utf8"),
+    ).readFile(new URL("../../.github/codecov.yml", import.meta.url), "utf8"),
   );
   await put("frontend/src/existing.ts", "export const existing = 1;\n");
   git("add", ".");
@@ -127,7 +127,7 @@ async function patchFixture(t, changes, lcov, evaluate) {
   return spawnSync(
     process.execPath,
     [
-      fileURLToPath(new URL("../patch-coverage.mjs", import.meta.url)),
+      fileURLToPath(new URL("../validation/patch-coverage.mjs", import.meta.url)),
       "coverage.lcov",
     ],
     {

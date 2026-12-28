@@ -107,7 +107,7 @@ if printf '%s\n' "$changed_files" | rg -q '^frontend/'; then
         )
         coverage_reports+=(frontend/coverage/e2e.lcov)
     fi
-    PATCH_COVERAGE_BASE="$base_ref" node scripts/patch-coverage.mjs "${coverage_reports[@]}"
+    PATCH_COVERAGE_BASE="$base_ref" node scripts/validation/patch-coverage.mjs "${coverage_reports[@]}"
 fi
 
 if printf '%s\n' "$changed_files" | rg -q '^(frontend/e2e/portable-core\.spec\.ts|frontend/e2e/helpers/portable-evidence\.ts|frontend/playwright\.portable\.config\.ts|scripts/evals/browser-report\.mjs|scripts/diagnostics/browser-eval-report\.test\.mjs)$'; then

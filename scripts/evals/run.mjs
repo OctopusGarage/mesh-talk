@@ -222,7 +222,7 @@ export async function runProduct(
     log("Running " + engine + " with both office fixtures");
     const processResult = await run(
       process.execPath,
-      ["scripts/e2e-pwa-enrollment.mjs"],
+      ["scripts/e2e/pwa-enrollment.mjs"],
       {
         cwd: root,
         env,

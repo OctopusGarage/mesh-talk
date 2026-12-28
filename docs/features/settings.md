@@ -78,7 +78,7 @@ an accessible horizontal navigation strip.
 | Experience              | Notifications & calls | Notifications, message previews, calling, ringtone and microphone/camera checks.                 |
 | Experience              | Shortcuts             | Screenshot bindings, opt-in global registration, registration status and reset.                               |
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
-| Privacy & data          | Permissions           | [System access](../../specifications/platform_permissions.md#device-permissions), remote input, notification authorization and the shared launch-at-login switch. |
+| Privacy & data          | Permissions           | [System access](../operations/platform-permissions.md#device-permissions), remote input, notification authorization and the shared launch-at-login switch. |
 | Privacy & data          | Files & downloads     | Attachment receiving defaults and download destination; conversation-specific overrides remain available.     |
 | Privacy & data          | History & backup      | Local retention, encrypted backup, last-backup metadata and restore guidance.                                 |
 | Connection & extensions | Discovery & connections | Visibility, reply permissions, device discovery and routed networks. |

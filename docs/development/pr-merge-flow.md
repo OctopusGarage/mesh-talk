@@ -22,7 +22,7 @@ fails the coverage check.
 to `off` forces fresh coverage. PRs, merge groups, scheduled runs, dev pushes
 and manual runs retain their existing suites.
 
-See [CI maintenance](../ci-maintenance.md) for scope and runner policy and [Git standards](../../specifications/git_standards.md#pull-request-merge-strategy) for merge strategy.
+See [CI maintenance](../ci-maintenance.md) for scope and runner policy and [Git standards](git-workflow.md#pull-request-merge-strategy) for merge strategy.
 
 ## Post-merge test results
 
