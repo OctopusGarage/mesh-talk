@@ -107,9 +107,10 @@ impl ChannelCheckpointStore {
             let stamps = Self::presentation_stamps_on(c, &source)?;
             let cached = c
                 .prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM channel_book_metadata
-                 WHERE channel=?1 AND owner_account=?2 AND generation=?3
-                   AND job=?4 AND stamp=?5 AND replica_stamp=?6)",
+                    "SELECT EXISTS(SELECT 1 FROM channel_book_work WHERE channel=?1)
+                     FROM channel_book_metadata
+                     WHERE channel=?1 AND owner_account=?2 AND generation=?3
+                       AND job=?4 AND stamp=?5 AND replica_stamp=?6",
                 )?
                 .query_row(
                     params![
@@ -121,19 +122,24 @@ impl ChannelCheckpointStore {
                         stamps.1,
                     ],
                     |r| r.get::<_, bool>(0),
-                )?;
+                )
+                .optional()?;
             Ok((source, stamps, cached))
         })?;
-        if cached {
+        if let Some(has_work) = cached {
             candidate.remove(&channel);
-            self.profile.database().transaction(|c| {
-                self.check_source_on(c, &source)?;
-                c.execute(
-                    "DELETE FROM channel_book_work WHERE channel=?1",
-                    [channel.as_bytes().as_slice()],
-                )?;
-                Ok(())
-            })?;
+            // Publication normally retires progress in its own transaction.
+            // Only residual work needs another checked write.
+            if has_work {
+                self.profile.database().transaction(|c| {
+                    self.check_source_on(c, &source)?;
+                    c.execute(
+                        "DELETE FROM channel_book_work WHERE channel=?1",
+                        [channel.as_bytes().as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+            }
             return Ok(PreparationStep {
                 ready: true,
                 ..Default::default()

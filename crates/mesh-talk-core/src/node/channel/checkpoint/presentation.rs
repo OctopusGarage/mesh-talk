@@ -444,6 +444,71 @@ mod readiness_tests {
     }
 
     #[test]
+    fn prepared_channel_cache_avoids_empty_delete_and_retires_residual_work() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let fixture = super::super::tests::Fixture::new(0);
+        prepare(&fixture);
+        let store = &fixture.store;
+        let db = store.profile.database();
+        let channel = fixture.channel;
+        let repository = fixture.log.repository().unwrap();
+        let step = || {
+            store.prepare_presentation_step(
+                repository,
+                &fixture.me,
+                channel,
+                PreparationBudget::default(),
+            )
+        };
+        // Row counters cannot detect a DELETE that matched no work.
+        let query_only = |enabled: bool| {
+            db.read(|c| {
+                c.pragma_update(None, "query_only", enabled)?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        query_only(true);
+        for _ in 0..2 {
+            let before = READ_GUARDS.get();
+            let result = step().unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert!(result.ready);
+            assert_eq!((result.rows, result.edges, result.bytes), (0, 0, 0));
+        }
+        query_only(false);
+
+        // An obsolete selector may coexist with a matching publication.
+        db.transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "INSERT INTO channel_book_work
+                     SELECT channel,owner_account,generation,job,stamp-1,replica_stamp,zeroblob(0)
+                     FROM channel_book_metadata WHERE channel=?1",
+                    [channel.as_bytes().as_slice()],
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(step().unwrap().ready);
+        let remaining: bool = db
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM channel_book_work WHERE channel=?1)",
+                    [channel.as_bytes().as_slice()],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(!remaining);
+        repository.drop_conversation(&channel).unwrap();
+        assert!(matches!(step(), Err(LogError::StaleCursor)));
+    }
+
+    #[test]
     fn presentation_stamps_share_one_checked_read_and_reject_stale_sources() {
         use crate::storage::database::observations::READ_GUARDS;
         let fixture = super::super::tests::Fixture::new(0);

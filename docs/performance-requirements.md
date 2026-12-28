@@ -3334,6 +3334,11 @@ Recheck independently supplied sources and all writes. Check
 `prepared_channel_reads_each_use_one_fresh_source` and the VM counts in
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
 
+A prepared presentation checks for residual work in the metadata lookup.
+On a clean hit require one guarded read and no write transaction. Recheck
+the source before deleting residual progress. Exercise both paths with
+`prepared_channel_cache_avoids_empty_delete_and_retires_residual_work`.
+
 ### Channel decision replacement
 
 Within one header reduction, keep at most eight predicate keys with at most
