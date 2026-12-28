@@ -3234,7 +3234,10 @@ A missing ordinary cache scope (`not_cached`) can also yield an `absent`
 checkout. A changed binding (`changed`) can be `ineligible`, fail a resume
 check (`resume_miss`) or pass that check (`resumed`) before final validation.
 `displaced` counts range insertions retiring at least one prior entry, including
-same-scope replacement. `pressure` counts explicit pressure eviction batches.
+same-scope replacement. `source_kept` counts late recent or unfinished
+returns that preserve a parked source for the same cut. This counts admission
+decisions, without predicting later reuse or bytes saved. `pressure` counts
+explicit pressure eviction batches.
 These best-effort counters overlap and may straddle window boundaries.
 Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale

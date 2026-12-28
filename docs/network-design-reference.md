@@ -3388,6 +3388,11 @@ requalifies ownership and authority without certifying readiness. Partial
 range work and ordered repair continue the captured prefix under a fresh
 lease and live view validation. They need no comparison with the latest
 append position. Completed independent answers still require exact stamps.
+A late ordinary return may yield to a parked complete source only for the
+same scope, nonempty metadata stamp and repository binding, with no returning
+snapshot or repair checkpoint. An in-progress receiver also requires a
+complete parked receiver. A source subset alone cannot replace that work.
+Compare in-memory state under the cache lock and release the loser outside it.
 Compatibility
 rounds and exact-custody responses enter through the backend's prepared-view
 operation, which resumes cached preparation under the same validation,

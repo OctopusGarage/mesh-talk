@@ -659,6 +659,9 @@ Checkout reacquires the compaction lease and rechecks live authority.
 Classify the owned selection before computing a current history stamp.
 An incomplete range or active ordered repair continues its captured prefix.
 Only completed answers need the current cutoff for independent reuse.
+For the same scope, stamp and repository binding, a late unfinished return
+preserves a parked complete source when it has no snapshot, checkpoint or
+receiver work that only the returning selection owns.
 The recent-history responder returns its selection after sending the last
 ready page. A pooled connection owns outstanding cursors, not idle indexes.
 Legacy preparation still requires an exact stamp at admission. See the

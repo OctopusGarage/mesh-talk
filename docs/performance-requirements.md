@@ -2506,11 +2506,13 @@ own bounded preparation path.
 In `exhausted_recent_page_returns_warm_range_before_disconnect`, a ready
 recent page without a cursor must allow the next same-scope range checkout
 to reuse its original token without rebuilding any pages. Retain the
-snapshot for outstanding older-page cursors. A concurrent recent-only
-return with untouched source and receiver builders and no checkpoint must
-preserve an already parked complete source for the same scope and exact
-metadata stamp. Check the original range token after both requests finish
-in reverse order. Preserve checkout validation, cache charges and age.
+snapshot for outstanding older-page cursors. Return a concurrent recent
+page or unfinished range after a complete source for the same scope,
+exact stamp and repository binding. Require the original range token when
+the returning selection has no snapshots, checkpoint or unique receiver
+progress. In `range_partial_preparation_survives_reconnection`, require
+a returning remote checkpoint to survive instead. Preserve checkout
+validation, cache charges and age.
 Add no cache slots or timers.
 In `production_pull_finish_is_acknowledged_and_stream_remains_reusable`,
 a separate responder for the same peer must check out the completed index

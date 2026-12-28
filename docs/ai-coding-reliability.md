@@ -1605,6 +1605,13 @@ Opt-in diagnostic emission must also work in production log configurations;
 verify the target filter and real release output rather than relying on INFO
 macros that can be compiled out.
 
+Exercise both return orders when concurrent requests share a cache slot.
+A later return can discard more advanced work. Match the full scope and
+captured cut, keep issued tokens and checkpoints with their selection, and
+check receiver progress independently. The `range_source_reuses_qualified_index_after_ordinary_append`
+and `range_partial_preparation_survives_reconnection` regressions cover
+reverse completion and checkpoint ownership.
+
 Cache checkout establishes ownership and current authority, not preparation
 completion. A retained range selection may contain unfinished work. The session
 backend must prepare both cached and newly opened views before a compatibility

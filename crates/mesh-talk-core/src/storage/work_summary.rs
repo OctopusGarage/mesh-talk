@@ -597,6 +597,10 @@ impl fmt::Display for Summary {
             ("view_resumed", w.work[Activity::ViewResumed as usize]),
             ("view_pressure", w.work[Activity::ViewPressure as usize]),
             ("view_displaced", w.work[Activity::ViewDisplaced as usize]),
+            (
+                "view_source_kept",
+                w.work[Activity::ViewSourceKept as usize],
+            ),
             ("probe_duplex", duplex_probes),
             ("probe_publication", publication_probes),
             ("probe_file", file_probes),
@@ -980,6 +984,7 @@ pub(crate) enum Activity {
     ViewResumed,
     ViewPressure,
     ViewDisplaced,
+    ViewSourceKept,
     PublicationProbe,
     ViewRetained,
     ReplayMetadata,
@@ -1645,12 +1650,15 @@ mod tests {
         w.range_page(1, 3, 0, false);
         w.range_page(2, 0, 4, false);
         w.work[Activity::ViewReused as usize] = 5;
+        w.record_activity(Activity::ViewSourceKept, 2);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("range_source_ids=39 range_receiver_ids=3 range_starts=2 range_extended_pages=1 range_ends=2 view_reused=5"));
         assert!(!text.contains("view_absent="));
+        assert!(text.contains(" view_source_kept=2") && !text.contains("view_displaced="));
         w.range_page(0, 0, 0, false);
         let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(text.contains("range_ends=1"));
+        assert!(!text.contains("view_source_kept="));
         assert!(!text.contains("range_source_ids=") && !text.contains("range_starts="));
     }
 

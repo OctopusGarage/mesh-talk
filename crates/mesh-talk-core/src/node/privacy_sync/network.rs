@@ -330,27 +330,29 @@ impl GuardedSyncStore<'_> {
             .ok_or(LogError::StaleCursor)?
             .park();
         let scope = self.prepared_scope(view.conversation, purpose);
-        // A concurrent recent-only request may finish after a complete
-        // source index was returned. Never displace that exact cut with an
-        // untouched builder. Checkouts still requalify the parked selection.
-        let recent_only = purpose == Purpose::Ordinary
-            && view.recent_ready.load(Ordering::Acquire)
+        // A concurrent recent page or unfinished range can return after a
+        // ready source for this cut. Never transfer a checkpoint or issued
+        // token between selections. Checkout still requalifies the winner.
+        let receiver = view.range_receiver.get_mut().expect("owned receiver");
+        let unissued = purpose == Purpose::Ordinary
             && view.metadata_stamp.is_some()
             && view
                 .range_checkpoint
                 .get_mut()
                 .expect("owned checkpoint")
                 .is_none()
-            && view.range.get_mut().expect("owned range").is_pristine()
             && view
-                .range_receiver
+                .range
                 .get_mut()
-                .expect("owned receiver")
-                .is_pristine();
+                .expect("owned range")
+                .snapshot()
+                .is_none()
+            && receiver.snapshot().is_none();
         let mut cache = self.node.prepared_sync_views.lock().expect("cache");
-        if recent_only
+        if unissued
             && let Some(parked) = cache.parked_mut(&scope)
             && parked.view.metadata_stamp == view.metadata_stamp
+            && parked.view.repository.history_binding == view.repository.history_binding
             && parked
                 .view
                 .range
@@ -358,8 +360,18 @@ impl GuardedSyncStore<'_> {
                 .expect("parked range")
                 .snapshot()
                 .is_some()
+            // A source alone need not cover the receiver's entire Have set.
+            && (receiver.is_pristine()
+                || parked
+                    .view
+                    .range_receiver
+                    .get_mut()
+                    .expect("parked receiver")
+                    .snapshot()
+                    .is_some())
         {
             drop(cache);
+            activity(Activity::ViewSourceKept);
             return Ok(None);
         }
         let retired = cache.insert_range(
@@ -3060,6 +3072,26 @@ mod tests {
         ));
     }
 
+    fn open_partial_range(
+        store: &GuardedSyncStore<'_>,
+        channel: &ConversationId,
+    ) -> ParticipantView {
+        use crate::eventlog::sync::range::RangeProgress;
+        let view = NetworkSyncStore::open_view(store, channel).unwrap();
+        // Retiring a previous selection may consume the first turn. Wait for
+        // admission, then stop before preparing the whole 128-row fixture.
+        for _ in 0..1000 {
+            assert!(matches!(
+                store.range_prepare(&view).unwrap(),
+                RangeProgress::More
+            ));
+            if view.preparation.lock().unwrap().selection().is_ok() {
+                return view;
+            }
+        }
+        panic!("no selection admitted");
+    }
+
     #[tokio::test]
     async fn range_source_reuses_qualified_index_after_ordinary_append() {
         use crate::eventlog::sync::range::RangeProgress;
@@ -3135,11 +3167,22 @@ mod tests {
         };
         let before = assert_borrowed(&store, &view);
         assert!(count >= 128);
+        // Two exchanges own separate selections for the same cut. Return the
+        // ready one before the other exchange returns its partial selection.
+        let source_token = view.range.lock().unwrap().snapshot().unwrap().token();
+        let partial = open_partial_range(&store, &channel);
+        assert!(partial.metadata_stamp.is_some());
+        assert_eq!(partial.metadata_stamp, view.metadata_stamp);
         assert!(store.retain_custody_view(view).unwrap().is_none());
+        assert!(store.retain_range_view(partial).unwrap().is_none());
         let (stamps, checks) = store.qualification_counts();
         let view = store.take_custody_view(&channel).unwrap().unwrap();
         let (now, validated) = store.qualification_counts();
         assert_eq!((now - stamps, validated - checks), (1, 1));
+        assert_eq!(
+            view.range.lock().unwrap().snapshot().unwrap().token(),
+            source_token
+        );
         assert_eq!(assert_borrowed(&store, &view), before);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         // Independent requests can reuse a completed node-owned cut, but
@@ -3337,6 +3380,19 @@ mod tests {
             ready && resumed,
             "cold finite preparation must progress across reconnects"
         );
+
+        // A remote repair checkpoint belongs to the returning selection.
+        // Even the ready source parked above cannot replace that work.
+        use crate::eventlog::sync::range::index::{Checkpoint, RangeIndex};
+        let owner = node.sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        store.bind_session_peer(&peer.public());
+        let partial = open_partial_range(&store, &channel);
+        let checkpoint = Checkpoint::for_remote([1; 32], [2; 32], &RangeIndex::default(), 0);
+        store.retain_range_checkpoint(&partial, checkpoint).unwrap();
+        assert!(store.retain_range_view(partial).unwrap().is_none());
+        let resumed = store.take_custody_view(&channel).unwrap().unwrap();
+        assert!(store.range_checkpoint(&resumed).unwrap().is_some());
     }
 
     #[tokio::test]
