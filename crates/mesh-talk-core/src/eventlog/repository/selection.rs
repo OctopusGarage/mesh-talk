@@ -655,10 +655,7 @@ impl EventRepository {
             #[cfg(test)]
             self.network_header_fetches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.get_checked_on(c, &id, |header| {
-                if header.conversation != view.binding.conversation {
-                    return Err(corrupt("selected upload conversation differs"));
-                }
+            self.get_checked_on(c, &id, Some(view), |header| {
                 if header.encoded_bytes > max_bytes {
                     return Err(LogError::PageBudgetTooSmall {
                         required: header.encoded_bytes,
@@ -732,7 +729,7 @@ impl EventRepository {
                         }
                         return Ok((events, cursor, false));
                     }
-                    let event = self.get_on(c, &id)?
+                    let event = self.get_checked_on(c, &id, Some(view), |_| Ok(()))?
                         .ok_or_else(|| corrupt("selected upload body disappeared"))?;
                     events.reserve_exact(1);
                     events.push(event);

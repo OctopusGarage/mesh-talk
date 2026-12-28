@@ -552,7 +552,7 @@ impl EventRepository {
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
-        self.get_checked_on(c, id, |_| Ok(()))
+        self.get_checked_on(c, id, None, |_| Ok(()))
     }
 
     // Keep the header cursor open through the body copy. Callers can enforce
@@ -561,6 +561,7 @@ impl EventRepository {
         &self,
         c: &Connection,
         id: &EventId,
+        upload: Option<&network::NetworkView>,
         check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
     ) -> Result<Option<Event>, LogError> {
         // End both SQL result lifetimes before deserializing. During the BLOB
@@ -575,7 +576,17 @@ impl EventRepository {
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
-            let header = self.visible_header_on(c, row)?;
+            let header = if let Some(view) = upload {
+                // Keep retirement validation inside this active MAIN row. A
+                // scratch selection alone cannot establish the body's scope.
+                if ConversationId::new(blob(row, 1)?) != view.binding.conversation {
+                    return Err(corrupt("selected upload conversation differs"));
+                }
+                self.validate_committed_view_on(c, view, None)?;
+                read_header(row)?
+            } else {
+                self.visible_header_on(c, row)?
+            };
             if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }

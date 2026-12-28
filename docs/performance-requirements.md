@@ -208,6 +208,10 @@ unchanged MAIN version, eight repetitions of all four reads must execute
 zero additional scope queries. Read the selection owner and outgoing flags
 every time, including after scratch-only updates. A new required protocol
 capability invalidates the old view even when the requested row is absent.
+For both body paths, match the actual conversation and revalidate the
+leased view while the retained header row is open, before copying a body.
+Never reuse this result for an unrelated event or an ordinary lookup.
+Exercise `upload_body_revalidates_its_exact_scope_under_the_header_cursor`.
 Exercise `upload_pages_share_committed_facts_but_recheck_selection_and_capabilities`.
 
 A partial range preparation on either side validates its view once on entry

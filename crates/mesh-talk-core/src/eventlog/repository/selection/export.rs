@@ -195,6 +195,50 @@ mod tests {
     use crate::identity::device::DeviceIdentity;
 
     #[test]
+    fn upload_body_revalidates_its_exact_scope_under_the_header_cursor() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        let signer = DeviceIdentity::generate();
+        let root = event(&signer, 1, vec![], 1, EventKind::Message);
+        repo.append(&root).unwrap();
+        let other = Event::new(
+            &signer,
+            ConversationId::new([2; 32]),
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![7],
+        );
+        repo.append(&other).unwrap();
+        let view = repo.open_view(&root.conversation_id).unwrap();
+        repo.validate_view(&view).unwrap();
+        let load = |id| db.read(|c| repo.get_checked_on(c, &id, Some(&view), |_| Ok(())));
+        assert_eq!(load(root.id).unwrap().unwrap().id, root.id);
+        let before = repo.body_read_counts();
+        assert!(matches!(load(other.id), Err(LogError::CorruptFile(_))));
+
+        // Even an uncommitted change invalidates the warm view. Rollback
+        // makes the original body readable again under the same lease.
+        let result = db.transaction(|c| {
+            c.execute(
+                "UPDATE event_conversations SET destructive_epoch=destructive_epoch+1",
+                [],
+            )?;
+            repo.get_checked_on(c, &root.id, Some(&view), |_| Ok(()))
+        });
+        assert!(matches!(result, Err(LogError::StaleCursor)));
+        assert_eq!(repo.body_read_counts(), before);
+        assert_eq!(load(root.id).unwrap().unwrap().id, root.id);
+        repo.begin_retirement(&root.conversation_id).unwrap();
+        let before = repo.body_read_counts();
+        assert!(matches!(load(root.id), Err(LogError::StaleCursor)));
+        assert_eq!(repo.body_read_counts(), before);
+    }
+
+    #[test]
     fn upload_pages_share_committed_facts_but_recheck_selection_and_capabilities() {
         use std::sync::atomic::Ordering;
 
