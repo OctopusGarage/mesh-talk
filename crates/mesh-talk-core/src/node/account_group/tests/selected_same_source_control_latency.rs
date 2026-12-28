@@ -2154,18 +2154,19 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     // edges at phase boundaries so setup cannot consume the next phase's lease.
     let refresh_presence = || {
         for ((_, right), address) in devices.iter().zip(&endpoints) {
-            let announce = right.signed_announce("Same-source fixture", address.port());
             for (_, left) in &devices {
                 if left.user_id() != right.user_id() {
-                    left.roster
-                        .lock()
-                        .unwrap()
-                        .update(&announce, address.ip(), &left.user_id());
+                    advertise_configured_peer(left, right, *address);
                 }
             }
         }
     };
     refresh_presence();
+    // Complete the initial discovery writes before any finite comparison.
+    // Later renewals retain these exact proofs, including at admission.
+    for (_, node) in &devices {
+        node.cached_peer_snapshot_async().await.unwrap();
+    }
     let mut servers = tokio::task::JoinSet::new();
     let requester_boot = reference.account_wake_token_for_test();
     let mut requester_start = None;

@@ -4483,7 +4483,12 @@ start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
 Use the same signed announcement for discovery, role bootstrap and the
 configured listener. Changing even the display name replaces a cached proof
-during authentication. A successful pull cannot certify the outgoing Wake.
+during authentication. Preserve that proof across
+[presence renewals](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs)
+and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/files.rs).
+The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
+checks both cached sibling proofs before advertising the offline holder.
+A successful pull cannot certify the outgoing Wake.
 Observe the exact executor's acknowledgement under the existing cold deadline.
 Both single-executor partial-page cases keep the real owner Wake. Check that
 no requester Wake reached the owner during prefix setup, then start that

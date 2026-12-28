@@ -1255,6 +1255,24 @@ alongside both capabilities. Keep the held cold case's delayed publisher.
 checks proof stability and rejects another peer's acknowledgement, a send
 attempt and a receiver notification. The live hosts retain the original
 post-admission deadline and receive no extra Wake or pull.
+
+Reuse the configured listener's signed announcement when refreshing presence
+in a partial Control comparison or introducing a fresh File requester. Finish
+initial discovery writes before starting the hosts. The simultaneous File
+case also requires the selected source's authenticated startup WakeAck,
+both File capabilities and retirement of the reverse page in the existing
+cold budget. Leave deliberately gated publishers behind their original gates.
+
+In the held-History custody fixture, cache only the two siblings' proofs
+before advertising the offline external member. Use independent reactors for
+all three hosts. Launch the external host only after the authenticated History
+request reaches the hold. Keep its route unavailable to the sibling and
+require real custody propagation within eight seconds, followed by History
+and custody recovery within eight seconds of release. The legacy inventory
+fixtures also persist discovery before launch. The target starts with neither
+group and must show both in a single listing within eight seconds of startup,
+including when all optional categories are disabled.
+
 Keep role-bootstrap protocol tests and deliberate capability-refusal
 cases focused on their original acceptance boundary rather than warming them.
 First public-fanout fault arrival also belongs to the cold owner: canonical

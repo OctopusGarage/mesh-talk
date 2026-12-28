@@ -452,14 +452,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     for left in [&source, &reference, &external] {
         for (right, address) in [&source, &reference, &external].into_iter().zip(&addresses) {
             if left.user_id() != right.user_id() {
-                let announcement = super::message_action_reference::reference_control_announcement(
-                    right,
-                    address.port(),
-                );
-                left.roster
-                    .lock()
-                    .unwrap()
-                    .update(&announcement, address.ip(), &left.user_id());
+                advertise_configured_peer(left, right, *address);
             }
         }
         // Finish the signed roster write before the first Control exchange.

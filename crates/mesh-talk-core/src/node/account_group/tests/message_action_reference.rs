@@ -217,19 +217,10 @@ pub(super) async fn accept_reference_control_page(
     }
 }
 
-pub(super) fn reference_control_announcement(source: &Node, port: u16) -> Announce {
-    // Reuse the proof the host will actually present during Noise. A new
-    // display name would replace the cached proof on first authentication.
-    let configured = source
-        .privacy
-        .state
-        .read()
-        .unwrap()
-        .as_ref()
-        .filter(|state| state.own.tcp_port == port)
-        .map(|state| state.own.clone());
+fn reference_control_announcement(source: &Node, port: u16) -> Announce {
     // Some inbound-only fixtures provide a separate listener.
-    configured.unwrap_or_else(|| source.signed_announce("Reference action control", port))
+    configured_announcement(source, port)
+        .unwrap_or_else(|| source.signed_announce("Reference action control", port))
 }
 
 fn reference_control_peer(
@@ -1922,6 +1913,10 @@ async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack(
         )
         .unwrap();
     configure(&target, &dir.path().join("target"), 9);
+    advertise_configured_peer(&target, &source, address);
+    target.cached_peer_snapshot_async().await.unwrap();
+    assert!(target.historical_author(&announced.ed25519_pub).as_ref() == Some(&announced));
+    assert!(configured_announcement(&source, 45002).is_none());
     let peer = reference_control_peer(&target, &source, address);
     target.cached_peer_snapshot_async().await.unwrap();
     let revision = || {

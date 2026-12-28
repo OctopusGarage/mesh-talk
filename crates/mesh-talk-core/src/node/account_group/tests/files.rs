@@ -791,12 +791,17 @@ async fn wait_file_fixture_capabilities(
     source: &Node,
     origin: &Node,
     reverse_page: &Mutex<ReverseFilePage>,
+    startup: Option<&super::message_action_reference::ColdReferenceTrace<'_>>,
 ) {
     loop {
         let [forward, reverse] = file_fixture_capabilities(source, origin);
         let request = {
             let mut page = reverse_page.lock().unwrap();
-            if forward && reverse && page.retired() {
+            if forward
+                && reverse
+                && page.retired()
+                && startup.is_none_or(|trace| trace.wake_acknowledged())
+            {
                 return;
             }
             page.take_reverse_demand(reverse)
@@ -1281,11 +1286,7 @@ async fn file_result_roundtrip(mode: u8) {
     for left in [&source, &origin, &external] {
         for (right, address) in [&source, &origin, &external].into_iter().zip(&addresses) {
             if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Explicit file fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+                advertise_configured_peer(left, right, *address);
             }
         }
         left.cache_discovered_peers().unwrap();
@@ -1331,6 +1332,10 @@ async fn file_result_roundtrip(mode: u8) {
     // Transfer every listener to its final reactor before the source can dial
     // the requester. Neither direction may rely on a prewarmed receipt.
     assert_eq!(file_fixture_capabilities(&source, &origin), [false, false]);
+    // Only the ordinary requester starts its Wake publisher immediately.
+    // Successful role pulls in both directions cannot certify that publisher.
+    let startup = (mode == 0)
+        .then(|| super::message_action_reference::ColdReferenceTrace::install(&origin, &source));
     for runtime in &mut peer_runtimes {
         runtime.launch();
     }
@@ -1371,7 +1376,7 @@ async fn file_result_roundtrip(mode: u8) {
                 ),
                 "the held reverse response must still lack its File capability receipt"
             );
-            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page);
+            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page, None);
             tokio::pin!(setup);
             assert!(
                 futures_util::poll!(setup.as_mut()).is_pending(),
@@ -1385,14 +1390,16 @@ async fn file_result_roundtrip(mode: u8) {
             hold.release.close();
             setup.await;
         } else {
-            wait_file_fixture_capabilities(&source, &origin, &reverse_page).await;
+            wait_file_fixture_capabilities(&source, &origin, &reverse_page, startup.as_ref()).await;
         }
     })
     .await
     .unwrap_or_else(|_| {
         let [forward, reverse] = file_fixture_capabilities(&source, &origin);
-        panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse}");
+        let wake_ack = startup.as_ref().map(|trace| trace.wake_acknowledged());
+        panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse} wake_ack={wake_ack:?}");
     });
+    drop(startup);
     *source.account_client_test_hook.lock().unwrap() = None;
     if mode == 6 {
         *origin.account_session_test_hook.lock().unwrap() = None;
@@ -1864,16 +1871,8 @@ async fn file_result_roundtrip(mode: u8) {
     let address = listener.local_addr().unwrap();
     configure(&fresh, &fresh_path, address.port());
     for (peer, peer_address) in [(&source, addresses[0]), (&origin, addresses[1])] {
-        fresh.roster.lock().unwrap().update(
-            &peer.signed_announce("Existing executor", peer_address.port()),
-            peer_address.ip(),
-            &fresh.user_id(),
-        );
-        peer.roster.lock().unwrap().update(
-            &fresh.signed_announce("Fresh sibling", address.port()),
-            address.ip(),
-            &peer.user_id(),
-        );
+        advertise_configured_peer(&fresh, peer, peer_address);
+        advertise_configured_peer(peer, &fresh, address);
         peer.cache_discovered_peers().unwrap();
     }
     fresh.cache_discovered_peers().unwrap();

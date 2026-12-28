@@ -5922,14 +5922,18 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
     let address = listener.local_addr().unwrap();
     let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_address = target_listener.local_addr().unwrap();
-    for (node, path, name, port) in [
-        (&source, &source_path, "source", address.port()),
-        (&target, &target_path, "target", target_address.port()),
+    let source_announce =
+        Announce::new_with_account(&source.identity, &account, "source", address.port());
+    let target_announce =
+        Announce::new_with_account(&target.identity, &account, "target", target_address.port());
+    for (node, path, announce) in [
+        (&source, &source_path, &source_announce),
+        (&target, &target_path, &target_announce),
     ] {
         node.configure_privacy(
             path,
             "pw",
-            &Announce::new_with_account(&node.identity, &account, name, port),
+            announce,
             std::sync::Arc::new(crate::discovery::DiscoveryVisibility::default()),
         )
         .unwrap();
@@ -5941,15 +5945,26 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
             "127.0.0.1".parse().unwrap(),
         )
         .unwrap();
-    target.roster.lock().unwrap().update(
-        &Announce::new_with_account(&source.identity, &account, "source", address.port()),
-        address.ip(),
-        &target.user_id(),
-    );
-    source.roster.lock().unwrap().update(
-        &Announce::new_with_account(&target.identity, &account, "target", target_address.port()),
-        target_address.ip(),
-        &source.user_id(),
+    // Persist only the discovered identities before the simultaneous cold start.
+    // Neither host has served a page or sent a Wake at this boundary.
+    for (observer, announce, ip) in [
+        (&target, &source_announce, address.ip()),
+        (&source, &target_announce, target_address.ip()),
+    ] {
+        observer
+            .roster
+            .lock()
+            .unwrap()
+            .update(announce, ip, &observer.user_id());
+        observer.cached_peer_snapshot_async().await.unwrap();
+        assert!(observer.historical_author(&announce.ed25519_pub).as_ref() == Some(announce));
+    }
+    assert!(
+        target
+            .list_channels()
+            .unwrap()
+            .iter()
+            .all(|row| !ids.contains(&row.id))
     );
     let source_phase = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let publication_trace =
@@ -5995,13 +6010,11 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
     server.launch();
     worker.launch();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-        while !ids.iter().all(|id| {
-            target
-                .list_channels()
-                .unwrap()
-                .iter()
-                .any(|row| row.id == *id)
-        }) {
+        loop {
+            let rows = target.list_channels().unwrap();
+            if ids.iter().all(|id| rows.iter().any(|row| row.id == *id)) {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })

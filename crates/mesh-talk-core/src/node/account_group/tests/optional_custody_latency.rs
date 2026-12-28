@@ -1,6 +1,7 @@
 //! Real custody evidence must not wait behind an acknowledged history response.
 use super::*;
 use crate::node::account_sync_wire::AccountHistoryFrame;
+use crate::node::test_support::IndependentPeerRuntime;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot};
@@ -12,7 +13,7 @@ impl Drop for ReleaseHistoryOnDrop {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn external_custody_reaches_sibling_while_authenticated_history_is_held() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
@@ -59,16 +60,18 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
         addresses.push(address);
         listeners.push(listener);
     }
-    source.roster.lock().unwrap().update(
-        &sibling.signed_announce("Custody sibling", addresses[1].port()),
-        addresses[1].ip(),
-        &source.user_id(),
-    );
-    sibling.roster.lock().unwrap().update(
-        &source.signed_announce("Custody source", addresses[0].port()),
-        addresses[0].ip(),
-        &sibling.user_id(),
-    );
+    for (observer, host, address) in [
+        (&source, &sibling, addresses[1]),
+        (&sibling, &source, addresses[0]),
+    ] {
+        advertise_configured_peer(observer, host, address);
+        observer.cached_peer_snapshot_async().await.unwrap();
+        let configured = configured_announcement(host, address.port()).unwrap();
+        assert!(
+            observer.historical_author(&configured.ed25519_pub).as_ref() == Some(&configured),
+            "cold custody discovery must cache the proof presented by the authenticated host"
+        );
+    }
     // No real external handshake/cache exists before the held history page.
     // The signed physical membership is real; only its advertised route is down.
     for node in [&source, &sibling] {
@@ -81,12 +84,26 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     let external_listener = listeners.pop().unwrap();
     let sibling_listener = listeners.pop().unwrap();
     let source_listener = listeners.pop().unwrap();
-    let mut servers = tokio::task::JoinSet::new();
-    servers.spawn(source.clone().run_accept_loop(source_listener));
-    servers.spawn(sibling.clone().run_accept_loop(sibling_listener));
-    source
-        .send_channel_message(group, b"original custody target")
+    // The observer reads durable state synchronously. Each real peer owns
+    // its reactor, including the external host that stays offline until held.
+    let mut source_host =
+        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    let mut sibling_host =
+        IndependentPeerRuntime::start_multithreaded(sibling.clone(), sibling_listener).await;
+    let mut external_host =
+        IndependentPeerRuntime::start_multithreaded(external.clone(), external_listener).await;
+    source_host.launch();
+    sibling_host.launch();
+    let sender = source.clone();
+    source_host
+        .runtime_handle()
+        .spawn(async move {
+            sender
+                .send_channel_message(group, b"original custody target")
+                .await
+        })
         .await
+        .unwrap()
         .unwrap();
     let event = source.channel_history(group, 10).unwrap()[0].id;
     let bootstrapped = super::cold_account_setup(async {
@@ -176,17 +193,9 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
         .expect("the next real authenticated History request must reach the gate")
         .unwrap();
 
-    servers.spawn(external.clone().run_accept_loop(external_listener));
-    source.roster.lock().unwrap().update(
-        &external.signed_announce("Online custody member", addresses[2].port()),
-        addresses[2].ip(),
-        &source.user_id(),
-    );
-    external.roster.lock().unwrap().update(
-        &source.signed_announce("Custody source", addresses[0].port()),
-        addresses[0].ip(),
-        &external.user_id(),
-    );
+    external_host.launch();
+    advertise_configured_peer(&source, &external, addresses[2]);
+    advertise_configured_peer(&external, &source, addresses[0]);
     // Keep the sibling's external route unreachable: only a private document
     // from the original source may carry this actual external possession proof.
     let custody_key = crate::node::AccountDocumentKey::ChannelCustody {
@@ -210,6 +219,9 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     let source_count = source.channel_custody_count(group, event).unwrap();
     let external_has_original = external.log.lock().unwrap().get(&event).unwrap().is_some();
     let source_meta = source.account_document_meta(&custody_key);
+    let sibling_count = sibling.channel_custody_count(group, event).unwrap();
+    let matched =
+        source_meta.is_some() && source_meta == sibling.account_document_meta(&custody_key);
     release.close();
     source.note_account_local_change();
     let resumed = tokio::time::timeout(Duration::from_secs(8), async {
@@ -229,15 +241,25 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     for node in [&source, &sibling, &external] {
         node.runtime_work.close();
     }
-    servers.shutdown().await;
-    for node in [&source, &sibling, &external] {
-        tokio::time::timeout(Duration::from_secs(5), node.runtime_work.drain())
-            .await
-            .expect("released history fixture must drain owned work");
+    let stopping = async {
+        tokio::join!(
+            source_host.stop(),
+            sibling_host.stop(),
+            external_host.stop()
+        );
+    };
+    tokio::pin!(stopping);
+    if tokio::time::timeout(Duration::from_secs(5), &mut stopping)
+        .await
+        .is_err()
+    {
+        // Keep the joins and profiles alive even when the drain bound fails.
+        stopping.await;
+        panic!("released history fixture must drain owned work");
     }
     assert!(
         resumed.is_ok(),
-        "history and custody must resume after release: requests={}",
+        "history and custody must resume after release: requests={} before_release=(source={source_count:?}, sibling={sibling_count:?}, external={external_has_original}, matched={matched})",
         history_requests.load(Ordering::SeqCst),
     );
     assert_eq!(
@@ -249,6 +271,6 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     assert!(source_meta.is_some());
     assert!(
         converged.is_ok(),
-        "external custody must converge while history is held"
+        "external custody must converge while history is held: sibling={sibling_count:?} matched={matched}"
     );
 }

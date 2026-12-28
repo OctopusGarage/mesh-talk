@@ -880,6 +880,7 @@
             "fixture_gate_hands_off_its_worker_to_the_queued_owner",
             "cold_inbound_control_proves_capabilities_before_the_warm_role_clock",
             "cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack",
+            "external_custody_reaches_sibling_while_authenticated_history_is_held",
             "account_fixture_health_snapshot_precedes_real_peer_shutdown",
             "recovered_group_beyond_publication_slice_refreshes_before_exact_network_fanout",
             "failed_refresh_retains_original_fanout_revision_for_authenticated_retry",
@@ -894,9 +895,13 @@
             "profile_recovery_requires_the_matching_retry_and_preserves_control_failure",
             "reverse_file_demand_waits_for_the_live_page_and_never_proves_readiness",
             "file_fixture_waits_for_reverse_authenticated_file_capability_before_admission",
+            "file_fixture_finishes_inbound_only_cold_protocol_before_role_page_budget",
             "reference_file_and_fresh_sibling_retry_save_the_original_bytes_without_optional_history",
             "concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result",
             "matching_file_retry_preserves_a_result_adopted_during_lookup_admission",
+            "conflicting_file_retry_cannot_replace_a_result_adopted_during_lookup_admission",
+            "foreign_signed_file_prefix_prepares_cache_without_holding_delivery",
+            "retired_file_copy_cannot_publish_a_prepared_managed_cache",
             "reference_only_legacy_account_leave_uses_original_source_over_noise_with_history_off",
             "incoming_request_overtakes_a_naturally_hinted_control_and_repays_its_background_turn",
             "incoming_wake_yields_one_natural_turn_but_protects_replacement_and_resume",
@@ -992,6 +997,10 @@
           },
           {
             "name": "Ordinary and private-copy retry Text/Sticker fixtures start all hosts together, reuse the advertised host proof and observe the requester's authenticated startup WakeAck from the exact executor alongside both operation capabilities within cold setup. The deliberately held Control variant starts its requester Wake only after release.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
+          },
+          {
+            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires the selected source's startup WakeAck, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup, keeps the external route cold and requires real propagation during the hold and recovery after release within the original eight seconds each.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1718,6 +1727,8 @@
             "completed_v5_role_digest_retains_received_epoch_after_source_publication",
             "completed_control_scope_recompares_a_selected_role_that_grew_after_its_snapshot",
             "group_inventory_repeated_queries_reuse_intrinsic_validation_but_check_live_binding",
+            "group_inventory_worker_shares_two_legacy_groups_without_owner_and_survives_restart",
+            "group_inventory_worker_keeps_directory_when_all_optional_categories_are_off",
             "inventory_cache_bounds_replacement_and_oversized_entries",
             "group_control_current_account_binding_replacement_revokes_old_owner_observation"
           ]
@@ -1727,6 +1738,10 @@
         "summary": "Synchronize typed private drafts, exact read receipts, customization assets, authenticated DM controls and account-personal conversation removal through existing certified account sessions.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "A fresh target with only cached discovery proofs must see both legacy groups together within eight seconds of simultaneous host startup, including with optional categories disabled. Both groups must survive restart. The offline owner's verified presentation grants no membership and disabled history stays absent.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
+          },
           {
             "name": "Private notes require matching source and writer identities, bounded signed versions and History consent on both certified devices. Other document domains remain independently available.",
             "reference": "docs/architecture/multi-device-sync-design.md#desktop-private-notes"
