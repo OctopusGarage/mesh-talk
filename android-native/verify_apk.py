@@ -50,7 +50,9 @@ def native_entries(entries):
     return libs
 
 
-def check_elf(header):
+def check_elf(header, *, stripped=False):
+    if stripped and re.search(r"\]\s+\.(?:symtab|debug_info)\s", header):
+        raise ValueError("Release participant still contains build symbols")
     if not all(re.search(rf"^\s*{key}:\s+{value}\b", header, re.M) for key, value in [
         ("Class", "ELF64"), ("Machine", "AArch64"), ("Type", "DYN"),
     ]):
@@ -102,7 +104,8 @@ def verify(args):
         libs = native_entries(archive.namelist())
         for lib in libs:
             try:
-                check_elf(run(readelf, "-h", "-l", "-W", "-", data=archive.read(lib)))
+                header = run(readelf, "-h", "-l", "-S", "-W", "-", data=archive.read(lib))
+                check_elf(header, stripped=not debug and lib.endswith("/libmesh_talk_mobile.so"))
             except ValueError as error:
                 raise ValueError(f"{lib} {error}") from error
         native_bytes = sum(archive.getinfo(lib).file_size for lib in libs)

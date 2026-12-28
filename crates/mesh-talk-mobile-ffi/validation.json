@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Generate fresh nonempty Kotlin bindings from the exact optimized mobile ELF before stripping its packaged symbols.",
+            "reference": "docs/architecture/android-client-design.md#build-the-rust-library-into-the-apk"
+          },
+          {
             "name": "An Android share cannot choose a recipient or alter an outstanding send or draft. Confirm the account and destination, recheck file grants and reject stale confirmations.",
             "reference": "docs/architecture/android-client-design.md#receive-a-share-from-another-app"
           },

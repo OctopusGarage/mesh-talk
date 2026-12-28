@@ -160,19 +160,35 @@ for (variant in listOf("debug", "release")) {
         }
         commandLine("cargo", "ndk", "--platform", "26", "--target", "arm64-v8a",
             "--output-dir", jni.asFile, "build", "--locked", "--package", "mesh-talk-mobile-ffi", "--lib")
-        if (variant == "release") args("--release")
+        if (variant == "release") {
+            // UniFFI reads the ELF symbol table. Let AGP strip this one
+            // intermediate library after generating its Kotlin bindings.
+            val strip = "profile.release.package.mesh-talk-mobile-ffi.strip=\"debuginfo\""
+            inputs.property("mobileStrip", strip)
+            args("--release", "--config", strip)
+        }
     }
     val bindings = tasks.register<Exec>("generate${suffix}Bindings") {
         configureCargo()
         dependsOn(buildNative)
         inputs.file(library)
         inputs.files(workspace.resolve("Cargo.lock"), workspace.resolve("crates/mesh-talk-mobile-ffi/src/bindgen.rs"))
-        outputs.dir(kotlinSources)
+        val binding = kotlinSources.file("uniffi/mesh_talk_mobile/mesh_talk_mobile.kt").asFile
+        outputs.file(binding)
+        doFirst {
+            check(kotlinSources.asFile.deleteRecursively()) { "Could not clean generated bindings" }
+            check(kotlinSources.asFile.mkdirs()) { "Could not create binding output directory" }
+        }
         commandLine("cargo", "run", "--locked", "--package", "mesh-talk-mobile-ffi",
             "--bin", "mobile-bindgen", "--no-default-features", "--features", "bindgen",
             "--target-dir", layout.buildDirectory.dir("tools").get().asFile,
             "--", "generate", library.asFile, "--language", "kotlin",
             "--no-format", "--out-dir", kotlinSources.asFile)
+        doLast {
+            check(binding.isFile && binding.length() > 0) {
+                "UniFFI produced no Mesh Talk bindings for $variant. Check the input ELF symbol table."
+            }
+        }
     }
     android.sourceSets[variant].apply {
         java.srcDir(kotlinSources)

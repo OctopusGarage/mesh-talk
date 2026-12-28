@@ -65,3 +65,9 @@ class InternalPackageTest(unittest.TestCase):
                        ELF.replace("0x10000", "0x1000"), ELF.replace("0x9200", "0xa200")]:
             with self.subTest(header=header), self.assertRaises(ValueError):
                 check_elf(header)
+
+    def test_packaged_release_drops_the_intermediate_binding_symbols(self):
+        check_elf(ELF + "  [ 2] .dynsym DYNSYM\n", stripped=True)
+        for section in [".symtab", ".debug_info"]:
+            with self.subTest(section=section), self.assertRaises(ValueError):
+                check_elf(ELF + f"  [25] {section} PROGBITS\n", stripped=True)

@@ -491,6 +491,12 @@ reinstall and automatic backup or device transfer. Require explicit recovery
 before restoring protected data to a new installation.
 
 Run `python3 -B -m unittest discover -s android-native -p test_verify_apk.py`.
+Exercise generation from clean debug and optimized native libraries.
+Confirm the intermediate release library still has `.symtab`, the Kotlin
+file contains `MobileSession` and the packaged participant has neither
+`.symtab` nor `.debug_info`. For the negative case supply a stripped ELF
+to the generator in an isolated build. Require the binding step itself to
+reject empty output, including after a prior successful generation.
 Follow [internal verification](../architecture/android-client-design.md#verify-an-internal-build)
 on both variants. With the signing variables absent, require
 `:app:assembleRelease` to fail at `requireInternalSigning` before
@@ -536,6 +542,14 @@ With private call history and the updated chat list the APK measures
 76,965,599 bytes, including 64,457,080 bytes of native libraries. Readable
 installed code occupies 75,160 KiB. These development sizes do not estimate
 the distribution download or private ART output.
+
+For the internal build with system sharing, the ARM64 debug APK is
+77,005,091 bytes with 64,465,144 bytes of native libraries and 75,192 KiB
+of readable installed code. The first optimized internal APK is
+52,573,896 bytes with 43,215,200 bytes of native libraries and 51,328 KiB
+of readable installed code on the same API 36 emulator. This is a
+separate baseline with a test certificate. Keep distribution measurements
+separate until the release identity and format are chosen.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.

@@ -31,6 +31,17 @@ versions. Exercise both absent and existing refs through the real Git lookup in
 [version automation tests](../scripts/diagnostics/version-automation.test.mjs)
 so draft creation and recovery accept the same identities as preflight.
 
+## Check generated interfaces before packaging
+
+Keep the input metadata a generator actually consumes until its last
+reader finishes. Run against the optimized variant in an empty output
+directory and require the expected nonempty source before invoking the
+compiler. A zero exit status and last build's generated file can both
+hide a missing interface. Check the final package separately for accidental
+retention of build-only symbols. The [Android binding tasks](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
+and `test_packaged_release_drops_the_intermediate_binding_symbols` cover
+the two sides of this boundary.
+
 ## Verify publication across filesystem and database commits
 
 An attachment card proves the reference was captured. Require independent

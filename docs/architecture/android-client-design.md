@@ -1462,6 +1462,14 @@ The [Gradle tasks](../../android-native/app/build.gradle.kts) build the
 participant with the regular KDF, generate Kotlin from that exact library
 using locked UniFFI, then package the library and JNA.
 
+For the optimized variant, retain the static ELF symbol table on the
+intermediate mobile library only. UniFFI reads that table even when the
+dynamic symbols remain available. Start each generation in an empty
+variant directory and require the expected Kotlin source. Let the Android
+Gradle plugin [strip the packaged library](https://developer.android.com/build/include-native-symbols).
+The APK verifier checks the result. Other Cargo release targets keep the
+workspace profile.
+
 **SQLCipher on Android.** The bundled Android SQLite build normally forces
 `SQLITE_TEMP_STORE=3`. This prevents the [encrypted query pager](../../crates/mesh-talk-core/src/storage/database/query_scratch.rs)
 from spilling within its memory budget and makes profile opening fail.
