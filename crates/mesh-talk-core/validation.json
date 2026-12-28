@@ -1189,6 +1189,8 @@
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
             "node::channel_account_maintenance::tests::scheduling_input_waits_for_history_without_blocking_its_reactor",
+            "participant_receive_repair_revision_shares_only_committed_mailbox_reads",
+            "participant_receive_repair_revision_reads_uncommitted_rows_without_caching_them",
             "idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement",
             "source_notifications_exclude_reads_rollbacks_and_derived_work",
             "deferred_channel_is_not_acknowledged_by_another_channels_success",

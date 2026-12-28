@@ -992,6 +992,14 @@ slot falls back to SQL. This scheduling hint does not replace policy, roster,
 profile or document checks. `idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement`
 requires zero extra statement steps for 32 unchanged reads per state.
 
+Mailbox and network authority reads share one additional pair per repository.
+Read the source and the destructive revision excluding classified compactions
+in one statement. Keep the database guard on every observation. An unchanged
+receipt followed by a policy read and 32 more receipt checks must add zero
+steps to the binding statement. A busy hint or an uncommitted transaction
+reads the live tables. Check append, erase, semantic compaction, rollback,
+missing tables and invalid counters in `participant_receive_repair_revision_`.
+
 Use the reference fixture above and a tenfold history variant to evaluate a
 storage or connection-model change. Use a production build with production key
 derivation. Record database open, first actionable conversation, first history

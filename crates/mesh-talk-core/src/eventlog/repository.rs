@@ -96,6 +96,8 @@ struct RankedHeader {
 
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
 
+type RevisionPairCache = std::sync::Mutex<Option<(CommittedSource, (i64, i64))>>;
+
 struct NetworkRevisionSnapshot {
     committed: CommittedSource,
     revisions: NetworkAuthorityRevisions,
@@ -121,7 +123,8 @@ pub(crate) struct EventRepository {
     store_uuid: [u8; 16],
     selection_owner: [u8; 16],
     selection_admission: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    projection_revisions: std::sync::Mutex<Option<(CommittedSource, (i64, i64))>>,
+    projection_revisions: RevisionPairCache,
+    mailbox_revisions: RevisionPairCache,
     network_revisions: std::sync::Mutex<Option<NetworkRevisionSnapshot>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
@@ -236,6 +239,7 @@ impl EventRepository {
             selection_owner: *uuid::Uuid::new_v4().as_bytes(),
             selection_admission: Default::default(),
             projection_revisions: Default::default(),
+            mailbox_revisions: Default::default(),
             network_revisions: Default::default(),
             history_binding: Default::default(),
             published_order: Default::default(),

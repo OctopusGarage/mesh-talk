@@ -466,6 +466,14 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+## Share the committed mailbox repair revision
+
+Mailbox receipts and network authority use the same repair and source
+revisions for a repository. Share the checked pair under the current
+connection's committed source stamp. A receipt lookup does not require a
+policy index. Display invalidation keeps its raw destructive revision
+because it must also observe semantic compactions.
+
 ## Route sync frames before decoding optional probes
 
 Both the opening request and subsequent sync frames use the same dispatcher.

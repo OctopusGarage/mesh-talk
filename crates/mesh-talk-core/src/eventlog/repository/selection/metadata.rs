@@ -8,6 +8,13 @@ const PROJECTION_REVISIONS: &str = "SELECT e.source_revision,
     FROM event_domains e LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
     WHERE e.domain=CAST(?1 AS BLOB)";
 
+const MAILBOX_REVISIONS: &str =
+    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
+    FROM event_domains e
+    LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+    LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
+    WHERE e.domain=CAST(?1 AS BLOB)";
+
 const CUSTODY_KINDS: &str = "SELECT kind = ?3, ordinal FROM participant_kind_revisions
     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)";
 
@@ -43,6 +50,29 @@ CREATE TRIGGER IF NOT EXISTS participant_kind_revision_insert AFTER INSERT ON re
  ON CONFLICT(domain,kind) DO UPDATE SET ordinal=max(ordinal,excluded.ordinal);
  UPDATE participant_kind_scan SET ordinal=NEW.commit_ordinal WHERE domain=NEW.domain AND ordinal=NEW.commit_ordinal-1;
 END;";
+/// One pair per repository and meaning. Called under the leased connection.
+/// Never wait on a hint or hold its mutex across SQL.
+fn revision_pair(
+    cache: &RevisionPairCache,
+    committed: Option<CommittedSource>,
+    read: impl FnOnce() -> Result<(i64, i64), LogError>,
+) -> Result<(i64, i64), LogError> {
+    let Some(current) = committed else {
+        return read();
+    };
+    if let Ok(last) = cache.try_lock()
+        && let Some((source, pair)) = *last
+        && current == source
+    {
+        return Ok(pair);
+    }
+    let pair = read()?;
+    if let Ok(mut last) = cache.try_lock() {
+        *last = Some((current, pair));
+    }
+    Ok(pair)
+}
+
 impl EventRepository {
     /// A notification before the next account maintenance turn may reuse
     /// the last committed pair. Only the leased writer changes these source
@@ -66,26 +96,18 @@ impl EventRepository {
     /// destructive revision, including classified profile compactions.
     pub(crate) fn projection_revisions(&self) -> Result<(i64, i64), LogError> {
         self.database.read(|c| {
-            let committed = self.committed_source_on(c)?;
-            if let Some(current) = committed
-                && let Ok(last) = self.projection_revisions.try_lock()
-                && let Some((source, pair)) = *last
-                && current == source
-            {
-                return Ok(pair);
-            }
-            let (source, destructive) = c
-                .prepare_cached(PROJECTION_REVISIONS)?
-                .query_row([self.domain.0.as_slice()], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            let pair = (nonnegative(source)?, nonnegative(destructive)?);
-            if let Some(current) = committed
-                && let Ok(mut last) = self.projection_revisions.try_lock()
-            {
-                *last = Some((current, pair));
-            }
-            Ok(pair)
+            revision_pair(
+                &self.projection_revisions,
+                self.committed_source_on(c)?,
+                || {
+                    let (source, destructive) = c
+                        .prepare_cached(PROJECTION_REVISIONS)?
+                        .query_row([self.domain.0.as_slice()], |row| {
+                            Ok((row.get(0)?, row.get(1)?))
+                        })?;
+                    Ok((nonnegative(source)?, nonnegative(destructive)?))
+                },
+            )
         })
     }
 
@@ -160,18 +182,23 @@ impl EventRepository {
 
     /// A pending mailbox retry depends on both revisions at the same snapshot.
     pub(crate) fn mailbox_revisions(&self) -> Result<(i64, i64), LogError> {
-        self.database.read(|c| {
-            let (raw, classified, source): (i64, i64, i64) = c
-                .prepare_cached(
-                    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
-                 FROM event_domains e
-                 LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
-                 LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
-                 WHERE e.domain=CAST(?1 AS BLOB)",
-                )?
-                .query_row([self.domain.0.as_slice()], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?;
+        self.database
+            .read(|c| self.mailbox_revisions_on(c, self.committed_source_on(c)?))
+    }
+
+    // Mailbox repair and network authority both exclude classified profile
+    // compactions. A receipt lookup must not force policy-index preparation.
+    fn mailbox_revisions_on(
+        &self,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+    ) -> Result<(i64, i64), LogError> {
+        revision_pair(&self.mailbox_revisions, committed, || {
+            let (raw, classified, source): (i64, i64, i64) =
+                c.prepare_cached(MAILBOX_REVISIONS)?
+                    .query_row([self.domain.0.as_slice()], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?;
             let (raw, classified) = Self::check_compaction_revisions(raw, classified)?;
             Ok((raw - classified, nonnegative(source)?))
         })
@@ -337,13 +364,8 @@ impl EventRepository {
         {
             return Ok(snapshot.revisions);
         }
-        let source = self.source_revision_on(c)?;
-        let (destructive, classified) = self.compaction_revisions_on(c)?;
-        let revisions = (
-            source,
-            destructive - classified,
-            self.raw_policy_revisions_on(c)?,
-        );
+        let (repair, source) = self.mailbox_revisions_on(c, committed)?;
+        let revisions = (source, repair, self.raw_policy_revisions_on(c)?);
         if let Some(committed) = committed
             && let Ok(mut last) = self.network_revisions.try_lock()
         {
@@ -683,6 +705,93 @@ mod tests {
     }
 
     #[test]
+    fn participant_receive_repair_revision_shares_only_committed_mailbox_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let domain = EventDomainId([1; 16]);
+        let repository = EventRepository::new(db.clone(), domain).unwrap();
+        repository.initialize_selections().unwrap();
+        let writer = EventRepository::new(db.clone(), domain).unwrap();
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(MAILBOX_REVISIONS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let empty = repository.mailbox_revisions().unwrap();
+        let cold = steps();
+        assert!(cold > 0);
+        // Loading network policy after a receipt must not reread its binding.
+        let authority = repository.network_authority_revisions().unwrap();
+        assert_eq!((authority.1, authority.0), empty);
+        for _ in 0..32 {
+            assert_eq!(repository.mailbox_revisions().unwrap(), empty);
+        }
+        assert_eq!(steps(), cold);
+        let busy = repository.mailbox_revisions.lock().unwrap();
+        assert_eq!(repository.mailbox_revisions().unwrap(), empty);
+        drop(busy);
+        assert!(steps() > cold);
+
+        // The same lease can have more than one repository handle. A write
+        // through the other handle invalidates both cached observations.
+        let first = event(
+            &DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        writer.append(&first).unwrap();
+        let authority = repository.network_authority_revisions().unwrap();
+        assert!(authority.0 > empty.1);
+        let after = steps();
+        assert!(after > 0);
+        let appended = (empty.0, authority.0);
+        assert_eq!(repository.mailbox_revisions().unwrap(), appended);
+        assert_eq!(steps(), after);
+        writer.drop_conversation(&first.conversation_id).unwrap();
+        assert!(repository.mailbox_revisions().unwrap().0 > appended.0);
+    }
+
+    #[test]
+    fn participant_receive_repair_revision_reads_uncommitted_rows_without_caching_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let domain = EventDomainId([1; 16]);
+        let repository = EventRepository::new(db.clone(), domain).unwrap();
+        repository.initialize_selections().unwrap();
+        let original = repository.mailbox_revisions().unwrap();
+        let rolled_back = db.transaction(|c| {
+            c.execute(
+                "INSERT INTO participant_destructive_revisions VALUES(?1,1)
+                 ON CONFLICT(domain) DO UPDATE SET revision=revision+1",
+                [domain.0.as_slice()],
+            )?;
+            let observed = repository.committed_source_on(c)?;
+            assert!(observed.is_none());
+            assert_eq!(
+                repository.mailbox_revisions_on(c, observed)?,
+                (original.0 + 1, original.1)
+            );
+            assert_eq!(
+                repository
+                    .mailbox_revisions
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .1,
+                original
+            );
+            Err::<(), _>(LogError::StaleCursor)
+        });
+        assert!(matches!(rolled_back, Err(LogError::StaleCursor)));
+        assert_eq!(repository.mailbox_revisions().unwrap(), original);
+    }
+
+    #[test]
     fn participant_receive_repair_revision_survives_profile_compaction_and_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let domain = EventDomainId([1; 16]);
@@ -690,6 +799,7 @@ mod tests {
         repository.initialize_selections().unwrap();
         let token = profile_snapshot(&repository);
         let repair = repository.receive_repair_revision().unwrap();
+        assert_eq!(repository.mailbox_revisions().unwrap().0, repair);
         let destructive = repository.destructive_policy_revision().unwrap();
         assert_eq!(
             repository.apply_profile_maintenance(token).unwrap().dropped,
@@ -704,6 +814,12 @@ mod tests {
             repair,
             "semantic Profile compaction preserves incoming traversal coverage"
         );
+        let compacted = repository.mailbox_revisions().unwrap();
+        assert_eq!(compacted, (repair, repository.source_revision().unwrap()));
+        assert_eq!(
+            repository.projection_revisions().unwrap().1,
+            destructive + 1
+        );
         drop(repository);
         let database = database(&directory);
         EventRepository::validate_existing_domain(&database, domain).unwrap();
@@ -713,6 +829,7 @@ mod tests {
             reopened.destructive_policy_revision().unwrap(),
             destructive + 1
         );
+        assert_eq!(reopened.mailbox_revisions().unwrap(), compacted);
         assert_eq!(reopened.receive_repair_revision().unwrap(), repair);
         assert_eq!(reopened.count(&ConversationId::new([1; 32])).unwrap(), 2);
     }
@@ -954,6 +1071,8 @@ mod tests {
             let repository =
                 EventRepository::new(database(&directory), EventDomainId([1; 16])).unwrap();
             repository.initialize_selections().unwrap();
+            repository.mailbox_revisions().unwrap();
+            repository.network_authority_revisions().unwrap();
             repository
                 .database
                 .transaction(|c| {
@@ -963,6 +1082,7 @@ mod tests {
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
             assert!(repository.mailbox_revisions().is_err());
+            assert!(repository.network_authority_revisions().is_err());
             assert!(
                 repository
                     .database
@@ -985,6 +1105,8 @@ mod tests {
             let repository =
                 EventRepository::new(database(&directory), EventDomainId([1; 16])).unwrap();
             repository.initialize_selections().unwrap();
+            repository.mailbox_revisions().unwrap();
+            repository.network_authority_revisions().unwrap();
             repository
                 .database
                 .transaction(|c| {
@@ -1003,6 +1125,7 @@ mod tests {
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
             assert!(repository.mailbox_revisions().is_err());
+            assert!(repository.network_authority_revisions().is_err());
             assert!(
                 repository
                     .database
