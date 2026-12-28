@@ -19,6 +19,7 @@ import type { AccountInfo } from "@/lib/types";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 import {
   NOTE_BYTE_LIMIT,
+  NOTE_RECORD_LIMIT,
   unfinished,
   resumeDraft,
   protectedDrafts,
@@ -32,6 +33,7 @@ import {
 import { accountDocuments, documentVersion } from "@/lib/api/accountDocuments";
 import { errorKind } from "@/lib/error";
 import { isMacOverlay } from "@/lib/platform";
+import { NotebookStorage } from "./NotebookStorage";
 import { Editor } from "./Editor";
 
 export type Props = Scope & {
@@ -143,6 +145,7 @@ export default function NotesContents(props: Props) {
       stop();
     };
   }, [owner, account, device, selection, retry]);
+  const full = rows.length >= NOTE_RECORD_LIMIT;
   const versions = useMemo(() => heads(rows), [rows]);
   const protectedIds = useMemo(
     () => new Set(versions.filter((v) => v.protected).map((v) => v.id)),
@@ -293,19 +296,30 @@ export default function NotesContents(props: Props) {
                 />
                 <Button
                   variant="outline"
-                  disabled={awaitingRecovery}
+                  disabled={awaitingRecovery || full || status === "loading"}
                   onClick={() => input.current?.click()}
                 >
                   <FileUp />
                   {t("notes.import")}
                 </Button>
-                <Button disabled={awaitingRecovery} onClick={() => create()}>
+                <Button
+                  disabled={awaitingRecovery || full || status === "loading"}
+                  onClick={() => create()}
+                >
                   <Plus />
                   {t("notes.new")}
                 </Button>
               </>
             )}
           </div>
+          {!status && (
+            <NotebookStorage
+              scope={{ owner, account, device }}
+              rows={rows}
+              versions={versions}
+              showExport={!trash && !query.trim() && !awaitingRecovery}
+            />
+          )}
           {needle &&
             (protectedIds.size > 0 || protectedDrafts(props).length > 0) && (
               <p className="text-xs text-muted-foreground">

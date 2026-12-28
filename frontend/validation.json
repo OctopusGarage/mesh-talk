@@ -879,7 +879,7 @@
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
-            "name": "Protected note titles and bodies require fresh identity verification on each open. The desktop notebook retains divergent edits for explicit resolution. Only a chosen contact receives the approved static text snapshot.",
+            "name": "Protected note titles and bodies require fresh identity verification on each open. The notebook counts note/writer records and encoded bytes, preserves drafts at capacity and retains divergent edits for explicit resolution. Batch export rechecks versions and includes only unprotected active notes without conflicts. Only a chosen contact receives the approved static text snapshot.",
             "reference": "docs/architecture/multi-device-sync-design.md#desktop-private-notes"
           },
           {

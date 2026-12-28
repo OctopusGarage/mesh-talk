@@ -1057,3 +1057,240 @@ it.each(["revealed", "rejected"])(
     });
   },
 );
+
+it("counts each writer and deletion marker but permits a replacement when full", async () => {
+  store();
+  const base = await persist(scope, [], id, draft);
+  const family = await persist(sibling, base, id, {
+    ...draft,
+    state: "deleted",
+  });
+  const rows = [
+    ...family,
+    ...Array.from({ length: 254 }, (_, i) => ({ ...base[0], id: String(i) })),
+  ];
+  const { notebookUsage, needsNewRecord } = await import("./notebook");
+  expect(notebookUsage(rows)).toEqual({
+    used: 256,
+    bytes: rows.reduce((n, r) => n + r.meta.content_len, 0),
+    full: true,
+    near: true,
+  });
+  expect(notebookUsage(rows.slice(0, 230)).near).toBe(false);
+  expect(notebookUsage(rows.slice(0, 231)).near).toBe(true);
+  expect(needsNewRecord(rows, scope.device, id)).toBe(false);
+  expect(needsNewRecord(rows, "3".repeat(32), id)).toBe(true);
+  expect(needsNewRecord(rows, scope.device, "new")).toBe(true);
+  expect(await persist(scope, rows, id, draft)).toHaveLength(256);
+});
+
+it("accounts for the exact UTF-8 write including escapes, protection and sibling revisions", async () => {
+  const put = store();
+  const rows = await persist(sibling, [], id, draft);
+  const value = { ...draft, protected: true, body: '字\n😀"\\' };
+  const { remainingBytes } = await import("./notebook");
+  const remaining = remainingBytes(rows, scope.device, id, value);
+  await persist(scope, rows, id, value);
+  expect(remaining).toBe(65536 - put.mock.calls[1][3].length);
+  const exact = { ...value, body: value.body + "x".repeat(remaining) };
+  expect(remainingBytes(rows, scope.device, id, exact)).toBe(0);
+  await persist(scope, rows, id, exact);
+  expect(
+    remainingBytes(rows, scope.device, id, {
+      ...exact,
+      body: exact.body + "字",
+    }),
+  ).toBe(-3);
+});
+
+it("exports active saved Markdown with safe unique names and omits entire conflict families", async () => {
+  store();
+  const first = await persist(scope, [], id, {
+    ...draft,
+    title: "../同名",
+    body: "one",
+  });
+  const second = await persist(scope, first, "b", {
+    ...draft,
+    title: "../同名",
+    body: "二",
+  });
+  const rows = [
+    ...second,
+    { ...first[0], id: "c", protected: true },
+    { ...first[0], id: "d", state: "trash" as const },
+    { ...first[0], id: "e", state: "deleted" as const },
+    ...(await persist(scope, [], "f", draft)),
+    ...(await persist(sibling, [], "f", { ...draft, protected: true })),
+    ...(await persist(scope, [], "g", draft)),
+    ...(await persist(sibling, [], "g", draft)),
+  ];
+  const { exportableNotes, noteArchive } = await import("./noteExport");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const selected = exportableNotes(heads(rows));
+  expect(selected).toHaveLength(2);
+  const files = unzipSync(noteArchive(selected));
+  expect(Object.keys(files)).toHaveLength(2);
+  for (const name of Object.keys(files))
+    expect(name).toMatch(/^[^./\\]+同名\.md$/);
+  expect(
+    Object.values(files)
+      .map((bytes) => strFromU8(bytes))
+      .sort(),
+  ).toEqual(["one", "二"]);
+});
+
+it("refuses stale exports without reading newly protected content", async () => {
+  store();
+  const rows = await persist(scope, [], id, draft);
+  const meta = rows[0].meta;
+  const read = vi.spyOn(accountDocuments, "read");
+  const list = vi
+    .spyOn(accountDocuments, "list")
+    .mockResolvedValue({ items: [meta], next: null, digest: [] });
+  const { notesStillCurrent } = await import("./notebook");
+  const controller = new AbortController();
+  expect(await notesStillCurrent(scope, rows, controller.signal)).toBe(true);
+  list.mockResolvedValueOnce({
+    items: [{ ...meta, revision: 2 }],
+    next: null,
+    digest: [],
+  });
+  expect(await notesStillCurrent(scope, rows, controller.signal)).toBe(false);
+  list.mockResolvedValueOnce({ items: [], next: null, digest: [] });
+  expect(await notesStillCurrent(scope, rows, controller.signal)).toBe(false);
+  controller.abort();
+  await expect(
+    notesStillCurrent(scope, rows, controller.signal),
+  ).rejects.toThrow();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps a full notebook draft exportable and only blocks writes requiring another record", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const local = { ...scope, owner: "full-notebook" };
+  const put = store();
+  const [saved] = await persist(local, [], id, draft);
+  const rows = Array.from({ length: 256 }, (_, i) => ({
+    ...saved,
+    id: String(i),
+  }));
+  put.mockClear();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const { unfinished, retireDraft } = await import("./notebook");
+  const render = (noteId: string) =>
+    act(async () =>
+      root.render(
+        createElement(Editor, {
+          ...local,
+          key: noteId,
+          id: noteId,
+          initial: rows,
+          draft,
+          imported: true,
+          conflict: false,
+          lock: vi.fn(),
+          back: vi.fn(),
+          accounts: [],
+        }),
+      ),
+    );
+  const button = (label: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === label)!;
+  try {
+    await render("new");
+    expect(host.textContent).toContain("No sync records left");
+    expect(button("Save").disabled).toBe(true);
+    expect(button("Export .md").disabled).toBe(false);
+    expect(unfinished(local)).toEqual(draft);
+    expect(put).not.toHaveBeenCalled();
+    await render("0");
+    expect(button("Save").disabled).toBe(false);
+    await act(async () => button("Save").click());
+    expect(put).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    const pending = unfinished(local);
+    if (pending) retireDraft(local, pending);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("cancels a pending ZIP, rejects changed metadata and downloads only after a new confirmation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { NotebookStorage } = await import("./NotebookStorage");
+  const { downloadNote } = await import("./noteExport");
+  store();
+  const rows = await persist(scope, [], id, draft);
+  const current = { items: [rows[0].meta], digest: [], next: null };
+  let release!: (page: typeof current) => void;
+  const list = vi
+    .spyOn(accountDocuments, "list")
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({ ...current, items: [] })
+    .mockResolvedValue(current);
+  const downloads: string[] = [];
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+  vi.useFakeTimers();
+  const previous = URL;
+  class TestUrl extends previous {
+    static createObjectURL = vi.fn(() => "blob:test");
+    static revokeObjectURL = vi.fn();
+  }
+  vi.stubGlobal("URL", TestUrl);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const press = (label: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  try {
+    await act(async () =>
+      root.render(
+        createElement(NotebookStorage, {
+          rows,
+          versions: heads(rows),
+          scope,
+          showExport: true,
+        }),
+      ),
+    );
+    await press("Export notes");
+    await press("Download ZIP");
+    await press("Cancel");
+    await act(async () => release(current));
+    expect(click).not.toHaveBeenCalled();
+    await press("Export notes");
+    await press("Download ZIP");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      i18n.t("notes.exportFailed"),
+    );
+    expect(click).not.toHaveBeenCalled();
+    await press("Cancel");
+    await press("Export notes");
+    await press("Download ZIP");
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(downloads).toEqual(["notes.zip"]);
+    downloadNote(draft);
+    expect(downloads).toEqual(["notes.zip", "Test.md"]);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(TestUrl.revokeObjectURL).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

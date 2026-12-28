@@ -34,14 +34,7 @@ export function heads(rows: Note[]) {
       (a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated,
     );
 }
-export async function loadNotes(
-  { owner, account }: Scope,
-  signal: AbortSignal,
-  previous: Note[] = [],
-) {
-  const rows: Note[] = [];
-  // A sibling revision can change the visibility of an otherwise unchanged
-  // row. Only reuse projections if every writer of this note is unchanged.
+async function listNoteGroups({ owner, account }: Scope, signal: AbortSignal) {
   const groups = new Map<string, AccountDocumentMeta[]>();
   let after: AccountDocumentKey | null = null;
   do {
@@ -61,6 +54,38 @@ export async function loadNotes(
     }
     after = page.next;
   } while (after);
+  signal.throwIfAborted();
+  return groups;
+}
+
+// Recheck the entire local snapshot, including sibling versions and protection
+// changes, before publishing a plaintext archive. Never fetch new bodies here.
+export async function notesStillCurrent(
+  scope: Scope,
+  rows: Note[],
+  signal: AbortSignal,
+) {
+  const groups = await listNoteGroups(scope, signal);
+  if (
+    rows.length !==
+    [...groups.values()].reduce((sum, group) => sum + group.length, 0)
+  )
+    return false;
+  return rows.every((row) =>
+    groups.get(row.id)?.some((meta) => sameDocumentVersion(row.meta, meta)),
+  );
+}
+
+export async function loadNotes(
+  scope: Scope,
+  signal: AbortSignal,
+  previous: Note[] = [],
+) {
+  const rows: Note[] = [];
+  // A sibling revision can change the visibility of an otherwise unchanged
+  // row. Only reuse projections if every writer of this note is unchanged.
+  const { owner, account } = scope;
+  const groups = await listNoteGroups(scope, signal);
   for (const [id, group] of groups) {
     signal.throwIfAborted();
     const prior = previous.filter((n) => n.id === id);
@@ -90,6 +115,22 @@ export async function loadNotes(
   }
   return rows;
 }
+// Mirrors the private_note admission limits in account_documents/store.rs.
+// The native writer remains authoritative for concurrent edits and shared space.
+export const NOTE_RECORD_LIMIT = 256;
+export function notebookUsage(rows: Note[]) {
+  return {
+    used: rows.length,
+    bytes: rows.reduce((sum, row) => sum + row.meta.content_len, 0),
+    full: rows.length >= NOTE_RECORD_LIMIT,
+    near: rows.length >= NOTE_RECORD_LIMIT * 0.9,
+  };
+}
+export function needsNewRecord(rows: Note[], device: string, id: string) {
+  return !rows.some(
+    (row) => row.id === id && row.meta.writer_device === device,
+  );
+}
 export const NOTE_BYTE_LIMIT = 64 * 1024;
 function encodeNote(draft: Draft, clock: Record<string, number>) {
   const { title, body, pinned, state } = draft;
@@ -109,25 +150,39 @@ function encodeNote(draft: Draft, clock: Record<string, number>) {
 export function oversizedImport(draft: Draft) {
   return encodeNote(draft, {}).bytes.length > NOTE_BYTE_LIMIT;
 }
+function prepareNote(rows: Note[], device: string, id: string, draft: Draft) {
+  const versions = rows.filter((row) => row.id === id);
+  const own = versions.find((row) => row.meta.writer_device === device);
+  const clock: Record<string, number> = {};
+  for (const row of versions) {
+    for (const [writer, value] of Object.entries({
+      ...row.clock,
+      [row.meta.writer_device]: row.meta.revision,
+    })) {
+      if (writer !== device)
+        clock[writer] = Math.max(clock[writer] ?? 0, value);
+    }
+  }
+  const { payload, bytes } = encodeNote(draft, clock);
+  return { own, payload, bytes };
+}
+
+export function remainingBytes(
+  rows: Note[],
+  device: string,
+  id: string,
+  draft: Draft,
+) {
+  return NOTE_BYTE_LIMIT - prepareNote(rows, device, id, draft).bytes.length;
+}
+
 export async function persist(
   scope: Scope,
   rows: Note[],
   id: string,
   draft: Draft,
 ) {
-  const versions = rows.filter((row) => row.id === id);
-  const own = versions.find((row) => row.meta.writer_device === scope.device);
-  const clock: Record<string, number> = {};
-  for (const row of versions) {
-    for (const [device, value] of Object.entries({
-      ...row.clock,
-      [row.meta.writer_device]: row.meta.revision,
-    })) {
-      if (device !== scope.device)
-        clock[device] = Math.max(clock[device] ?? 0, value);
-    }
-  }
-  const { payload, bytes } = encodeNote(draft, clock);
+  const { own, payload, bytes } = prepareNote(rows, scope.device, id, draft);
   if (bytes.length > NOTE_BYTE_LIMIT) throw new RangeError();
   const meta = await accountDocuments.put(
     scope.owner,

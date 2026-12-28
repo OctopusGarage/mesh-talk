@@ -674,3 +674,42 @@ for (const retry of ["keyboard", "autosave"])
       await expect(dialog).not.toContainText("ordinary version");
     },
   );
+
+test("notes show encoded capacity and download a ZIP of eligible saved Markdown only", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId("open-private-notes").click();
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await expect(dialog.getByText(/0 \/ 256 sync records/)).toBeVisible();
+  await button("New note").click();
+  const field = dialog.locator("textarea");
+  await field.fill("字".repeat(21000));
+  await expect(dialog.getByText(/Near limit/)).toBeVisible();
+  await field.fill("字".repeat(22000));
+  await expect(dialog.getByText(/bytes over/)).toBeVisible();
+  await field.fill("# Saved 🍎");
+  await expect(dialog.getByText(/bytes left/)).toBeVisible();
+  await expect(dialog.getByText("Saved locally")).toBeVisible();
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await button("New note").click();
+  await field.fill("Do not include");
+  await button("Require verification").click();
+  await expect(dialog.getByText(/2 \/ 256 sync records/)).toBeVisible();
+  await button("Export notes").click();
+  await expect(dialog.getByText(/Markdown notes selected · 1/)).toBeVisible();
+  await button("Cancel").click();
+  await button("Export notes").click();
+  const download = page.waitForEvent("download");
+  await button("Download ZIP").click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("notes.zip");
+  const { unzipSync, strFromU8 } = await import("fflate");
+  const files = unzipSync(
+    await (await import("node:fs/promises")).readFile(await file.path()),
+  );
+  expect(Object.keys(files)).toHaveLength(1);
+  expect(strFromU8(Object.values(files)[0])).toBe("# Saved 🍎");
+});
