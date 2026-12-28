@@ -4881,6 +4881,15 @@ accepted conversation before pooled reuse; a DM-only callback cannot project
 channel controls. The [reference message-action fixture](../crates/mesh-talk-core/src/node/account_group/tests/message_action_reference.rs)
 retains authenticated public recall and reaction projection even when its
 explicit pull receives the signed effect before competing peer fanout.
+
+Check each executor's current support for the requested operation immediately
+before each submission. A refresh can invalidate earlier observations while a
+test waits for a public effect. The reference action fixture clears the first
+author's cached support after adding a reaction. Before removing it, the fixture
+requires authenticated support from both devices and requests at most one
+pull for each missing capability. Keep the temporary override and submission
+synchronous. Preserve the original receipt deadline.
+
 For a single-shot permission assertion, complete the real signed-discovery cache
 before starting the listener. Adding a peer to the live roster alone does not
 stabilize the persisted proof revision observed by finite sync views. The

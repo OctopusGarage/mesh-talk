@@ -1036,7 +1036,7 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
-            "name": "Private explicit channel reactions retain original source/effect identity through compatible encrypted migration and bound executor certificates; views combine verified account devices, preserve causal account lifetimes through adoption, repair unambiguous legacy rows, and keep unknown authors distinct.",
+            "name": "Private explicit channel reactions retain original source/effect identity through compatible encrypted migration and bound executor certificates. Views combine verified account devices, preserve causal account lifetimes through adoption, repair unambiguous legacy rows, and keep unknown authors distinct. A second certified device can remove the reaction when the original author is unavailable, even after an intervening capability refresh.",
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {

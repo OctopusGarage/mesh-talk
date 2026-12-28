@@ -86,6 +86,11 @@ sockets. Simultaneous request and result publishers each need a real WakeAck
 before an explicit fixture role pull. The periodic repair cadence and
 remote failure cooldown stay unchanged.
 
+The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+qualifies both executors before each admission. GroupControl can retire a
+previously authenticated capability while the public effect is in flight.
+Only a fresh authenticated observation can restore missing support.
+
 ## Keep first recovery within the active operation
 
 A shared admission turn can briefly hide available session capacity. Let

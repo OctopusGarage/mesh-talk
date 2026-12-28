@@ -1469,32 +1469,7 @@ async fn reference_message_action(recall: bool) {
             "the later sibling must finish cold setup before its role qualifies"
         );
     }
-    wait_action_fixture(
-        || {
-            [source.as_ref(), sibling.as_ref()]
-                .into_iter()
-                .all(|candidate| {
-                    reference
-                        .group_operation_versions
-                        .lock()
-                        .unwrap()
-                        .get(&candidate.user_id())
-                        .is_some_and(|support| {
-                            support.public == candidate.identity.public()
-                                && support.kinds & kind.capability_bit() != 0
-                        })
-                })
-                && reference
-                    .account_group_access(group)
-                    .unwrap()
-                    .sources
-                    .iter()
-                    .any(|candidate| candidate.device == sibling.identity.public())
-        },
-        "both physical account executors must authenticate action support",
-    )
-    .await;
-
+    let executors = [source.identity.public(), sibling.identity.public()];
     let turns = if recall { 1 } else { 2 };
     let mut effect_ids = Vec::new();
     for turn in 0..turns {
@@ -1519,9 +1494,50 @@ async fn reference_message_action(recall: bool) {
         } else {
             sibling.user_id()
         };
+        if turn == 1 {
+            // A failed GroupControl refresh can retire A after its committed
+            // add. Exercise that gap even when both hosts remain healthy.
+            reference
+                .group_operation_versions
+                .lock()
+                .unwrap()
+                .remove(&held_device);
+        }
+        // A previous receipt does not keep either capability current while
+        // the public effect crosses Noise. Requalify both before masking one
+        // kind synchronously. Only the receiver's real worker can restore it.
+        let mut requested = [false; 2];
+        wait_action_fixture(
+            || {
+                let mut ready = true;
+                for (peer, requested) in executors.iter().zip(&mut requested) {
+                    if !reference.account_group_operation_ready_for(peer, kind) {
+                        ready = false;
+                        if !*requested {
+                            reference.request_sibling_pull_for_test(peer);
+                            *requested = true;
+                        }
+                    }
+                }
+                if !ready {
+                    return false;
+                }
+                let access = reference.account_group_access(group).unwrap();
+                executors.iter().all(|peer| {
+                    access.sources.iter().any(|candidate| {
+                        candidate.device == *peer
+                            && matches!(&candidate.execution, AccountGroupExecution::ViaDevice(device) if device == peer)
+                    })
+                })
+            },
+            "both physical executors must have current authenticated action support before admission",
+        )
+        .await;
         let original_kinds = {
             let mut support = reference.group_operation_versions.lock().unwrap();
-            let selected = support.get_mut(&held_device).unwrap();
+            let selected = support
+                .get_mut(&held_device)
+                .expect("the qualified capability must survive synchronous admission setup");
             let original = selected.kinds;
             selected.kinds &= !kind.capability_bit();
             original
