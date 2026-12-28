@@ -61,6 +61,8 @@ import {
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
+import { ConversationLayout } from "./sidebar/ConversationLayout";
+import { useMotionOK } from "@/lib/motion";
 import { PANE_OVERSCROLL } from "../../lib/desktopScroll";
 import { SidebarUtilities } from "./sidebar/SidebarUtilities";
 import {
@@ -74,9 +76,18 @@ import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 import { CompatibilityNotice } from "./CompatibilityNotice";
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
+function SectionLabel({
+  children,
+  layoutKey,
+}: {
+  children: React.ReactNode;
+  layoutKey?: string;
+}) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+    <div
+      data-layout-key={layoutKey}
+      className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground"
+    >
       <span>{children}</span>
     </div>
   );
@@ -124,6 +135,7 @@ function OfflineContactsToggle({
       ref={button}
       type="button"
       data-testid="offline-contacts-toggle"
+      data-layout-key="offline"
       aria-expanded={expanded}
       aria-controls={controls}
       onClick={() => {
@@ -233,17 +245,27 @@ export function Sidebar({
   // Excludes post-office relays (infrastructure, not people) and our own other devices, and
   // ignores roster entries that are merely lingering (seen, but past the online window) so the
   // number doesn't drift from what's actually online.
-  const { networkPeople, onlinePeople } = usePresence(
-    useShallow((s) =>
-      sidebarPeopleCounts(
-        peers,
-        s.map,
-        myAccountId,
-        hiddenContacts,
-        policyLoaded,
-      ),
-    ),
-  );
+  const { networkPeople, onlinePeople, reconnecting, layoutReconnecting } =
+    usePresence(
+      useShallow((s) => {
+        const reconnecting = hasReconnectingPresence(s.map, myAccountId);
+        return {
+          ...sidebarPeopleCounts(
+            peers,
+            s.map,
+            myAccountId,
+            hiddenContacts,
+            policyLoaded,
+            s.contactLayout,
+          ),
+          reconnecting,
+          layoutReconnecting:
+            s.contactLayout && s.contactLayout !== s.map
+              ? hasReconnectingPresence(s.contactLayout, myAccountId)
+              : reconnecting,
+        };
+      }),
+    );
   const bootFailed = useChat((s) => s.bootFailed);
   const compatibilityNotice = useChat((s) => s.compatibilityNotice);
   const clearCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
@@ -268,9 +290,6 @@ export function Sidebar({
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
-  const reconnecting = usePresence((s) =>
-    hasReconnectingPresence(s.map, myAccountId),
-  );
   const onlineHint = t("sidebar.peopleOnLan", { count: onlinePeople });
   const connection = connectionState({
     bootFailed,
@@ -305,7 +324,7 @@ export function Sidebar({
     ready &&
     graceElapsed &&
     networkPeople === 0 &&
-    !reconnecting &&
+    !layoutReconnecting &&
     !strandedDismissed;
 
   // A channel I own: renaming it changes the shared (synced) name for everyone. A contact —
@@ -449,6 +468,7 @@ export function Sidebar({
     [compact, personal, sourceAccountRows],
   );
   const { visible: accountRows, folded } = usePresence(selectGroups);
+  const motion = useMotionOK();
   const pinnedCount = pinnedRows.length;
   const offlineCount = directOpen && showOffline ? folded.length : 0;
   const directCount = directOpen ? accountRows.length : 0;
@@ -599,6 +619,15 @@ export function Sidebar({
         onPointerDownCapture={cancelPendingFocus}
         className={`min-h-[min(7rem,18dvh)] flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
+        <ConversationLayout
+          key={sessionScope}
+          nav={navScrollParent}
+          visible={accountRows}
+          folded={folded}
+          expanded={showOffline}
+          open={directOpen}
+          motion={motion}
+        />
         {pinnedRows.length > 0 && (
           <>
             <SectionLabel>{t("sidebar.pinned")}</SectionLabel>
@@ -728,7 +757,9 @@ export function Sidebar({
             </>
           )}
         </div>
-        <SectionLabel>{t("sidebar.channels")}</SectionLabel>
+        <SectionLabel layoutKey="channels">
+          {t("sidebar.channels")}
+        </SectionLabel>
         {channels.every((channel) => !!channel.previous_account) && (
           <p className="px-2.5 py-2 text-xs text-muted-foreground">
             {t("sidebar.noChannels")}

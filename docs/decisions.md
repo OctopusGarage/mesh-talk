@@ -2313,6 +2313,14 @@ with unknown times last and stable ties. Summarize only folded rows and their
 unread total. Place the disclosure after the visible contacts so expanding
 it leaves those contacts in place. Expansion is local to the signed-in session.
 
+Keep the last grouping input while the window is hidden and for at most
+500 ms after activation. Release it on the first accepted foreground
+presence result or failure. Only grouping and the stranded prompt use it.
+Presence evidence continues ageing, and contact visibility and session
+changes apply immediately. Preserve unchanged keyed rows. On order changes,
+move visible rows and close gaps over 180 ms unless motion is reduced.
+Never retain removed rows for exit effects.
+
 ## Scope the first collaborative whiteboard to a direct call
 
 Two people can sketch while talking and explicitly send a PNG to their direct

@@ -1642,3 +1642,103 @@ it("keeps refresh failure local, retries, and ignores a rejection after ownershi
     chatState.refreshRoster.mockReset();
   }
 });
+
+it.each([false, true])(
+  "only moves changed rows and closes gaps with reduced motion %s",
+  async (reduced) => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: reduced,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = () =>
+      act(async () => {
+        root.render(createElement(Sidebar));
+      });
+    const animated: string[] = [];
+    const cancel = vi.fn();
+    const original = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = function () {
+      animated.push(this.dataset.layoutKey!);
+      return {
+        cancel,
+        finished: new Promise(() => {}),
+      } as unknown as Animation;
+    };
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const rows = Array.from(host.querySelectorAll("[data-layout-key]"));
+        return this.dataset.testid === "conversation-nav"
+          ? new DOMRect(0, 0, 284, 600)
+          : new DOMRect(
+              0,
+              rows
+                .slice(0, rows.indexOf(this))
+                .reduce(
+                  (top, row) =>
+                    top +
+                    (row.getAttribute("data-layout-key") === "offline"
+                      ? 36
+                      : 56),
+                  0,
+                ),
+              284,
+              56,
+            );
+      });
+    try {
+      const bob = { account_id: "bob", names: ["Bob"], device_count: 1 };
+      chatState.accounts = [bob, ...chatState.accounts];
+      const live = { online: true, last_seen_secs: 0 };
+      const away = { online: false, last_seen_secs: 650 };
+      presenceState.map = { alice: live, bob: away };
+      await render();
+      const nav = host.querySelector<HTMLElement>(
+        '[data-testid="conversation-nav"]',
+      )!;
+      Object.defineProperty(nav, "clientHeight", { value: 600 });
+      const option = (id: string) =>
+        host.querySelector<HTMLButtonElement>(
+          `[data-testid="conversation-row-${id}"]`,
+        )!;
+      const alice = option("alice");
+      alice.focus();
+      chatState.accounts = [...chatState.accounts];
+      await render();
+      expect(animated).toEqual([]);
+      expect(measure.mock.instances).not.toContain(nav);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      expect(option("alice")).toBe(alice);
+      expect(document.activeElement).toBe(alice);
+      expect(animated).toEqual(
+        reduced ? [] : ["account:bob", "account:alice", "channels"],
+      );
+      animated.length = 0;
+      presenceState.map = { alice: live, bob: away };
+      option("bob").focus();
+      await render();
+      expect(option("bob")).toBeNull();
+      expect(document.activeElement).toBe(
+        host.querySelector('[data-testid="offline-contacts-toggle"]'),
+      );
+      expect(animated).toEqual(
+        reduced ? [] : ["account:alice", "offline", "channels"],
+      );
+      await render();
+      expect(option("alice")).toBe(alice);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      if (original) HTMLElement.prototype.animate = original;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      measure.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 6);
+  },
+);

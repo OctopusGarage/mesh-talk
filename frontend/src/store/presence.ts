@@ -1,6 +1,9 @@
 import type { RosterTicket } from "@/lib/syncInvalidation";
 import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
   startRecoveryRefresh,
+  subscribeRefreshActivation,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
 import {
@@ -52,6 +55,7 @@ const POLL_MS = 2000;
 const MAX_HISTORY = 1024;
 const RECOVERY_STABLE_MS = 5000;
 const QUALITY_STABLE_MS = 30_000;
+const CONTACT_LAYOUT_WAIT_MS = 500;
 let epoch = 0;
 type PresenceFailure =
   | { kind: "request"; message: string }
@@ -64,6 +68,8 @@ interface PresenceState {
     entries: ReadonlyMap<string, number>;
   };
   map: PresenceMap;
+  /** Layout only. Status, group counts and actions always consume map. */
+  contactLayout?: PresenceMap;
   unavailable: boolean;
   failure: PresenceFailure | null;
   clear: () => void;
@@ -280,6 +286,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
     epoch++;
     set({
       deviceHistory: undefined,
+      contactLayout: undefined,
       map: EMPTY,
       unavailable: false,
       failure: null,
@@ -292,6 +299,34 @@ export const usePresence = create<PresenceState>((set, get) => ({
     let cancelled = false;
     const current = () => !cancelled && epoch === session && lease.current();
     let nextPoll = 0;
+    // Expiry can run while hidden or just before a foreground repair. Preserve
+    // one immutable input to sidebar grouping, never the roster or row content.
+    let resumePoll = Infinity;
+    let cancelLayoutWait: (() => void) | undefined;
+    const releaseLayout = () => {
+      cancelLayoutWait?.();
+      cancelLayoutWait = undefined;
+      resumePoll = Infinity;
+      if (current() && get().contactLayout) set({ contactLayout: undefined });
+    };
+    const stopLayout = subscribeRefreshActivation(
+      () => {
+        if (!current()) return;
+        if (!get().contactLayout) set({ contactLayout: get().map });
+        if (!isRefreshVisible()) {
+          cancelLayoutWait?.();
+          cancelLayoutWait = undefined;
+          resumePoll = Infinity;
+        } else if (!cancelLayoutWait) {
+          resumePoll = nextPoll + 1;
+          cancelLayoutWait = scheduleRefreshDeadline(
+            CONTACT_LAYOUT_WAIT_MS,
+            releaseLayout,
+          );
+        }
+      },
+      { background: false },
+    );
     let lastApplied = 0;
     let inFlight = 0;
     let dirty = false;
@@ -425,6 +460,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
           qualityConfirmations.clear();
           set({ unavailable: true, failure });
           publishAge();
+          if (pollId >= resumePoll) releaseLayout();
         }
       };
       const timeout = setTimeout(() => fail({ kind: "timeout" }), 10000);
@@ -641,6 +677,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
             unavailable: false,
             failure: null,
           });
+          if (pollId >= resumePoll) releaseLayout();
           scheduleExpiry();
         }
       } catch (error) {
@@ -679,6 +716,8 @@ export const usePresence = create<PresenceState>((set, get) => ({
     );
     return () => {
       cancelled = true;
+      stopLayout();
+      cancelLayoutWait?.();
       stopRecovery();
       clearTimeout(expiryTimer);
       unlisten();

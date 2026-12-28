@@ -125,6 +125,10 @@ it("deduplicates people across devices, excludes relays and self, and keeps hidd
   expect(
     sidebarPeopleCounts(peers, presence, "self", { bob: true }, true),
   ).toEqual({ networkPeople: 2, onlinePeople: 1 });
+  expect(sidebarPeopleCounts(peers, {}, "self", {}, true, presence)).toEqual({
+    networkPeople: 2,
+    onlinePeople: 0,
+  });
   expect(sidebarPeopleCounts(peers, presence, "self", {}, false)).toEqual({
     networkPeople: 2,
     onlinePeople: 0,

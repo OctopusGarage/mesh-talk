@@ -2154,6 +2154,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Verify that they do not schedule continuous animation frames or compositor
    work. Use the [presence browser scenario](../frontend/e2e/person-presence.spec.ts)
    and native renderer sampling when the state is shown by a desktop WebView.
+   For foreground list recovery, reuse a single session-scoped grouping input
+   and the shared recovery scheduler. An unchanged order should trigger zero
+   layout measurements or animations. Measure mounted rows only on structural
+   changes and stop motion on retirement or reduced motion. See the
+   [sidebar bounds](decisions.md#show-online-contacts-first-in-the-sidebar).
 
 ### Chat view loading
 

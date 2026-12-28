@@ -2446,6 +2446,13 @@ object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
 exercise metadata updates, actual input and same-owner session replacement.
 
+**Foreground list recovery.** Test the sequence of visible row identities
+across suspension, overdue expiry and a delayed read. Equal final counts can
+hide a temporary collapse. Keep live status expiry independent of any bounded
+layout hold. Cover failure and owner retirement in the
+[presence tests](../frontend/src/store/presence.test.ts) and check node reuse,
+focus and reduced motion in the [sidebar tests](../frontend/src/features/chat/Sidebar.test.ts).
+
 **Compact sidebar labels.** Reserve space for adjacent actions and constrain
 the label to one line when wrapping would move those controls. Keep the full
 accessible name and expose truncated text on hover. The

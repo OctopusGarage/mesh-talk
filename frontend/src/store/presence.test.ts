@@ -1830,3 +1830,131 @@ it("skips invalid, duplicate and older device evidence without checkpoint churn"
   expect(observations).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledExactlyOnceWith(new Map([[id, 100]]));
 });
+
+it.each(["same", "insert", "failure", "timeout"] as const)(
+  "keeps the contact layout stable across foreground recovery until %s",
+  async (outcome) => {
+    const { selectContactGroups, conversationList } =
+      await import("@/features/chat/sidebar/conversationList");
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+    });
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("window", new EventTarget());
+    setPushStateSupport("alice");
+    const ids = ["d", "r", "c", "a", "b"];
+    const { accountRows } = conversationList(
+      ids.map((account_id) => ({
+        account_id,
+        names: [account_id],
+        device_count: 1,
+      })),
+      [],
+      {},
+      i18n.getFixedT("en"),
+    );
+    const select = selectContactGroups(accountRows);
+    const online = {
+      online: true,
+      last_seen_secs: 0,
+      online_expires_in_secs: 15,
+    };
+    const offline = { online: false, last_seen_secs: 900 };
+    const first = { r: online, c: online, d: offline, a: offline, b: offline };
+    let resolve!: (result: PresenceMap) => void;
+    let reject!: (error: Error) => void;
+    getPresence.mockResolvedValueOnce(first).mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((ok, fail) => {
+          resolve = ok;
+          reject = fail;
+        }),
+    );
+    const stop = usePresence.getState().start();
+    await vi.advanceTimersByTimeAsync(0);
+    const groups = () => select(usePresence.getState());
+    const initial = groups();
+    const seen = new Set([initial]);
+    const unsubscribe = usePresence.subscribe(() => seen.add(groups()));
+    try {
+      expect(initial.folded).toHaveLength(3);
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(620_000);
+      expect(usePresence.getState().map.r.online).toBe(false);
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(80);
+      expect(getPresence).toHaveBeenCalledTimes(2);
+      expect(groups()).toBe(initial);
+      if (outcome === "failure") reject(new Error("offline"));
+      else if (outcome === "timeout") await vi.advanceTimersByTimeAsync(420);
+      else resolve(outcome === "same" ? first : { ...first, d: online });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(groups().folded).toHaveLength(
+        outcome === "same" ? 3 : outcome === "insert" ? 2 : 5,
+      );
+      expect(seen.size).toBe(outcome === "same" ? 1 : 2);
+      if (outcome === "timeout") {
+        resolve(first);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(groups().folded).toHaveLength(3);
+      }
+    } finally {
+      unsubscribe();
+      stop();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("keeps a focus-only repair ahead of older reads and retires the layout with its owner", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  setPushStateSupport("alice");
+  const first = {
+    r: { online: true, last_seen_secs: 0, online_expires_in_secs: 15 },
+  };
+  let older!: (result: PresenceMap) => void;
+  let repair!: (result: PresenceMap) => void;
+  getPresence
+    .mockResolvedValueOnce(first)
+    .mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((resolve) => {
+          older = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((resolve) => {
+          repair = resolve;
+        }),
+    );
+  const stop = usePresence.getState().start();
+  const now = vi.spyOn(performance, "now");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const original = usePresence.getState().map;
+    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    await vi.advanceTimersByTimeAsync(0);
+    // A suspended renderer resumes on focus before overdue timers have run.
+    now.mockReturnValue(performance.now() + 620_000);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map.r.online).toBe(false);
+    older({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().contactLayout).toBe(original);
+    stop();
+    repair(first);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map).toEqual({});
+    expect(usePresence.getState().contactLayout).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    now.mockRestore();
+    stop();
+    vi.unstubAllGlobals();
+  }
+});

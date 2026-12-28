@@ -198,7 +198,8 @@ export function selectContactGroups(rows: readonly ConversationListRow[]) {
   let observed: PresenceMap | undefined;
   const unchanged = (a: ConversationListRow[], b: ConversationListRow[]) =>
     a.length === b.length && a.every((row, i) => row === b[i]);
-  return ({ map }: { map: PresenceMap }) => {
+  return (state: { map: PresenceMap; contactLayout?: PresenceMap }) => {
+    const map = state.contactLayout ?? state.map;
     if (previous && observed === map) return previous;
     const next = groupContacts(rows, map);
     observed = map;
@@ -219,15 +220,17 @@ export function sidebarPeopleCounts(
   ownAccount: string | null,
   hidden: Readonly<Record<string, unknown>>,
   policyLoaded: boolean,
+  promptPresence = presence,
 ) {
   const network = new Set<string>();
   const visible = new Set<string>();
   for (const peer of peers) {
     if (!isContactPeer(peer)) continue;
     const account = peerAccountKey(peer);
-    if (account === ownAccount || !presence[account]?.online) continue;
-    network.add(account);
-    if (policyLoaded && !hidden[account]) visible.add(account);
+    if (account === ownAccount) continue;
+    if (promptPresence[account]?.online) network.add(account);
+    if (presence[account]?.online && policyLoaded && !hidden[account])
+      visible.add(account);
   }
   return { networkPeople: network.size, onlinePeople: visible.size };
 }

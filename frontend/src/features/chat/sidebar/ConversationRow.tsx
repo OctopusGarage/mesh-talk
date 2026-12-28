@@ -233,6 +233,7 @@ export function ConversationRow({
   const row = (
     <div
       ref={rowRef}
+      data-layout-key={convKey(conv)}
       role="group"
       aria-label={`${listPosition} / ${listSize}`}
       className={cn(
