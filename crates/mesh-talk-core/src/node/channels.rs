@@ -644,6 +644,12 @@ impl ControlReplayTargets {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct PendingControl {
+    first_relay: usize,
+    limited_until: Option<tokio::time::Instant>,
+}
+
 /// One finite replay sweep. These are scheduling cursors, never remote ACKs.
 struct ChannelControlReplay {
     targets: HashMap<ConversationId, ControlReplayTargets>,
@@ -652,9 +658,8 @@ struct ChannelControlReplay {
     upper: Option<[u8; 32]>,
     after: Option<[u8; 32]>,
     resweep: bool,
-    // One numeric start per unfinished group. No membership, authority or
-    // successful result survives solely because the group is still pending.
-    pending: BTreeMap<[u8; 32], usize>,
+    // Keep only a rotation offset and optional deadline per unfinished group.
+    pending: BTreeMap<[u8; 32], PendingControl>,
     last_first_group: Option<[u8; 32]>,
     wrap_until: Option<[u8; 32]>,
     gave_priority: bool,
@@ -663,7 +668,10 @@ struct ChannelControlReplay {
     // A notification about one group cannot postpone repair of other groups.
     full_at: Option<tokio::time::Instant>,
     selected_groups: BTreeSet<[u8; 32]>,
-    previous_retry: Option<tokio::time::Instant>,
+    // One shared retry for ordinary work. Carry the earliest skipped deadline
+    // through a whole sweep, including pages after the rotation wraps.
+    ordinary_at: Option<tokio::time::Instant>,
+    earliest_retry: Option<tokio::time::Instant>,
     at: tokio::time::Instant,
     backoff: ChannelRecoveryBackoff,
     pending_progress: FanoutProgress,
@@ -685,7 +693,8 @@ impl ChannelControlReplay {
             quiet: false,
             full_at: None,
             selected_groups: BTreeSet::new(),
-            previous_retry: None,
+            ordinary_at: None,
+            earliest_retry: None,
             at: tokio::time::Instant::now(),
             backoff: ChannelRecoveryBackoff::default(),
             pending_progress: FanoutProgress::Complete,
@@ -706,7 +715,7 @@ impl ChannelControlReplay {
         targets.first_relay = self
             .pending
             .get(group.as_bytes())
-            .copied()
+            .map(|pending| pending.first_relay)
             .unwrap_or_default();
         *targets.attempted.get_mut() = 0;
         *targets.completed.get_mut() = 0;
@@ -716,8 +725,31 @@ impl ChannelControlReplay {
         targets
     }
 
-    fn retain_targets(&mut self, group: ConversationId, targets: ControlReplayTargets) {
-        let next = self.pending.entry(*group.as_bytes()).or_default();
+    fn record_progress(
+        &mut self,
+        group: ConversationId,
+        targets: ControlReplayTargets,
+        progress: FanoutProgress,
+    ) {
+        self.pending_progress = self.pending_progress.combine(progress);
+        if progress == FanoutProgress::Complete {
+            self.pending.remove(group.as_bytes());
+            return;
+        }
+        let limited_until = (progress == FanoutProgress::Limited)
+            .then(|| tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL);
+        if let Some(at) = limited_until {
+            self.keep_retry(at);
+        }
+        self.retain_targets(group, targets).limited_until = limited_until;
+    }
+
+    fn retain_targets(
+        &mut self,
+        group: ConversationId,
+        targets: ControlReplayTargets,
+    ) -> &mut PendingControl {
+        let pending = self.pending.entry(*group.as_bytes()).or_default();
         // Only the first unfinished relay turn gets a guaranteed position.
         // A later turn may already be out of budget. Advancing all cursors
         // together could repeatedly skip the same recipient on every wrap.
@@ -727,7 +759,7 @@ impl ChannelControlReplay {
         {
             self.gave_priority = true;
             self.last_first_group = Some(*group.as_bytes());
-            *next = next.wrapping_add(1);
+            pending.first_relay = pending.first_relay.wrapping_add(1);
         }
         if self.targets.len() < ControlReplayTargets::GROUPS
             && !targets.members.is_empty()
@@ -735,9 +767,43 @@ impl ChannelControlReplay {
         {
             self.targets.insert(group, targets);
         }
+        pending
+    }
+
+    fn keep_retry(&mut self, at: tokio::time::Instant) {
+        self.earliest_retry = Some(self.earliest_retry.map_or(at, |old| old.min(at)));
+    }
+
+    fn ready(&mut self, group: ConversationId) -> bool {
+        let Some(pending) = self.pending.get_mut(group.as_bytes()) else {
+            return true;
+        };
+        // Fresh metadata, route and broad selections recheck even a limited
+        // group. A failure during that recheck must own its new retry.
+        if self.retrying && self.selected_groups.is_empty() {
+            let wait = match pending.limited_until {
+                Some(at) => (at > tokio::time::Instant::now()).then_some(at),
+                None => self.ordinary_at,
+            };
+            if let Some(at) = wait {
+                self.keep_retry(at);
+                return false;
+            }
+        }
+        pending.limited_until = None;
+        true
     }
 
     fn start_sweep(&mut self, upper: Option<[u8; 32]>) {
+        // Admit ordinary retries together, even if a limited group became due
+        // first and its sweep runs across the ordinary deadline.
+        if !self.retrying
+            || self
+                .ordinary_at
+                .is_some_and(|at| at <= tokio::time::Instant::now())
+        {
+            self.ordinary_at = None;
+        }
         self.upper = upper;
         self.gave_priority = false;
         self.after = self
@@ -786,6 +852,18 @@ impl ChannelControlReplay {
             _ => self.backoff.next_delay(0),
         }
     }
+    fn next_retry(&mut self, previous: Option<tokio::time::Instant>) -> tokio::time::Instant {
+        if let Some(at) = previous
+            && self.pending_progress == FanoutProgress::Complete
+        {
+            return at;
+        }
+        let next = tokio::time::Instant::now() + self.pending_delay();
+        if self.pending_progress != FanoutProgress::Limited {
+            self.ordinary_at = Some(self.ordinary_at.map_or(next, |old| old.min(next)));
+        }
+        previous.map_or(next, |at| at.min(next))
+    }
     fn preserve_full_deadline(&mut self, now: tokio::time::Instant) {
         if !self.active
             && let Some(full_at) = self.full_at
@@ -805,7 +883,7 @@ impl ChannelControlReplay {
             self.resweep = true;
         } else {
             self.selected_groups.clear();
-            self.previous_retry = None;
+            self.earliest_retry = None;
             self.retrying = false;
             self.at = tokio::time::Instant::now();
             self.quiet = false;
@@ -942,7 +1020,7 @@ impl ChannelControlInputs {
             if replay.at <= now {
                 return;
             }
-            replay.previous_retry = Some(replay.at);
+            replay.keep_retry(replay.at);
         } else {
             self.changed_groups.clear();
             return;
@@ -2423,6 +2501,11 @@ impl Node {
         let page_len = page.len();
         for (offset, channel) in page.into_iter().enumerate() {
             after = Some(*channel.as_bytes());
+            // Visit at most one page of IDs and advance past cooling groups
+            // before reading channel state or preparing any metadata.
+            if !replay.ready(channel) {
+                continue;
+            }
             // Do not retain a recipient/authority view while preparation awaits.
             if self
                 .channels
@@ -2477,12 +2560,7 @@ impl Node {
                         + progress.observation_offset(),
                     None,
                 );
-                replay.pending_progress = replay.pending_progress.combine(progress);
-                if progress != FanoutProgress::Complete {
-                    replay.retain_targets(channel, targets);
-                } else {
-                    replay.pending.remove(channel.as_bytes());
-                }
+                replay.record_progress(channel, targets, progress);
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     format!("channel_control_retry_distributed {channel:?}")
@@ -2500,7 +2578,7 @@ impl Node {
         }
         replay.active = false;
         replay.selected_groups.clear();
-        let previous_retry = replay.previous_retry.take();
+        let previous_retry = replay.earliest_retry.take();
         if std::mem::take(&mut replay.resweep) {
             // Do not acknowledge a notification received during the captured cut.
             replay.retrying = false;
@@ -2508,16 +2586,11 @@ impl Node {
             replay.quiet = false;
         } else if !replay.pending.is_empty() {
             replay.retrying = true;
-            replay.at = match previous_retry {
-                Some(at) if replay.pending_progress == FanoutProgress::Complete => at,
-                previous => {
-                    let next = tokio::time::Instant::now() + replay.pending_delay();
-                    previous.map_or(next, |at| at.min(next))
-                }
-            };
+            replay.at = replay.next_retry(previous_retry);
             replay.quiet = false;
         } else {
             replay.retrying = false;
+            replay.ordinary_at = None;
             replay.backoff.reset();
             replay.at = replay
                 .full_at
@@ -7031,7 +7104,7 @@ mod fanout_tests {
         let mut replay = ChannelControlReplay::new();
         let count = ControlReplayTargets::GROUPS + 1;
         for i in 0..count {
-            replay.pending.insert([i as u8; 32], 0);
+            replay.pending.entry([i as u8; 32]).or_default();
         }
         for round in 0..count * 3 {
             // Even a broad wake or a backoff as long as the hint TTL cannot
@@ -7121,6 +7194,99 @@ mod fanout_tests {
             result = quiet.accept() => { result.unwrap(); }
             _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("fresh replay stalled"),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_retry_targets_keep_limited_groups_parked_across_more_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let limited = node.create_channel("limited", Vec::new()).await.unwrap();
+        let active = node.create_channel("active", Vec::new()).await.unwrap();
+        let probe = control_retry_probe(&node);
+        let mut replay = ChannelControlReplay::new();
+        let now = tokio::time::Instant::now();
+        // Seed one page of cooling IDs plus two real groups. A retry must
+        // advance through the page without preparing a limited group.
+        for group in (0..32)
+            .map(|i| ConversationId::new([i; 32]))
+            .chain([limited])
+        {
+            let targets = replay.take_targets(group, &[]);
+            replay.record_progress(group, targets, FanoutProgress::Limited);
+        }
+        let targets = replay.take_targets(active, &[]);
+        replay.record_progress(active, targets, FanoutProgress::More);
+        let prior = replay.earliest_retry.take();
+        replay.at = replay.next_retry(prior);
+        replay.retrying = true;
+        assert_eq!(replay.at, now + Duration::from_millis(500));
+        tokio::time::advance(Duration::from_millis(500)).await;
+        for _ in 0..3 {
+            node.replay_channel_controls_turn(&mut replay).await;
+            if !replay.active {
+                break;
+            }
+        }
+        assert!(!replay.active);
+        assert_eq!(replay.pending.len(), 33);
+        assert_eq!(
+            *probe.groups.lock().unwrap(),
+            HashSet::from([format!("{active:?}")])
+        );
+        assert_eq!(replay.at, now + CHANNEL_RECOVERY_QUIET_INTERVAL);
+        assert_eq!(replay.backoff.idle_rounds, 0);
+
+        let mut inputs = ChannelControlInputs::new(&node);
+        inputs.changed_groups.insert(*limited.as_bytes());
+        inputs.apply_changes(&mut replay, false);
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert!(!replay.pending.contains_key(limited.as_bytes()));
+        assert!(
+            probe
+                .groups
+                .lock()
+                .unwrap()
+                .contains(&format!("{limited:?}"))
+        );
+        assert_eq!(replay.at, now + CHANNEL_RECOVERY_QUIET_INTERVAL);
+
+        tokio::time::advance(replay.at.duration_since(tokio::time::Instant::now())).await;
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert!(replay.pending.is_empty());
+        assert!(replay.quiet);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_retry_targets_limited_deadline_does_not_advance_failure_backoff() {
+        let limited = ConversationId::new([1; 32]);
+        let failed = ConversationId::new([2; 32]);
+        let mut replay = ChannelControlReplay::new();
+        let now = tokio::time::Instant::now();
+        let targets = replay.take_targets(limited, &[]);
+        replay.record_progress(limited, targets, FanoutProgress::Limited);
+        tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL - Duration::from_secs(1)).await;
+        let targets = replay.take_targets(failed, &[]);
+        replay.record_progress(failed, targets, FanoutProgress::Deferred);
+        let retry = tokio::time::Instant::now() + CHANNEL_RECOVERY_INTERVAL;
+        let prior = replay.earliest_retry.take();
+        assert_eq!(
+            replay.next_retry(prior),
+            now + CHANNEL_RECOVERY_QUIET_INTERVAL
+        );
+        tokio::time::advance(Duration::from_secs(1)).await;
+        replay.retrying = true;
+        replay.start_sweep(Some(*failed.as_bytes()));
+        assert!(replay.ready(limited));
+        assert!(!replay.ready(failed));
+        assert_eq!(replay.earliest_retry, Some(retry));
+        assert_eq!(replay.backoff.idle_rounds, 1);
+        // A shared invalidation bypasses both kinds of wait.
+        let targets = replay.take_targets(limited, &[]);
+        replay.record_progress(limited, targets, FanoutProgress::Limited);
+        replay.active = false;
+        replay.invalidate();
+        replay.start_sweep(Some(*failed.as_bytes()));
+        assert!(replay.ready(limited) && replay.ready(failed));
     }
 
     #[tokio::test(start_paused = true)]
@@ -8404,7 +8570,7 @@ mod fanout_tests {
         let due = now + Duration::from_secs(3);
         replay.full_at = Some(due);
         replay.at = now + CHANNEL_RECOVERY_QUIET_INTERVAL;
-        replay.pending.insert([1; 32], 0);
+        replay.pending.entry([1; 32]).or_default();
         replay.retrying = true;
         replay.preserve_full_deadline(now);
         assert_eq!(replay.at, due);
@@ -8422,7 +8588,7 @@ mod fanout_tests {
         let node = control_retry_node(dir.path());
         let mut inputs = ChannelControlInputs::new(&node);
         let mut replay = ChannelControlReplay::new();
-        replay.pending.insert([1; 32], 0);
+        replay.pending.entry([1; 32]).or_default();
         replay.retrying = true;
         let due = tokio::time::Instant::now() + Duration::from_secs(30);
         replay.at = due;
@@ -8434,7 +8600,10 @@ mod fanout_tests {
         inputs.apply_changes(&mut replay, false);
         assert_eq!(replay.selected_groups, BTreeSet::from([[2; 32]]));
         node.replay_channel_controls_turn(&mut replay).await;
-        assert_eq!(replay.pending, BTreeMap::from([([1; 32], 0)]));
+        assert_eq!(
+            replay.pending,
+            BTreeMap::from([([1; 32], PendingControl::default())])
+        );
         assert_eq!(replay.at, due);
         assert_eq!(replay.backoff.idle_rounds, 0);
         // A retained change behind the cursor must survive an active turn.

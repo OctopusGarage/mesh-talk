@@ -363,9 +363,10 @@ impl PostOfficeDrainSchedule {
             self.primary = None;
         }
         self.due.retain(|(candidate, _)| candidate != &key);
-        // A dirty active exchange needs an immediate follow-up. A turn
-        // without any attributable scope keeps its ordinary retry deadline.
-        if source_changed && result.is_some() {
+        // Only a completed pass can become quiet on an outdated observation.
+        // A broad source wake cannot bypass the retry interval after a local
+        // deferral, a failed pass or an empty scope.
+        if source_changed && result == Some(true) {
             return;
         }
         if self.due.len() >= MAX_DRAIN_DUE_ENTRIES {
@@ -5077,17 +5078,24 @@ mod post_office_drain_schedule_tests {
         let dir = tempfile::tempdir().unwrap();
         let node = node(dir.path());
         let candidates = candidates(&node, 1);
-        let mut schedule = PostOfficeDrainSchedule::default();
         let key = candidates[0].0.clone();
         let now = tokio::time::Instant::now();
+        let due = now + POST_OFFICE_DRAIN_INTERVAL;
+        let mut moved = candidates[0].1.clone();
+        moved.routes[0].addr.set_ip("127.0.0.2".parse().unwrap());
+        moved.addr = moved.routes[0].addr;
+        let relocated = [(node.drain_key(&moved), moved)];
 
-        schedule.completed(key.clone(), None, true, now);
-        assert!(schedule.select(&candidates, &[], now).is_none());
-        assert_eq!(
-            schedule.select(&candidates, &[], now + POST_OFFICE_DRAIN_INTERVAL),
-            Some(0)
-        );
+        for (result, dirty) in [(None, true), (Some(false), true), (Some(true), false)] {
+            let mut schedule = PostOfficeDrainSchedule::default();
+            schedule.completed(key.clone(), result, dirty, now);
+            assert!(schedule.select(&candidates, &[], now).is_none());
+            assert_eq!(schedule.next_wake(&candidates, &[], now), due);
+            assert_eq!(schedule.select(&relocated, &[], now), Some(0));
+            assert_eq!(schedule.select(&candidates, &[], due), Some(0));
+        }
 
+        let mut schedule = PostOfficeDrainSchedule::default();
         schedule.completed(key, Some(true), true, now);
         assert_eq!(schedule.select(&candidates, &[], now), Some(0));
     }

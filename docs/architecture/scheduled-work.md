@@ -120,6 +120,14 @@ only change the order of the current list. Neither a delivery ACK
 nor authority comes from these hints. Explicit confirmation and account
 fanout are independent. Exercise `control_retry_targets_`.
 
+Retain a deadline beside the rotation offset when a group reaches its
+five-minute limit. A different group's 500 ms continuation may visit the
+pending ID, but must skip the group before reading its state or preparing
+metadata. Carry the earliest skipped deadline across pages and wraparound.
+Keep the ordinary failure or capacity retry independent. A fresh scoped
+selection can revisit that group immediately, and shared invalidation can
+revisit all groups. Remove the deadline with the pending entry.
+
 For a roster-only change, compare ordinary device routes by both public keys.
 Classify the observed change even if a maintenance or availability notification
 arrives first. All three subscribers advance the same route snapshot.
@@ -148,6 +156,12 @@ A broad local mailbox source hint can
 unblock an unresolved parent, so the mailbox owner coalesces it for one second
 without extending the first deadline. An arriving relay change and explicit
 network or permission invalidation still use their existing immediate paths.
+If the source changes during a successful drain, recheck immediately.
+An empty, failed or locally deferred pass keeps its three-second retry
+deadline for the same relay binding even when a source hint arrives during
+the pass. A new endpoint remains independently eligible. Exercise
+`post_office_drain_schedule_tests`.
+
 For channel custody, compare canonical routes, lease transitions, signed
 roster metadata epoch, custody revision and sharing state before requesting
 a blocking projection read on a roster wake. Keep one pre-read hint after
