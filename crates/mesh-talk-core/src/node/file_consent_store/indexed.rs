@@ -146,6 +146,26 @@ fn body(event: &Event) -> Result<Vec<u8>, LogError> {
     }
     bincode::serialize(event).map_err(|e| LogError::Serialization(e.to_string()))
 }
+/// Signature evidence for one immutable event. This grants no permission to
+/// write or acknowledge the control, and never survives the synchronous call.
+pub(in crate::node) struct SignedControl<'a> {
+    event: &'a Event,
+    decision: Decision,
+}
+
+impl<'a> SignedControl<'a> {
+    pub(in crate::node) fn open(event: &'a Event) -> Option<Self> {
+        Some(Self {
+            event,
+            decision: Decision::open(event)?,
+        })
+    }
+
+    pub(in crate::node) fn decision(&self) -> &Decision {
+        &self.decision
+    }
+}
+
 fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Result<(), LogError> {
     initialize_on(c, account)?;
     let (event, published, direct) = match record {
@@ -156,7 +176,21 @@ fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Resu
         Record::Received(event) => (event, false, false),
         Record::ReceivedDirect(event) => (event, false, true),
     };
-    let payload = Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+    let control =
+        SignedControl::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+    apply_signed_on(c, account, &control, published, direct, limit)
+}
+
+fn apply_signed_on(
+    c: &Connection,
+    account: &str,
+    control: &SignedControl<'_>,
+    published: bool,
+    direct: bool,
+    limit: usize,
+) -> Result<(), LogError> {
+    let event = control.event;
+    let payload = control.decision();
     let sequence = event.seq.to_be_bytes();
     let old: Option<Vec<u8>> = if published {
         c.query_row(
@@ -178,7 +212,7 @@ fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Resu
                 limit,
             )?;
         }
-        let bytes = body(&event)?;
+        let bytes = body(event)?;
         if published {
             c.execute("INSERT INTO file_consent_published VALUES(?1,?2,?3,?4,?5,NULL,NULL) ON CONFLICT(account,manifest) DO UPDATE SET sequence=excluded.sequence,event=excluded.event,body=excluded.body",params![account,payload.manifest.as_bytes().as_slice(),sequence.as_slice(),event.id.as_bytes().as_slice(),bytes])?;
         } else {
@@ -240,12 +274,16 @@ pub(crate) struct IndexedFileConsentStore {
     #[cfg(test)]
     pub(in crate::node) remote_decision_reads: std::cell::Cell<usize>,
     #[cfg(test)]
+    pub(in crate::node) admission_batches: std::cell::Cell<usize>,
+    #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
 pub(in crate::node) struct ReceivedDecision {
     pub event: EventId,
     pub decision: Decision,
 }
+
+pub(in crate::node) type DecisionSnapshot = Result<Option<(EventId, Decision)>, LogError>;
 
 impl IndexedFileConsentStore {
     fn decode_control(
@@ -470,6 +508,8 @@ impl IndexedFileConsentStore {
             #[cfg(test)]
             remote_decision_reads: Default::default(),
             #[cfg(test)]
+            admission_batches: Default::default(),
+            #[cfg(test)]
             decision_snapshot_reads: Default::default(),
         };
         store.capture(true)?;
@@ -596,8 +636,8 @@ impl IndexedFileConsentStore {
         policy_generation: u64,
         action_sequence: u64,
     ) -> Result<(), LogError> {
-        let payload =
-            Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+        let control =
+            SignedControl::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
         self.check_write()?;
         self.source.profile().database().transaction(|c| {
             let owner = self.check_on(c)?;
@@ -607,8 +647,9 @@ impl IndexedFileConsentStore {
             if current != policy_generation {
                 return Err(invalid("attachment policy changed before consent publication"));
             }
-            apply_on(c, &account, Record::Published(event), self.limit)?;
-            c.execute("UPDATE file_consent_published SET session=?3,generation=?4 WHERE account=?1 AND manifest=?2", params![account, payload.manifest.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice(), action_sequence.to_be_bytes().as_slice()])?;
+            initialize_on(c, &account)?;
+            apply_signed_on(c, &account, &control, true, false, self.limit)?;
+            c.execute("UPDATE file_consent_published SET session=?3,generation=?4 WHERE account=?1 AND manifest=?2", params![account, control.decision().manifest.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice(), action_sequence.to_be_bytes().as_slice()])?;
             Ok(())
         })
     }
@@ -691,13 +732,13 @@ impl IndexedFileConsentStore {
             Ok(decision)
         })
     }
-    fn received_decoded_on(
+    fn received_body_on(
         &self,
         c: &Connection,
         account: &str,
         id: EventId,
         recipient: &[u8; 32],
-    ) -> Result<Option<(Event, Decision)>, LogError> {
+    ) -> Result<Option<Vec<u8>>, LogError> {
         let bytes: Option<Vec<u8>> = c
             .prepare_cached(
                 "SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END
@@ -708,6 +749,16 @@ impl IndexedFileConsentStore {
                 |r| r.get(0),
             )
             .optional()?;
+        Ok(bytes)
+    }
+    fn received_decoded_on(
+        &self,
+        c: &Connection,
+        account: &str,
+        id: EventId,
+        recipient: &[u8; 32],
+    ) -> Result<Option<(Event, Decision)>, LogError> {
+        let bytes = self.received_body_on(c, account, id, recipient)?;
         bytes
             .map(|bytes| self.decode_control(&bytes, id, Some(recipient)))
             .transpose()
@@ -746,22 +797,82 @@ impl IndexedFileConsentStore {
         self.decision_snapshot_reads
             .set(self.decision_snapshot_reads.get() + 1);
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c| {
-            let decoded = self.received_decoded_on(
+        let body = self.source.profile().database().read(|c| {
+            self.received_body_on(
                 c,
                 &self.check_on(c)?.namespace(),
                 id,
                 &recipient.ed25519_pub,
-            )?;
-            if decoded
-                .as_ref()
-                .is_some_and(|(_, decision)| decision.recipient != *recipient)
-            {
-                return Err(invalid("indexed file consent recipient binding changed"));
-            }
-            Ok(decoded.map(|(event, decision)| (event.id, decision)))
-        })
+            )
+        })?;
+        self.decode_snapshot(body, id, recipient)
     }
+
+    fn decode_snapshot(
+        &self,
+        body: Option<Vec<u8>>,
+        id: EventId,
+        recipient: &PublicIdentity,
+    ) -> DecisionSnapshot {
+        let Some(body) = body else { return Ok(None) };
+        let (event, decision) = self.decode_control(&body, id, Some(&recipient.ed25519_pub))?;
+        if decision.recipient != *recipient {
+            return Err(invalid("indexed file consent recipient binding changed"));
+        }
+        Ok(Some((event.id, decision)))
+    }
+
+    pub(in crate::node) const ADMISSION_BATCH: usize = 16;
+
+    #[track_caller]
+    pub(in crate::node) fn admission_snapshots(
+        &self,
+        id: EventId,
+        recipients: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        self.admission_page(&[id], recipients)
+    }
+
+    /// Read at most 32 KiB of signed bodies in manifest order, then recipient
+    /// order. Keep errors at their original positions so a bad later row cannot
+    /// starve an earlier job. Verify only after releasing the database guard.
+    #[track_caller]
+    pub(in crate::node) fn admission_page(
+        &self,
+        manifests: &[EventId],
+        recipients: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        let count = manifests.len().saturating_mul(recipients.len());
+        if count > Self::ADMISSION_BATCH {
+            return Err(invalid("oversized file consent admission batch"));
+        }
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        {
+            self.admission_batches.set(self.admission_batches.get() + 1);
+            self.decision_snapshot_reads
+                .set(self.decision_snapshot_reads.get() + count);
+        }
+        self.source.check_barrier()?;
+        let bodies = self.source.profile().database().read(|c| {
+            let account = self.check_on(c)?.namespace();
+            let mut bodies = Vec::with_capacity(count);
+            for &id in manifests {
+                for peer in recipients {
+                    let body = self.received_body_on(c, &account, id, &peer.ed25519_pub);
+                    bodies.push((id, peer, body));
+                }
+            }
+            Ok(bodies)
+        })?;
+        Ok(bodies
+            .into_iter()
+            .map(|(id, peer, body)| self.decode_snapshot(body?, id, peer))
+            .collect())
+    }
+
     pub(in crate::node) fn received_decisions_page(
         &self,
         manifest: EventId,
@@ -818,6 +929,7 @@ impl IndexedFileConsentStore {
             }
         })
     }
+    #[cfg(test)]
     pub(crate) fn received_control(&self, id: EventId) -> Result<Option<Event>, LogError> {
         Ok(self.unique_received_decision(id)?.map(|(event, _)| event))
     }
@@ -837,21 +949,58 @@ impl IndexedFileConsentStore {
             )
         })
     }
+    #[cfg(test)]
     pub(crate) fn receive_control(&mut self, event: Event) -> Result<bool, LogError> {
-        self.receive(event, false)
+        self.receive(&event, false)
     }
+    #[cfg(test)]
     pub(crate) fn receive_direct_control(&mut self, event: Event) -> Result<bool, LogError> {
-        self.receive(event, true)
+        self.receive(&event, true)
+    }
+    #[cfg(test)]
+    fn receive(&mut self, event: &Event, direct: bool) -> Result<bool, LogError> {
+        let control =
+            SignedControl::open(event).ok_or_else(|| invalid("invalid file consent control"))?;
+        if !direct && !self.relay_control_needed(&control)? {
+            return Ok(false);
+        }
+        self.commit_received_control(&control, direct)
+    }
+
+    /// Only a negative result is conclusive. Release both the database and
+    /// consent guards before checking the group offer or a delivery card.
+    pub(in crate::node) fn relay_control_needed(
+        &self,
+        control: &SignedControl<'_>,
+    ) -> Result<bool, LogError> {
+        self.source
+            .profile()
+            .database()
+            .read(|c| self.receive_changes_on(c, control, false))
     }
     fn receive_changes_on(
         &self,
         c: &Connection,
-        event: &Event,
-        payload: &Decision,
+        control: &SignedControl<'_>,
         direct: bool,
     ) -> Result<bool, LogError> {
+        let event = control.event;
+        let payload = control.decision();
         let account = self.check_on(c)?.namespace();
-        let old:Option<(Vec<u8>,Vec<u8>)>=c.query_row("SELECT sequence,event FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",params![account,payload.manifest.as_bytes().as_slice(),payload.recipient.ed25519_pub.as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let old: Option<(Vec<u8>, Vec<u8>)> = c
+            .prepare_cached(
+                "SELECT sequence,event FROM file_consent_received
+                 WHERE account=?1 AND manifest=?2 AND recipient=?3",
+            )?
+            .query_row(
+                params![
+                    account,
+                    payload.manifest.as_bytes().as_slice(),
+                    payload.recipient.ed25519_pub.as_slice(),
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
         if let Some((sequence, id)) = old {
             if sequence.as_slice() > event.seq.to_be_bytes().as_slice()
                 || (!direct && sequence.as_slice() == event.seq.to_be_bytes().as_slice())
@@ -868,33 +1017,30 @@ impl IndexedFileConsentStore {
         }
         Ok(true)
     }
-    fn receive(&mut self, event: Event, direct: bool) -> Result<bool, LogError> {
-        let payload =
-            Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
-        if !self
-            .source
-            .profile()
-            .database()
-            .read(|c| self.receive_changes_on(c, &event, &payload, direct))?
+    pub(in crate::node) fn commit_received_control(
+        &mut self,
+        control: &SignedControl<'_>,
+        direct: bool,
+    ) -> Result<bool, LogError> {
+        // A direct answer can supersede an observation at the same sequence.
+        // Keep its original check after eligibility, under the consent lock.
+        if direct
+            && !self
+                .source
+                .profile()
+                .database()
+                .read(|c| self.receive_changes_on(c, control, true))?
         {
             return Ok(false);
         }
         self.check_write()?;
         self.source.profile().database().transaction(|c| {
-            if !self.receive_changes_on(c, &event, &payload, direct)? {
+            if !self.receive_changes_on(c, control, direct)? {
                 return Ok(false);
             }
             let account = self.check_on(c)?.namespace();
-            apply_on(
-                c,
-                &account,
-                if direct {
-                    Record::ReceivedDirect(event)
-                } else {
-                    Record::Received(event)
-                },
-                self.limit,
-            )?;
+            initialize_on(c, &account)?;
+            apply_signed_on(c, &account, control, false, direct, self.limit)?;
             Ok(true)
         })
     }
@@ -1167,14 +1313,22 @@ mod tests {
 
     #[test]
     fn consent_publication_reads_each_offer_once_and_rejects_missing_action() {
+        use crate::node::file_consent::signature_observations;
+
         let (_directory, node, sender) = consent_offer_fixture(8);
         let offers = node.file_consent_offers(&sender.public()).unwrap();
         assert_eq!(offers.len(), 8);
         let prepare = || node.file_consent_controls(&sender.public(), &offers, false);
         let take_reads = || node.file_consent.lock().unwrap().publication_reads.take();
         take_reads();
+        signature_observations::reset();
         let first = prepare().unwrap();
         assert_eq!(first.len(), offers.len());
+        assert_eq!(
+            signature_observations::count(),
+            offers.len(),
+            "verify each new immutable control once, outside the write transaction"
+        );
         assert_eq!(take_reads(), offers.len());
         assert_eq!(prepare().unwrap(), first);
         assert_eq!(take_reads(), offers.len());
@@ -1200,26 +1354,55 @@ mod tests {
         let offers = node.file_consent_offers(&sender.public()).unwrap();
         assert_eq!(offers.len(), 8);
         let mut policy = node.attachment_consent.lock().unwrap();
+        use crate::node::attachment_consent::ReceiveClass::{Attachment, Automatic, Video};
+        use ReceiveDecision::{Accepted, Declined, Pending};
+        let contact = "b".repeat(32);
         let before = READ_GUARDS.get();
         for &(file, _) in &offers {
             policy.generation().unwrap();
             assert_eq!(policy.file_decision(file).unwrap(), None);
         }
         assert_eq!(READ_GUARDS.get() - before, 2 * offers.len());
-        let before = READ_GUARDS.get();
-        for &(file, _) in &offers {
-            assert_eq!(policy.publication_policy(file).unwrap().explicit, None);
+
+        // Count the complete decision, including any default or contact rule.
+        for class in [Attachment, Video, Automatic] {
+            let before = READ_GUARDS.get();
+            for &(file, _) in &offers {
+                let result = policy.publication_policy(file, class, &contact).unwrap();
+                assert_eq!(result.decision, Accepted);
+                assert_eq!(result.action_sequence, 0);
+            }
+            assert_eq!(READ_GUARDS.get() - before, offers.len());
         }
-        assert_eq!(READ_GUARDS.get() - before, offers.len());
         let (file, event) = offers[0];
+        let check = |policy: &crate::node::attachment_consent::IndexedAttachmentConsent,
+                     class,
+                     expected| {
+            let generation = policy.generation().unwrap();
+            let before = READ_GUARDS.get();
+            let snapshot = policy.publication_policy(file, class, &contact).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(snapshot.generation, generation);
+            assert_eq!(snapshot.decision, expected);
+            snapshot.action_sequence
+        };
+        policy.set_contact_auto(&contact, Some(false)).unwrap();
+        check(&policy, Attachment, Pending);
+        check(&policy, Video, Pending);
+        policy.set_global_auto(false).unwrap();
+        policy.set_contact_auto(&contact, Some(true)).unwrap();
+        check(&policy, Attachment, Accepted);
+        drop(policy);
+        node.set_video_auto(false).unwrap();
+        let mut policy = node.attachment_consent.lock().unwrap();
+        check(&policy, Video, Pending);
         for accept in [true, false] {
             policy.decide(event, accept).unwrap();
-            let expected = policy.generation().unwrap();
-            let before = READ_GUARDS.get();
-            let snapshot = policy.publication_policy(file).unwrap();
-            assert_eq!(READ_GUARDS.get() - before, 1);
-            assert_eq!(snapshot.generation, expected);
-            assert_eq!(snapshot.explicit.unwrap().0, accept);
+            let expected = if accept { Accepted } else { Declined };
+            let sequence = u64::try_from(policy.decision(event).unwrap().unwrap().1).unwrap();
+            assert_eq!(check(&policy, Attachment, expected), sequence);
+            assert_eq!(check(&policy, Video, expected), sequence);
+            assert_eq!(check(&policy, Automatic, Accepted), sequence);
         }
     }
 
@@ -2017,6 +2200,32 @@ mod tests {
         );
     }
     #[test]
+    fn relay_consent_rechecks_sequence_after_offer_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = IndexedFileConsentStore::open(&root.path().join("controls"), "pw").unwrap();
+        let recipient = DeviceIdentity::generate();
+        let mut decision = payload(&recipient, 1);
+        let event = decision.event(&recipient, 1).unwrap();
+        let candidate = SignedControl::open(&event).unwrap();
+        assert!(store.relay_control_needed(&candidate).unwrap());
+
+        // Another reader received a newer answer during unlocked eligibility work.
+        decision.decision = ReceiveDecision::Declined;
+        let newer = decision.event(&recipient, 2).unwrap();
+        assert!(store.receive_control(newer.clone()).unwrap());
+        assert!(!store.commit_received_control(&candidate, false).unwrap());
+        assert!(!store.relay_control_needed(&candidate).unwrap());
+        assert_eq!(
+            store.received_control(decision.manifest).unwrap(),
+            Some(newer)
+        );
+        assert_eq!(
+            store.remote_decision(decision.manifest).unwrap(),
+            Some(ReceiveDecision::Declined)
+        );
+    }
+
+    #[test]
     fn indexed_file_consent_rolls_back_control_and_quota_on_decision_failure() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("controls");
@@ -2083,6 +2292,26 @@ mod tests {
         }
         expected.sort_by_key(|receipt| receipt.recipient.ed25519_pub);
         let manifest = EventId::new([1; 32]);
+        use crate::storage::database::observations::READ_GUARDS;
+        let mut peers: Vec<_> = expected.iter().map(|d| d.recipient.clone()).collect();
+        assert!(store.admission_snapshots(manifest, &peers).is_err());
+        peers.truncate(16);
+        peers.reverse();
+        let before = READ_GUARDS.get();
+        let snapshots = store.admission_snapshots(manifest, &peers).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert!(
+            snapshots
+                .into_iter()
+                .map(|s| s.unwrap().unwrap().1)
+                .eq(expected[..16].iter().rev().cloned())
+        );
+        peers[1].x25519_pub[0] ^= 1;
+        peers[2] = DeviceIdentity::generate().public();
+        let snapshots = store.admission_snapshots(manifest, &peers).unwrap();
+        assert!(matches!(snapshots[0], Ok(Some(_))));
+        assert!(snapshots[1].is_err());
+        assert!(matches!(snapshots[2], Ok(None)));
         let (first, next) = store.received_decisions_page(manifest, None).unwrap();
         assert!(
             first
@@ -2098,6 +2327,54 @@ mod tests {
                 .eq(expected[16..].iter().cloned())
         );
         assert!(end.is_none());
+    }
+
+    #[test]
+    fn admission_page_bounds_pairs_and_isolates_errors_in_manifest_order() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("controls");
+        let mut store = IndexedFileConsentStore::open(&path, "pw").unwrap();
+        let first = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let peers = [first.public(), second.public()];
+        let manifests = [2, 1, 3, 4, 5, 6, 7, 8, 9].map(|n| EventId::new([n; 32]));
+        let mut save = |recipient: &DeviceIdentity, number| {
+            let decision = payload(recipient, number);
+            let event = decision.event(recipient, 1).unwrap();
+            let id = event.id;
+            assert!(store.receive_control(event).unwrap());
+            Some((id, decision))
+        };
+        let expected = [None, save(&second, 2), save(&first, 1), save(&second, 1)];
+
+        let before = READ_GUARDS.get();
+        assert!(store.admission_page(&manifests, &peers).is_err());
+        assert_eq!(READ_GUARDS.get(), before);
+        let page = store.admission_page(&manifests[..8], &peers).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(store.admission_batches.get(), 1);
+        assert_eq!(store.decision_snapshot_reads.get(), 16);
+        assert_eq!(page.len(), 16);
+        assert!(page[4..].iter().all(|row| matches!(row, Ok(None))));
+        assert!(page.into_iter().take(4).map(Result::unwrap).eq(expected));
+
+        let mut changed = peers.clone();
+        changed[1].x25519_pub[0] ^= 1;
+        let page = store.admission_page(&manifests[..2], &changed).unwrap();
+        assert!(matches!(page[0], Ok(None)));
+        assert!(page[1].is_err());
+        assert!(matches!(page[2], Ok(Some(_))));
+        assert!(page[3].is_err());
+
+        // An empty product needs no source. Every nonempty page must reopen it.
+        std::fs::remove_file(&path).unwrap();
+        let before = READ_GUARDS.get();
+        assert!(store.admission_page(&[], &peers).unwrap().is_empty());
+        assert!(store.admission_page(&manifests, &[]).unwrap().is_empty());
+        assert!(store.admission_page(&manifests[..2], &peers).is_err());
+        assert_eq!(READ_GUARDS.get(), before);
     }
 
     #[test]

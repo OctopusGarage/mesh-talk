@@ -62,6 +62,26 @@ any earlier retry for other groups. When the metadata receiver lags, a
 page overflows or the observed route also changes, admit a broad replay.
 A narrow pass cannot acknowledge deferred roster work.
 
+On ordinary retries of an unfinished group, skip only completed legs of
+the same replay. Match the whole ordered device list by both public keys.
+A completed direct turn without rejections suppresses only that direct peer.
+Successful publication suppresses only that recipient’s relay round.
+Renew neither hint on retry. Drop both on a fresh group selection, broad
+invalidation, changed list, completion or after 60 seconds. Reclaim expired
+entries on the next sweep. Retain at most 32 groups of at most 32 devices
+each, with two bitsets per group. Overflow falls back to ordinary dispatch
+under the same worker allowance.
+
+Keep the rotation order independent of these hints. Start the next broad
+or pending sweep after the first unfinished group that attempted relay work,
+then wrap once within the captured upper bound. Advance only that group's
+numeric recipient offset. Advancing all groups together can repeatedly
+skip the same member when an earlier group consumes the entire window.
+Keep one offset per pending group until it leaves the pending set. It can
+only change the order of the current list. Neither a delivery ACK
+nor authority comes from these hints. Explicit confirmation and account
+fanout are independent. Exercise `control_retry_targets_`.
+
 For a roster-only change, compare ordinary device routes by both public keys.
 Match additions, changes, removals and renewed leases against the current
 control recipients, including invitees and retained departure targets.
@@ -102,6 +122,15 @@ Network changes, lagged metadata, failed selection or queue overflow retain
 broad repair. A newly started full sweep consumes older roster hints.
 
 ## Desktop identity recovery
+
+The main window starts hidden. Track successful native show and hide operations
+independently of focus. While hidden, consume scoped roster renewals without
+arming a timer or sending a WebView event. Check again under current session
+authority before dispatch since a hide can occur during either wait. Restore
+reads the current roster through activation. No queue of missed renewals is
+needed. In `roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch`,
+30 hidden renewals and one interrupted batch emit zero events. A fresh renewal
+after each show reaches the renderer. Runtime retirement still ends the watch.
 
 The desktop host batches roster changes for one second. For the scoped
 presentation event, an unfocused main window also spaces emissions at least
@@ -147,7 +176,7 @@ Healthy sessions have no additional periodic work.
 | Refresh from a native event with a sparse safety check | [Network cost observer](../../src-tauri/src/network_cost/mod.rs) | Native inputs may be missed or unavailable. The Linux and Windows adapter serializes the initial query, change-triggered queries and five-minute repair. macOS uses its native callback path. |
 | Project an account nickname into desktop credentials | [Account profile commit watch](../../crates/mesh-talk-core/src/node/account_profile_data/indexed.rs) and [Host runtime projection](../../src-tauri/src/runtime_bootstrap.rs) | The signed own-account profile is authoritative. Reconcile once on installation and wake on committed changes. Failed reads or credential writes retry after 500 ms. A five-minute repair deadline covers missed work. |
 | Reconcile private account access across linked devices | [Account access worker](../../crates/mesh-talk-core/src/node/account_access.rs) and [linked-device store](../../crates/mesh-talk-core/src/node/account_devices.rs) | Subscribe before the initial scan. Park without a timer when no certified sibling has an observed route. A committed certificate or a roster change can add eligible work. While a route exists, retain the worker's existing policy reconciliation and retry fences. |
-| Resume pending attachment downloads | [Participant receive worker](../../crates/mesh-talk-core/src/node/participant_runtime.rs) | Subscribe before each pass. Observe the download demand generation before work. When it changes and a download remains pending after the pass, advance one repair to 500 ms. Progress alone cannot renew it. A direct route recovery can interrupt backoff for pending work even when the address and visible presence are unchanged. Coalesce recoveries during a pass and reuse the roster’s one-minute per-device cooldown. Empty queues ignore this signal. Recheck consent and eligible sources on the next ordinary turn. |
+| Resume pending attachment downloads | [Participant receive worker](../../crates/mesh-talk-core/src/node/participant_runtime.rs) | Subscribe before each pass. Observe the download demand generation before work. When it changes and a download remains pending after the pass, advance one repair to 500 ms. Progress alone cannot renew it. A direct route recovery can interrupt backoff for pending work even when the address and visible presence are unchanged. Coalesce recoveries during a pass and reuse the roster’s one-minute per-device cooldown. Empty queues ignore this signal. Recheck consent and eligible sources on the next ordinary turn. For cached media outside short custody, the first unchanged background attempt allows a retry after 500 ms. Further unchanged attempts allow one retry per file and peer per minute on existing wakes. The bounded delivery retry schedule never extends a deadline on a skip. Explicit pulls bypass these hints. |
 | Retry explicit group files and invitation assets | [Account local maintenance](../../crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs) | Select up to 128 durable candidates per page. A cooldown skip arms the earliest local deadline independently of optional attachment history. Recheck the journal and both shared worker slots on wake. A worker release requests another scan. Ordinary failures back off from ten seconds to five minutes. A retryable stream closure on the first failure shortens only the first delay to 500 ms and counts toward that backoff. On local socket pressure, retry once after 500 ms per worker key, then every ten seconds until recovery or route replacement. Local pressure never increases the failure count. |
 | Watch authorized desktop mailboxes | [Participant mailbox owner](../../crates/mesh-talk-core/src/node/public_mailbox.rs) | Start only for a configured receive grant. One pending bit per office and correspondent drives one page consumer per office. Allow four offices and four sockets total. A single writer shares a 60-second deadline across eligible offices, ranking by passive two-minute health samples without polling. Reconcile on startup, socket readiness, scope change, network restoration or a matching open conversation. Up to four sockets ping after 25 seconds and require a pong within 10 seconds. Retry disconnected groups on a five-second doubling schedule capped at 60 seconds, subtracting up to 999 ms of jitter. Omit denied mailbox challenges. A fully denied group waits for a policy or network change. Read one checkpoint on first use and save at most once per nonempty page. Retire listeners on policy change and stop all work with the participant. |
 | Schedule retries for delivery | [Core delivery retry owner](../../crates/mesh-talk-core/src/node/delivery_retry.rs) and [file delivery scheduler](../../crates/mesh-talk-core/src/node/delivery_runtime.rs) | First acceptance admits one send per destination. A clean incomplete direct exchange may return that exact event to ordinary admission for one additional four-turn payload batch. A direct durable Have permits one four-turn receipt-only batch. Neither batch can rearm itself. A partial speculative receipt pull cannot admit another payload. New direct demand takes priority over queued continuations. Pending account text envelopes without confirmed mailbox custody also admit mailbox-only recovery when a permitted office returns or a retry deadline expires. The delivery owner admits up to 16 references per batch, starting at three seconds and doubling to one minute. Exact custody, cancellation or delivery retires that destination’s deadline. A sibling device’s confirmation preserves the remaining recipient devices’ mailbox retries; reopening reconstructs eligible pending work from the outbox. A later verified recipient online transition admits retained messages up to ten days old, in pages of 16 destination references. For account DMs, seek pending logical IDs by recipient account and send time. Prepare at most one missing device envelope per worker turn under the existing delivery journal, preserving the original logical ID. A changed or freshly recovered direct endpoint, recovered authentication and an online desktop DM opening each admit the newest 16 outstanding device references within that window, with separate one-minute cooldowns per live device. Only the latest foreground hint waits for the existing pull lane. Recheck public presence and existing verified or bridged pull authority before reconciling that peer. Opening a DM gives no new authority. Window focus, timer repair and uninterrupted heartbeats do not rearm those messages. A brief cross-network gap preserves [participant continuity](../network-design-reference.md#person-presence-contract). Late signed receipts remain eligible. Keep its destination keys, retry eligibility, worker limits and durable progress with that owner. After an empty successful scan with no admitted file/control work and no verified or bridged pull demand, rely on accepted-work and route signals with a five-minute repair deadline. Errors retain the normal recovery pace. |
@@ -262,11 +291,25 @@ Retiring a registration cancels its pending wake. In-flight native
 reads retain their original admission and authority checks. Use `startTrackedRead`
 when a shared key or serial reader needs both the UI result and native settlement.
 Window activation batches deadline changes across all participating readers.
+Replace a durable recovery deadline only when the visible activation is
+delivered. Hiding the window, receiving focus while hidden or retiring a
+queued activation must leave other recovery deadlines intact.
 The scheduler regression measures one deadline scan and one timer rearm for a
 focus transition with 10, 100 and 500 active registrations. Serial readers
 coalesce foreground hints in one turn and while serving an activation. A business
 invalidation during that read still requests a follow-up. Hidden attachment views
-defer file and document checks until presentation resumes.
+defer file and document checks until presentation resumes. Check visibility
+at mounting, invalidation, page boundaries and before media fallback reads.
+Only active automatic downloads retain background status demand for their
+own IDs. Explicit save checks are independent. Keep one watcher slot through
+native settlement, including after a UI deadline, then serve one pending wake.
+Focus and visibility share the existing foreground reception catch-up. A real
+incoming-message notification still wakes reception independently.
+When a live message only changes the displayed history, retain one refresh
+for the current account, runtime and conversation until activation. Check
+visibility again when a queued read reaches the front. Preserve outstanding
+send reconciliation, explicit navigation, inbox, unread and receipt work.
+Linked avatar hints can wait for the activation digest check.
 
 ## Mobile conversation replies
 

@@ -417,7 +417,7 @@ pub fn run_tauri_configured(
                 }
             }
         })
-        .manage(crate::window_visibility::MainFocus::default())
+        .manage(crate::window_visibility::MainPresentation::default())
         .manage(crate::window_visibility::InitialPresentation::new(
             !std::env::args().any(|argument| argument == "--hidden"),
         ))

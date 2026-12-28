@@ -1,7 +1,7 @@
 //! Exact file-offer decisions transported inside encrypted peer sessions and pairwise mailboxes.
 //! These signed controls never enter the public event projection or chat history.
 
-use super::{Node, ReceiveDecision};
+use super::{Node, ReceiveDecision, file_consent_store::SignedControl};
 use crate::eventlog::{ConversationId, Event, EventId, EventKind, LogError};
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use bincode::Options;
@@ -157,8 +157,15 @@ impl Decision {
 /// An absent result is unqualified; only this explicit pending branch proves
 /// that a background publication currently owes no control.
 pub(in crate::node) enum ConsentControlOutcome {
-    Prepared(Event),
+    // These IDs come from the exact signed decision checked at publication.
+    Prepared(Event, (ConversationId, EventId)),
     PendingNoPublishedControl(ConversationId, EventId),
+}
+
+#[derive(Clone, Copy)]
+enum ConsentSelection {
+    Batch { include_pending: bool },
+    Next,
 }
 
 impl Node {
@@ -185,10 +192,7 @@ impl Node {
             .offer_scan_position(&sender.ed25519_pub)?;
         let author = crate::eventlog::Author::from_ed25519(sender.ed25519_pub);
         let files = self.files.lock().expect("files lock").clone();
-        let mut offers = files.offers_page(None, Some(author), Some(before), 8, 8 * 144)?;
-        if offers.is_empty() && before != 0 {
-            offers = files.offers_page(None, Some(author), None, 8, 8 * 144)?;
-        }
+        let offers = files.wrapping_author_offers_page(author, before)?;
         let Some(after) = offers.last().map(|offer| offer.ordinal) else {
             // No outbound work requires progress. In particular, a failed
             // incoming-control writer must not block unrelated chat reception.
@@ -235,7 +239,7 @@ impl Node {
             .prepare_file_consent_controls(sender, offers, include_pending)?
             .into_iter()
             .filter_map(|outcome| match outcome {
-                ConsentControlOutcome::Prepared(event) => Some(event),
+                ConsentControlOutcome::Prepared(event, ..) => Some(event),
                 ConsentControlOutcome::PendingNoPublishedControl(..) => None,
             })
             .collect())
@@ -246,6 +250,35 @@ impl Node {
         sender: &PublicIdentity,
         offers: &[(ConversationId, EventId)],
         include_pending: bool,
+    ) -> Result<Vec<ConsentControlOutcome>, LogError> {
+        self.select_consent_controls(sender, offers, ConsentSelection::Batch { include_pending })
+    }
+
+    /// Consume up to the next send, leaving the untouched suffix as offer
+    /// references. No publication, authorization or group view crosses I/O.
+    pub(super) fn next_file_consent_control(
+        &self,
+        sender: &PublicIdentity,
+        offers: &mut Vec<(ConversationId, EventId)>,
+    ) -> Result<Vec<ConsentControlOutcome>, LogError> {
+        let outcomes = self.select_consent_controls(sender, offers, ConsentSelection::Next)?;
+        if let Some(ConsentControlOutcome::Prepared(_, selected)) = outcomes.last() {
+            let end = offers
+                .iter()
+                .position(|offer| offer == selected)
+                .expect("selected input");
+            offers.drain(..=end);
+        } else {
+            offers.clear();
+        }
+        Ok(outcomes)
+    }
+
+    fn select_consent_controls(
+        &self,
+        sender: &PublicIdentity,
+        offers: &[(ConversationId, EventId)],
+        selection: ConsentSelection,
     ) -> Result<Vec<ConsentControlOutcome>, LogError> {
         if offers.is_empty() {
             return Ok(Vec::new());
@@ -271,25 +304,29 @@ impl Node {
         // Select at most eight scopes under one log guard. Release it before
         // group and delivery work. The incoming offer still loads the live
         // event or rechecks its retention after group completion handling.
-        let single;
-        let page;
-        let parents = if let [(_, manifest)] = offers {
-            single = self
-                .log
-                .lock()
-                .expect("log lock")
-                .event_conversation(manifest)?;
-            std::slice::from_ref(&single)
-        } else {
+        // Incremental selection may stop at the first offer. Do not read
+        // the remaining parents again on every trip around the network.
+        let parents = if offers.len() > 1 && matches!(selection, ConsentSelection::Batch { .. }) {
             let ids: Vec<_> = offers.iter().map(|&(_, manifest)| manifest).collect();
-            page = self
-                .log
-                .lock()
-                .expect("log lock")
-                .event_conversation_page(&ids)?;
-            page.as_slice()
+            Some(
+                self.log
+                    .lock()
+                    .expect("log lock")
+                    .event_conversation_page(&ids)?,
+            )
+        } else {
+            None
         };
-        for (&(file, manifest), &parent) in offers.iter().zip(parents) {
+        let mut group_page = super::group_file_delivery::GroupOfferPage::default();
+        for (index, &(file, manifest)) in offers.iter().enumerate() {
+            let parent = match &parents {
+                Some(page) => page[index],
+                None => self
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .event_conversation(&manifest)?,
+            };
             #[cfg(test)]
             offered_observations::check();
             let direct_only = if parent == Some(scope) && self.known_account_allowed(sender) {
@@ -304,7 +341,23 @@ impl Node {
             };
             let group_offer = match parent {
                 Some(channel) if !direct_only => {
-                    self.group_file_offer_in(channel, file, manifest, sender)?
+                    // At most four repeated scopes fit in eight offers. A single
+                    // post-wait recheck always loads its own projection.
+                    let repeated = match &parents {
+                        Some(page) => page
+                            .iter()
+                            .filter(|&&candidate| candidate == parent)
+                            .nth(1)
+                            .is_some(),
+                        None => offers.len() > 1 && group_page.can_share(channel),
+                    };
+                    self.group_file_offer_on_page(
+                        channel,
+                        file,
+                        manifest,
+                        sender,
+                        repeated.then_some(&mut group_page),
+                    )?
                 }
                 _ => None,
             };
@@ -341,12 +394,10 @@ impl Node {
                 .attachment_consent
                 .lock()
                 .expect("consent lock not poisoned");
-            let snapshot = policy.publication_policy(file)?;
+            let snapshot = policy.publication_policy(file, class, &account)?;
             let generation = snapshot.generation;
-            let explicit = snapshot.explicit;
-            let action_sequence = explicit.map_or(0, |(_, sequence)| sequence);
-            let decision =
-                policy.resolve(class, explicit.map(|(accepted, _)| accepted), &account)?;
+            let action_sequence = snapshot.action_sequence;
+            let decision = snapshot.decision;
             let mut store = self
                 .file_consent
                 .lock()
@@ -380,7 +431,15 @@ impl Node {
                     completion,
                 };
                 let previous = store.published_control_snapshot(manifest)?;
-                if decision == ReceiveDecision::Pending && previous.is_none() && !include_pending {
+                if decision == ReceiveDecision::Pending
+                    && previous.is_none()
+                    && !matches!(
+                        selection,
+                        ConsentSelection::Batch {
+                            include_pending: true
+                        }
+                    )
+                {
                     controls.push(ConsentControlOutcome::PendingNoPublishedControl(
                         file, manifest,
                     ));
@@ -400,7 +459,10 @@ impl Node {
                     store.publish_control_for_action(event.clone(), generation, action_sequence)?;
                     event
                 };
-                controls.push(ConsentControlOutcome::Prepared(event));
+                controls.push(ConsentControlOutcome::Prepared(event, (file, manifest)));
+                if matches!(selection, ConsentSelection::Next) {
+                    break;
+                }
             }
         }
         Ok(controls)
@@ -437,9 +499,10 @@ impl Node {
         if !event.ciphertext.starts_with(FRAME) {
             return Ok(false);
         }
-        let Some(payload) = Decision::open(event) else {
+        let Some(control) = SignedControl::open(event) else {
             return Ok(true);
         };
+        let payload = control.decision();
         if expected_offer.is_some_and(|offer| offer != (payload.file, payload.manifest))
             || payload.sender != self.identity.public()
             || payload.recipient != *peer
@@ -452,6 +515,17 @@ impl Node {
                     || p.account_id()
                         .is_some_and(|id| id != payload.recipient_account)
             })
+        {
+            return Ok(true);
+        }
+        // Replayed relay decisions cannot supersede the same or a later
+        // recipient sequence. This does not acknowledge a mailbox cursor.
+        if !direct
+            && !self
+                .file_consent
+                .lock()
+                .expect("file consent lock")
+                .relay_control_needed(&control)?
         {
             return Ok(true);
         }
@@ -481,7 +555,7 @@ impl Node {
             {
                 return Ok(true);
             }
-            let accepted = self.record_file_consent_control(event, direct)?;
+            let accepted = self.record_file_consent_control(&control, direct)?;
             if accepted {
                 self.file_pull_notify.notify_one();
                 self.note_file_change();
@@ -524,7 +598,7 @@ impl Node {
             })
             .map(|card| card.id);
         let Some(card) = card else { return Ok(true) };
-        let accepted = self.record_file_consent_control(event, direct)?;
+        let accepted = self.record_file_consent_control(&control, direct)?;
         drop(delivery);
         if accepted {
             self.outgoing_file_consents
@@ -537,13 +611,15 @@ impl Node {
         Ok(true)
     }
 
-    fn record_file_consent_control(&self, event: &Event, direct: bool) -> Result<bool, LogError> {
-        let mut store = self.file_consent.lock().expect("file consent lock");
-        if direct {
-            store.receive_direct_control(event.clone())
-        } else {
-            store.receive_control(event.clone())
-        }
+    fn record_file_consent_control(
+        &self,
+        control: &SignedControl<'_>,
+        direct: bool,
+    ) -> Result<bool, LogError> {
+        self.file_consent
+            .lock()
+            .expect("file consent lock")
+            .commit_received_control(control, direct)
     }
 
     /// Prefer an ordered signed answer. Legacy endpoints reconnect before their

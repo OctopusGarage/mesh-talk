@@ -3440,6 +3440,14 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             .unwrap()
             .unwrap();
         assert!(fixture.store.source_binding(missing).unwrap().is_none());
+        assert!(
+            fixture
+                .store
+                .current_state(fixture.channel)
+                .unwrap()
+                .is_some()
+        );
+        assert!(fixture.store.current_state(missing).unwrap().is_none());
         let current = fixture.store.control_stamp(&binding).unwrap();
         assert_eq!(*stamp.get_or_insert(current), current);
         use crate::storage::database::observations::READ_GUARDS;
@@ -3453,9 +3461,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         );
         assert_eq!(
             READ_GUARDS.get() - before,
-            4,
-            "binding, reducer, member page and final validation"
+            3,
+            "binding with reducer, member page and final validation"
         );
+        let before = READ_GUARDS.get();
         assert!(
             fixture
                 .store
@@ -3463,6 +3472,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(READ_GUARDS.get() - before, 1, "missing publication");
         database
             .read(|c| {
                 graph::require_source_on(c, source.channel, source.job, source.revision)?;
@@ -3475,6 +3485,26 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             })
             .unwrap();
     }
+    let revision_runs = database
+        .read(|c| {
+            Ok(c.prepare_cached(
+                crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
+            )?
+            .get_status(StatementStatus::Run))
+        })
+        .unwrap();
+    assert_eq!(
+        revision_runs, 0,
+        "published binding already includes the revision"
+    );
+    for _ in 0..4 {
+        projection_facts::ProjectionFacts::load(
+            fixture.store.profile.clone(),
+            source.job,
+            source.channel,
+        )
+        .unwrap();
+    }
     let runs = database
         .read(|c| {
             [
@@ -3486,6 +3516,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
                 current::CHECK_SOURCE_SQL,
                 current::CONTROL_RANK_SQL,
+                current::CURRENT_STATE_SQL,
             ]
             .into_iter()
             .map(|sql| {
@@ -3516,6 +3547,12 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         fixture.store.published_projection(fixture.channel),
         Err(LogError::StaleCursor)
     ));
+    let decoded = fixture.store.state_hydrations();
+    assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert_eq!(fixture.store.state_hydrations(), decoded);
     assert!(matches!(
         fixture.store.control_stamp(&source),
         Err(LogError::StaleCursor)
@@ -3549,6 +3586,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         Err(LogError::StaleCursor)
     ));
     assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
         fixture.store.control_stamp(&renamed),
         Err(LogError::StaleCursor)
     ));
@@ -3559,9 +3600,19 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .read(|c| event_ownership::check_event_owner_on(c, &current_owner))
         .unwrap();
 
-    assert_eq!(runs[5], (4, 0), "one source query per loaded reducer");
-    // Ten indexed lookups per stamp, reusing the same VM across all four calls.
-    assert_eq!(runs.last(), Some(&(40, 0)));
+    assert_eq!(
+        runs[5],
+        (4, 0),
+        "one source query per independently loaded reducer"
+    );
+    assert_eq!(
+        runs[6],
+        (4, 0),
+        "only independently supplied sources need a second binding lookup"
+    );
+    // One statement per stamp, still one covering seek per control kind.
+    assert_eq!(runs[7], (4, 0));
+    assert_eq!(runs[8], (8, 0), "four local hits and four missing states");
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(

@@ -820,6 +820,7 @@
             "removing_one_control_peer_clears_only_its_deferred_resume",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
+            "group_cleanup_waits_for_committed_leave_and_survives_reopen",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",
             "node::account_documents::public_profile::tests::",
@@ -868,6 +869,7 @@
             "node::delivery_store::tests::group_control_requires_exact_original_request_wrappers",
             "node::account_sync::fanout::tests::",
             "node::channels::fanout_tests::replay_progress_keeps_",
+            "node::channels::fanout_tests::control_retry_targets_",
             "node::delivery_store::group_message::tests::",
             "node::delivery_store::group_owner_control::tests::",
             "node::delivery_store::tests::preexisting_group_request_bincode_bytes_remain_compatible",
@@ -1030,6 +1032,10 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
+            "name": "Local source turns and remote executor selection skip terminal operation history. Pending pages retain unfinished leave cleanup without copying unrelated terminal statuses. Failed appends preserve the pending set and replay rebuilds it, including legacy batches.",
+            "reference": "docs/decisions.md#select-pending-group-operations-from-the-installed-journal"
+          },
+          {
             "name": "Original group File preparation retains one signed manifest and ciphertext through retries; actual synchronized bytes precede source execution, pending preparations pin the existing cache, and monotonic local copy completion prevents deliberate reclamation from restarting downloads.",
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
@@ -1125,8 +1131,11 @@
     {
       "id": "core-account-group-inventory",
       "paths": [
+        "crates/mesh-talk-core/src/node/account_documents/group_activity.rs",
         "crates/mesh-talk-core/src/node/account_documents/sync.rs",
         "crates/mesh-talk-core/src/node/account_documents/inventory.rs",
+        "crates/mesh-talk-core/src/node/channel_account_maintenance.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/selection/metadata.rs",
         "crates/mesh-talk-core/src/node/node.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
         "crates/mesh-talk-core/src/node/account_sync/availability.rs",
@@ -1148,6 +1157,9 @@
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
             "node::channel_account_maintenance::tests::scheduling_input_waits_for_history_without_blocking_its_reactor",
+            "idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement",
+            "source_notifications_exclude_reads_rollbacks_and_derived_work",
+            "deferred_channel_is_not_acknowledged_by_another_channels_success",
             "node::channels::fanout_tests::account_maintenance_coalesces_backlog_and_retains_inflight_changes",
             "node::channels::fanout_tests::account_maintenance_paces_followup_without_sliding_under_churn",
             "node::channel_account_maintenance::tests::unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions",
@@ -1170,6 +1182,10 @@
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
           {
+            "name": "An early account maintenance notification can reuse committed revision numbers only on an unchanged leased source. Recheck live inputs on every wake and observe storage for due work and completion.",
+            "reference": "docs/performance-requirements.md#account-channel-invalidations"
+          },
+          {
             "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
@@ -1178,7 +1194,7 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
-            "name": "Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
+            "name": "An unchanged local directory publication with history reads its inventory and activity bodies once each. Replacement reopens the current source and missing bodies or frontier receipts remain repairable. Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
             "reference": "docs/architecture/module-boundaries.md#account-profiles-and-private-trust"
           },
           {
@@ -1263,6 +1279,8 @@
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
             "custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",
+            "sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor",
+            "custody_scope_page_preserves_positions_and_rechecks_before_publish",
             "channel_custody_scheduling_tracks_group_rows_without_restarting_for_private_messages",
             "custody_retry_classes_each_rotate_through_all_competing_peers",
             "failed_initial_sibling_custody_is_repaired_after_history_recovers",
@@ -1483,6 +1501,9 @@
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "private_probe_connect_stall_finishes_before_round_cancellation",
+            "node::privacy_runtime::tests::dial_deadline_",
+            "adaptive_exchange_",
+            "node::opaque_relay::drain_budget_tests::",
             "dm_flush_skips_cached_recipient_after_relay_only_discovery",
             "mailbox_admission_diagnostics_classify_without_retaining_payloads",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
@@ -1642,7 +1663,7 @@
             "reference": "docs/network-design-reference.md#session-reuse-contract"
           },
           {
-            "name": "Ordinary and Control dials share one twenty-second deadline across privacy/authentication admission, TCP capacity and all candidate routes; cancellation releases the disclosure gate, authentication lease and sockets. Aggregate admission/dial expiry stays distinct from a remote Noise timeout and cannot authorize Wake recovery.",
+            "name": "Ordinary and Control dials share one twenty-second deadline across privacy/authentication admission, TCP capacity and all candidate routes. Check deadlines before resuming ready work. Control extensions keep the original start. Cancellation releases the disclosure gate, authentication lease and sockets. Aggregate expiry cannot authorize Wake recovery or teach the route a remote timeout.",
             "reference": "docs/network-design-reference.md#session-reuse-contract"
           },
           {
@@ -1883,6 +1904,7 @@
     {
       "id": "core-channel-account-membership",
       "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/privacy_runtime.rs",
         "crates/mesh-talk-core/src/node/group_membership_query_tests.rs",
         "crates/mesh-talk-core/src/node/call.rs",
@@ -1906,6 +1928,7 @@
             "concurrent_channel_snapshot_does_not_restore_departed_peer_sync",
             "projected_group_removal_takes_effect_before_channel_book_refresh",
             "node::channel_account_authority::facts::tests::",
+            "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
             "node::channel_account_authority::tests::",
             "node::account_group::access::raw_view_tests::",
             "reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive",
@@ -1916,6 +1939,7 @@
             "initial_upgrade_after_observed_departure_preserves_legacy_cleanup_provenance",
             "initial_upgrade_whole_cohort_closure_reaches_a_history_free_certified_reference",
             "initial_upgrade_partly_observed_cohort_closure_reaches_a_history_free_reference",
+            "channel::model::tests::recipient_filter_preserves_roster_order_and_account_acceptance",
             "channel::model::tests::account_invites_receive_no_content_keys_until_the_account_accepts",
             "account_authority_arriving_after_probe_restarts_without_legacy_followup_leak",
             "account_authority_negotiates_v4_and_transfers_in_both_directions",
@@ -1972,7 +1996,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
+            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. A binding transition page qualifies the requester and filters recipients with one fresh membership projection. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
@@ -1984,7 +2008,7 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
-            "name": "Accepted certified siblings inherit membership and owner roles without per-device owner approval, including with the owner offline; pending invitations receive metadata only",
+            "name": "Accepted certified siblings inherit membership and owner roles without per-device owner approval, including with the owner offline. A single pass over the roster preserves recipient order and excludes pending account invitations from content delivery.",
             "reference": "docs/help/topics/channels.md#review-membership"
           },
           {
@@ -2057,7 +2081,7 @@
             "reference": "docs/features/privacy-controls.md#protected-messages"
           },
           {
-            "name": "Indexed offer/release selectors retain canonical and causal invitation authority and exact received identities; unchanged source retry turns decode no historical controls.",
+            "name": "Indexed offer/release selectors retain canonical and causal invitation authority and exact received identities; unchanged source retry turns decode no historical controls. A settled retry validates local membership against the projection loaded for this turn.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
@@ -2209,6 +2233,10 @@
             "channel_owner_query_preserves_later_unobserved_ownership_loss",
             "channel_projection_control_does_not_drain_historical_ancestry_in_one_turn",
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
+            "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
+            "prepared_channel_reads_each_use_one_fresh_source",
+            "channel_rank_queries_bound_execution_and_keep_replica_separate",
+            "presentation_stamps_share_one_checked_read_and_reject_stale_sources",
             "channel_completed_causal_cut_",
             "channel_decision_",
             "participant_network_canonical_authority_respects_each_preparation_budget",
@@ -2233,6 +2261,10 @@
         "summary": "Keep current channel metadata and exact receiver progress on encrypted disk, with bounded pending work and atomic transcript/reception installation.",
         "guide": "docs/ARCHITECTURE.md",
         "invariants": [
+          {
+            "name": "Prepared channel metadata demand, history policy and presentation each use one fresh read guard. One cached statement seeks the latest rank of each required kind, keeping replica activity separate from control changes. Account changes and retired sources invalidate the result. Writes and independently supplied sources require their own validation.",
+            "reference": "docs/performance-requirements.md#channel-presentation-ranks"
+          },
           {
             "name": "A same-job decision replacement resets the existing row once and rolls back answer cleanup if the update is lost.",
             "reference": "docs/performance-requirements.md#channel-decision-replacement"
@@ -2300,6 +2332,7 @@
             "node::session::range_sync::tests::",
             "node::session::recent_history::",
             "range_pages_separate_committed_ids_from_sql_changes_and_view_counts",
+            "cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "sql_range_upper_bound_matches_every_prefix_length",
             "sql_range_rebind_with_live_snapshot_preserves_binding_and_summary",
@@ -2431,6 +2464,7 @@
             "participant_ciphertext_prefix_",
             "participant_kind_metadata_",
             "participant_history_sync_stamp_",
+            "participant_export_reuse_checks_only_completed_plans_and_revalidates_authority",
             "ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress",
             "idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance"
           ]
@@ -2915,6 +2949,7 @@
         "crates/mesh-talk-core/src/node/profile_store.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
         "crates/mesh-talk-core/src/node/account_profile_data/indexed/status.rs",
+        "crates/mesh-talk-core/src/node/account_profile_data/indexed/tests.rs",
         "crates/mesh-talk-core/src/node/account_profile_data/indexed.rs",
         "crates/mesh-talk-core/src/node/account_profile_io.rs",
         "crates/mesh-talk-core/src/node/account_profile_data.rs",
@@ -2953,6 +2988,8 @@
             "node::node::tests::account_profile_exhausted_avatar_revision_rejects_before_either_store_mutates",
             "node::node::tests::account_profile_terminal_legacy_avatar_reconciles_on_restart",
             "node::node::tests::account_profile_linked_device_pair_preserves_metadata_and_requires_card_parent",
+            "publication_revisions_seek_a_single_page_and_one_lookahead",
+            "node::account_documents::public_profile::tests::",
             "node::account_profile_data::indexed::status::tests::",
             "node::account_profile_data::tests::",
             "node::account_profile_io::tests::",
@@ -3874,11 +3911,18 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "node::privacy_runtime::group_membership_query_tests::",
             "signed_attachment_frames_preserve_the_app_wire_tags",
             "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
             "file_receive_undiscovered_headers_keep_bounded_worker_scheduled",
             "file_receive_empty_candidate_turns_reject_stale_owner_and_read_failure",
+            "file_receive_empty_candidate_turns_do_not_commit_or_rewrite_scan",
+            "file_receive_idle_tail_preserves_order_without_durable_rewrites",
+            "file_receive_interleaved_tail_retains_cross_conversation_fairness",
+            "file_receive_small_blocked_rotation_is_read_only_and_fair",
+            "file_receive_runtime_order_is_not_published_after_failed_cleanup",
+            "file_receive_runtime_rotation_falls_back_above_its_bound",
             "node::session::raw_file::parallel::tests::",
             "node::session::raw_file::deadline_tests::",
             "plaintext_verification_can_finish_after_the_control_idle_deadline",
@@ -3886,6 +3930,15 @@
             "repeated_plaintext_range_does_not_extend_the_senders_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
             "transport::channel::",
+            "node::filebook::indexed::tests::download_turn_",
+            "idle_gc_rechecks_after_repair_or_another_handle_schedules_work",
+            "withdrawal_turn_skips_empty_and_expired_queues_but_checks_live_relay_receipts",
+            "file_deadlines_check_the_last_header_without_an_empty_tail_read",
+            "node::filebook::indexed::tests::download_pages_reuse_prepared_queries_with_fresh_ticket_bounds",
+            "node::filebook::indexed::tests::download_claim_",
+            "node::filebook::indexed::tests::completed_download_scan_",
+            "durable_download_work_is_bounded_fair_and_survives_reopen",
+            "download_failure_rolls_back_body_and_stale_ack_preserves_new_offer",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",
@@ -3907,6 +3960,9 @@
             "attachment_relay_notice_is_bounded_and_expires_without_a_timer",
             "node::filebook::indexed::tests::consent_offer_scan_reuses_small_author_window_and_observes_changes",
             "node::filebook::indexed::tests::manifest_body_statement_reuses_compilation_and_rechecks_current_binding",
+            "node::filebook::indexed::tests::exact_offer_manifest_checks_one_owner_before_reading_the_body",
+            "node::filebook::indexed::tests::display_aliases_keep_the_established_file_transfer_binding",
+            "node::filebook::indexed::tests::account_adoption_fences_old_book_without_importing_former_account_offers",
             "node::filebook::indexed::tests::group_custody_dispatch_",
             "node::files::channel_receive::tests::",
             "node::file_completion::",
@@ -3921,6 +3977,7 @@
             "relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers",
             "file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
+            "private_file_history_continuation_rechecks_consent_after_yield_before_io",
             "relay_file_worker_preserves_progress_across_slow_mailbox_exchanges",
             "relay_custody_releases_slots_for_more_than_eight_pending_files",
             "blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling",
@@ -3945,6 +4002,14 @@
         "summary": "Stage ordinary private and group attachment ciphertext in recipient-encrypted post-office custody before receiver approval, preserving exact recipient consent and verified completion.",
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
+          {
+            "name": "An exportable managed copy cannot mask missing signed chunks on an accepted incoming transfer that still requires recipient completion. Pace unchanged background repairs per source, resume on fresh demand or a returning source and retire only verified work.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
+            "name": "Group file discovery resolves up to 16 authored headers by exact ID in transcript order and falls back to point reads on a batch error. It checks publication and ownership once per page of up to 16 manifest and recipient pairs, restricting lookahead to consecutive offers in the same group with matching recipients. Mailbox discovery checks distinct candidate devices in a shared membership pass and leaves unresolved authority pending. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
+            "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
           {
             "name": "A full author offer page covers only the initial cursor. Scalar manifest validation uses one bounded snapshot after connection release. Direct file offer classification checks membership events and local channel evidence on the same profile connection and preserves live authorization checks.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
@@ -3974,7 +4039,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Group controls remain bound to the exact retained offer, current signed membership and recipient device; group permission never grants private-DM access. A synchronous consent decision reads and authenticates its retained manifest once, preserving legacy verification, fresh retained visibility and read failures. Identical validated durable file-card reservations avoid repeated certificate verification while retaining erasure/conflict checks and pending durability retry.",
+            "name": "Group controls remain bound to the exact retained offer, current signed membership and recipient device; group permission never grants private-DM access. Equal or older signed relay decisions skip group hydration without granting custody. Accepted changes recheck the exact recipient sequence at commit. A synchronous consent decision reads and authenticates its retained manifest once, preserving legacy verification, fresh retained visibility and read failures. A synchronous consent page may share a restored membership projection for repeated groups only after each manifest proves the same current account generation, channel, job and revision. Preserve per-file decisions and recheck after waits. Identical validated durable file-card reservations avoid repeated certificate verification while retaining erasure/conflict checks and pending durability retry.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
@@ -4000,6 +4065,10 @@
           {
             "name": "Each admitted retry shares one immutable validated offer descriptor without repeated hydration, decoding or signature work; row rewrites invalidate it, every callback retains live source and authority checks, and cancellation releases payloads instead of retaining them in the 10000-job index or cooldown state.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
+            "name": "One checked database read per offer covers the publication policy generation, explicit action sequence and any required default preferences. Implicit lookup failures propagate and publication rechecks the generation.",
+            "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {
             "name": "Unchanged signed consent reuse survives reopen only with a durable-policy marker, exact persisted policy generation and complete fresh Decision equality. Legacy UUID/NULL generations refresh once; policy ABA, changed completion and owner retirement still invalidate reuse, and failed publication rolls back both event and marker. Repeated selected reads may reuse only intrinsic verification in a store-owned 1024-entry positive memo keyed by the complete bounded serialized control; fresh source/owner/SQL selection and requested manifest/recipient checks remain mandatory, same-ID tampering fails, and eviction requires real verification again. The group-file consumer reuses the same selected decoded decision without a second signature check; current row replacement, corruption and source/owner failures remain observable. No event bodies or authorization snapshots are retained.",
@@ -4199,6 +4268,7 @@
         "crates/mesh-talk-core/src/bin/mesh-talk-node/reception.rs",
         "crates/mesh-talk-core/src/node/files/reception.rs",
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/reception.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/file_preview.rs",
         "crates/mesh-talk-core/src/node/serving.rs"
       ],
@@ -4235,6 +4305,10 @@
         "summary": "Isolate private delivery from broad UI wakes and deliver durable reception work through bounded runtime observations, on-demand materialization and fixed consumer acknowledgement without changing read-state ownership.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "A clean published projection skips dirty-row deletion while retaining its exact source check. A drained group file turn performs no SQL writes, including zero-row updates, after checking publication, participant and current projection. New files, deferred previews, retry chains and pending batch terminals still run through their owners.",
+            "reference": "docs/performance-requirements.md#attachment-receive-discovery"
+          },
           {
             "name": "Receipt source identity, first reception provenance and terminal batch metadata commit with transcript processing before existing journal/checkpoint completion; exact installation evidence survives pending-metadata retirement. Authenticated local ingress records atomically with raw admission and transfers to account-fenced transcript children; duplicate, unknown/imported alias and canonical DM relocation paths preserve first-source truth without new polling or payload retention.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
@@ -4647,6 +4721,7 @@
             "retained_prefix_reuses_active_scope_only_within_one_read",
             "eventlog::repository::network::tests::",
             "peer_known_export_ids_skip_sql_membership_and_preserve_unknown_authority",
+            "export_reuses_statements_and_resumes_at_each_parent",
             "hot_scalar_revision_statements_reuse_compilation_and_keep_values_fresh",
             "retained_transport_hints_preserve_work_stamp_and_cannot_change_identity",
             "guarded_default_fingerprint_quiet_path_survives_unrelated_source_append",
@@ -4681,6 +4756,7 @@
             "bounded_runtime_private_reply_survives_public_peer_cold_restart_and_manual_regrant",
             "file_manifest_requester_dispatches_the_remote_dm_and_queues_its_receipt",
             "participant_history_sync_stamp_",
+            "participant_export_reuse_checks_only_completed_plans_and_revalidates_authority",
             "participant_network_unrelated_profile_compaction_",
             "participant_network_profile_compaction_sql_failure_",
             "participant_network_missing_or_corrupt_compaction_classification_",
@@ -4721,6 +4797,7 @@
             "main_data_version_ignores_temp_and_reads_but_detects_owner_commits",
             "storage::database::",
             "storage::work_summary::",
+            "transcript_point_reads_report_the_calling_operation",
             "publication_rejection_distinguishes_stale_proof_from_unreadable_bytes",
             "disposable_selection_prepare_export_and_drop_leave_main_storage_unchanged",
             "empty_selection_cleanup_preserves_cached_read_plans",
@@ -4729,7 +4806,15 @@
             "outbound_wrapper_lookup_batches_only_known_single_shapes",
             "completed_publication_survives_view_and_checkpoint_eviction",
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
+            "control_history_budget_",
+            "control_retry_targets_",
+            "host_consent_hints_exclude_incoming_control_processing",
+            "host_replay_inputs_and_results_exclude_account_fanout",
             "cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows",
+            "full_publication_queues_reclaim_the_requested_scope_before_retirement",
+            "quiet_consent_",
+            "consent_turns_alternate_with_backlogged_identity_controls",
+            "no_control_due_",
             "federated_target_precedes_cold_history_without_advancing_the_prefix",
             "cancelled_early_target_keeps_the_first_ordinary_history_row_pending",
             "sparse_history_publication_reuses_only_acknowledged_selections",
@@ -4751,7 +4836,21 @@
             "receive_worker_",
             "node::opaque_relay::drain_budget_tests::",
             "semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile",
+            "mailbox_session_rechecks_are_bounded_ordered_and_fail_closed",
+            "incremental_receive_mixed_unknown_control_keeps_restart_repair",
+            "incremental_receive_failed_consent_hint_keeps_restart_repair",
+            "incremental_receive_shared_manifest_reuses_only_the_exact_device_decision",
+            "consent_publication_reads_each_offer_once_and_rejects_missing_action",
+            "incremental_mailbox_revalidates_only_the_selected_consent_offer",
+            "incremental_pending_consent_without_publication_stays_quiet_until_decision_changes",
+            "unrelated_relay_mailbox_keeps_send_only_consent_quiet",
+            "incremental_selected_identity_control_rechecks_current_binding",
+            "duplex_control_miss_rechecks_a_replaced_consent_before_upload",
+            "pending_retry_releases_deferral_only_after_current_retained_proof",
+            "validated_cold_receipt_warms_existing_owner_without_writes",
+            "incremental_receive_vacant_mailbox_preserves_durable_progress",
             "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
+            "incremental_receive_reuses_probed_miss_only_under_exact_body_claim",
             "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
             "modern_relay_receive_",
             "source_notifications_exclude_reads_rollbacks_and_derived_work",
@@ -4783,12 +4882,20 @@
             "reference": "docs/ARCHITECTURE.md#3-event-log--sync-eventlog"
           },
           {
+            "name": "Active export preparation reuses statements only within one authorized transaction, preserves row and edge budgets, and rolls back flags and cursor on any parent read failure.",
+            "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
+          },
+          {
             "name": "Peer-known IDs skip export membership SQL and body hydration while preserving current view/owner validation, examined-row accounting and cursor progression; unknown IDs retain fresh outgoing authorization. Fixed hot revision SQL queries reuse bounded compiled statements without caching values, preserving fresh source/control/destructive revisions and corruption errors. Opening or validating a network view reads the conversation epoch together with lifecycle under the same connection guard, executes scope/retirement checks once and combines current capability metadata with indexed control existence; it preserves owner/epoch precedence, retiring/corrupt rejection and capability escalation, and never reuses authority across operations or replaces final live session checks. Real Guarded default-progress quiet rounds use fingerprint-only exchange despite unrelated appends, and a shared append requires reconciliation.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {
             "name": "Unchanged scoped versions precede historical body access; finite cursor windows bind store, mailbox, arrival incarnation and destructive epoch. A requester can reuse its ready Have selection after response admission only under fresh complete source/authority stamp equality; changed or unknown stamps and unsupported backends prepare afresh, retaining peer-Have closure and per-page/final-send validation.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
+            "name": "Consecutive full 16-ID retained prefixes avoid individual receives, preserve fresh authority and admit only verified progress. A missing tail still needs its own receive and body GET.",
+            "reference": "docs/performance-requirements.md#participant-mailbox-and-dm-recovery"
           },
           {
             "name": "A bounded FIFO of 2,048 exact mailbox and event mappings survives view eviction. History and selected controls reuse authenticated wrapper mappings while checking current selection, permissions and relay custody. Rotating beyond four heavyweight views preserves bounded completed-upload qualifications; exact current authority and remote destructive identity qualify duplex custody skips. Send-only publication preserves past source dispatch across remote buffer retirement without claiming present custody; an explicit selected target requires fresh HAVE and selectively repairs only that missing event, while failures propagate and changed local source input remains eligible. A selection reconstructed solely for a finished exact confirmation retires after the validated lookup instead of occupying protected unfinished capacity; genuine partial preparation and preexisting incomplete uploads retain their progress protection without fabricated bulk completion. Repeated absent-target confirmations reuse at most 64 runtime-only facts under exact full scope and current completed local history/authority stamps, without warm SQL changes or commits. Each retained scope is at most 256 bytes; unknown versions, incomplete views, missing payloads and errors never establish absence, source changes retry normally, and no absence becomes custody, permission or a durable deletion marker. Genuine retained file requests use a distinct send-only publication-priority namespace and redispatch all signed chunks; receive traversal remains Duplex-only. Cancellation-safe cleanup retains exact admission until a newly ready temporary view retires, while genuine partial and preexisting preparation retain protection; four cancelled ready repairs cannot exhaust unrelated admission.",
@@ -4803,7 +4910,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Restart-stable incoming coverage requires completed admission, exact account-scoped terminal Profile-processing facts or bounded pending retry evidence; session-only transport classification remains fenced to its runtime; semantic handling never grants retained custody, and caches never authorize admission, deletion reversal, custody or recipient delivery. Finite parent-repair work resumes owner-bound partial pages after watchdog cancellation; at most 64 fixed-expiry scheduling fingerprints preserve only exact completed same-runtime work after heavy-owner eviction and prevent unchanged blocked-child GETs before payload hydration. Local dependency/source revisions are captured before work and rechecked before recording; current remote mailbox/revision, pending witness and receive authority qualify reuse. A concurrent local parent arrival cannot be absorbed by later checkpoint saves; local/remote parent arrivals, restart, policy/state changes, expiry, corruption and missing evidence retain recovery; a fixed-size pending bitmap cannot transfer one child's failed scan to another, and bounded runtime leases protect dependencies while advancing and release on completion, revocation, eviction or progress expiry.",
+            "name": "A never-created receive mailbox uses no durable checkpoint slot. Restart-stable incoming coverage requires completed admission, exact account-scoped terminal Profile-processing facts, current signed file decisions bound to the mailbox peer, authenticated local echoes or bounded pending retry evidence; session-only transport classification expires with the runtime and requires rechecking every signed exception before new arrivals or replaying from the start; semantic handling never grants retained custody, and caches never authorize admission, deletion reversal, custody or recipient delivery. Finite parent-repair work resumes owner-bound partial pages after watchdog cancellation; at most 64 fixed-expiry scheduling fingerprints preserve only exact completed same-runtime work after heavy-owner eviction and prevent unchanged blocked-child GETs before payload hydration. Local dependency/source revisions are captured before work and rechecked before recording; current remote mailbox/revision, pending witness and receive authority qualify reuse. A concurrent local parent arrival cannot be absorbed by later checkpoint saves; local/remote parent arrivals, restart, policy/state changes, expiry, corruption and missing evidence retain recovery; a fixed-size pending bitmap cannot transfer one child's failed scan to another, and bounded runtime leases protect dependencies while advancing and release on completion, revocation, eviction or progress expiry.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
@@ -4851,7 +4958,7 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
-            "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text.",
+            "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text. Keep optional thread CPU time with the same longest slow hold and count final local dial cancellations separately from remote failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {

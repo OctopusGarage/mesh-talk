@@ -386,6 +386,10 @@
             "reference": "docs/features/settings.md#personal-chat-in-the-sidebar"
           },
           {
+            "name": "Ordinary rerenders retain the mounted virtual list listener. Replacing the conversation measures its own scroller. Presentation observers suspend while hidden or minimized and resume with current geometry.",
+            "reference": "docs/performance-requirements.md#desktop-acceptance"
+          },
+          {
             "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
             "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
           }
@@ -397,6 +401,7 @@
       "paths": [
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/fileAvailability.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
@@ -408,6 +413,7 @@
         "src/features/chat/ConversationHistoryDialog.test.ts",
         "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
         "src/store/outgoingIntent.test.ts",
+        "src/store/fileAvailability.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -416,6 +422,10 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Hidden and minimized cards defer shared status reads through activation, including between pages. Automatic downloads retain file-specific demand and explicit saves retain their own readiness checks.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
           {
             "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -887,7 +897,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Check consent and preserve local writes on a hit.",
+            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Recovery requests at most one item on a digest hit. Check consent and preserve local writes. On a miss apply the first item before resuming normal pages.",
             "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -1931,6 +1941,8 @@
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/readDeadline.test.ts",
         "frontend/src/lib/syncInvalidation.ts",
+        "frontend/src/lib/linkedSyncPolicy.ts",
+        "frontend/src/lib/linkedSyncPolicy.test.ts",
         "frontend/src/lib/linkedContacts.ts",
         "frontend/src/lib/linkedContacts.test.ts",
         "frontend/src/lib/linkedAppearance.ts",
@@ -1978,6 +1990,7 @@
       "frontend": [
         "src/lib/readDeadline.test.ts",
         "src/lib/events.test.ts",
+        "src/lib/linkedSyncPolicy.test.ts",
         "src/lib/linkedContacts.test.ts",
         "src/lib/linkedAppearance.test.ts",
         "src/lib/linkedPreferencePublisher.test.ts",
@@ -2008,6 +2021,10 @@
         "guide": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery",
         "invariants": [
           {
+            "name": "Ready linked readers share a policy observation within one runtime, account and notification or recovery dispatch. Later work reads again, including retries after timeout.",
+            "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
+          },
+          {
             "name": "Phone pairing keeps the contact selector above a fully visible square QR at minimum desktop size and retires the invitation on dismissal.",
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
           },
@@ -2016,7 +2033,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Visible-only recovery parks when hidden. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
+            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Hidden views park presentation work and preserve durable deadlines. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
             "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },
           {
@@ -2024,11 +2041,11 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Linked read receipt pages and bounded local publication turns apply exact identities together per conversation. Replay cannot echo remote receipts, and successful local writes are applied before a failed write is retried.",
+            "name": "Linked read receipt pages and bounded local publication turns apply exact identities once per conversation. Only a fully drained, unchanged ledger skips enumeration. Successful local writes are applied before a failed write is retried.",
             "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
           },
           {
-            "name": "Preference projection uses the same revision and author ordering as the core; imported complete contact records publish after bounded batch persistence.",
+            "name": "Reconciliation checks current category consent before reading preferences. Contact projection preserves core revision and author order, skips equal values and acknowledges each batch after native commit.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
@@ -2735,7 +2752,7 @@
             "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
           },
           {
-            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
+            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. An empty pack and personal source catalog skips demand pages. New local and linked sources resume serial preparation from existing pending metadata: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
             "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
@@ -3413,6 +3430,10 @@
         "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
+            "name": "Hidden and minimized inline media defer new reads, original-file fallback and retry deadlines. Restoration coalesces missed presentation work, preserving the single bounded preview attempt.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
+          {
             "name": "QR decoding starts only on explicit ordinary image preview demand. The result precedes external navigation or opening an existing account conversation.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
@@ -3904,7 +3925,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "A stalled renderer retains one pull and one dirty wake; exact runtime/account/device scope rejects replaced replies.",
+            "name": "A stalled renderer retains one pull and one dirty wake. A paired focus and visibility activation requests one page. Independent durable arrivals still wake hidden renderers, and exact runtime/account/device scope rejects replaced replies.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

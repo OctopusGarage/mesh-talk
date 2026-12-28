@@ -338,9 +338,18 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
     };
     let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
     reads();
+    // A later page may be warm when a peer resumes at an earlier rank.
+    assert_eq!(run(1, 31).unwrap(), (31, None));
+    assert_eq!(reads(), 1);
+    let warm = repo.network_header_fetches.load(Ordering::Relaxed);
     assert_eq!(run(0, 32).unwrap(), (32, None));
     assert_eq!(reads(), 1);
     let fetched = repo.network_header_fetches.load(Ordering::Relaxed);
+    assert_eq!(
+        fetched - warm,
+        1,
+        "reloaded a warm suffix after a cold rank"
+    );
     for rank in 0..32 {
         assert_eq!(
             repo.selection_rank_header(&view, job, rank, true)
@@ -378,6 +387,8 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
             Ok(())
         })
         .unwrap();
+    // The missing row is the last cold rank before a known suffix.
+    assert_eq!(run(5, 3).unwrap(), (3, None));
     assert!(matches!(run(0, 8), Err(LogError::StaleCursor)));
     repo.begin_retirement(&conv).unwrap();
     assert!(run(0, 32).is_err());

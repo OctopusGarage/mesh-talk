@@ -7,6 +7,7 @@ use crate::discovery::service::{
     spawn_routed_listener, swap_announce,
 };
 use crate::discovery::{DiscoveryVisibility, candidates::CandidateSource};
+use crate::storage::work_summary::{Activity, activity};
 use crate::transport::net::{discovery_socket, routed_ipv6_socket};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -16,7 +17,17 @@ use tokio::{
 };
 
 const FILE_PULL_INTERVAL_SECS: u64 = 3;
-const FILE_REPAIR_INTERVAL_SECS: u64 = 300;
+pub(super) const FILE_REPAIR_INTERVAL_SECS: u64 = 300;
+
+// Shared wait semantics. Only the receive owner reports receive wakeups.
+enum AttachmentWake {
+    Deadline,
+    Signal,
+    Network,
+    Availability,
+    Channel,
+    Route,
+}
 
 // Scheduling evidence only. Actual file admission keeps current consent and
 // transport authority checks; ordinary lease renewals do not represent new work.
@@ -74,16 +85,26 @@ impl Node {
         peers: &mut Vec<FilePullPeer>,
         wait: Duration,
     ) -> bool {
-        self.wait_for_attachment_work(
-            &self.file_pull_notify,
-            network,
-            roster,
-            available,
-            channels,
-            peers,
-            wait,
-        )
-        .await
+        let wake = self
+            .wait_for_attachment_work(
+                &self.file_pull_notify,
+                network,
+                roster,
+                available,
+                channels,
+                peers,
+                wait,
+            )
+            .await;
+        activity(match wake {
+            AttachmentWake::Deadline => Activity::ReceiveDue,
+            AttachmentWake::Signal => Activity::ReceiveSignal,
+            AttachmentWake::Network => Activity::ReceiveNetwork,
+            AttachmentWake::Availability => Activity::ReceiveAvailable,
+            AttachmentWake::Channel => Activity::ReceiveChannel,
+            AttachmentWake::Route => Activity::ReceiveRoute,
+        });
+        !matches!(wake, AttachmentWake::Deadline)
     }
 
     // Both lanes observe the same meaningful route/policy events but consume
@@ -98,17 +119,17 @@ impl Node {
         channels: &mut tokio::sync::broadcast::Receiver<crate::eventlog::ConversationId>,
         peers: &mut Vec<FilePullPeer>,
         wait: Duration,
-    ) -> bool {
+    ) -> AttachmentWake {
         let deadline = tokio::time::Instant::now() + wait;
         let mut channels_open = true;
         loop {
             tokio::select! {
-                _ = notify.notified() => return true,
-                _ = network.changed() => return true,
-                _ = available.changed() => return true,
+                _ = notify.notified() => return AttachmentWake::Signal,
+                _ = network.changed() => return AttachmentWake::Network,
+                _ = available.changed() => return AttachmentWake::Availability,
                 event = channels.recv(), if channels_open => {
                     match event {
-                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return true,
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return AttachmentWake::Channel,
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => channels_open = false,
                     }
                 },
@@ -121,9 +142,9 @@ impl Node {
                     // A later expired-to-fresh transition at the same endpoint
                     // must wake work without treating every renewal as demand.
                     *peers = next;
-                    if changed { return true; }
+                    if changed { return AttachmentWake::Route; }
                 },
-                _ = tokio::time::sleep_until(deadline) => return false,
+                _ = tokio::time::sleep_until(deadline) => return AttachmentWake::Deadline,
             }
         }
     }
@@ -175,11 +196,11 @@ impl Node {
             }
             tokio::select! {
                 _ = node.pull_pending_files_in_runtime() => {},
-                _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
+                _ = network.changed() => { activity(Activity::ReceiveNetwork); delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
             }
             let (wait, pending) = node.file_pull_schedule(delay, fresh);
             let changed = tokio::select! {
-                _ = repairs.changed(), if pending => true,
+                _ = repairs.changed(), if pending => { activity(Activity::ReceiveRepair); true },
                 changed = node.wait_for_file_pull(
                     &mut network,
                     &mut roster,
@@ -215,17 +236,13 @@ impl Node {
     pub(super) fn file_pull_schedule(&self, delay: Duration, fresh: bool) -> (Duration, bool) {
         let (downloading, preparing) = {
             let files = self.files.lock().expect("files lock");
-            let downloading = files.download_work_pending().unwrap_or_else(|error| {
-                log::warn!("download scheduling observation failed: {error}");
-                true
-            });
-            let preparing = files
-                .download_preparation_pending()
-                .unwrap_or_else(|error| {
-                    log::warn!("download preparation observation failed: {error}");
-                    false
-                });
-            (downloading, preparing)
+            match files.download_schedule() {
+                Ok(work) => (work.pending, work.preparing),
+                Err(error) => {
+                    log::warn!("download scheduling observation failed: {error}");
+                    (true, false)
+                }
+            }
         };
         let local = preparing
             || self.pending_channel_file().is_some()
@@ -503,11 +520,14 @@ impl PreparedParticipant {
             let node = Arc::clone(&node);
             tasks.push(tokio::spawn(node.run_bridge_directory()));
         }
-        tasks.push(tokio::spawn(Arc::clone(&node).run_file_receive_recovery()));
+        use crate::storage::work_summary::DbOwner;
+        tasks.push(tokio::spawn(
+            DbOwner::FileReceive.scope(Arc::clone(&node).run_file_receive_recovery()),
+        ));
 
         {
             let node = Arc::clone(&node);
-            tasks.push(tokio::spawn(async move {
+            tasks.push(tokio::spawn(DbOwner::GroupFile.scope(async move {
                 let mut network = node.network_changes.subscribe();
                 let mut roster = node.subscribe_roster_changes();
                 let mut available = node.subscribe_sibling_availability();
@@ -531,7 +551,7 @@ impl PreparedParticipant {
                         _ = files.changed() => {},
                     }
                 }
-            }));
+            })));
         }
 
         ParticipantRuntime {

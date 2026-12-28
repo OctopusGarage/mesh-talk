@@ -362,12 +362,11 @@ pub async fn list_accounts(
             let personal = policy.personal_snapshot(&owner, &rt.handle())?;
             let deleted: std::collections::HashSet<_> = personal.deleted.iter().cloned().collect();
             rows.retain(|row| !deleted.contains(&row.account_id));
-            let accounts: Vec<_> = rows
-                .iter()
-                .filter(|row| !legacy_history.contains(&row.account_id))
-                .map(|row| row.account_id.clone())
-                .collect();
-            match rt.handle().contact_history_account_ids(&accounts) {
+            match rt.handle().additional_contact_history_account_ids(
+                rows.iter().map(|row| row.account_id.as_str()),
+                &legacy_history,
+                &deleted,
+            ) {
                 Ok(mut ever_history) => {
                     // Positive legacy history can arrive via custody while its
                     // verified sender is absent from the live roster. Discovery

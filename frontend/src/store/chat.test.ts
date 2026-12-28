@@ -34,7 +34,10 @@ vi.mock("@/lib/events", () => ({
 }));
 
 import { useChat, convKey, reactionFromMe } from "./chat";
-import { requestConversationReload } from "./conversationHistory";
+import {
+  requestConversationReload,
+  requestLiveHistory,
+} from "./conversationHistory";
 import { emptyReception } from "./reception";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountGroupOperationStatus, PeerInfo } from "@/lib/types";
@@ -3615,9 +3618,13 @@ describe("send", () => {
     ).toBe(false);
   });
 
-  it.each(["plainTcp", "encrypted"] as const)(
-    "retires the %s group file placeholder when automatic history wins the reload race",
-    async (mode) => {
+  it.each([
+    ["plainTcp", "visible"],
+    ["encrypted", "visible"],
+    ["encrypted", "hidden"],
+  ] as const)(
+    "retires the %s group file placeholder when automatic history wins the reload race (%s)",
+    async (mode, visibilityState) => {
       const active = { kind: "channel", id: "group", name: "Group" } as const;
       useChat.setState({ active });
       const history: unknown[] = [];
@@ -3649,8 +3656,16 @@ describe("send", () => {
           media: false,
         },
       });
+      if (visibilityState === "hidden") {
+        vi.stubGlobal("document", { visibilityState });
+        onTestFinished(() => {
+          vi.unstubAllGlobals();
+        });
+      }
       const refresh = () =>
-        requestConversationReload(useChat.setState, useChat.getState);
+        visibilityState === "hidden"
+          ? requestLiveHistory(useChat.setState, useChat.getState)
+          : requestConversationReload(useChat.setState, useChat.getState);
       history.push(card("different"));
       await refresh();
       expect(useChat.getState().messages[key]).toHaveLength(2);
@@ -4518,6 +4533,71 @@ describe("incoming events", () => {
     captured.current!.onDm(event);
     expect(useChat.getState().unread["account:acctA"]).toBe(1);
     stop();
+  });
+
+  it("records each hidden DM and reloads its selected conversation once on restore", async () => {
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: "hidden",
+      hasFocus: () => false,
+    });
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    let stop: (() => void) | undefined;
+    try {
+      stop = await boot();
+      const key = "account:acctA";
+      useChat.setState({
+        active: { kind: "account", id: "acctA", name: "Alice" },
+        cacheOrder: [key],
+      });
+      invoke.mockClear();
+      const reads = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "owner_account_history");
+      for (let i = 0; i < 5; i++) {
+        captured.current!.onDm({
+          from: peer.user_id,
+          from_account: peer.account_id,
+          from_name: peer.name,
+          text: "message",
+          message_id: `arrival-${i}`,
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(useChat.getState().unread[key]).toBe(5);
+      expect(reads()).toHaveLength(0);
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toHaveLength(1);
+      expect(useChat.getState().unread[key]).toBe(5);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toHaveLength(1);
+
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      captured.current!.onDm({
+        from: peer.user_id,
+        from_account: peer.account_id,
+        message_id: "before-reconnect",
+      });
+      // Keep the reconnect in progress across activation. Otherwise the
+      // mock identity responds immediately to the foreground boot hint.
+      useChat.setState({ ready: false, bootBusy: true });
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toHaveLength(1);
+      useChat.setState({ ready: true, bootBusy: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toHaveLength(2);
+    } finally {
+      stop?.();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not count a live DM again when the same logical history row is scanned", async () => {
@@ -9187,6 +9267,8 @@ it.each(["held", "failed", "unfocused"])(
       hasFocus: () => mode !== "unfocused",
     });
     vi.stubGlobal("document", page);
+    const host = new EventTarget();
+    vi.stubGlobal("window", host);
     const scope = {
       owner: "host",
       account_id: "myacct",
@@ -9333,10 +9415,14 @@ it.each(["held", "failed", "unfocused"])(
         page.dispatchEvent(new Event("visibilitychange"));
         await vi.advanceTimersByTimeAsync(3000);
         expect([count(roster), count(groups)]).toEqual([11, 11]);
+        invoke.mockClear();
         page.visibilityState = "visible";
         page.dispatchEvent(new Event("visibilitychange"));
-        await vi.advanceTimersByTimeAsync(0);
+        host.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(10);
         expect(count("list_peers")).toBeGreaterThan(0);
+        expect(count("owner_reception_page")).toBe(1);
+        expect(count("owner_reception_ack")).toBe(1);
         return;
       }
       if (mode === "failed") rejectGroup(new Error("group storage failed"));

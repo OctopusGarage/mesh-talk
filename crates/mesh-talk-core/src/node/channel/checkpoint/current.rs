@@ -1,7 +1,22 @@
 //! Current metadata access never materializes historical applied/authorized IDs.
+pub(super) const CURRENT_STATE_SQL: &str =
+    "SELECT source_job,source_revision,state FROM channel_current
+    WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB) AND known_local=1";
 pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
 pub(super) const CHECK_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND source_job=CAST(?2 AS BLOB) AND source_revision=CAST(?3 AS INTEGER) AND owner_account=CAST(?4 AS BLOB))";
-pub(super) const CONTROL_RANK_SQL: &str = "SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB) AND kind=CAST(?3 AS INTEGER) ORDER BY rank DESC LIMIT 1";
+// A shared Rust guard alone still releases and reacquires the WAL read
+// lock between autocommit statements. Use a fixed set of covering seeks in
+// one statement. A range over all controls would grow with channel history.
+pub(super) const CONTROL_RANK_SQL: &str = "WITH requested(k, replica) AS (
+    VALUES (?3,0),(?4,0),(?5,0),(?6,0),(?7,0),
+           (?8,0),(?9,0),(?10,0),(?11,0),(?12,0),(?13,1)
+)
+SELECT replica, (
+    SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind
+    WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB) AND kind=requested.k
+    ORDER BY rank DESC LIMIT 1
+)
+FROM requested WHERE k IS NOT NULL";
 use super::*;
 #[cfg(test)]
 thread_local! {
@@ -11,12 +26,12 @@ thread_local! {
 enum HistoryReadScope {
     Unrestricted,
     Blocked,
-    Current([u8; 16]),
+    Current(ChannelSource),
 }
 
 struct ContentVisibility {
     visible: bool,
-    local_state: Option<ChannelState>,
+    local_state: Option<(ChannelState, ChannelSource)>,
 }
 
 impl ChannelCheckpointStore {
@@ -109,12 +124,28 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelState>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row:Option<(Vec<u8>,i64,Vec<u8>)>=c.query_row("SELECT source_job,source_revision,state FROM channel_current WHERE channel=?1 AND owner_account=?2 AND known_local=1",params![channel.as_bytes().as_slice(),self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            let Some((job,revision,bytes))=row else{return Ok(None);};
-            replay::require_source_on(c,channel,job.try_into().map_err(|_|invalid("invalid current channel job"))?,revision)?;
+            let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
+            let mut rows = statement.query(params![
+                channel.as_bytes().as_slice(),
+                self.account.as_slice()
+            ])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let job = row
+                .get(0)
+                .map_err(|_| invalid("invalid current channel job"))?;
+            replay::require_source_on(c, channel, job, row.get(1)?)?;
+            // Decode directly from the live row. Only the compiled query survives this read.
+            let bytes = row
+                .get_ref(2)?
+                .as_blob()
+                .map_err(|_| invalid("invalid current channel state"))?;
             #[cfg(test)]
             STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
-            ChannelState::decode_current(&bytes).map(Some).map_err(|e|invalid(&e.to_string()))
+            ChannelState::decode_current(bytes)
+                .map(Some)
+                .map_err(|e| invalid(&e.to_string()))
         })
     }
 
@@ -168,6 +199,16 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<Option<super::super::ChannelMembershipProjection>, LogError> {
+        self.published_projection_at(channel, None)
+    }
+
+    /// When visibility already selected a source, never pair its state with a
+    /// later publication or an empty fallback. Check in the existing read.
+    pub(in crate::node) fn published_projection_at(
+        &self,
+        channel: ConversationId,
+        expected: Option<ChannelSource>,
+    ) -> Result<Option<super::super::ChannelMembershipProjection>, LogError> {
         let binding = self.profile.database().read(|c| {
             self.check_account_on(c)?;
             let Some((job, revision, count)) = c
@@ -189,23 +230,39 @@ impl ChannelCheckpointStore {
             let job: [u8; 16] = job
                 .try_into()
                 .map_err(|_| invalid("invalid channel current job"))?;
-            replay::require_source_on(c, channel, job, revision)?;
-            Ok(Some((job, revision, count)))
+            if expected.is_some_and(|source| source != self.channel_source(channel, job, revision))
+            {
+                return Err(LogError::StaleCursor);
+            }
+            let snapshot = super::super::projection_facts::ProjectionFacts::capture_on(
+                c,
+                self.profile.clone(),
+                job,
+                job,
+                channel,
+                Some(revision),
+            )?;
+            Ok(Some((job, revision, count, snapshot)))
         })?;
-        let Some((job, revision, count)) = binding else {
-            return Ok(None);
+        let Some((job, revision, count, snapshot)) = binding else {
+            return if expected.is_some() {
+                Err(LogError::StaleCursor)
+            } else {
+                Ok(None)
+            };
         };
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
-        let (reducer, next) = super::super::projection_facts::ProjectionFacts::load(
-            self.profile.clone(),
-            job,
-            channel,
-        )?;
+        let (reducer, next) = snapshot.restore()?;
         if next != count {
             return Err(LogError::StaleCursor);
         }
         self.profile.database().read(|c| {
+            // Restoring members released the guard. For an exact visibility
+            // read, the published row itself must still match as well.
+            if let Some(source) = expected {
+                return self.check_source_on(c, &source);
+            }
             self.check_account_on(c)?;
             replay::require_source_on(c, channel, job, revision)
         })?;
@@ -284,7 +341,7 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
         event: EventId,
-    ) -> Result<Option<ChannelState>, LogError> {
+    ) -> Result<Option<(ChannelState, ChannelSource)>, LogError> {
         Ok(self.visible_content(channel, event)?.local_state)
     }
 
@@ -294,13 +351,13 @@ impl ChannelCheckpointStore {
         event: EventId,
     ) -> Result<ContentVisibility, LogError> {
         self.profile.database().read(|c| {
-            let job = match self.history_read_scope_on(c, channel)? {
+            let source = match self.history_read_scope_on(c, channel)? {
                 HistoryReadScope::Unrestricted => return Ok(ContentVisibility {
                     visible: true,
                     local_state: None,
                 }),
                 HistoryReadScope::Blocked => return Err(LogError::StaleCursor),
-                HistoryReadScope::Current(job) => job,
+                HistoryReadScope::Current(source) => source,
             };
             let mut statement = c.prepare_cached(
                 "SELECT state,known_local FROM channel_current
@@ -321,7 +378,7 @@ impl ChannelCheckpointStore {
                     "SELECT EXISTS(SELECT 1 FROM channel_event_authority
                      WHERE job=?1 AND channel=?2 AND event=?3 AND accept_root=?4 AND after_accept=1)",
                 )?.query_row(
-                    params![job.as_slice(), channel.as_bytes().as_slice(),
+                    params![source.job.as_slice(), channel.as_bytes().as_slice(),
                             event.as_bytes().as_slice(), accept.as_bytes().as_slice()],
                     |row| row.get(0),
                 )?
@@ -330,7 +387,7 @@ impl ChannelCheckpointStore {
             };
             Ok(ContentVisibility {
                 visible,
-                local_state: (visible && known_local).then_some(state),
+                local_state: (visible && known_local).then_some((state, source)),
             })
         })
     }
@@ -356,13 +413,12 @@ impl ChannelCheckpointStore {
         channel: ConversationId,
     ) -> Result<HistoryReadScope, LogError> {
         self.check_account_on(c)?;
-        let binding: Option<(Vec<u8>, i64)> = c.prepare_cached(
-            "SELECT source_job,source_revision FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)"
-        )?.query_row(
-            params![channel.as_bytes().as_slice(),self.account.as_slice()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?;
-        let Some((job, revision)) = binding else {
+        let binding = match self.current_source_on(c, channel) {
+            Ok(binding) => binding,
+            Err(LogError::StaleCursor) => return Ok(HistoryReadScope::Blocked),
+            Err(error) => return Err(error),
+        };
+        let Some(source) = binding else {
             // Retained signed metadata identifies a channel even before its
             // first checkpoint. A presentation cache cannot classify it as DM.
             let unrestricted: bool = c.query_row(
@@ -376,14 +432,6 @@ impl ChannelCheckpointStore {
                 HistoryReadScope::Blocked
             });
         };
-        let job = job
-            .try_into()
-            .map_err(|_| invalid("invalid channel source job"))?;
-        match replay::require_source_on(c, channel, job, revision) {
-            Ok(()) => {}
-            Err(LogError::StaleCursor) => return Ok(HistoryReadScope::Blocked),
-            Err(error) => return Err(error),
-        }
         let ready: bool = c.prepare_cached(
             "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1) AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)"
         )?.query_row(
@@ -391,7 +439,7 @@ impl ChannelCheckpointStore {
             |row| row.get(0),
         )?;
         Ok(if ready {
-            HistoryReadScope::Current(job)
+            HistoryReadScope::Current(source)
         } else {
             HistoryReadScope::Blocked
         })
@@ -413,32 +461,49 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelSource>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row: Option<(Vec<u8>, i64)> = c
-                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
-                .query_row(
-                    params![channel.as_bytes().as_slice(), self.account.as_slice()],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let source = row
-                .map(|(job, revision)| {
-                    Ok::<_, LogError>(ChannelSource {
-                        channel,
-                        job: job
-                            .try_into()
-                            .map_err(|_| invalid("invalid channel source generation"))?,
-                        revision,
-                        account: self.account,
-                        generation: self.generation,
-                    })
-                })
-                .transpose()?;
-            if let Some(source) = &source {
-                self.check_source_on(c, source)?;
-            }
-            Ok(source)
+            self.current_source_on(c, channel)
         })
     }
+
+    /// The caller checked this account under the same guard. The selected row
+    /// already proves the current binding. Independently check its log revision.
+    pub(super) fn current_source_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+    ) -> Result<Option<ChannelSource>, LogError> {
+        let Some((job, revision)) = c
+            .prepare_cached(PUBLISHED_PROJECTION_SQL)?
+            .query_row(
+                params![channel.as_bytes().as_slice(), self.account.as_slice()],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let job = job
+            .try_into()
+            .map_err(|_| invalid("invalid channel source generation"))?;
+        replay::require_source_on(c, channel, job, revision)?;
+        Ok(Some(self.channel_source(channel, job, revision)))
+    }
+
+    fn channel_source(
+        &self,
+        channel: ConversationId,
+        job: [u8; 16],
+        revision: i64,
+    ) -> ChannelSource {
+        ChannelSource {
+            channel,
+            job,
+            revision,
+            account: self.account,
+            generation: self.generation,
+        }
+    }
+
     pub(in crate::node) fn check_source_on(
         &self,
         c: &Connection,
@@ -470,44 +535,48 @@ impl ChannelCheckpointStore {
     /// Ordinary messages do not invalidate current policy/permission summaries.
     /// Every control that can change membership or history does invalidate them.
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {
-        self.profile
-            .database()
-            .read(|c| self.control_stamp_on(c, source))
+        self.profile.database().read(|c| {
+            self.check_source_on(c, source)?;
+            Self::control_rank_on(c, source)
+        })
     }
 
-    pub(super) fn control_stamp_on(
-        &self,
+    /// Use only for a source established or revalidated under this guard.
+    pub(super) fn control_rank_on(c: &Connection, source: &ChannelSource) -> Result<i64, LogError> {
+        Ok(Self::channel_ranks_on(c, source, false)?.0)
+    }
+
+    pub(super) fn channel_ranks_on(
         c: &Connection,
         source: &ChannelSource,
-    ) -> Result<i64, LogError> {
+        include_replica: bool,
+    ) -> Result<(i64, i64), LogError> {
         use crate::eventlog::event::EventKind::*;
-        self.check_source_on(c, source)?;
-        let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
-        let mut stamp = -1;
-        for kind in [
-            MembershipChange,
-            ChannelRename,
-            ChannelDissolve,
-            ChannelOwnerTransfer,
-            ChannelLeave,
-            ChannelAccept,
-            ChannelHistoryPolicy,
-            ChannelJoinHistory,
-            ChannelAccountAuthority,
-            ChannelDeviceInheritance,
-        ] {
-            let rank: Option<i64> = rank_for_kind
-                .query_row(
-                    params![
-                        source.job.as_slice(),
-                        source.channel.as_bytes().as_slice(),
-                        kind as i64
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            stamp = stamp.max(rank.unwrap_or(-1));
+        let mut query = c.prepare_cached(CONTROL_RANK_SQL)?;
+        let mut rows = query.query(params![
+            source.job.as_slice(),
+            source.channel.as_bytes().as_slice(),
+            MembershipChange as i64,
+            ChannelRename as i64,
+            ChannelDissolve as i64,
+            ChannelOwnerTransfer as i64,
+            ChannelLeave as i64,
+            ChannelAccept as i64,
+            ChannelHistoryPolicy as i64,
+            ChannelJoinHistory as i64,
+            ChannelAccountAuthority as i64,
+            ChannelDeviceInheritance as i64,
+            include_replica.then_some(ChannelReplica as i64),
+        ])?;
+        let (mut control, mut replica) = (-1, -1);
+        while let Some(row) = rows.next()? {
+            let rank = row.get::<_, Option<i64>>(1)?.unwrap_or(-1);
+            if row.get::<_, bool>(0)? {
+                replica = rank;
+            } else {
+                control = control.max(rank);
+            }
         }
-        Ok(stamp)
+        Ok((control, replica))
     }
 }

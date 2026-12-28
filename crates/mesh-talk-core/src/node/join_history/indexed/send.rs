@@ -301,7 +301,7 @@ impl Node {
         let Some(current) = projection.state.as_ref() else {
             return Ok((Vec::new(), more));
         };
-        if current.is_dissolved() || !self.channel_identity_is_current(current)? {
+        if current.is_dissolved() || !self.channel_identity_is_current_in(current, &projection) {
             return Ok((Vec::new(), more));
         }
         let plan = self.plan_join_history_release(channel, projection)?;

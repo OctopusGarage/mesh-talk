@@ -1433,6 +1433,7 @@ pub(in crate::node) enum DialFailure {
     HistoricalCooldown,
     SlowRouteCooldown,
     Watch,
+    DialDeadline,
     RemoteTimeout,
 }
 
@@ -1446,6 +1447,7 @@ impl DialFailure {
             Self::SlowRouteCooldown => "slow route retry deferred",
             Self::HistoricalCooldown => "historical route retry deferred",
             Self::Watch => "mailbox watch capacity busy",
+            Self::DialDeadline => "dial deadline exceeded",
             Self::RemoteTimeout => "dial timed out",
         }
     }
@@ -1467,7 +1469,7 @@ impl DialFailure {
         )
     }
 
-    fn classify(error: &TransportError) -> Option<Self> {
+    pub(super) fn classify(error: &TransportError) -> Option<Self> {
         let TransportError::Noise(message) = error else {
             return None;
         };
@@ -1479,6 +1481,7 @@ impl DialFailure {
             Self::HistoricalCooldown,
             Self::SlowRouteCooldown,
             Self::Watch,
+            Self::DialDeadline,
             Self::RemoteTimeout,
         ]
         .into_iter()

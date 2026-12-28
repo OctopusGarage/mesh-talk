@@ -887,9 +887,19 @@ impl Node {
         group: ConversationId,
         prior: Option<&SourceAccess>,
     ) -> Result<Option<SourceAccess>, NodeError> {
+        self.account_group_local_observation_with_heads(group, prior, || {
+            self.group_control_heads(group)
+        })
+    }
+
+    pub(in crate::node) fn account_group_local_observation_with_heads(
+        &self,
+        group: ConversationId,
+        prior: Option<&SourceAccess>,
+        read_heads: impl FnOnce() -> Vec<GroupControlHead>,
+    ) -> Result<Option<SourceAccess>, NodeError> {
         let proofs = self.account_group_proof_snapshot();
-        let heads: Vec<_> = self
-            .group_control_heads(group)
+        let heads: Vec<_> = read_heads()
             .into_iter()
             .filter(|head| proofs.binding_current(&head.proof))
             .collect();

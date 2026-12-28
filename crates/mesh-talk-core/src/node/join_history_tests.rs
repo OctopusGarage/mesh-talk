@@ -1986,6 +1986,13 @@ async fn join_history_retry_without_live_offers_reads_no_historical_bodies() {
         for _ in 0..3 {
             assert!(settle_history(&alice).is_empty());
         }
+        let before_projection = alice.channel_checkpoints.projection_hydrations();
+        assert!(alice.retry_join_history().unwrap().is_empty());
+        assert_eq!(
+            alice.channel_checkpoints.projection_hydrations() - before_projection,
+            1,
+            "a settled retry must validate the projection it just loaded"
+        );
         assert_eq!(
             alice
                 .log

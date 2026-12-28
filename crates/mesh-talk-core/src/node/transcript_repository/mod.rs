@@ -367,6 +367,7 @@ impl TranscriptRepository {
             plaintext: plaintext.to_vec(),
         })
     }
+    #[track_caller]
     pub(super) fn lookup(
         &self,
         conversation: Option<&ConversationId>,

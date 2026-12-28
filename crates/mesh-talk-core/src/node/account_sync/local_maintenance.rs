@@ -1115,6 +1115,17 @@ mod tests {
         }
         node.await_channel_metadata(channel).await.unwrap();
         let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        // The 65 separate heads all point to the same encrypted holder body.
+        // Every nonempty page must still verify it, including the last row.
+        let mut probe = None;
+        let reads = || node.account_documents.lock().unwrap().body_read_count();
+        for _ in 0..3 {
+            let before = (reads(), node.custody_certificate_builds());
+            assert!(!node.migrate_channel_custody(&mut probe).unwrap());
+            assert_eq!(reads() - before.0, 1);
+            assert_eq!(node.custody_certificate_builds() - before.1, 1);
+        }
+        assert!(node.migrate_channel_custody(&mut probe).unwrap());
         let before = node.custody_certificate_builds();
         state.custody_repair_at = Some(std::time::Instant::now());
         let turn = state.run(node.clone(), 0, false);

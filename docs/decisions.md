@@ -44,6 +44,48 @@ Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
 snapshot cannot authorize a retry or merge. This avoids an idle polling loop
 and keeps the existing first-failure workflow as the only automated retry owner.
 
+## Select attachment work when the consumer needs it
+
+Discovery queues bounded offer references. The incremental sender resolves a
+signed decision when ready to use it and reopens the exact selection after a
+missing HAVE. Repeated custody confirmation only wakes observers if dispatch
+or the last pending group job changed. See the
+[mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+Keep renderer attachment demand separate from automatic downloads. A hidden
+card has no standing need for file status or media bytes. Restore it through
+the [shared recovery scheduler](architecture/scheduled-work.md).
+
+## Share consent scope evidence across offers
+
+An ordered attachment scan can exceed the offer limit while repeating a
+small set of identical authorization observations. Share only those exact
+observations. Keep an independent deadline for every offer and a separate
+byte limit for distinct scopes. See the [mailbox limits](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Commit ordered custody replies as one window
+
+An individual reply cannot advance an incomplete window. Keep per-send
+source checks and per-frame permission checks, then validate the live
+source once before applying any reply. A stale source can be detected as
+late as the last reply. Timeouts discard the entire pending window.
+See [incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Validate repeated custody bodies within one migration page
+
+Different event keys can point to the same content-addressed holder
+observation. The [migration owner](../crates/mesh-talk-core/src/node/account_documents/custody.rs)
+can share one local observer certificate and successful payload checks
+within a page. It must still decide membership, scope, revocation and
+incomplete storage separately for each key. See the [page limits](performance-requirements.md).
+
+## Capture download demand before rotating tickets
+
+The [download queue](network-design-reference.md#ordinary-file-custody) checks
+the active owner, discovers one bounded page and selects work in one transaction.
+Allocating ticket ranges there preserves queue order and makes scan advancement
+and rotation roll back together. Consent and transfer checks stay with the worker.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling
@@ -84,12 +126,33 @@ failed-group sweep. Keep the earlier deadline on the existing recovery
 worker and retain the member's own backoff. See the
 [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
+## Limit background group history across retries
+
+A small TCP window limits outstanding requests. It cannot bound a sequence
+of windows. The group control recovery worker shares a rolling allowance
+across channels, recipients and post offices. It retains only admission
+times. Preserve authenticated progress across a yield and keep foreground
+confirmation independent. Arbitrary message age cannot prove a control or
+parent is dispensable. See the [mailbox budget](performance-requirements.md#participant-mailbox-and-dm-recovery).
+
+For retries within one unchanged group, track clean direct turns and
+completed relay rounds separately. A failed device must not force every
+healthy device back through both paths. A new sweep, fresh group input,
+membership change or expiry restores the original scope. This progress
+can delay scheduling only. Keep numeric rotation independent of expiring
+completion hints so a long outage or a large group cannot reset priority
+to the first member. See [scoped retries](architecture/scheduled-work.md).
+
 ## Bound the round trips for existing mailbox copies
 
 On an active publication, a client can check several previously selected
 single-part wrappers on the same TCP connection before reading replies.
 Keep exact custody and canonical progress separate. See the
 [mailbox exchange contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+On receive, carry a verified retained miss only with the exact body claim
+acquired under the original cache and log guards. This closes the race with
+a concurrent relay without retaining negative evidence across turns.
 
 ## Bound additional indexed relay capacity to ciphertext
 
@@ -119,6 +182,14 @@ Use five Linux partitions from the [shared CLI inventory](ci-maintenance.md)
 and one worker per partition. Firefox uses two workers in its Linux job after
 serial execution reached only 110 of 111 cases. Keep zero retries, the original
 job deadlines and complete coverage and report collection.
+
+## Share a verified group directory only within its publication
+
+The [directory publisher](../crates/mesh-talk-core/src/node/account_documents/inventory.rs)
+already reads the local body to preserve its signed floor. Reuse that check
+for an identical publication and its activity summary while the exact
+complete head remains current. A later pass must reopen the body to detect
+damage. Keep [repair and read limits](performance-requirements.md) with the owner.
 
 ## Bound local admission retries for mandatory group inventory
 
@@ -296,6 +367,15 @@ when IDs share a prefix. Grow the [bounded scratch](performance-requirements.md#
 only after successful nonterminal pages. Keep it local to the SQL lane.
 Every hit still requires the full ID, live edges and the stored leaf.
 
+## Charge range storage in the page transaction
+
+Only the range builder inserts IDs and nodes. Every distinct ID adds an ID
+row and a leaf. Each ID after the first also adds one branch. Use committed
+lane progress to charge these rows once per page and retain the charge on
+clear. A change in tree shape or a new writer must preserve the
+[storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
+and its row-count regression.
+
 ## Separate selection retirement progress from pending work
 
 Admission yields after any reclamation page, including the final page.
@@ -321,13 +401,22 @@ Only changed inputs, outstanding pages, retries and periodic repair require
 contact work. Keep these observations in the worker and retain durable receipts
 for recovery across restarts.
 
+Within each repair page, compare accepted revisions and signed heads with
+the exact scoped receipts in batches. Recheck pending heads under their
+existing commit locks. Discard page observations after the turn.
+
 ## Reuse complete linked receipt scans
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The
 [receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
-consent and probes the first page. It can skip further pages only after
+consent and requests one metadata item on recovery when a completed
+digest is available. A miss consumes that item and follows its cursor at
+normal page size. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
-session. Local publication remains independent.
+session. Local publication independently remembers the immutable ledger
+snapshot it fully drained. Replacement, interrupted work and consent changes
+still require reconciliation. See the
+[receipt budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
 ## Reuse the signed avatar during publication preparation
 
@@ -342,17 +431,61 @@ Contact expiry needs only existence across the sent, received and file-card
 stores. Probe their composite key with a bounded set of [statement shapes](performance-requirements.md).
 Keep actual results local to each read so newly committed history protects
 a contact immediately and unavailable metadata still fails closed.
+Desktop roster classification excludes already established history and
+deleted accounts before deriving legacy device pairs. Those exclusions
+belong to this observation only. Keep unknown offline peers eligible.
 
 For hidden-contact snapshots, overlay the authenticated personal account index
 on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Reject redundant relay decisions before loading a group offer
+
+After checking the signed file decision and peer binding, compare the
+recipient sequence in the existing consent store. An equal or older relay
+decision cannot change the selection. A newer candidate still needs current
+offer eligibility and a transactional sequence check. A direct reply can
+supersede an observation at the same sequence. Keep mailbox acknowledgement
+independent of this filter. See [ordinary file custody](network-design-reference.md#ordinary-file-custody).
+
+## Share the consent publication check during group file discovery
+
+Walk authored manifest IDs in transcript order. Resolve up to 16 event
+headers together and match by exact ID, since the repository can return
+an unordered subset. On batch failure resume point reads in order. Drop
+the remaining hints whenever admission stops.
+
+Group file discovery checks the durable consent source once for up to 16
+manifest and recipient pairs. Only adjacent manifests from the same group
+and sender can share a page. Match the pending devices again at consumption.
+Keep signed decisions and errors specific to each pair.
+Mailbox replay already knows the peer. Use that device and the
+exact event ID to validate a decision even when other recipients have replied
+to the same offer. A discovery result may enqueue work but cannot authorize a
+network transfer. The transfer owner checks the latest consent, membership
+and source again. Preserve the periodic repair for missed wakes.
+
+For outgoing consent controls, reuse a membership projection only within one
+synchronous page and only when the next manifest independently proves the same
+current channel source. A sender or channel ID alone cannot establish this.
+Never carry that projection into a transfer attempt or past a network wait.
+
+## Bind published membership rows to the publication revision
+
+The checkpoint owner captures both bounded reducer rows under the same
+account and exact source check as the publication. Release the connection
+before decoding or paging members and revalidate before returning. Independent
+loads retain their own revision lookup. See the
+[membership read budget](performance-requirements.md#current-channel-membership-reads).
+
 ## Check channel presentation ranks together
 
 The checkpoint owner reads control and replica ranks under one current
-source check. Keep their values separate so replica activity cannot change
-the control stamp. Revalidate at publication and retain no result across
+source check. Run a fixed set of indexed seeks in one statement so every
+rank uses the same SQLite snapshot and WAL read lock. Keep their values
+separate so replica activity cannot change the control stamp. Revalidate
+at publication and retain no result across
 calls. See the [read budget](performance-requirements.md#channel-presentation-ranks).
 
 ## Save channel predicate progress only when replay needs to resume
@@ -370,6 +503,16 @@ local suppression and recall marks once per owner for the selected result
 page. Preserve each event position even when its header is missing.
 The caller still compares inputs across materialization and verifies the
 published head. See [performance requirements](performance-requirements.md).
+
+## Select pending group operations from the installed journal
+
+Keep an ordered set of unfinished operation IDs beside the journal entries.
+Rebuild it during replay and update it on installation after successful append.
+Source selection and executor priority use the set. Pending list reads also
+include lookup records and committed leaves that may still owe local cleanup.
+Index those leaves separately and check their document state after releasing
+the journal. They consume no execution slots. Publication evidence and
+incomplete file copies can outlive an operation and keep their own selection.
 
 ## Coalesce account-channel invalidations before observing state
 
@@ -411,6 +554,18 @@ A participant can stay visible while a direct path fails and returns at the
 same address. Let the [receive worker](architecture/scheduled-work.md#choose-an-existing-owner)
 observe the roster's rate-limited recovery signal independently of DM delivery.
 Keep the existing permission checks and sparse repair for unchanged routes.
+
+## Preserve mailbox progress across isolated session-only controls
+
+One volatile classification previously invalidated a whole receive cursor at
+restart. The [signed receipt](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+can identify up to 64 such wrappers for fresh classification before new arrivals.
+Keep the existing full recovery path when this list cannot prove complete coverage.
+A temporary read error leaves the original checkpoint eligible for the next attempt.
+
+Keep a first probe of an uncreated receive mailbox in the bounded runtime
+lease. A durable slot would displace real progress without saving any replay
+work. Normal admission resumes as soon as the mailbox has history.
 
 ## Keep mailbox request preparation expiry local
 
@@ -889,6 +1044,18 @@ for progress evidence and limits.
 
 ## Keep reclaimed media out of incremental mailbox replay
 
+Use retained chunk progress for encrypted download scheduling, source
+selection and continuation. A group or account copy that is available for
+export can still lack recipient completion. Recover the signed chunks in
+that case. Keep the existing local completion rules for media without a
+recipient binding.
+
+When a managed copy is present and the same peer repeatedly supplies no
+missing chunks, pace background repair per file and source. Keep consent,
+durable demand and verification with the receiver. Unrelated notifications
+must neither redial a parked source nor extend its wait. See the
+[receive schedule](architecture/scheduled-work.md).
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the
@@ -1149,6 +1316,13 @@ before activation. Roster filtering narrows presentation only, preserving
 selection, visibility rules and group authority. Maintain the
 [task inventory](evals/README.md#desktop-interaction-review) alongside views.
 
+## Keep chat viewport work tied to the mounted list
+
+The virtualizer uses the scroller callback identity to manage its listener.
+Keep that callback stable across ordinary renders. Suspend presentation
+observers while hidden or minimized and measure the current list on return.
+Preserve visible, unfocused layout and require focus for read receipts.
+
 ## Warm chat views without starting feature work
 
 Keep conversation input and call controls available immediately. Use the
@@ -1332,6 +1506,11 @@ membership and delivery evidence have independent lifetimes. Keep search
 tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See
 [personal stickers](features/CUSTOMIZATION_PACKS.md#personal-stickers).
+
+Source availability has its own trigger. An installed pack or a newly usable
+personal image can satisfy a pending transfer, even after a silent linked edit.
+Skip the pending-file walk when neither can supply artwork. Keep ordinary file
+reception independent of this optional shortcut.
 
 ## Keep independent resource checks off the Linux archive path
 
@@ -1622,6 +1801,11 @@ fixture to test scaling. An empty account also removes the
 sidebar contents and message view, so its footprint delta cannot set a universal
 desktop limit. The headless node keeps its separate private-commit budget.
 Measure recovery separately from quiet idle.
+
+The native host suppresses [roster hints](architecture/scheduled-work.md#desktop-identity-recovery)
+during hidden startup and after a successful hide. Visibility and focus carry
+different information. Activation can reconstruct this presentation from the
+current roster. Durable reception continues independently.
 
 ## Preserve native installer compatibility when reducing downloads
 
@@ -2102,6 +2286,23 @@ when that subset covers all selected IDs and there are no staged invitations.
 Keep the receiver checkpoint token independent. Never infer export permission
 from a receiver index or matching counts across different selections.
 
+## Keep early account maintenance notifications out of SQLite
+
+Use the existing repository revision pair for scheduling before a pending
+deadline when the leased writer confirms the same source epoch. Even a
+cached SQL result previously required a connection callback. Keep the live
+in-memory inputs, scheduled observation and completion checks independent.
+See [account channel invalidations](performance-requirements.md#account-channel-invalidations).
+
+## Check network deadlines before resuming a suspended turn
+
+The route timing owner checks the clock before each poll. A timer and a
+socket can become ready together after a scheduling delay. Recheck any
+earned extension before resuming a control exchange or mailbox drain.
+Keep whole-dial cancellation distinct from endpoint failure, and preserve
+already completed business commits. See the
+[session reuse contract](network-design-reference.md#session-reuse-contract).
+
 ## Use introduction distance as a relay ranking hint
 
 A targeted exchange uses the known correspondent's fresh directory distance
@@ -2343,7 +2544,10 @@ the shared timer. Each business owner retains its clock, visibility, retry, and
 stale-result policy. View-owned list reads apply the same visibility rule to
 scoped events, paged continuations and recovery wakes. A local favorites
 mutation owns its list refresh and identifies its notification to other readers.
-See [scheduled work and recovery](architecture/scheduled-work.md).
+Only delivered activations reset durable deadlines. Linked preferences check
+the current category before reading account records and preserve local edits
+across a pause. See [scheduled work](architecture/scheduled-work.md) and
+[preference recovery](network-design-reference.md#push-driven-reconciliation-and-recovery).
 
 ## Drive and Bridge work wake from their lifecycle owners
 

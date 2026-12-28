@@ -44,6 +44,24 @@ CREATE TRIGGER IF NOT EXISTS participant_kind_revision_insert AFTER INSERT ON re
  UPDATE participant_kind_scan SET ordinal=NEW.commit_ordinal WHERE domain=NEW.domain AND ordinal=NEW.commit_ordinal-1;
 END;";
 impl EventRepository {
+    /// A notification before the next account maintenance turn may reuse
+    /// the last committed pair. Only the leased writer changes these source
+    /// revisions. Copy the hint before trying its writer fence, never holding
+    /// the cache lock across storage access.
+    pub(crate) fn projection_revisions_for_wake(&self) -> Result<(i64, i64), LogError> {
+        let hint = self
+            .projection_revisions
+            .try_lock()
+            .ok()
+            .and_then(|slot| *slot);
+        if let Some((observed, pair)) = hint
+            && self.database.unchanged_source_for_wake(observed)
+        {
+            return Ok(pair);
+        }
+        self.projection_revisions()
+    }
+
     /// Scheduling only. Display and account maintenance require the raw
     /// destructive revision, including classified profile compactions.
     pub(crate) fn projection_revisions(&self) -> Result<(i64, i64), LogError> {
@@ -465,6 +483,7 @@ mod tests {
 
     #[test]
     fn idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement() {
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
@@ -481,6 +500,29 @@ mod tests {
                 repository.source_revision().unwrap(),
                 repository.destructive_policy_revision().unwrap(),
             );
+            // The first wake is cold or follows a real source change.
+            let guards = READ_GUARDS.get();
+            assert_eq!(
+                repository.projection_revisions_for_wake().unwrap(),
+                expected
+            );
+            assert_eq!(READ_GUARDS.get() - guards, 1);
+            for _ in 0..32 {
+                assert_eq!(
+                    repository.projection_revisions_for_wake().unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(READ_GUARDS.get() - guards, 1);
+            // A busy hint must take the regular observed path without
+            // waiting on the cache while holding the connection.
+            let busy = repository.projection_revisions.lock().unwrap();
+            assert_eq!(
+                repository.projection_revisions_for_wake().unwrap(),
+                expected
+            );
+            assert_eq!(READ_GUARDS.get() - guards, 2);
+            drop(busy);
             assert_eq!(repository.projection_revisions().unwrap(), expected);
             let before = steps();
             assert!(before > 0);

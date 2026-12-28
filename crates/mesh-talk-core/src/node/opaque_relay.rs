@@ -211,10 +211,69 @@ enum MailboxIntent {
     FileDispatch,
 }
 
+/// One control recovery worker owns this window across all groups, member
+/// devices, offices, mailbox generations, route wakes and retry attempts.
+/// Only admission times are retained. A grant is never custody evidence.
+#[derive(Clone, Default)]
+pub(in crate::node) struct ControlHistoryBudget(std::sync::Arc<Mutex<ControlHistoryWindow>>);
+
+#[derive(Default)]
+struct ControlHistoryWindow {
+    selected: VecDeque<tokio::time::Instant>,
+    probes: VecDeque<tokio::time::Instant>,
+    resume_at: Option<tokio::time::Instant>,
+}
+
+impl ControlHistoryBudget {
+    const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub(in crate::node) fn resume_at(&self) -> Option<tokio::time::Instant> {
+        self.0
+            .lock()
+            .expect("control history budget")
+            .resume_at
+            .filter(|at| *at > tokio::time::Instant::now())
+    }
+
+    // Reserve the whole batch before sending its first frame. Never leave
+    // unread answers on the stream or promote a partially visited page.
+    fn admit(
+        &self,
+        count: usize,
+        lane: fn(&mut ControlHistoryWindow) -> &mut VecDeque<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
+        if count == 0 {
+            return Ok(());
+        }
+        let mut window = self.0.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let admitted = lane(&mut window);
+        while admitted
+            .front()
+            .is_some_and(|start| *start + Self::WINDOW <= now)
+        {
+            admitted.pop_front();
+        }
+        debug_assert!(count <= Self::LIMIT);
+        if admitted.len() + count > Self::LIMIT {
+            let release = admitted[admitted.len() + count - Self::LIMIT - 1] + Self::WINDOW;
+            window.resume_at = Some(release);
+            drop(window);
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::ControlHistoryLimited);
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        admitted.extend(std::iter::repeat_n(now, count));
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
-enum RoundObservation<'a> {
+pub(in crate::node) enum RoundObservation<'a> {
     None,
     Publication,
+    ControlReplay(&'a super::channels::ControlReplayTargets),
     Drain(&'a DrainBudget),
 }
 
@@ -313,16 +372,8 @@ impl DrainBudget {
             if self.hard <= tokio::time::Instant::now() {
                 return Err(DrainExpiry::Yield);
             }
-            // timeout_at polls its inner future first. If both are ready after
-            // scheduler delay, recheck progress before resuming any network IO.
             let until = deadline.min(self.hard);
-            let guarded = std::future::poll_fn(|cx| {
-                if tokio::time::Instant::now() >= until {
-                    return std::task::Poll::Ready(None);
-                }
-                attempt.as_mut().poll(cx).map(Some)
-            });
-            if let Ok(Some(result)) = tokio::time::timeout_at(until, guarded).await {
+            if let Some(result) = super::route_timing::poll_before(until, attempt.as_mut()).await {
                 return Ok(result);
             }
         }
@@ -353,6 +404,7 @@ enum ProcessedWrapper {
 /// the bounded cache; ordinary streamed transfer therefore performs O(N) wraps.
 pub(in crate::node) struct OpaqueMailboxProgress {
     intent: MailboxIntent,
+    control_history: Option<ControlHistoryBudget>,
     mailbox: RelayMailbox,
     recipient: PublicIdentity,
     relay: PublicIdentity,
@@ -393,6 +445,7 @@ impl OpaqueMailboxProgress {
     ) -> Self {
         Self {
             intent: MailboxIntent::Duplex,
+            control_history: None,
             mailbox,
             recipient: recipient.clone(),
             relay: relay.clone(),
@@ -473,17 +526,16 @@ enum SelectedOpaqueControlKind {
 }
 
 impl SelectedOpaqueControl {
-    fn from_event(event: &Event) -> Result<Self, LogError> {
-        let kind = if super::file_message_identity::is_bundle(event) {
-            SelectedOpaqueControlKind::Identity(super::file_message_identity::bundle_references(
-                event,
-            ))
-        } else {
-            let decision = super::file_consent::Decision::open(event)
-                .ok_or_else(|| LogError::Serialization("invalid selected opaque control".into()))?;
-            SelectedOpaqueControlKind::Consent(decision.file, decision.manifest)
+    // A prepared consent already binds this exact offer. Queue only its IDs.
+    // Selection still resolves the live control and requires the same event ID.
+    fn from_prepared(event: Event, consent: Option<(ConversationId, EventId)>) -> Self {
+        let kind = match consent {
+            Some((file, manifest)) => SelectedOpaqueControlKind::Consent(file, manifest),
+            None => SelectedOpaqueControlKind::Identity(
+                super::file_message_identity::bundle_references(&event),
+            ),
         };
-        Ok(Self { id: event.id, kind })
+        Self { id: event.id, kind }
     }
 }
 
@@ -674,6 +726,27 @@ impl Node {
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
     {
+        self.publish_history_round(
+            channel,
+            recipient,
+            conversation,
+            confirm,
+            RoundObservation::None,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn publish_history_round<IO>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        recipient: &PublicIdentity,
+        conversation: ConversationId,
+        confirm: Option<EventId>,
+        observe: RoundObservation<'_>,
+    ) -> Result<(Vec<(EventId, EventId)>, bool), super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+    {
         if !self.relay_send_allowed(channel.peer_identity()) {
             return Ok((Vec::new(), false));
         }
@@ -686,7 +759,7 @@ impl Node {
                 Some(conversation),
                 confirm,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::None,
+                observe,
             )
             .await?;
         let mut held = publication.confirmed;
@@ -980,6 +1053,12 @@ impl Node {
                 None,
             ),
         };
+        if let RoundObservation::ControlReplay(targets) = observe
+            && intent == MailboxIntent::HistoryPublication
+            && confirm.is_none()
+        {
+            progress.control_history = Some(targets.history.clone());
+        }
         // Modern negotiation yields before any history rows. Arm the target
         // once for this exchange only. Legacy duplex keeps its original order.
         let mut priority = confirm.filter(|_| {
@@ -1206,7 +1285,7 @@ impl Node {
                     .expect("projection lock not poisoned")
                     .authorized_event_ids(&conv)?;
             }
-            controls = self.opaque_controls(progress, authorize_upload)?;
+            controls = self.legacy_opaque_controls(progress, authorize_upload, |event, _| event)?;
         }
         let requested: HashSet<_> = source_ids.iter().copied().collect();
         source_ids.extend(controls.keys().copied());
@@ -1292,11 +1371,12 @@ impl Node {
         }
         Ok(complete)
     }
-    fn opaque_controls<F: Fn() -> bool + Sync>(
+    fn legacy_opaque_controls<T>(
         &self,
         progress: &mut OpaqueMailboxProgress,
-        authorize_upload: &F,
-    ) -> Result<HashMap<EventId, Event>, LogError> {
+        authorize_upload: &(impl Fn() -> bool + Sync),
+        select: impl Fn(Event, Option<(ConversationId, EventId)>) -> T,
+    ) -> Result<HashMap<EventId, T>, LogError> {
         let mut controls = HashMap::new();
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
             return Ok(controls);
@@ -1313,46 +1393,29 @@ impl Node {
                         bundle.id,
                         &super::file_message_identity::bundle_references(bundle),
                     )? {
-                        controls.insert(current.id, current);
+                        controls.insert(current.id, select(current, None));
                     }
                 }
             }
-            // Receive decisions are published by the shared duplex drain, not
-            // once again for every unrelated outgoing file. Keep identity
-            // supplements above so relay-only receivers can authenticate data.
-            if progress.intent == MailboxIntent::Duplex
-                || !matches!(progress.incremental, incremental::Mode::Active(_))
-            {
-                if progress.consent_offers.is_none() {
-                    progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
-                }
-                let offers = self.unsettled_consent_offers(progress);
-                let prepared =
-                    self.prepare_file_consent_controls(&progress.recipient, &offers, false)?;
-                #[cfg(test)]
-                self.trace_account_client(&progress.recipient, || {
-                    "consent_controls_prepared".into()
-                });
-                let mut no_control_due = Vec::new();
-                for outcome in prepared {
-                    match outcome {
-                        super::file_consent::ConsentControlOutcome::Prepared(event) => {
-                            controls.insert(event.id, event);
-                        }
-                        super::file_consent::ConsentControlOutcome::PendingNoPublishedControl(
-                            file,
-                            manifest,
-                        ) => {
-                            no_control_due.push((file, manifest));
-                        }
-                    }
-                }
-                // The per-offer owner has returned and released delivery,
-                // consent and publication guards before any scope recapture.
-                if matches!(progress.incremental, incremental::Mode::Active(_)) {
-                    self.remember_no_control_due(progress, &no_control_due)?;
+            // Legacy rounds rebuild outgoing bodies from a fixed discovery
+            // page. Incremental rounds queue only identifiers and resolve
+            // one signed decision immediately before its wire operation.
+            if progress.consent_offers.is_none() {
+                progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
+            }
+            let offers = progress.consent_offers.as_deref().unwrap_or_default();
+            crate::storage::work_summary::activity_count(
+                crate::storage::work_summary::Activity::ConsentUnscoped,
+                offers.len() as u64,
+            );
+            for outcome in self.prepare_file_consent_controls(&progress.recipient, offers, false)? {
+                if let super::file_consent::ConsentControlOutcome::Prepared(event, offer) = outcome
+                {
+                    controls.insert(event.id, select(event, Some(offer)));
                 }
             }
+            #[cfg(test)]
+            self.trace_account_client(&progress.recipient, || "consent_controls_prepared".into());
         }
         Ok(controls)
     }
@@ -1501,11 +1564,20 @@ impl Node {
                 }
                 match self.accept_file_consent_event(&event, &progress.recipient) {
                     Ok(true) => {
-                        self.remember_consent_transport(progress.mailbox.id(), outer_id, &event)?;
+                        self.remember_consent_transport(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &event,
+                            &progress.recipient,
+                        )?;
                         // Recognized controls include ineligible/malformed ones.
                         // Only an exact durable decision or authenticated own echo
                         // qualifies this cursor for reuse in another runtime.
-                        if self.consent_transport_seen(progress.mailbox.id(), outer_id)? {
+                        if self.consent_transport_seen(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &progress.recipient,
+                        )? {
                             semantic.push((outer_id, event.id));
                         }
                         self.observe_mailbox_work(

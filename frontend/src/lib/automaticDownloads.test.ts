@@ -40,7 +40,7 @@ vi.mock("@/store/fileAvailability", async () => {
           },
         })),
     })),
-    watchFileAvailability: () => () => {},
+    watchDownloadAvailability: () => () => {},
     refreshFileAvailability: async () => {},
     markUnavailableFileError: (fileConv: string, error: unknown) => {
       if (!String(error).includes("unknown file")) return false;

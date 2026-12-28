@@ -179,24 +179,45 @@ impl ChannelCheckpointStore {
                 });
             }
         }
-        let already:bool=self.profile.database().read(|c| {
+        let published_dirty = self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND source_job=?2 AND source_revision=?3 AND next_rank=?4 AND owner_account=?5)",
-                params![channel.as_bytes().as_slice(),generation.job.as_slice(),generation.source_revision,count,self.account.as_slice()],|r|r.get(0)).map_err(Into::into)
-        })?;
-        if already {
-            // Discovery can catch up after an explicit consumer has projected
-            // this source. Retire that redundant work under the same revision
-            // fence, so an append cannot lose its newly queued work.
-            self.profile.database().transaction(|c| {
-                self.check_account_on(c)?;
+            let dirty = c
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM channel_dirty WHERE channel=?1)
+                     FROM channel_current WHERE channel=?1 AND source_job=?2
+                       AND source_revision=?3 AND next_rank=?4 AND owner_account=?5",
+                )?
+                .query_row(
+                    params![
+                        channel.as_bytes().as_slice(),
+                        generation.job.as_slice(),
+                        generation.source_revision,
+                        count,
+                        self.account.as_slice(),
+                    ],
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()?;
+            if dirty == Some(false) {
+                // No cleanup transaction will recheck this observation.
                 require_source_on(c, channel, generation.job, generation.source_revision)?;
-                c.execute(
-                    "DELETE FROM channel_dirty WHERE channel=?1",
-                    [channel.as_bytes().as_slice()],
-                )?;
-                Ok(())
-            })?;
+            }
+            Ok(dirty)
+        })?;
+        if let Some(dirty) = published_dirty {
+            if dirty {
+                // Discovery can catch up after publication. Retire its work
+                // under the revision fence so an append cannot lose a wake.
+                self.profile.database().transaction(|c| {
+                    self.check_account_on(c)?;
+                    require_source_on(c, channel, generation.job, generation.source_revision)?;
+                    c.execute(
+                        "DELETE FROM channel_dirty WHERE channel=?1",
+                        [channel.as_bytes().as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+            }
             return Ok(PreparationStep {
                 ready: true,
                 ..work

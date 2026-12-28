@@ -549,13 +549,22 @@ async fn forward_state_changes<R: tauri::Runtime>(
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) {
     use tokio::time::{Duration, Instant};
-    let mut focus = roster_scope.as_ref().and_then(|_| {
-        app.try_state::<crate::window_visibility::MainFocus>()
-            .map(|state| state.0.subscribe())
-    });
+    let presentation = roster_scope
+        .as_ref()
+        .and_then(|_| app.try_state::<crate::window_visibility::MainPresentation>());
+    let hidden = || presentation.as_ref().is_some_and(|state| !state.is_shown());
+    let mut focus = presentation.as_ref().map(|state| state.focus.subscribe());
     let mut next_unfocused = Instant::now();
     let batch = Duration::from_millis(if kind == "roster" { 1000 } else { 100 });
     while changes.changed().await.is_ok() {
+        // Activation reads the current roster. Hidden renewals have no
+        // durable work and need neither a timer nor a WebView dispatch.
+        if hidden() {
+            if authority.current(|_| ()).is_err() {
+                return;
+            }
+            continue;
+        }
         let ordinary = Instant::now() + batch;
         // A renewal storm must not wake the WebView just to discard a hint.
         // Keep the first batch prompt, and never extend a pending deadline.
@@ -568,13 +577,15 @@ async fn forward_state_changes<R: tauri::Runtime>(
         if ordinary > Instant::now() {
             tokio::time::sleep_until(ordinary).await;
         }
-        if focus.is_some() {
-            next_unfocused = Instant::now() + Duration::from_secs(3);
-        }
         changes.borrow_and_update();
         if authority
             .current(|_| {
                 if let Some(scope) = &roster_scope {
+                    // Recheck after both waits and acquiring session authority.
+                    if hidden() {
+                        return;
+                    }
+                    next_unfocused = Instant::now() + Duration::from_secs(3);
                     // Renewals describe current presence. The next renewal or
                     // startup snapshot repairs a lost hint without a receipt.
                     if !crate::app_lock::app_locked(&app)
@@ -1675,6 +1686,7 @@ mod tests {
     async fn state_invalidations_coalesce_and_stop_after_authority_replacement() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
+            .manage(crate::window_visibility::MainPresentation::default())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -1715,6 +1727,83 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch() {
+        use crate::window_visibility;
+        use std::time::Duration;
+
+        let (session, node, authority) = authority();
+        let app = tauri::test::mock_builder()
+            .manage(window_visibility::MainPresentation::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        app.manage(window_visibility::HiddenPositions::default());
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .visible(false)
+            .build()
+            .unwrap();
+        let window = view.as_ref().window();
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        app.listen("node-roster-changed", move |_| {
+            events.send(()).unwrap();
+        });
+        let scope = crate::reception_host::Scope {
+            owner: authority.lease.owner().to_owned(),
+            account_id: "account".into(),
+            device_id: "device".into(),
+            runtime_id: authority.runtime_id().unwrap(),
+        };
+        let (changes, receiver) = tokio::sync::watch::channel(0);
+        let task = tokio::spawn(forward_state_changes(
+            app.handle().clone(),
+            authority.clone(),
+            scope.account_id.clone(),
+            scope.device_id.clone(),
+            "roster",
+            Some(scope),
+            receiver,
+        ));
+
+        // Autostart does not necessarily get a blur event.
+        for i in 1..=30 {
+            changes.send_replace(i);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert!(
+            received.try_recv().is_err(),
+            "hidden startup woke the WebView"
+        );
+        window_visibility::show(&window).unwrap();
+        changes.send_replace(31);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv()).await,
+            Ok(Some(()))
+        );
+
+        changes.send_replace(32);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        window_visibility::hide(&window).unwrap();
+        window_visibility::observe_window_event(&window, &tauri::WindowEvent::Focused(false));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(received.try_recv().is_err(), "an old batch crossed a hide");
+        window_visibility::show(&window).unwrap();
+        changes.send_replace(33);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv()).await,
+            Ok(Some(()))
+        );
+        window_visibility::hide(&window).unwrap();
+        let _replacement =
+            RuntimeAuthority::request(session, authority.lease.clone(), node).unwrap();
+        changes.send_replace(34);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(received.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn roster_watch_coalesces_outside_reception_and_rejects_retired_authority() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
@@ -1741,9 +1830,16 @@ mod tests {
         let reception = crate::reception_host::ReceptionHostState::default();
         reception.install(scope.clone());
         app.manage(reception);
-        app.manage(crate::window_visibility::MainFocus::default());
-        let focus = app.state::<crate::window_visibility::MainFocus>();
-        focus.0.send_replace(false);
+        app.manage(crate::window_visibility::MainPresentation::default());
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .visible(false)
+            .build()
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        app.manage(crate::window_visibility::HiddenPositions::default());
+        crate::window_visibility::show(&main.as_ref().window()).unwrap();
+        let presentation = app.state::<crate::window_visibility::MainPresentation>();
+        presentation.focus.send_replace(false);
         let start = tokio::time::Instant::now();
         let expected = serde_json::to_value(&scope).unwrap();
         let (changes, receiver) = tokio::sync::watch::channel(0);
@@ -1785,7 +1881,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        focus.0.send_replace(true);
+        presentation.focus.send_replace(true);
         assert_eq!(
             received.recv().await,
             Some(("node-roster-changed", expected))

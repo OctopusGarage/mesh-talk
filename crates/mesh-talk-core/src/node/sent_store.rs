@@ -143,6 +143,7 @@ impl SentStore {
     pub(crate) fn maximum_sequence(&self, conversation: &ConversationId) -> Result<u64, LogError> {
         self.repository.maximum_sequence(conversation)
     }
+    #[track_caller]
     pub(crate) fn entry(
         &self,
         conversation: &ConversationId,
@@ -153,6 +154,7 @@ impl SentStore {
             .map(decode)
             .transpose()
     }
+    #[track_caller]
     pub(crate) fn account_entry(
         &self,
         conversation: &ConversationId,

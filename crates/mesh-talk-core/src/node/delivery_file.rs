@@ -1,5 +1,6 @@
 //! File destination routing and transfer protocol operations.
 use super::*;
+use crate::node::filebook::CustodySettlement;
 
 impl Node {
     pub(super) fn file_card_manifest_matches(
@@ -875,7 +876,9 @@ impl Node {
         recipient: &PublicIdentity,
     ) -> Result<(), LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)? {
+        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)?
+            == CustodySettlement::Changed
+        {
             self.note_file_progress_change();
         }
         Ok(())
@@ -922,7 +925,18 @@ impl Node {
             .channel
             .as_mut()
             .ok_or(SessionError::UnexpectedMessage)?;
-        if !current() || !channel.io_admitted() || channel.peer_identity() != &relay.public {
+        // A pure history continuation checks live consent after its cooperative
+        // yield, before reading or sending a row. Do not also read it before
+        // the yield. Negotiation, deltas and custody still need admission here.
+        let history_first = !matches!(transfer.phase, FilePhase::RelayCustody)
+            && transfer
+                .opaque
+                .as_ref()
+                .is_some_and(|progress| progress.private_file_history_continuation());
+        if (!history_first && !current())
+            || !channel.io_admitted()
+            || channel.peer_identity() != &relay.public
+        {
             return Err(SessionError::UnexpectedMessage);
         }
         if matches!(transfer.phase, FilePhase::RelayCustody) {
@@ -998,7 +1012,10 @@ impl Node {
                 current() && (!federated || self.bridge_directory_allowed())
             })
             .await?;
-        if !current() || (federated && !self.bridge_directory_allowed()) {
+        // Final chunk resolution starts with this same live check plus channel
+        // and bridge generation validation, before looking up the certificate.
+        if !(complete && chunks) && (!current() || (federated && !self.bridge_directory_allowed()))
+        {
             return Err(SessionError::UnexpectedMessage);
         }
         if complete {
@@ -1530,4 +1547,137 @@ impl Node {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn private_file_history_continuation_rechecks_consent_after_yield_before_io() {
+    use crate::discovery::Announce;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
+    use crate::storage::profile::ProfileStorageLease;
+
+    let dir = tempfile::tempdir().unwrap();
+    let relay_dir = tempfile::tempdir().unwrap();
+    let peer =
+        Announce::new_with_account(&DeviceIdentity::generate(), &Account::generate(), "Peer", 9);
+    let (node, _, _) = crate::node::test_support::node_with_files(
+        dir.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &peer,
+    );
+    let account = peer.account_id().unwrap();
+    for i in 0..4 {
+        node.enqueue_to_account(&account, &[b'a' + i], None)
+            .await
+            .unwrap();
+    }
+    let source = dir.path().join("attachment.bin");
+    std::fs::write(&source, [91; 64]).unwrap();
+    let (card, _) = node
+        .enqueue_file_to_account(&account, &source, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    let file = node
+        .delivery
+        .lock()
+        .unwrap()
+        .file_card(card)
+        .unwrap()
+        .clone();
+    let destination = file.destinations[0].clone();
+    let manifest = destination.binding.event_id;
+    let mut transfer = FileTransfer::new(file, destination);
+
+    let identity = DeviceIdentity::generate();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proof =
+        Announce::new_post_office(&identity, "Relay", listener.local_addr().unwrap().port());
+    let relay = {
+        let mut roster = node.roster.lock().unwrap();
+        roster.update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+        roster.get(&proof.user_id).unwrap().clone()
+    };
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_dir.path()).unwrap(),
+        &relay_dir.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::from_secret_bytes(identity.secret_bytes().0, identity.secret_bytes().1),
+    )
+    .unwrap();
+    let endpoint = IndexedRelayEndpoint::new(office.clone(), None, None);
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let channel = crate::node::transport::secure_accept(stream, &identity)
+            .await
+            .unwrap();
+        endpoint
+            .serve_connection_checked(channel, None)
+            .await
+            .unwrap();
+    });
+    transfer.channel = Some(
+        node.privacy_sync_dial(relay.addr, &relay.public)
+            .await
+            .unwrap(),
+    );
+    transfer.route = Some((true, relay));
+    transfer.phase = FilePhase::RelayManifestLegacy;
+    for _ in 0..128 {
+        node.advance_relay_file_transfer(&mut transfer)
+            .await
+            .unwrap();
+        if transfer
+            .opaque
+            .as_ref()
+            .is_some_and(|progress| progress.uploaded().len() == 1)
+        {
+            break;
+        }
+    }
+    let progress = transfer.opaque.as_ref().unwrap();
+    assert!(progress.private_file_history_continuation());
+    let mailbox = progress.mailbox_id();
+    let reads = || {
+        node.file_consent
+            .lock()
+            .unwrap()
+            .remote_decision_reads
+            .get()
+    };
+    let before = reads();
+    node.advance_relay_file_transfer(&mut transfer)
+        .await
+        .unwrap();
+    assert_eq!(transfer.opaque.as_ref().unwrap().uploaded().len(), 2);
+    // History admission, before and after wrapping, after upload, then exit.
+    assert_eq!(reads() - before, 5);
+    let held = || office.mailbox_delta_page(&mailbox, None, 64).unwrap().ids;
+    let previous = held();
+    let before = reads();
+    {
+        let turn = node.advance_relay_file_transfer(&mut transfer);
+        tokio::pin!(turn);
+        assert!(futures_util::poll!(&mut turn).is_pending());
+        assert_eq!(reads(), before, "no consent pre-read before the yield");
+        node.record_outgoing_file_consent(
+            card,
+            manifest,
+            crate::eventlog::sync::FileConsentStatus::Declined,
+        )
+        .unwrap();
+        assert!(matches!(turn.await, Err(SessionError::UnexpectedMessage)));
+    }
+    assert_eq!(reads() - before, 1, "a failed check must abort immediately");
+    assert!(
+        transfer
+            .opaque
+            .as_ref()
+            .unwrap()
+            .private_file_history_continuation()
+    );
+    assert_eq!(held(), previous);
+    drop(transfer);
+    server.await.unwrap();
 }

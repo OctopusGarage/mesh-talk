@@ -1,5 +1,9 @@
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import {
+  readLinkedSyncPolicy,
+  type LinkedPolicyTrigger,
+} from "./linkedSyncPolicy";
+import {
   accountDocuments,
   type AccountDocumentKey,
   type AccountDocumentPage,
@@ -20,11 +24,15 @@ import { readWithDeadline } from "./readDeadline";
 
 interface ReceiptPorts {
   current: () => boolean;
+  /** Published ledger snapshots are immutable, including their entries. */
   ledger: () => ReceptionLedger;
   apply: (key: string, ids: string[]) => void;
   subscribe: (changed: () => void) => () => void;
   policy: () => Promise<{ history: boolean }>;
-  list: (after: AccountDocumentKey | null) => Promise<AccountDocumentPage>;
+  list: (
+    after: AccountDocumentKey | null,
+    limit?: number,
+  ) => Promise<AccountDocumentPage>;
   mark: (conversation: DocumentConversation, id: string) => Promise<unknown>;
 }
 function conversation(key: string): DocumentConversation | null {
@@ -61,9 +69,9 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let continuation: ReturnType<typeof setTimeout> | undefined;
   let completedDigest: string | null = null;
   let scanDigest: string | null = null;
-  const known = new Set<string>();
+  let drainedLedger: ReceptionLedger | undefined;
+  const known = new Map<string, Set<string>>();
   const current = () => active && ports.current();
-  const identity = (key: string, id: string) => JSON.stringify([key, id]);
   const applyPending = (pending: Map<string, string[]>) => {
     for (const [key, ids] of pending) {
       if (!current()) return;
@@ -75,6 +83,14 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     key: string,
     id: string,
   ) => {
+    // A sibling observation can finish while the matching local mark is pending.
+    let seen = known.get(key);
+    if (!seen) {
+      seen = new Set();
+      known.set(key, seen);
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
     const ids = pending.get(key);
     if (ids) ids.push(id);
     else pending.set(key, [id]);
@@ -93,23 +109,23 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     let failed = false;
     const pending = new Map<string, string[]>();
     try {
+      const ledger = ports.ledger();
+      if (ledger === drainedLedger) return;
       let budget = 64;
-      for (const [key, entries] of Object.entries(ports.ledger())) {
+      for (const [key, entries] of Object.entries(ledger)) {
         const target = conversation(key);
         if (!target) continue;
         for (const [id, entry] of Object.entries(entries)) {
           if (!current() || !enabled || !budget) return;
-          const token = identity(key, id);
           if (
             !entry.seen ||
             entry.suppressed ||
-            known.has(token) ||
+            known.get(key)?.has(id) ||
             !validAccountSeenIdentity(id)
           )
             continue;
           await ports.mark(target, id);
           if (!current()) return;
-          known.add(token);
           queueApplied(pending, key, id);
           if (--budget === 0) {
             exhausted = true;
@@ -117,6 +133,9 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
           }
         }
       }
+      // Only a complete pass counts. A missed notification still changes the
+      // snapshot identity, and a failed or budget-limited pass must retry.
+      if (current() && enabled && !writeDirty) drainedLedger = ledger;
     } catch {
       failed = true;
       /* Retain local seen evidence for the next policy-enabled retry. */
@@ -131,9 +150,13 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     }
   };
   const unsubscribe = ports.subscribe(() => {
+    drainedLedger = undefined;
     void flush();
   });
-  const poll = async () => {
+  const poll = async (
+    readPolicy = () => readWithDeadline(ports.policy),
+    recovery = false,
+  ) => {
     if (!current()) return;
     if (polling) {
       pollDirty = true;
@@ -145,10 +168,12 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     continuation = undefined;
     let more = false;
     try {
-      const policy = await readWithDeadline(ports.policy);
+      enabled = false;
+      const policy = await readPolicy();
       if (!current()) return;
       enabled = policy.history;
       if (!enabled) {
+        drainedLedger = undefined;
         completedDigest = scanDigest = null;
         after = null;
         return;
@@ -157,7 +182,12 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
       // another five minutes. Drain bounded batches and yield between them.
       for (let budget = 0; budget < 8; budget++) {
         const cursor = after;
-        const page = await readWithDeadline(() => ports.list(cursor));
+        // A single item carries the same domain digest. On a miss it is
+        // already the first result, so continue at its cursor with full pages.
+        const probe = recovery && cursor === null && completedDigest !== null;
+        const page = await readWithDeadline(() =>
+          probe ? ports.list(cursor, 1) : ports.list(cursor),
+        );
         if (!current() || !enabled) return;
         const digest = receiptDigest(page.digest);
         if (cursor === null) {
@@ -173,9 +203,6 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
           if (meta.key.kind !== "read_receipt" || meta.tombstone) continue;
           const { conversation, message_id } = meta.key;
           const key = `${conversation.kind}:${conversation.id}`;
-          const token = identity(key, message_id);
-          if (known.has(token)) continue;
-          known.add(token);
           queueApplied(pending, key, message_id);
         }
         applyPending(pending);
@@ -208,6 +235,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     stop: () => {
       active = false;
       enabled = false;
+      drainedLedger = undefined;
       if (continuation !== undefined) clearTimeout(continuation);
       if (writeContinuation !== undefined) clearTimeout(writeContinuation);
       unsubscribe();
@@ -236,18 +264,23 @@ export function startLinkedReadReceipts(owner: string): () => void {
         useChat.getState().applyAccountReadReceipts(owner, accountId, key, ids);
     },
     policy: () => chat.getDeviceSyncPolicy(owner),
-    list: (after) =>
-      accountDocuments.list(owner, accountId, "read_receipt", after),
+    list: (after, limit) =>
+      accountDocuments.list(owner, accountId, "read_receipt", after, limit),
     mark: (conversation, id) =>
       accountDocuments.markSeen(owner, accountId, conversation, id),
   });
-  const stopRecovery = startRecoveryRefresh(() => void sync.poll());
+  const observe = (trigger: LinkedPolicyTrigger) =>
+    sync.poll(
+      () => readLinkedSyncPolicy(owner, accountId!, trigger),
+      trigger === "recovery",
+    );
+  const stopRecovery = startRecoveryRefresh(() => void observe("recovery"));
   const unsubscribe = subscribeSyncInvalidation((change) => {
     if (
       change.owner === owner &&
       (change.scope === "read_receipts" || isDocumentInvalidation(change))
     )
-      void sync.poll();
+      void observe(change);
   });
   void sync.poll();
   return () => {

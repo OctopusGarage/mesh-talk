@@ -87,7 +87,52 @@ struct PreviousTargetReceipt {
 
 const DISPATCH_RECEIPT_MARKER: &[u8] = b"MTHP1";
 const SPARSE_RECEIPT_MARKER: &[u8] = b"MTHP2";
+// A tagged, signed local hint. Older readers reject its non-Option tag
+// and start an ordinary scan. Never change the wire cursor or old envelopes.
+const SESSION_RECHECK_MARKER: &[u8] = b"MTRC1";
+
+pub(super) struct LoadedReceipt {
+    pub(super) receipt: Receipt,
+    pub(super) prior_dispatch: Option<Box<PriorDispatch>>,
+    pub(super) retained_origin: RetainedOrigin,
+    pub(super) warm: bool,
+}
+
+fn loaded_receipt(receipt: Receipt) -> LoadedReceipt {
+    let origin = match &receipt.cursor {
+        None => RetainedOrigin::NoCursor,
+        Some(cursor) if cursor.window.is_some() => RetainedOrigin::Resume,
+        Some(_) => RetainedOrigin::Delta,
+    };
+    LoadedReceipt {
+        receipt,
+        prior_dispatch: None,
+        retained_origin: origin,
+        warm: true,
+    }
+}
+
+fn can_track_session(receipt: &Receipt) -> bool {
+    receipt.session_only
+        && receipt.cursor.is_some()
+        && receipt.pending.is_empty()
+        && receipt.repair.is_none()
+        && receipt.dispatched.is_none()
+        && receipt.sparse.is_none()
+        && receipt
+            .completed
+            .as_ref()
+            .is_none_or(|proof| proof.targets.len() <= MAX_RESULTS)
+}
+
 fn receipt_bytes(receipt: &Receipt) -> bincode::Result<Vec<u8>> {
+    if let SessionRechecks::Exact(ids) = &receipt.session_rechecks
+        && can_track_session(receipt)
+    {
+        let mut bytes = SESSION_RECHECK_MARKER.to_vec();
+        bincode::serialize_into(&mut bytes, &(receipt, ids))?;
+        return Ok(bytes);
+    }
     if let Some(sparse) = &receipt.sparse {
         let mut bytes = SPARSE_RECEIPT_MARKER.to_vec();
         bincode::serialize_into(&mut bytes, &(receipt, receipt.dispatched, sparse))?;
@@ -105,6 +150,18 @@ fn receipt_bytes(receipt: &Receipt) -> bincode::Result<Vec<u8>> {
 fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
     // Ordinary receipts keep their deployed encoding. Its leading Option tag
     // cannot collide with the ASCII marker on a dispatch-prefix envelope.
+    if let Some(body) = bytes.strip_prefix(SESSION_RECHECK_MARKER) {
+        let (mut receipt, ids): (Receipt, Vec<EventId>) = bounded(body)?;
+        if !can_track_session(&receipt)
+            || ids.is_empty()
+            || ids.len() > MAX_SESSION_RECHECKS
+            || ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+        {
+            return None;
+        }
+        receipt.session_rechecks = SessionRechecks::Exact(ids);
+        return Some(receipt);
+    }
     if let Some(body) = bytes.strip_prefix(SPARSE_RECEIPT_MARKER) {
         let (mut receipt, prefix, sparse): (Receipt, Option<DispatchedRanks>, SparseDispatch) =
             bounded(body)?;
@@ -158,6 +215,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 source_floor: old.source_floor,
                 runtime: old.runtime,
                 session_only: old.session_only,
+                session_rechecks: SessionRechecks::None,
                 completed: old.completed,
                 sparse: None,
                 dispatched: None,
@@ -178,6 +236,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 source_floor: old.source_floor,
                 runtime: old.runtime,
                 session_only: old.session_only,
+                session_rechecks: SessionRechecks::None,
                 completed: None,
                 sparse: None,
                 dispatched: None,
@@ -193,6 +252,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 source_floor: old.source_floor,
                 runtime: old.runtime,
                 session_only: old.session_only,
+                session_rechecks: SessionRechecks::None,
                 completed: None,
                 sparse: None,
                 dispatched: None,
@@ -269,7 +329,16 @@ fn checked_receipt(
     runtime: [u8; 16],
 ) -> Result<Receipt, (PublicationRejection, Option<Box<PriorDispatch>>)> {
     let body = body.ok_or((PublicationRejection::Envelope, None))?;
-    let receipt = receipt_body(&body).ok_or((PublicationRejection::Body, None))?;
+    let mut receipt = receipt_body(&body).ok_or((PublicationRejection::Body, None))?;
+    if receipt.runtime != runtime
+        && let SessionRechecks::Exact(ids) = &mut receipt.session_rechecks
+    {
+        // Drop every volatile classification before checking the durable
+        // remainder. Retry uses the existing claim, GET and admission path.
+        // A reset from the relay discards the old IDs along with its cursor.
+        receipt.session_rechecks = SessionRechecks::RestartPending(std::mem::take(ids));
+        receipt.session_only = false;
+    }
     let Err(reason) = validate_receipt(&receipt, conv, epoch, source, runtime) else {
         return Ok(receipt);
     };
@@ -307,6 +376,7 @@ impl Node {
         &self,
         mailbox: ConversationId,
         outer: EventId,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let account = self.account.public().ed25519_pub;
         let keys = [
@@ -324,7 +394,7 @@ impl Node {
         };
         Ok(
             self.current_semantic_profile(&keys[0], values[0].as_deref())?
-                || self.current_consent_transport(&keys[1], values[1].as_deref())?,
+                || self.current_consent_transport(&keys[1], values[1].as_deref(), peer)?,
         )
     }
 
@@ -332,6 +402,7 @@ impl Node {
         &self,
         mailbox: ConversationId,
         outer: EventId,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let key = consent_hint_key(&self.account.public().ed25519_pub, mailbox, outer);
         let bytes = self
@@ -341,13 +412,14 @@ impl Node {
             .get_wrapper_hint(&key)
             .ok()
             .flatten();
-        self.current_consent_transport(&key, bytes.as_deref())
+        self.current_consent_transport(&key, bytes.as_deref(), peer)
     }
 
     fn current_consent_transport(
         &self,
         key: &[u8],
         bytes: Option<&[u8]>,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let Some(body) = bytes.and_then(|bytes| self.open_mailbox_hint(key, bytes)) else {
             return Ok(false);
@@ -365,14 +437,26 @@ impl Node {
         {
             return Ok(false);
         }
-        // Even the unconditional own-recipient exclusion must cross the current
-        // account/generation fence. A missing current fact is safe only for it.
+        self.consent_revision_matches(EventId::new(manifest), EventId::new(inner), own, peer)
+    }
+
+    fn consent_revision_matches(
+        &self,
+        manifest: EventId,
+        inner: EventId,
+        own: bool,
+        peer: &PublicIdentity,
+    ) -> Result<bool, LogError> {
+        // A group manifest has independent signed decisions for each device.
+        // The mailbox peer signed an incoming decision. Even a local echo must
+        // cross the storage and account fences before it can be skipped.
+        let local = own.then(|| self.identity.public());
         let current = self
             .file_consent
             .lock()
             .expect("file consent lock")
-            .received_control(EventId::new(manifest))?;
-        Ok(own || current.is_some_and(|event| event.id == EventId::new(inner)))
+            .received_decision_snapshot_for(manifest, local.as_ref().unwrap_or(peer))?;
+        Ok(own || current.is_some_and(|(id, _)| id == inner))
     }
 
     pub(in crate::node::opaque_relay) fn remember_consent_transport(
@@ -380,6 +464,7 @@ impl Node {
         mailbox: ConversationId,
         outer: EventId,
         event: &Event,
+        peer: &PublicIdentity,
     ) -> Result<(), LogError> {
         let Some(payload) = crate::node::file_consent::Decision::open(event) else {
             return Ok(());
@@ -387,12 +472,9 @@ impl Node {
         // Decision::open proves sender != recipient. Full recipient equality
         // therefore proves this node can never apply its own echoed decision.
         let own = payload.recipient == self.identity.public();
-        let current = self
-            .file_consent
-            .lock()
-            .expect("file consent lock")
-            .received_control(payload.manifest)?;
-        if !own && current.is_none_or(|current| current.id != event.id) {
+        if (!own && payload.recipient != *peer)
+            || !self.consent_revision_matches(payload.manifest, event.id, own, peer)?
+        {
             return Ok(());
         }
         let epoch = self
@@ -557,7 +639,7 @@ impl Node {
         conv: ConversationId,
     ) -> Result<Receipt, LogError> {
         self.load_mailbox_receipt_with_runtime(key, conv, None)
-            .map(|(receipt, _)| receipt)
+            .map(|loaded| loaded.receipt)
     }
     // Memoize only signature verification for bytes actually read from storage.
     // A digest collision in the slot index replaces an entry. A hit requires
@@ -593,7 +675,7 @@ impl Node {
         key: &[u8],
         conv: ConversationId,
         hot: Option<Receipt>,
-    ) -> Result<(Receipt, Option<Box<PriorDispatch>>), LogError> {
+    ) -> Result<LoadedReceipt, LogError> {
         let mut prior_dispatch = None;
         let (epoch, source) = self.mailbox_local_binding()?;
         let runtime = self
@@ -606,7 +688,7 @@ impl Node {
             && validate_receipt(&receipt, conv, epoch, source, runtime).is_ok()
         {
             self.observe_mailbox_work(reason::RECEIPT_HOT, None);
-            return Ok((receipt, None));
+            return Ok(loaded_receipt(receipt));
         }
         // Release the receive/storage owner before consulting lightweight work
         // evidence in the upload cache; the two cache locks are never nested.
@@ -615,6 +697,8 @@ impl Node {
             .lock()
             .expect("opaque cache")
             .get_checkpoint(key);
+        let warm = bytes.is_ok();
+        let origin;
         if let Ok(Some(bytes)) = bytes {
             let rejection = match checked_receipt(
                 self.open_receipt_hint(key, &bytes),
@@ -653,12 +737,19 @@ impl Node {
                     // attaching reusable durable progress to this runtime.
                     receipt.runtime = runtime;
                     self.observe_mailbox_work(reason::RECEIPT_DURABLE, None);
-                    return Ok((receipt, None));
+                    return Ok(loaded_receipt(receipt));
                 }
                 Err((reason, prior)) => {
                     prior_dispatch = prior;
                     reason
                 }
+            };
+            origin = match rejection {
+                PublicationRejection::Session => RetainedOrigin::SessionExpired,
+                PublicationRejection::Source | PublicationRejection::Epoch => {
+                    RetainedOrigin::LocalChange
+                }
+                _ => RetainedOrigin::Invalid,
             };
             if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 rejection.observe();
@@ -677,24 +768,81 @@ impl Node {
                     Activity::PublicationMissing
                 });
             }
+            origin = if bytes.is_err() {
+                RetainedOrigin::ReadError
+            } else {
+                RetainedOrigin::Missing
+            };
             self.observe_mailbox_work(reason::RECEIPT_MISSING, None);
         }
-        Ok((
-            Receipt {
+        Ok(LoadedReceipt {
+            receipt: Receipt {
                 cursor: None,
                 pending: Vec::new(),
                 epoch,
                 source_floor: source,
                 runtime,
                 session_only: false,
+                session_rechecks: SessionRechecks::None,
                 completed: None,
                 sparse: None,
                 dispatched: None,
                 repair: None,
             },
             prior_dispatch,
-        ))
+            retained_origin: origin,
+            warm,
+        })
     }
+    pub(super) fn finish_mailbox_page(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+    ) -> Result<(), session::SessionError> {
+        let page = state_mut(p).page.take().expect("active page");
+        let active = state(p);
+        let receipt = &active.receipt;
+        // An uncreated receive-only mailbox has no history to resume. Keep
+        // its first zero cursor in the existing lease so a probe cannot evict
+        // another mailbox's durable progress. Resets and failed loads still
+        // take the normal save path, as does the first real delta.
+        let vacant = p.intent == MailboxIntent::Duplex
+            && p.conversation.is_none()
+            && page.complete
+            && !page.reset
+            && page.ids.is_empty()
+            && page.cursor.first_seen.is_none()
+            && page.cursor.after == 0
+            && page.cursor.epoch == 0
+            && page.cursor.revision == 0
+            && page.cursor.window.is_none()
+            && matches!(
+                active.retained_origin,
+                RetainedOrigin::Missing | RetainedOrigin::NoCursor
+            )
+            && active.repair_generation.is_none()
+            && receipt.cursor.is_none()
+            && receipt.pending.is_empty()
+            && receipt.repair.is_none()
+            && !receipt.session_only
+            && matches!(receipt.session_rechecks, SessionRechecks::None)
+            && receipt.completed.is_none()
+            && receipt.dispatched.is_none()
+            && receipt.sparse.is_none();
+        let active = state_mut(p);
+        active.remote_done = page.complete;
+        active.receipt.cursor = Some(page.cursor);
+        if vacant {
+            let (epoch, _) = self.mailbox_local_binding()?;
+            if active.receipt.epoch != epoch {
+                return Err(LogError::StaleCursor.into());
+            }
+            active.saved = Some(active.receipt.clone());
+            active.lease.0.lock().expect("upload entry").receipt = active.saved.clone();
+            return Ok(());
+        }
+        self.save_mailbox_receipt(p)
+    }
+
     #[track_caller]
     pub(super) fn save_mailbox_receipt(
         &self,
@@ -709,7 +857,13 @@ impl Node {
         {
             return Err(session::SessionError::ResourceUnavailable);
         }
-        if state(p).saved.as_ref() == Some(&state(p).receipt) {
+        // A send-only probe cannot promote unclassified restart work to
+        // durable coverage. Keep the original signed hint until receive resumes.
+        if matches!(
+            state(p).receipt.session_rechecks,
+            SessionRechecks::RestartPending(_)
+        ) || state(p).saved.as_ref() == Some(&state(p).receipt)
+        {
             return Ok(());
         }
         let (epoch, source) = self.mailbox_local_binding()?;
@@ -723,6 +877,11 @@ impl Node {
             .lock()
             .expect("opaque cache")
             .session_epoch();
+        if state(p).page.is_some() {
+            // A repair can save mid-page. Its cursor does not yet cover the
+            // new IDs, so exact retry against that cursor would be unsound.
+            state_mut(p).receipt.session_rechecks = SessionRechecks::None;
+        }
         let body = receipt_bytes(&state(p).receipt)
             .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
         if let Some(sealed) = self.seal_mailbox_hint(&state(p).key, body)
@@ -820,12 +979,9 @@ mod tests {
     #[tokio::test]
     async fn semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile() {
         let dir = tempfile::tempdir().unwrap();
-        let peer = crate::discovery::Announce::new_with_account(
-            &DeviceIdentity::generate(),
-            &Account::generate(),
-            "peer",
-            9,
-        );
+        let remote = DeviceIdentity::generate();
+        let peer =
+            crate::discovery::Announce::new_with_account(&remote, &Account::generate(), "peer", 9);
         let (node, _, _) = crate::node::test_support::node_with_files(
             dir.path(),
             DeviceIdentity::generate(),
@@ -837,23 +993,37 @@ mod tests {
         let outer = EventId::new([44; 32]);
         let before = READ_GUARDS.get();
         assert!(!node.semantic_profile_seen(mailbox, outer).unwrap());
-        assert!(!node.consent_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            !node
+                .consent_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         assert_eq!(READ_GUARDS.get() - before, 2);
         for id in [outer, EventId::new([45; 32])] {
             let before = READ_GUARDS.get();
-            assert!(!node.semantic_transport_seen(mailbox, id).unwrap());
+            assert!(
+                !node
+                    .semantic_transport_seen(mailbox, id, &remote.public())
+                    .unwrap()
+            );
             assert_eq!(READ_GUARDS.get() - before, 1);
         }
         node.remember_semantic_profile(mailbox, outer, EventId::new([46; 32]), true)
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         let key = consent_hint_key(&node.account.public().ed25519_pub, mailbox, outer);
         node.opaque_receive_cache
             .lock()
             .unwrap()
             .put_wrapper_hint(&key, b"broken")
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         // A wrong SQLite storage class invalidates the entire page. Retry
         // each key independently so a valid profile still qualifies.
         node.storage
@@ -869,10 +1039,13 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         assert!(
             !node
-                .semantic_transport_seen(ConversationId::new([47; 32]), outer)
+                .semantic_transport_seen(ConversationId::new([47; 32]), outer, &remote.public())
                 .unwrap()
         );
     }
@@ -1057,6 +1230,102 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_session_rechecks_are_bounded_ordered_and_fail_closed() {
+        let conv = ConversationId::new([5; 32]);
+        let mut receipt = Receipt {
+            cursor: Some(MailboxCursor {
+                store_uuid: [3; 16],
+                conversation: conv,
+                epoch: 4,
+                first_seen: Some(10),
+                revision: 8,
+                after: 80,
+                window: None,
+            }),
+            pending: Vec::new(),
+            epoch: 2,
+            source_floor: 7,
+            runtime: [1; 16],
+            session_only: false,
+            session_rechecks: SessionRechecks::None,
+            completed: None,
+            sparse: None,
+            dispatched: None,
+            repair: None,
+        };
+        let ids: Vec<_> = (0..MAX_SESSION_RECHECKS)
+            .map(|n| EventId::new([n as u8; 32]))
+            .collect();
+        for id in &ids {
+            receipt.note_session_only(*id);
+        }
+        receipt.note_session_only(ids[0]);
+        let bytes = receipt_bytes(&receipt).unwrap();
+        assert!(bytes.starts_with(SESSION_RECHECK_MARKER));
+        assert!(bounded::<Receipt>(&bytes).is_none());
+        let read = |runtime| {
+            checked_receipt(Some(bytes.clone()), conv, 2, 7, runtime)
+                .ok()
+                .unwrap()
+        };
+        assert!(read([1; 16]) == receipt);
+        let mut cold = read([2; 16]);
+        assert!(!cold.session_only);
+        assert_eq!(cold.cursor, receipt.cursor);
+        assert!(cold.pending.is_empty());
+        assert!(checked_receipt(Some(bytes.clone()), conv, 3, 7, [2; 16]).is_err());
+        assert!(checked_receipt(Some(bytes.clone()), conv, 2, 6, [2; 16]).is_err());
+        assert!(
+            checked_receipt(
+                Some(bytes.clone()),
+                ConversationId::new([6; 32]),
+                2,
+                7,
+                [2; 16]
+            )
+            .is_err()
+        );
+
+        let mut incoming = VecDeque::new();
+        let fresh: Vec<_> = (128..192).map(|n| EventId::new([n; 32])).collect();
+        cold.queue_receive_page(&mut incoming, &fresh);
+        assert!(incoming.iter().eq(ids.iter().chain(&fresh)));
+        assert!(cold.pending.is_empty());
+        // An interrupted repair must not persist coverage of any unexamined ID.
+        assert!(
+            receipt_body(&receipt_bytes(&cold).unwrap())
+                .unwrap()
+                .cursor
+                .is_none()
+        );
+        let mut reset = read([2; 16]);
+        reset.reset_receive_cursor();
+        incoming.clear();
+        reset.queue_receive_page(&mut incoming, &fresh);
+        assert!(incoming.iter().eq(&fresh));
+
+        let overflow = EventId::new([255; 32]);
+        let mut too_many = ids.clone();
+        too_many.push(overflow);
+        for invalid in [vec![], vec![ids[0]; 2], too_many] {
+            let mut malformed = SESSION_RECHECK_MARKER.to_vec();
+            bincode::serialize_into(&mut malformed, &(&receipt, invalid)).unwrap();
+            assert!(receipt_body(&malformed).is_none());
+        }
+        let rejected = |encoded| checked_receipt(Some(encoded), conv, 2, 7, [2; 16]).is_err();
+        assert!(rejected(bincode::serialize(&receipt).unwrap()));
+        receipt.pending.push(overflow);
+        assert!(rejected(receipt_bytes(&receipt).unwrap()));
+        receipt.pending.clear();
+        receipt.note_session_only(overflow);
+        receipt.note_session_only(ids[0]);
+        assert!(rejected(receipt_bytes(&receipt).unwrap()));
+        receipt.reset_receive_cursor();
+        assert!(!receipt.session_only);
+        assert!(matches!(receipt.session_rechecks, SessionRechecks::None));
+    }
+
+    #[test]
     fn publication_rejection_distinguishes_stale_proof_from_unreadable_bytes() {
         use PublicationRejection::*;
         let proof = fixture_certificate();
@@ -1068,6 +1337,7 @@ mod tests {
             source_floor: 7,
             runtime: [1; 16],
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: Some(proof),
             sparse: None,
             dispatched: Some(DispatchedRanks {
@@ -1141,6 +1411,7 @@ mod tests {
             source_floor: 1,
             runtime: [1; 16],
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: Some(fixture_certificate()),
             repair: None,
             dispatched: None,
@@ -1263,6 +1534,7 @@ mod tests {
             source_floor: 0,
             runtime: [0; 16],
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: Some(proof),
             sparse: None,
             dispatched: None,
@@ -1998,6 +2270,167 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_retry_releases_deferral_only_after_current_retained_proof() {
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, _, retained) =
+            publication_fixture(root.path(), relay_root.path());
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(false, true);
+        let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let scope = mailbox.id();
+        let mut progress = OpaqueMailboxProgress::new(&relay.public(), &peer, None, mailbox);
+        let (mut channel, task) = connection(&node, office.clone(), &relay).await;
+        node.advance_incremental_mailbox(
+            &mut channel,
+            &mut progress,
+            &|| true,
+            RoundObservation::None,
+        )
+        .await
+        .unwrap();
+        let id = EventId::new([42; 32]);
+        progress.defer_event(id).unwrap();
+        state_mut(&mut progress).receipt.pending.push(id);
+        let before = office.state.body_read_counts();
+        let held = node.opaque_body_requests.hold_body(scope, id);
+        assert!(matches!(
+            node.incremental_receive_one(
+                &mut channel,
+                &mut progress,
+                id,
+                ReceiveEntry::Retry,
+                RoundObservation::None
+            )
+            .await,
+            Err(session::SessionError::ResourceUnavailable)
+        ));
+        assert!(progress.deferred_events.contains(&id));
+        assert_eq!(state(&progress).receipt.pending, vec![id]);
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .remember(scope, &[(id, retained[0])]);
+        drop(held);
+        node.incremental_receive_one(
+            &mut channel,
+            &mut progress,
+            id,
+            ReceiveEntry::Retry,
+            RoundObservation::None,
+        )
+        .await
+        .unwrap();
+        assert!(state(&progress).receipt.pending.is_empty());
+        assert!(!progress.deferred_events.contains(&id));
+        assert_eq!(office.state.body_read_counts(), before);
+        drop(channel);
+        assert_eq!(task.await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn incremental_receive_vacant_mailbox_preserves_durable_progress() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, _, retained) =
+            publication_fixture(root.path(), relay_root.path());
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(false, true);
+        let poll = async |node: &Node, mailbox: RelayMailbox, prior: Option<&MailboxCursor>| {
+            let mut progress = OpaqueMailboxProgress::new(&relay.public(), &peer, None, mailbox);
+            let (mut channel, task) = connection(node, office.clone(), &relay).await;
+            assert!(
+                !node
+                    .advance_opaque_mailbox(&mut channel, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            // Negotiation loads the cursor before requesting the first delta.
+            assert_eq!(state(&progress).receipt.cursor.as_ref(), prior);
+            while !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+            {}
+            drop(channel);
+            assert_eq!(task.await.unwrap(), 0);
+            let active = state(&progress);
+            (active.key.clone(), active.receipt.cursor.clone().unwrap())
+        };
+
+        // Put real receive progress first in the FIFO, then fill the other slots in one commit.
+        let local = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+        let event = node.log.lock().unwrap().get(&retained[0]).unwrap().unwrap();
+        office.clone().ingest(local.wrap(&event).unwrap()).unwrap();
+        let (old_key, old) = poll(&node, local, None).await;
+        assert!(old.after > 0);
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "WITH RECURSIVE pad(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM pad WHERE n<511)
+                 INSERT INTO opaque_checkpoints(key,value) SELECT CAST(n AS BLOB),X'00' FROM pad;
+                 UPDATE opaque_checkpoint_usage SET (records,bytes)=
+                   (SELECT count(*),sum(length(key)+length(value)) FROM opaque_checkpoints)
+                 WHERE bucket='opaque_checkpoints';",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let vacant = |node: &Node| RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let (key, empty) = poll(&node, vacant(&node), None).await;
+        assert_eq!((empty.first_seen, empty.after), (None, 0));
+        assert!(
+            node.opaque_receive_cache
+                .lock()
+                .unwrap()
+                .get_checkpoint(&key)
+                .unwrap()
+                .is_none()
+        );
+        let (_, warm) = poll(&node, vacant(&node), Some(&empty)).await;
+        assert_eq!(warm, empty);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&old_key, old.conversation),
+            Some(old.after)
+        );
+
+        let event = node.log.lock().unwrap().get(&retained[1]).unwrap().unwrap();
+        office
+            .clone()
+            .ingest(vacant(&node).wrap(&event).unwrap())
+            .unwrap();
+        let before = office.state.body_read_counts();
+        let (_, arrived) = poll(&node, vacant(&node), Some(&empty)).await;
+        let fetched = office.state.body_read_counts();
+        assert_eq!(fetched.0, before.0 + 1);
+        assert!(arrived.after > 0);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&key, arrived.conversation),
+            Some(arrived.after)
+        );
+
+        let proof = node.historical_author(&peer.ed25519_pub).unwrap();
+        let (ed, x) = node.identity.secret_bytes();
+        let account = node.account.secret_bytes();
+        drop(node);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(false, true);
+        let (_, reopened) = poll(&node, vacant(&node), Some(&arrived)).await;
+        assert_eq!(reopened, arrived);
+        assert_eq!(office.state.body_read_counts(), fetched);
+    }
+
+    #[tokio::test]
     async fn validated_cold_receipt_warms_existing_owner_without_writes() {
         use crate::eventlog::sync::network::NetworkSyncStore;
         use crate::eventlog::{Event, EventKind};
@@ -2052,6 +2485,39 @@ mod tests {
             .get_checkpoint(&key)
             .unwrap()
             .unwrap();
+        // An interrupted read during a transient barrier failure must not
+        // warm the cursorless fallback over a valid signed disk receipt.
+        let barrier = root.path().join("events.log.opaque-receive");
+        let unavailable = root.path().join("offline");
+        std::fs::rename(&barrier, &unavailable).unwrap();
+        {
+            let mut progress = OpaqueMailboxProgress::new(
+                &relay.public(),
+                &remote.public(),
+                Some(conversation),
+                RelayMailbox::federated(&node.identity, &remote.public()).unwrap(),
+            );
+            let (mut channel, task) = connection(&node, office.clone(), &relay).await;
+            assert_eq!(
+                node.advance_incremental_mailbox(
+                    &mut channel,
+                    &mut progress,
+                    &|| true,
+                    RoundObservation::None
+                )
+                .await
+                .unwrap(),
+                Some(false)
+            );
+            assert!(state(&progress).receipt.cursor.is_none());
+            assert!(matches!(
+                state(&progress).retained_origin,
+                RetainedOrigin::ReadError
+            ));
+            drop(channel);
+            assert_eq!(task.await.unwrap(), 0);
+        }
+        std::fs::rename(unavailable, barrier).unwrap();
         let writes = node.storage.database().successful_write_commits();
         let parent_syncs =
             crate::storage::profile::publication::tests::PARENT_SYNCS.with(|count| count.get());
@@ -2284,6 +2750,7 @@ mod tests {
             source_floor: source,
             runtime,
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: None,
             sparse: None,
             dispatched: None,
@@ -2374,7 +2841,7 @@ mod tests {
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
                 .unwrap()
-                .0;
+                .receipt;
             assert!(
                 loaded
                     .repair
@@ -2424,7 +2891,7 @@ mod tests {
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
                 .unwrap()
-                .0;
+                .receipt;
             assert!(
                 loaded.repair.is_none(),
                 "changed or corrupt evidence {variant} must recover normally"
@@ -2437,7 +2904,7 @@ mod tests {
             assert!(
                 node.load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
                     .unwrap()
-                    .0
+                    .receipt
                     .repair
                     .is_some()
             );
@@ -2567,6 +3034,7 @@ mod tests {
             source_floor: source,
             runtime,
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: None,
             sparse: None,
             dispatched: None,
@@ -2778,6 +3246,7 @@ mod tests {
             source_floor: source,
             runtime: old_runtime,
             session_only: false,
+            session_rechecks: SessionRechecks::None,
             completed: None,
             sparse: None,
             dispatched: None,
@@ -2818,7 +3287,7 @@ mod tests {
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, conversation, None)
                 .unwrap()
-                .0;
+                .receipt;
             assert_eq!(loaded.runtime, runtime);
             if matches!(variant, 1..=3) {
                 assert!(

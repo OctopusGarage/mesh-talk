@@ -2738,19 +2738,32 @@ impl Node {
         let mut budget = self.control_budget(peer);
         tokio::pin!(operation);
         loop {
-            tokio::select! {
-                result = &mut operation => return Some(result),
-                _ = tokio::time::sleep_until(started + budget) => {
-                    // Authentication completed during this exchange may have
-                    // taught us that its remaining round trips need more time.
-                    budget = budget.max(self.control_budget(peer));
-                    if tokio::time::Instant::now() < started + budget { continue; }
-                    let preferred = self.preferred_routes.lock().expect("routes lock not poisoned").get(&peer.user_id()).copied();
-                    let address = preferred.or_else(|| self.routing_peer(&peer.user_id()).filter(|p| p.public == *peer).map(|p| p.addr));
-                    if let Some(address) = address { self.sessions.control_timed_out(peer, address); }
-                    return None;
-                }
+            if let Some(result) =
+                super::route_timing::poll_before(started + budget, operation.as_mut()).await
+            {
+                return Some(result);
             }
+            // A completed authentication may justify more time, still
+            // measured from the start of this exchange.
+            budget = budget.max(self.control_budget(peer));
+            if tokio::time::Instant::now() < started + budget {
+                continue;
+            }
+            let preferred = self
+                .preferred_routes
+                .lock()
+                .expect("routes lock not poisoned")
+                .get(&peer.user_id())
+                .copied();
+            let address = preferred.or_else(|| {
+                self.routing_peer(&peer.user_id())
+                    .filter(|p| p.public == *peer)
+                    .map(|p| p.addr)
+            });
+            if let Some(address) = address {
+                self.sessions.control_timed_out(peer, address);
+            }
+            return None;
         }
     }
 

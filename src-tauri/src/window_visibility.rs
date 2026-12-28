@@ -39,7 +39,9 @@ pub(crate) fn hide<R: tauri::Runtime>(window: &Window<R>) -> tauri::Result<()> {
             positions.insert(window.label().to_owned(), position);
         }
     }
-    window.hide()
+    window.hide()?;
+    record_visibility(window, false);
+    Ok(())
 }
 
 pub(crate) fn show<R: tauri::Runtime>(window: &Window<R>) -> tauri::Result<()> {
@@ -81,6 +83,7 @@ fn show_preserving_position<R: tauri::Runtime>(window: &Window<R>) -> tauri::Res
         None
     };
     window.show()?;
+    record_visibility(window, true);
     #[cfg(target_os = "linux")]
     if let Some(position) = position {
         // Apply after mapping: the window manager can otherwise choose a fresh
@@ -136,13 +139,37 @@ pub(crate) fn publish_minimized<R: tauri::Runtime>(window: &Window<R>) {
     }
 }
 
-/// Only the main window paces presentation hints. Unknown focus uses the
-/// ordinary foreground cadence until an explicit blur arrives.
-pub(crate) struct MainFocus(pub(crate) tokio::sync::watch::Sender<bool>);
+/// The main window starts hidden. Show and hide are authoritative for
+/// presentation hints. Focus events only affect the cadence while shown.
+pub(crate) struct MainPresentation {
+    pub(crate) focus: tokio::sync::watch::Sender<bool>,
+    shown: std::sync::atomic::AtomicBool,
+}
 
-impl Default for MainFocus {
+impl Default for MainPresentation {
     fn default() -> Self {
-        Self(tokio::sync::watch::channel(true).0)
+        Self {
+            // Keep the ordinary cadence until the first explicit blur.
+            focus: tokio::sync::watch::channel(true).0,
+            shown: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl MainPresentation {
+    pub(crate) fn is_shown(&self) -> bool {
+        self.shown.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+fn record_visibility<R: tauri::Runtime>(window: &Window<R>, shown: bool) {
+    use tauri::Manager;
+    if window.label() == "main"
+        && let Some(state) = window.try_state::<MainPresentation>()
+    {
+        state
+            .shown
+            .store(shown, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -153,9 +180,9 @@ pub(crate) fn observe_window_event<R: tauri::Runtime>(
     use tauri::Manager;
     if window.label() == "main"
         && let tauri::WindowEvent::Focused(focused) = event
-        && let Some(state) = window.try_state::<MainFocus>()
+        && let Some(state) = window.try_state::<MainPresentation>()
     {
-        state.0.send_replace(*focused);
+        state.focus.send_replace(*focused);
     }
     if matches!(event, tauri::WindowEvent::CloseRequested { .. })
         || (matches!(event, tauri::WindowEvent::Resized(_))
@@ -257,7 +284,7 @@ mod tests {
         use tauri::Manager;
         let app = tauri::test::mock_builder()
             .manage(InitialPresentation::new(true))
-            .manage(MainFocus::default())
+            .manage(MainPresentation::default())
             .invoke_handler(tauri::generate_handler![initial_presentation_ready])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -297,14 +324,18 @@ mod tests {
                 .0
                 .load(std::sync::atomic::Ordering::SeqCst)
         );
-        let focus = app.state::<MainFocus>();
-        assert!(*focus.0.borrow());
+        let presentation = app.state::<MainPresentation>();
+        assert!(!presentation.is_shown());
+        assert!(*presentation.focus.borrow());
         observe_window_event(&main.as_ref().window(), &tauri::WindowEvent::Focused(false));
-        assert!(!*focus.0.borrow());
+        assert!(!*presentation.focus.borrow());
         observe_window_event(&other.as_ref().window(), &tauri::WindowEvent::Focused(true));
-        assert!(!*focus.0.borrow());
+        assert!(!*presentation.focus.borrow());
         observe_window_event(&main.as_ref().window(), &tauri::WindowEvent::Focused(true));
-        assert!(*focus.0.borrow());
+        assert!(*presentation.focus.borrow());
+        assert!(!presentation.is_shown());
+        show(&other.as_ref().window()).unwrap();
+        assert!(!presentation.is_shown());
         observe_window_event(
             &main.as_ref().window(),
             &tauri::WindowEvent::Resized(tauri::PhysicalSize::new(900, 600)),
@@ -315,6 +346,7 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst)
         );
         hide(&main.as_ref().window()).unwrap();
+        assert!(!presentation.is_shown());
         assert!(invoke(&main).is_ok());
         assert!(!app.state::<InitialPresentation>().claim());
         // A separately armed launch can also be surfaced by explicit user
@@ -323,6 +355,9 @@ mod tests {
             .0
             .store(true, std::sync::atomic::Ordering::SeqCst);
         show(&main.as_ref().window()).unwrap();
+        assert!(presentation.is_shown());
+        hide(&other.as_ref().window()).unwrap();
+        assert!(presentation.is_shown());
         assert!(invoke(&main).is_ok());
         assert!(!app.state::<InitialPresentation>().claim());
     }

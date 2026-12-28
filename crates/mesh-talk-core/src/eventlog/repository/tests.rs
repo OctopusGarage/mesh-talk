@@ -193,6 +193,42 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
         1
     );
     assert_eq!(scope_lookups(), 0, "warm page must use the covering index");
+    // Same connection, keys and index. Compare only the two membership
+    // statements, excluding the independent retirement check.
+    let batch = [second.id; 16];
+    let previous_steps = repository
+        .database
+        .read(|c| {
+            let mut prior = c.prepare(&format!("SELECT EXISTS({SELECT_SCOPED_RETAINED_ID})"))?;
+            for id in batch {
+                let found: bool = prior.query_row(
+                    params![
+                        repository.domain.0.as_slice(),
+                        first.conversation_id.as_bytes().as_slice(),
+                        id.as_bytes().as_slice()
+                    ],
+                    |row| row.get(0),
+                )?;
+                assert!(found);
+            }
+            c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+                .reset_status(rusqlite::StatementStatus::VmStep);
+            Ok(prior.get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap();
+    assert_eq!(
+        repository.retained_prefix_len(&batch, &mut hint).unwrap(),
+        batch.len()
+    );
+    let steps = repository
+        .database
+        .read(|c| {
+            Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+                .get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap();
+    println!("16 retained ID probes: {previous_steps} previous VM steps, {steps} current");
+    assert!(steps > 0 && steps < previous_steps);
     repository.scope_queries.store(0, Ordering::Relaxed);
     assert_eq!(
         repository

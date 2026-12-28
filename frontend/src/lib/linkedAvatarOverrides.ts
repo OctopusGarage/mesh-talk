@@ -1,4 +1,4 @@
-import { startRecoveryRefresh } from "./recoveryRefresh";
+import { isRefreshVisible, startRecoveryRefresh } from "./recoveryRefresh";
 import { accountDocuments } from "./api/accountDocuments";
 import { avatars } from "@/lib/api/contacts";
 import { useAvatars } from "@/store/avatars";
@@ -34,7 +34,9 @@ export function startLinkedAvatarOverrides(owner: string): () => void {
     Boolean(account) &&
     useChat.getState().myAccountId === account;
   const refresh = async () => {
-    if (!current()) return;
+    // Activation always rechecks the digest. A hidden document hint need
+    // not retain a separate wake or start a full image read after an await.
+    if (!current() || !isRefreshVisible()) return;
     if (loading) {
       dirty = true;
       return;
@@ -44,7 +46,7 @@ export function startLinkedAvatarOverrides(owner: string): () => void {
       const page = await readWithDeadline(() =>
         accountDocuments.list(owner, account!, "avatar_override", null, 1),
       );
-      if (!current()) return;
+      if (!current() || !isRefreshVisible()) return;
       const next = JSON.stringify(page.digest);
       if (next !== digest) {
         const applied = await useAvatars.getState().load(current);

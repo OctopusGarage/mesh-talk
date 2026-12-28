@@ -1480,7 +1480,9 @@ mod directory_observations {
 mod tests {
     use super::*;
 
-    fn indexed_profile(directory: &Path) -> Arc<crate::storage::profile::context::ProfileStorage> {
+    pub(super) fn indexed_profile(
+        directory: &Path,
+    ) -> Arc<crate::storage::profile::context::ProfileStorage> {
         use crate::{
             identity::{account::Account, device::DeviceIdentity},
             storage::profile::{ProfileStorageLease, context::ProfileStorage},

@@ -1,20 +1,55 @@
 //! Consent-gated group attachments over the existing recipient-encrypted mailboxes.
-#[cfg(test)]
+use super::channel::{ChannelMembershipProjection, checkpoint::ChannelSource};
 use super::file_consent::Decision;
+use super::file_consent_store::{DecisionSnapshot, FileConsentStore};
+use super::filebook::CustodySettlement;
 use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
-    eventlog::{ConversationId, Event, EventId, EventKind, LogError},
+    eventlog::{ConversationId, Event, EventId, EventKind, LogError, repository::EventHeader},
     identity::device::PublicIdentity,
     postoffice::opaque::RelayMailbox,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     sync::{Arc, Mutex, atomic::Ordering},
 };
 
 #[cfg(test)]
 thread_local! { static AUTHORIZATION_PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// Only the synchronous consent page owns these projections. Never attach
+/// them to an upload attempt, which can survive a network wait.
+#[derive(Default)]
+pub(super) struct GroupOfferPage {
+    projections: HashMap<ConversationId, (ChannelSource, ChannelMembershipProjection)>,
+}
+
+impl GroupOfferPage {
+    /// Streaming discovery cannot look ahead past the next send. Keep the
+    /// same four-projection ceiling as an eight-offer synchronous batch.
+    pub(super) fn can_share(&self, channel: ConversationId) -> bool {
+        self.projections.len() < 4 || self.projections.contains_key(&channel)
+    }
+
+    fn projection(
+        &mut self,
+        source: ChannelSource,
+        load: impl FnOnce() -> Result<ChannelMembershipProjection, LogError>,
+    ) -> Result<&ChannelMembershipProjection, LogError> {
+        let entry = match self.projections.entry(source.channel) {
+            Entry::Vacant(slot) => slot.insert((source, load()?)),
+            Entry::Occupied(slot) => {
+                let current = slot.into_mut();
+                if current.0 != source {
+                    *current = (source, load()?);
+                }
+                current
+            }
+        };
+        Ok(&entry.1)
+    }
+}
 
 #[derive(Default)]
 pub struct GroupAttachmentReceipts {
@@ -227,7 +262,8 @@ impl Node {
                                 manifest,
                                 &peer.public,
                                 Some(offer),
-                                false
+                                false,
+                                None,
                             ),
                             Ok(Some(_))
                         )
@@ -463,6 +499,84 @@ struct AttemptOffer {
 }
 
 type GroupFileDiscoveryInput = ([u8; 32], bool, u64, u64);
+
+/// Synchronous scheduling hints only. Consume the transcript in its original
+/// order even when the header query returns an unordered subset.
+struct GroupFileDiscoveryPage {
+    headers: Vec<EventHeader>,
+    order: Vec<EventId>,
+    recipients: Vec<PublicIdentity>,
+    decisions: std::vec::IntoIter<(EventId, Vec<DecisionSnapshot>)>,
+}
+
+impl GroupFileDiscoveryPage {
+    fn header(&self, id: EventId) -> Option<&EventHeader> {
+        self.headers.iter().find(|header| header.id == id)
+    }
+
+    fn admission(
+        &mut self,
+        node: &Node,
+        manifest: EventId,
+        channel: ConversationId,
+        pending: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        if let Some((id, snapshots)) = self.decisions.next()
+            && id == manifest
+            && self.recipients == pending
+        {
+            return Ok(snapshots);
+        }
+        // Different pending recipients or a skipped manifest invalidate the
+        // remaining hints. Do not read ahead into a different group or a job
+        // already owned by the retry queue.
+        self.decisions = Default::default();
+        let limit = FileConsentStore::ADMISSION_BATCH / pending.len();
+        let author = node.identity.public();
+        let manifests = {
+            let jobs = node
+                .group_file_delivery
+                .jobs
+                .lock()
+                .expect("group file jobs lock");
+            self.order
+                .iter()
+                .copied()
+                .skip_while(|id| *id != manifest)
+                .take(limit)
+                .take_while(|&id| {
+                    self.header(id).is_some_and(|header| {
+                        header.kind == EventKind::FileManifest
+                            && header.conversation == channel
+                            && header.author.ed25519_pub() == &author.ed25519_pub
+                            && (id == manifest
+                                || pending
+                                    .iter()
+                                    .all(|peer| !jobs.contains_key(&(id, peer.ed25519_pub))))
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let store = node.file_consent.lock().expect("file consent lock");
+        if manifests.len() < 2 {
+            return store.admission_snapshots(manifest, pending);
+        }
+        let mut decisions = store.admission_page(&manifests, pending)?.into_iter();
+        drop(store);
+        self.recipients.clear();
+        self.recipients.extend_from_slice(pending);
+        let mut next = || decisions.by_ref().take(pending.len()).collect();
+        let first = next();
+        self.decisions = manifests
+            .into_iter()
+            .skip(1)
+            .map(|id| (id, next()))
+            .collect::<Vec<_>>()
+            .into_iter();
+        Ok(first)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DeferredGroupFileDiscovery {
     input: GroupFileDiscoveryInput,
@@ -515,7 +629,7 @@ impl Node {
         for offered in offers {
             let event = offered?.event;
             let Some(retained) =
-                self.group_file_offer_with_attempt(file, event, &recipient, None, true)?
+                self.group_file_offer_with_attempt(file, event, &recipient, None, true, None)?
             else {
                 continue;
             };
@@ -656,6 +770,17 @@ impl Node {
         manifest: EventId,
         peer: &PublicIdentity,
     ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
+        self.group_file_offer_on_page(channel, file, manifest, peer, None)
+    }
+
+    pub(super) fn group_file_offer_on_page(
+        &self,
+        channel: ConversationId,
+        file: ConversationId,
+        manifest: EventId,
+        peer: &PublicIdentity,
+        page: Option<&mut GroupOfferPage>,
+    ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
         if !self
             .channel_checkpoints
             .has_local_channel_checkpoint(channel)?
@@ -669,7 +794,7 @@ impl Node {
             return Ok(None);
         }
         Ok(self
-            .group_file_offer_with_attempt(file, manifest, peer, None, false)?
+            .group_file_offer_with_attempt(file, manifest, peer, None, false, page)?
             .map(|offer| {
                 let offer = Arc::unwrap_or_clone(offer);
                 (offer.event, offer.row)
@@ -683,6 +808,7 @@ impl Node {
         peer: &PublicIdentity,
         attempt: Option<&AttemptOffer>,
         allow_replica: bool,
+        page: Option<&mut GroupOfferPage>,
     ) -> Result<Option<Arc<IntrinsicOffer>>, LogError> {
         if self.delivery_suspended.load(Ordering::Acquire) {
             return Ok(None);
@@ -783,7 +909,7 @@ impl Node {
             // The checkpoint validates the exact signed canonical generation;
             // display membership may still precede an unapplied leave/transfer.
             let log = self.log.lock().expect("log lock");
-            let Some(state) = self
+            let Some((state, source)) = self
                 .channel_checkpoints
                 .visible_local_state(row.conversation, manifest)?
             else {
@@ -792,8 +918,16 @@ impl Node {
             let Some(proof) = proof.filter(|proof| proof.public() == *peer) else {
                 return Ok(None);
             };
-            let projection = self.account_group_projection_with_log(&log, row.conversation)?;
-            if !self.channel_identity_is_current_in(&state, &projection)
+            let fresh;
+            let projection = if let Some(page) = page {
+                page.projection(source, || {
+                    self.account_group_projection_with_log_at(&log, row.conversation, Some(source))
+                })?
+            } else {
+                fresh = self.account_group_projection_with_log(&log, row.conversation)?;
+                &fresh
+            };
+            if !self.channel_identity_is_current_in(&state, projection)
                 || !state.is_accepted_member(&peer.user_id())
                 || !state.members().contains(peer)
                 || (state.owner_account_id().is_some()
@@ -811,12 +945,15 @@ impl Node {
             let me = self.identity.public();
             // Capture cheap candidate evidence before inspecting any group.
             // The later exact proof lookup and canonical checks retain authority.
-            let known_devices: BTreeSet<_> = proofs
+            let mut known_devices: BTreeSet<_> = proofs
                 .iter()
                 .map(Announce::public)
                 .filter(|peer| *peer != me)
                 .map(|peer| (peer.ed25519_pub, peer.x25519_pub))
                 .collect();
+            if known_devices.is_empty() {
+                return Ok(Vec::new());
+            }
             let members = {
                 let book = self.channels.lock().expect("channels lock");
                 let mut members = Vec::new();
@@ -824,11 +961,9 @@ impl Node {
                     let Some(state) = book.state(&id) else {
                         continue;
                     };
-                    let candidates = state
-                        .recipient_members()
-                        .into_iter()
-                        .filter(|peer| known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub)))
-                        .collect::<Vec<_>>();
+                    let candidates = state.recipient_members_matching(|peer| {
+                        known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                    });
                     if candidates.is_empty() {
                         continue;
                     }
@@ -843,22 +978,37 @@ impl Node {
                 }
                 members
             };
-            let mut checked = BTreeSet::new();
+            let mut unresolved = BTreeSet::new();
             let mut peers = Vec::new();
             for peer in members {
-                if peer != me
-                    && checked.insert((peer.ed25519_pub, peer.x25519_pub))
+                let key = (peer.ed25519_pub, peer.x25519_pub);
+                if known_devices.remove(&key)
                     && let Some(proof) = self
                         .historical_author(&peer.ed25519_pub)
                         .filter(|proof| proof.public() == peer)
                 {
-                    match self.group_member(&peer) {
-                        Ok(true) => peers.push(proof),
-                        Ok(false) => {}
-                        Err(LogError::StaleCursor) => pending = true,
-                        Err(error) => return Err(error),
-                    }
+                    unresolved.insert(key);
+                    peers.push(proof);
                 }
+            }
+            if !unresolved.is_empty() {
+                // Resolve all exact device pairs in one bounded checkpoint pass.
+                // A stale scope keeps the watch pending without discarding
+                // devices already proven by another current group.
+                match self.visit_shared_group_members(|members| {
+                    for member in members {
+                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
+                    }
+                    unresolved.is_empty()
+                }) {
+                    Ok(_) => {}
+                    Err(LogError::StaleCursor) => pending = true,
+                    Err(error) => return Err(error),
+                }
+                peers.retain(|proof| {
+                    let peer = proof.public();
+                    !unresolved.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                });
             }
             Ok(peers)
         })();
@@ -989,8 +1139,36 @@ impl Node {
                 super::transcript_repository::TranscriptPageLimit::default(),
             )?
         };
-        for (ordinal, manifest, file) in page.rows {
-            let (error, cooling) = match self.queue_group_file_delivery_progress(file, manifest) {
+        // Fetch only the next bounded set of scheduling hints. A failed
+        // batch falls back to point reads in transcript order so a later
+        // retired channel cannot strand the prefix. Never retain hints
+        // across a full queue, suspension or the next repair turn.
+        let candidates = page.rows.chunks(16).flat_map(|batch| {
+            let mut hints = if batch.len() > 1 {
+                let ids = batch.iter().map(|row| row.1).collect::<Vec<_>>();
+                self.log
+                    .lock()
+                    .expect("log lock")
+                    .repository()
+                    .and_then(|repository| repository.headers_by_id(&ids))
+                    .ok()
+                    .map(|headers| GroupFileDiscoveryPage {
+                        headers,
+                        order: ids,
+                        recipients: Vec::new(),
+                        decisions: Default::default(),
+                    })
+            } else {
+                None
+            };
+            batch.iter().map(move |&(ordinal, manifest, file)| {
+                let result =
+                    self.queue_group_file_delivery_progress(file, manifest, hints.as_mut());
+                (ordinal, result)
+            })
+        });
+        for (ordinal, progress) in candidates {
+            let (error, cooling) = match progress {
                 Ok(GroupFileQueueProgress::Complete) => (None, None),
                 Ok(GroupFileQueueProgress::Preparing) => (Some(LogError::StaleCursor), None),
                 Ok(GroupFileQueueProgress::Cooling(at)) => (Some(LogError::StaleCursor), Some(at)),
@@ -1078,7 +1256,7 @@ impl Node {
         file: ConversationId,
         manifest: EventId,
     ) -> Result<(), LogError> {
-        match self.queue_group_file_delivery_progress(file, manifest)? {
+        match self.queue_group_file_delivery_progress(file, manifest, None)? {
             GroupFileQueueProgress::Complete => Ok(()),
             GroupFileQueueProgress::Preparing | GroupFileQueueProgress::Cooling(_) => {
                 Err(LogError::StaleCursor)
@@ -1090,26 +1268,28 @@ impl Node {
         &self,
         file: ConversationId,
         manifest: EventId,
+        mut hints: Option<&mut GroupFileDiscoveryPage>,
     ) -> Result<GroupFileQueueProgress, LogError> {
-        let channel = {
+        let metadata = if let Some(page) = hints.as_ref() {
+            page.header(manifest)
+                .map(|h| (h.kind, h.author, h.conversation))
+        } else {
             let log = self.log.lock().expect("log lock");
-            let metadata = match log.repository() {
+            match log.repository() {
                 Ok(repository) => repository
                     .header(&manifest)?
                     .map(|h| (h.kind, h.author, h.conversation)),
                 Err(_) => log
                     .get(&manifest)?
                     .map(|e| (e.kind, e.author, e.conversation_id)),
-            };
-            match metadata {
-                Some((EventKind::FileManifest, author, channel))
-                    if author.ed25519_pub() == &self.identity.public().ed25519_pub =>
-                {
-                    channel
-                }
-                _ => return Ok(GroupFileQueueProgress::Complete),
             }
         };
+        let Some((EventKind::FileManifest, author, channel)) = metadata else {
+            return Ok(GroupFileQueueProgress::Complete);
+        };
+        if author.ed25519_pub() != &self.identity.public().ed25519_pub {
+            return Ok(GroupFileQueueProgress::Complete);
+        }
         let members = {
             let book = self.channels.lock().expect("channels lock");
             let Some(state) = book.state(&channel) else {
@@ -1121,83 +1301,118 @@ impl Node {
         // Share one authenticated manifest read across this admission pass.
         // Each recipient still checks live source, membership, consent and custody.
         let offer = AttemptOffer::default();
-        for recipient in members
-            .into_iter()
-            .filter(|peer| *peer != self.identity.public())
-        {
-            let key = (manifest, recipient.ed25519_pub);
-            {
+        let own = self.identity.public();
+        for page in members.chunks(FileConsentStore::ADMISSION_BATCH) {
+            // Never hold the job lock across storage or authorization. A queued
+            // recipient has its own live retry checks and needs no scan read.
+            let pending = {
                 let jobs = self
                     .group_file_delivery
                     .jobs
                     .lock()
                     .expect("group file jobs lock");
-                // Existing work revalidates current entitlement in the rotating
-                // retry owner. Refill must not restart its prepared prefix.
-                if jobs.contains_key(&key) {
-                    continue;
-                }
                 if jobs.len() >= MAX_GROUP_FILE_JOBS {
                     break;
                 }
-            }
-            let consent = self.group_file_custody_consent(file, manifest, &recipient)?;
-            if consent == CustodyConsent::Closed {
-                continue;
-            }
-            let demand = consent.demand();
-            if self
-                .files
-                .lock()
-                .expect("files lock")
-                .attachment_custody_settled(file, manifest, &recipient, demand)?
-            {
-                continue;
-            }
-            // Settled and already queued recipients need no new admission.
-            // Hydrate the signed group only if this scan can actually enqueue.
-            if !authority_checked {
-                if !self.has_group_file_custody_source(file, Some(&offer))? {
-                    return Ok(GroupFileQueueProgress::Complete);
-                }
-                let book = self.channels.lock().expect("channels lock");
-                let Some(state) = book.state(&channel) else {
-                    return Ok(GroupFileQueueProgress::Complete);
-                };
-                if !self.channel_identity_is_current(state)? {
-                    return Ok(GroupFileQueueProgress::Complete);
-                }
-                authority_checked = true;
-            }
-            let job = GroupFileUpload {
-                channel,
-                waiting_dependency: false,
-                file,
-                manifest,
-                recipient,
-                retry_after: None,
-                retry_delay: GROUP_FILE_RETRY_MIN,
-                demand,
-                authorization_stamp: Arc::new(Mutex::new(None)),
+                page.iter()
+                    .filter(|peer| {
+                        **peer != own && !jobs.contains_key(&(manifest, peer.ed25519_pub))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
             };
-            // Source and recipient consent were checked for this admission pass.
-            // Queued work rechecks both before it can open a network exchange.
-            match self.group_file_manifest_authorization(&job, Some(&offer), false)? {
-                AuthorizationProbe::Allowed => {}
-                AuthorizationProbe::Denied => continue,
-                AuthorizationProbe::Preparing => return Ok(GroupFileQueueProgress::Preparing),
-                AuthorizationProbe::Cooling(at) => return Ok(GroupFileQueueProgress::Cooling(at)),
+            if pending.is_empty() {
+                continue;
             }
-            let mut jobs = self
-                .group_file_delivery
-                .jobs
-                .lock()
-                .expect("group file jobs lock");
-            if jobs.len() < MAX_GROUP_FILE_JOBS && !jobs.contains_key(&key) {
-                jobs.insert(key, job);
-                // A later recipient may still be pending. Publish this wake
-                // at insertion instead of losing it on that early return.
-                self.group_file_notify.notify_one();
+            // A partly queued manifest cannot predict which recipients the
+            // next one needs. A subset would be discarded and read twice.
+            let snapshots = if members.len() <= FileConsentStore::ADMISSION_BATCH
+                && pending.len() <= FileConsentStore::ADMISSION_BATCH / 2
+                && pending.len() == page.iter().filter(|peer| **peer != own).count()
+                && let Some(page) = hints.as_deref_mut()
+            {
+                page.admission(self, manifest, channel, &pending)?
+            } else {
+                self.file_consent
+                    .lock()
+                    .expect("file consent lock")
+                    .admission_snapshots(manifest, &pending)?
+            };
+            for (recipient, snapshot) in pending.into_iter().zip(snapshots) {
+                let key = (manifest, recipient.ed25519_pub);
+                {
+                    let jobs = self
+                        .group_file_delivery
+                        .jobs
+                        .lock()
+                        .expect("group file jobs lock");
+                    if jobs.len() >= MAX_GROUP_FILE_JOBS {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    if jobs.contains_key(&key) {
+                        continue;
+                    }
+                }
+                let consent = self.classify_custody_consent(file, &recipient, snapshot?);
+                if consent == CustodyConsent::Closed {
+                    continue;
+                }
+                let demand = consent.demand();
+                if self
+                    .files
+                    .lock()
+                    .expect("files lock")
+                    .attachment_custody_settled(file, manifest, &recipient, demand)?
+                {
+                    continue;
+                }
+                // Settled and already queued recipients need no new admission.
+                // Hydrate the signed group only if this scan can actually enqueue.
+                if !authority_checked {
+                    if !self.has_group_file_custody_source(file, Some(&offer))? {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    let book = self.channels.lock().expect("channels lock");
+                    let Some(state) = book.state(&channel) else {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    };
+                    if !self.channel_identity_is_current(state)? {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    authority_checked = true;
+                }
+                let job = GroupFileUpload {
+                    channel,
+                    waiting_dependency: false,
+                    file,
+                    manifest,
+                    recipient,
+                    retry_after: None,
+                    retry_delay: GROUP_FILE_RETRY_MIN,
+                    demand,
+                    authorization_stamp: Arc::new(Mutex::new(None)),
+                };
+                // Source and recipient consent were checked for this admission pass.
+                // Queued work rechecks both before it can open a network exchange.
+                match self.group_file_manifest_authorization(&job, Some(&offer), false)? {
+                    AuthorizationProbe::Allowed => {}
+                    AuthorizationProbe::Denied => continue,
+                    AuthorizationProbe::Preparing => return Ok(GroupFileQueueProgress::Preparing),
+                    AuthorizationProbe::Cooling(at) => {
+                        return Ok(GroupFileQueueProgress::Cooling(at));
+                    }
+                }
+                let mut jobs = self
+                    .group_file_delivery
+                    .jobs
+                    .lock()
+                    .expect("group file jobs lock");
+                if jobs.len() < MAX_GROUP_FILE_JOBS && !jobs.contains_key(&key) {
+                    jobs.insert(key, job);
+                    // A later recipient may still be pending. Publish this wake
+                    // at insertion instead of losing it on that early return.
+                    self.group_file_notify.notify_one();
+                }
             }
         }
         Ok(GroupFileQueueProgress::Complete)
@@ -1215,7 +1430,16 @@ impl Node {
             .lock()
             .expect("file consent lock")
             .received_decision_snapshot_for(manifest, recipient)?;
-        Ok(match decision {
+        Ok(self.classify_custody_consent(file, recipient, decision))
+    }
+
+    fn classify_custody_consent(
+        &self,
+        file: ConversationId,
+        recipient: &PublicIdentity,
+        decision: Option<(EventId, Decision)>,
+    ) -> CustodyConsent {
+        match decision {
             None => CustodyConsent::Offered,
             Some((_, decision))
                 if decision.file != file
@@ -1230,7 +1454,7 @@ impl Node {
                 ReceiveDecision::Accepted => CustodyConsent::Requested(id),
                 ReceiveDecision::Declined => CustodyConsent::Closed,
             },
-        })
+        }
     }
 
     /// A committed, authenticated receiver request is retained without entering
@@ -1280,32 +1504,69 @@ impl Node {
         self.group_file_notify.notify_one();
     }
 
-    fn retire_group_file_dispatch(&self, key: &UploadKey, job: &GroupFileUpload) -> bool {
+    /// Called after qualified HAVE. A missing offer leaves the retry owner in charge.
+    fn settle_group_file_dispatch(
+        &self,
+        key: &UploadKey,
+        job: &GroupFileUpload,
+    ) -> Result<bool, LogError> {
+        let settlement = self
+            .files
+            .lock()
+            .expect("files lock")
+            .settle_attachment_custody(job.file, job.manifest, &job.recipient, job.demand)?;
+        if settlement == CustodySettlement::MissingOffer {
+            return Ok(false);
+        }
+        self.retire_group_file_dispatch(key, job, settlement == CustodySettlement::Changed);
+        Ok(true)
+    }
+
+    fn retire_group_file_dispatch(
+        &self,
+        key: &UploadKey,
+        job: &GroupFileUpload,
+        custody_changed: bool,
+    ) {
         let mut jobs = self
             .group_file_delivery
             .jobs
             .lock()
             .expect("group file jobs lock");
-        if jobs.get(key).is_some_and(|current| {
+        let matches = jobs.get(key).is_some_and(|current| {
             current.file == job.file
                 && current.recipient == job.recipient
                 && current.demand == job.demand
-        }) {
+        });
+        if matches {
             jobs.remove(key);
-            true
-        } else {
-            false
+        }
+        // The last queued recipient clears the card's pending flag even when
+        // consent closed or a previous attempt already recorded acceptance.
+        let changed =
+            custody_changed || (matches && !Self::group_custody_pending_in(&jobs, job.manifest));
+        drop(jobs);
+        if changed {
+            self.note_file_progress_change();
         }
     }
 
-    pub(super) fn group_custody_pending(&self, manifest: EventId) -> bool {
-        self.group_file_delivery
-            .jobs
-            .lock()
-            .expect("group file jobs lock")
-            .range((manifest, [0; 32])..=(manifest, [u8::MAX; 32]))
+    fn group_custody_pending_in(
+        jobs: &BTreeMap<UploadKey, GroupFileUpload>,
+        manifest: EventId,
+    ) -> bool {
+        jobs.range((manifest, [0; 32])..=(manifest, [u8::MAX; 32]))
             .next()
             .is_some()
+    }
+
+    pub(super) fn group_custody_pending(&self, manifest: EventId) -> bool {
+        let jobs = self
+            .group_file_delivery
+            .jobs
+            .lock()
+            .expect("group file jobs lock");
+        Self::group_custody_pending_in(&jobs, manifest)
     }
 
     pub(super) fn group_file_work_pending(&self) -> bool {
@@ -1488,6 +1749,7 @@ impl Node {
             &job.recipient,
             attempt,
             allow_replica,
+            None,
         )?
         else {
             return Ok(AuthorizationProbe::Denied);
@@ -1960,7 +2222,7 @@ impl Node {
                     Err(error) => { log::warn!("Group file demand observation deferred: {error}"); return; }
                 };
                 if consent == CustodyConsent::Closed {
-                    self.retire_group_file_dispatch(&key, &job);
+                    self.retire_group_file_dispatch(&key, &job, false);
                     return;
                 }
                 let demand = consent.demand();
@@ -1975,7 +2237,7 @@ impl Node {
                 let settled = self.files.lock().expect("files lock")
                     .attachment_custody_settled(job.file, job.manifest, &job.recipient, demand);
                 match settled {
-                    Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
+                    Ok(true) => { self.retire_group_file_dispatch(&key, &job, false); return; }
                     Ok(false) => {}
                     Err(error) => { log::warn!("Group file dispatch observation deferred: {error}"); return; }
                 }
@@ -2035,7 +2297,7 @@ impl Node {
                     }
                 }
                 if !allowed {
-                    self.retire_group_file_dispatch(&key, &job);
+                    self.retire_group_file_dispatch(&key, &job, false);
                     return;
                 }
                 let candidates = {
@@ -2256,14 +2518,8 @@ impl Node {
                 if held {
                     #[cfg(test)]
                     self.trace_account_client(&job.recipient, || "group_file_dispatch_before_settle".into());
-                    let settled = self.files.lock().expect("files lock")
-                        .settle_attachment_custody(job.file, job.manifest, &job.recipient, demand);
-                    match settled {
-                        Ok(true) => {
-                            self.retire_group_file_dispatch(&key, &job);
-                            self.note_file_progress_change();
-                            return;
-                        }
+                    match self.settle_group_file_dispatch(&key, &job) {
+                        Ok(true) => return,
                         Ok(false) => {}
                         Err(error) => log::warn!("Group file dispatch settlement deferred: {error}"),
                     }

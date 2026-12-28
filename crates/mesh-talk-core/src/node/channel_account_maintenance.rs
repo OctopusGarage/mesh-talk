@@ -178,8 +178,11 @@ impl ChannelAccountMaintenance {
     // during a turn cannot be acknowledged by that turn's completion.
     // Watch generations and last-seen timestamps are deliberately excluded.
     async fn input(&self, node: &Arc<Node>) -> Result<[u8; 32], LogError> {
+        self.input_from_revision(node, node.observe_account_channel_revision().await?)
+    }
+
+    fn input_from_revision(&self, node: &Node, revision: [u8; 32]) -> Result<[u8; 32], LogError> {
         use sha2::{Digest, Sha256};
-        let revision = node.observe_account_channel_revision().await?;
         let consent = node
             .channel_migration
             .lock()
@@ -419,9 +422,16 @@ impl Node {
         // unchanged notifications must still respect the owner's retry wait.
         // Explicit drivers and event-only recovery have no timer to advance
         // retained work, so their existing progress contract stays independent.
-        if timed_recovery && Instant::now() < work.deadline() {
-            let input = work.input(self).await.ok();
-            if let Some(selected) = input {
+        if timed_recovery && work.observed_input.is_some() && Instant::now() < work.deadline() {
+            let input = self
+                .observe_account_channel_wake_revision()
+                .await
+                .and_then(|revision| work.input_from_revision(self, revision));
+            // The serial repair owner may have been busy past the deadline.
+            // Due turns and completion checks always use the full observation.
+            if let Ok(selected) = input
+                && Instant::now() < work.deadline()
+            {
                 if Some(selected) == work.observed_input {
                     return;
                 }

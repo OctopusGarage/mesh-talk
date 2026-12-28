@@ -60,6 +60,25 @@ pub(in crate::node) struct AuthorityHistory {
     append_only_network: bool,
     _query_lease: Option<Arc<crate::node::channel::checkpoint::causal::Query>>,
 }
+pub(in crate::node) struct AuthoritySnapshot {
+    history: AuthorityHistory,
+    bytes: Option<Vec<u8>>,
+}
+impl AuthoritySnapshot {
+    pub(in crate::node) fn source_revision(&self) -> i64 {
+        self.history.source_revision
+    }
+    pub(in crate::node) fn restore(self) -> Result<AccountAuthority, LogError> {
+        let mut authority: AccountAuthority = self
+            .bytes
+            .as_deref()
+            .map(decode)
+            .transpose()?
+            .unwrap_or_default();
+        authority.history = Some(Arc::new(self.history));
+        Ok(authority)
+    }
+}
 impl AuthorityHistory {
     pub(in crate::node) fn initialize(c: &Connection, fresh: bool) -> Result<(), LogError> {
         if fresh {
@@ -82,57 +101,55 @@ impl AuthorityHistory {
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<AccountAuthority, LogError> {
-        Self::load_bound_with(profile, job, source_job, channel, |_| Ok(()))
-            .map(|(authority, _, ())| authority)
+        profile
+            .database()
+            .read(|c| Self::capture_on(c, profile.clone(), job, source_job, channel, None))?
+            .restore()
     }
 
     pub(in crate::node) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND order_kind=0 AND job=CAST(?3 AS BLOB)";
 
-    /// Capture the reducer's companion row against the same validated source.
-    /// Only copy bounded rows here. Decode after releasing the connection.
-    pub(in crate::node) fn load_bound_with<T>(
+    pub(in crate::node) fn capture_on(
+        c: &Connection,
         profile: Arc<ProfileStorage>,
         job: [u8; 16],
         source_job: [u8; 16],
         channel: ConversationId,
-        companion: impl FnOnce(&Connection) -> Result<T, LogError>,
-    ) -> Result<(AccountAuthority, i64, T), LogError> {
-        let (source_revision, bytes, row) = profile.database().read(|c| {
-            let revision: i64 = c.prepare_cached(Self::SOURCE_REVISION_SQL)?.query_row(
+        published_revision: Option<i64>,
+    ) -> Result<AuthoritySnapshot, LogError> {
+        let source_revision = match published_revision {
+            Some(revision) => revision,
+            None => c.prepare_cached(Self::SOURCE_REVISION_SQL)?.query_row(
                 params![
                     b"MeshPartEventsV1".as_slice(),
                     channel.as_bytes().as_slice(),
                     source_job.as_slice()
                 ],
                 |r| r.get(0),
-            )?;
-            crate::node::channel::graph::require_source_on(c, channel, source_job, revision)?;
-            let bytes: Option<Vec<u8>> = c
-                .prepare_cached(
-                    "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
-                )?
-                .query_row(
-                    params![job.as_slice(), channel.as_bytes().as_slice()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            Ok((revision, bytes, companion(c)?))
-        })?;
-        let mut authority: AccountAuthority = bytes
-            .as_deref()
-            .map(decode)
-            .transpose()?
-            .unwrap_or_default();
-        authority.history = Some(Arc::new(Self {
-            profile,
-            job,
-            channel,
-            source_revision,
-            source_job,
-            append_only_network: false,
-            _query_lease: None,
-        }));
-        Ok((authority, source_revision, row))
+            )?,
+        };
+        crate::node::channel::graph::require_source_on(c, channel, source_job, source_revision)?;
+        let bytes: Option<Vec<u8>> = c
+            .prepare_cached(
+                "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
+            )?
+            .query_row(
+                params![job.as_slice(), channel.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(AuthoritySnapshot {
+            bytes,
+            history: Self {
+                profile,
+                job,
+                channel,
+                source_revision,
+                source_job,
+                append_only_network: false,
+                _query_lease: None,
+            },
+        })
     }
     fn guard_on(&self, c: &Connection) -> Result<(), LogError> {
         if self.append_only_network {

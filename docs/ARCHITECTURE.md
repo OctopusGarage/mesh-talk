@@ -3133,6 +3133,10 @@ includes it. A late return can reflect a delayed poll or synchronous work.
 These fields contain no endpoint or account identifiers. The background
 summary retains one sample and counters for five minutes between reports.
 Interactive attempts report separately.
+The sparse `dial_deadline` host counter records final outgoing dial
+cancellations at the shared deadline or after local work overran an
+admitted poll. These do not establish remote failure. They can interrupt
+an attempt before it contributes a slow-authentication summary.
 
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
@@ -3153,6 +3157,16 @@ the observation as unknown. The counts describe retained records, and rotation c
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
 session and lock state before returning data or admitting a save.
 
+With `MESH_TALK_TRACE_WORK=1`, the existing `receive_work` summary includes
+`retained_by_origin` and `retained_labels`. Each retained ID hit counts once
+under the operation's starting checkpoint condition. Missing, expired session,
+local change, invalid evidence, a valid receipt without a cursor, a resumed
+window, an ordinary delta and a read error describe that initial lookup.
+A relay reset overrides it for the replacement scan. Pending retries count
+separately. These best-effort totals include repeated IDs and omit blocked
+observer updates. They carry no mailbox or event identifiers and measure
+neither payload reads nor physical bytes.
+
 The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
 and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;
@@ -3168,6 +3182,44 @@ including empty pages, add to `range_ends`. A failed build entering cleanup
 adds to `range_reset`. Counts describe work, including retries across builds.
 They retain no keys, digests or identities. SQL row changes include derived
 nodes and cannot establish message counts.
+
+The sparse `replay_metadata`, `replay_network`, `replay_roster`,
+`replay_availability` and `replay_maintenance` counters record changed inputs
+before coalescing, scope selection and throttling. `replay_complete`,
+`replay_more`, `replay_limited` and `replay_deferred` count group recovery
+distribution outcomes. They exclude account fanout. `control_history_limited`
+counts refused history batches under the recovery worker's shared allowance.
+An input, a distribution, an admitted durable HAVE and a message are distinct
+units. Counters may span windows or lose observations. These fields carry
+no IDs, timestamps of individual messages or payloads.
+
+Count started sweeps separately. `replay_scoped` selects changed groups,
+`replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
+after settling and `replay_full` covers startup and broad invalidations.
+Continuation pages do not start a sweep. `probe_replay` is the subset of
+`probe_publication` admitted for modern group control recovery.
+`probe_account` is the disjoint subset for other history publications in
+an account task. Both are already included in the publication total.
+These history probes exclude mandatory post-upload acknowledgements,
+which share the same wire opcode.
+`fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
+and `fanout_account_deferred` count account fanout outcomes, independently
+of control recovery. None of these counts establishes delivery or attributes
+all database work of the task. The receive owner reports its actual
+wait result in `receive_due`, `receive_signal`, `receive_network`,
+`receive_available`, `receive_channel`, `receive_route` or `receive_repair`.
+Network interruptions during pulls count as network wakes. A notification
+may represent progress or demand. These counts exclude the independent
+group file sender and do not establish which item caused a wake.
+
+For each bounded consent offer lookup, `consent_hit` and `consent_absent`
+distinguish a usable hint from an unknown offer. Other outcomes are
+`consent_main_changed`, `consent_policy_changed`, `consent_remote_changed`,
+`consent_floor_changed` and `consent_expired`. `consent_unscoped` counts
+offers without a qualified lookup scope. `consent_learned` and
+`consent_prepare_moved` report confirmation outcomes separately from
+lookups. They cannot establish recipient delivery. No new query, per-offer
+log, identifying field or independent timer is allowed.
 
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`
@@ -3226,6 +3278,9 @@ caller to distinguish fetch, admission, custody checks and retries.
 Private file consent reads propagate their caller through the dispatch
 checks to distinguish retry scheduling from live authorization. Exact media
 lookups propagate through path and presence helpers to their callers.
+Sent and received transcript point lookups propagate the calling operation
+through both the store and the shared repository. No conversation, message
+or device identifiers are collected.
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.
 Participant authority reads propagate the static caller through the shared
@@ -3262,6 +3317,10 @@ Each observed guard contributes once to a fixed `db_*` owner bucket.
 targeted member pulls, `sweep` broad member repair, `retry` failed member
 repair, `recovery` remaining local channel work, `account` account history
 and wake loops, `profile` publication and compaction, and `expiry` expiry work.
+`file_receive` covers the participant file receive and media recovery loop.
+`group_file` covers its separate group attachment discovery and retry loop.
+Both previously contributed to `other`. File work initiated by a mailbox
+drain, incoming session or another caller keeps that initiator's label.
 The innermost instrumented future owns the operation. Tracked runtime children
 capture the owner when wrapped, including blocking work. Unscoped operations
 and work spawned without propagation fall under `other`. Owner totals include
@@ -3282,6 +3341,11 @@ release. Its sanitized site, owner, wait, hold, optional commit and release
 times belong to that same operation. Commit is included in hold. An absent
 commit means there was no separately timed commit. Wall time includes
 scheduling delays and does not by itself identify disk latency.
+On macOS and Linux, optional `thread_cpu_us` counts CPU time on the
+connection holder during the same synchronous callback, excluding the
+initial lock wait and release. Omit it when either clock sample is
+unavailable. A large gap between hold and CPU time can reflect blocking
+or descheduling. It does not identify the resource that caused a wait.
 `profile_reused` and `profile_appended` count successful local publication
 lookups and new appends per device and payload. Each successful new
 append also records one cause. `profile_no_hint` means no matching sender

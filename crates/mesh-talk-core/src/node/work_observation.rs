@@ -6,6 +6,7 @@ use super::session::raw_file::NativePullFailure;
 use crate::eventlog::LogError;
 use crate::eventlog::repository::order::{CausalOrder, OrderWorkCursor};
 use crate::eventlog::{ConversationId, EventId};
+use crate::storage::work_summary::{Activity, activity};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -42,7 +43,25 @@ const ROWS: usize = 64;
 
 const RECENT_IDS: usize = 4096;
 
+// The operation's starting cursor explains why a delivered prefix was
+// examined. No identities, wrapper IDs or page contents enter this breakdown.
+#[derive(Clone, Copy)]
+pub(super) enum RetainedOrigin {
+    Missing,
+    SessionExpired,
+    LocalChange,
+    Invalid,
+    NoCursor,
+    Resume,
+    Delta,
+    RelayReset,
+    ReadError,
+    Retry,
+}
+const RETAINED_ORIGINS: usize = RetainedOrigin::Retry as usize + 1;
+
 struct ChurnObservation {
+    retained: [u64; RETAINED_ORIGINS],
     counts: [u64; 32],
     queries: [u64; 28],
     receive: [u64; 70],
@@ -59,6 +78,7 @@ struct ChurnObservation {
 impl Default for ChurnObservation {
     fn default() -> Self {
         Self {
+            retained: [0; RETAINED_ORIGINS],
             counts: [0; 32],
             queries: [0; 28],
             receive: [0; 70],
@@ -146,6 +166,14 @@ pub(super) struct OrderWorkObserver {
 }
 
 impl OrderWorkObserver {
+    #[cfg(test)]
+    pub(super) fn retained_hits(&self, origin: RetainedOrigin) -> (u64, u64) {
+        (
+            self.churn.counts[reason::RETAINED_HIT],
+            self.churn.retained[origin as usize],
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn range_query_counts(&self) -> [u64; 6] {
         [
@@ -265,7 +293,13 @@ pub(in crate::node) mod reason {
     pub const VIEW_CHANGED_RECEIPTS: usize = 105;
     pub const VIEW_CHANGED_MEMBERS: usize = 106;
     pub const FANOUT_ACCOUNT_COMPLETE: usize = 107;
+    pub const FANOUT_ACCOUNT_MORE: usize = 108;
+    pub const FANOUT_ACCOUNT_LIMITED: usize = 109;
+    pub const FANOUT_ACCOUNT_DEFERRED: usize = 110;
     pub const FANOUT_REPLAY_COMPLETE: usize = 111;
+    pub const FANOUT_REPLAY_MORE: usize = 112;
+    pub const FANOUT_REPLAY_LIMITED: usize = 113;
+    pub const FANOUT_REPLAY_DEFERRED: usize = 114;
     pub const REPLAY_METADATA_INPUT: usize = 115;
     pub const REPLAY_NETWORK_INPUT: usize = 116;
     pub const REPLAY_ROSTER_INPUT: usize = 117;
@@ -400,7 +434,12 @@ impl Node {
         class: usize,
         outer: Option<(ConversationId, EventId)>,
     ) {
-        use crate::storage::work_summary::{Activity, activity};
+        Self::record_host_activity(class, activity);
+        self.record_work_trace(class, outer);
+    }
+
+    // The ordinary desktop summary receives only a fixed activity category.
+    fn record_host_activity(class: usize, activity: impl FnOnce(Activity)) {
         match class {
             reason::QUERY_VIEW_NEW => activity(Activity::ViewNew),
             reason::QUERY_VIEW_ABSENT => activity(Activity::ViewAbsent),
@@ -409,6 +448,15 @@ impl Node {
             reason::QUERY_VIEW_INVALID => activity(Activity::ViewInvalid),
             reason::QUERY_VIEW_REUSED => activity(Activity::ViewReused),
             reason::QUERY_VIEW_RETAINED => activity(Activity::ViewRetained),
+            reason::CONSENT_HIT => activity(Activity::ConsentHit),
+            reason::CONSENT_MAIN_CHANGED => activity(Activity::ConsentMainChanged),
+            reason::CONSENT_POLICY_CHANGED => activity(Activity::ConsentPolicyChanged),
+            reason::CONSENT_REMOTE_CHANGED => activity(Activity::ConsentRemoteChanged),
+            reason::CONSENT_FLOOR_CHANGED => activity(Activity::ConsentFloorChanged),
+            reason::CONSENT_EXPIRED => activity(Activity::ConsentExpired),
+            reason::CONSENT_ABSENT => activity(Activity::ConsentAbsent),
+            reason::CONSENT_LEARNED => activity(Activity::ConsentLearned),
+            reason::CONSENT_PREPARE_MOVED => activity(Activity::ConsentPrepareMoved),
             reason::RECEIVE_DRAIN_START => activity(Activity::Drain),
             reason::RECEIVE_DRAIN_YIELDED => activity(Activity::Yielded),
             reason::RECEIVE_DRAIN_SUCCESS => activity(Activity::Success),
@@ -438,6 +486,19 @@ impl Node {
             reason::VIEW_SKIP => activity(Activity::HistorySkipped),
             reason::HISTORY_AUTHORITY_CHECK => activity(Activity::Authority),
             reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
+            reason::REPLAY_METADATA_INPUT => activity(Activity::ReplayMetadata),
+            reason::REPLAY_NETWORK_INPUT => activity(Activity::ReplayNetwork),
+            reason::REPLAY_ROSTER_INPUT => activity(Activity::ReplayRoster),
+            reason::REPLAY_AVAILABILITY_INPUT => activity(Activity::ReplayAvailability),
+            reason::REPLAY_MAINTENANCE_INPUT => activity(Activity::ReplayMaintenance),
+            reason::FANOUT_ACCOUNT_COMPLETE => activity(Activity::AccountFanoutComplete),
+            reason::FANOUT_ACCOUNT_MORE => activity(Activity::AccountFanoutMore),
+            reason::FANOUT_ACCOUNT_LIMITED => activity(Activity::AccountFanoutLimited),
+            reason::FANOUT_ACCOUNT_DEFERRED => activity(Activity::AccountFanoutDeferred),
+            reason::FANOUT_REPLAY_COMPLETE => activity(Activity::ReplayComplete),
+            reason::FANOUT_REPLAY_MORE => activity(Activity::ReplayMore),
+            reason::FANOUT_REPLAY_LIMITED => activity(Activity::ReplayLimited),
+            reason::FANOUT_REPLAY_DEFERRED => activity(Activity::ReplayDeferred),
             reason::GET_RETRY => activity(Activity::Retry),
             reason::ADMISSION_POLICY => activity(Activity::Rejected),
             // Zero-apply turns are classified once where the full report is available.
@@ -446,11 +507,9 @@ impl Node {
             reason::CHANNEL_SYNC_TIMEOUT => activity(Activity::GroupAttemptTimeout),
             _ => {}
         }
-        self.record_work_trace(class, outer);
     }
 
     pub(super) fn observe_group_dial_failure(&self, remote_timeout: bool) {
-        use crate::storage::work_summary::{Activity, activity};
         activity(if remote_timeout {
             Activity::GroupDialTimeout
         } else {
@@ -461,7 +520,11 @@ impl Node {
         self.record_work_trace(reason::CHANNEL_SYNC_TRANSPORT_FAILED, None);
     }
 
-    fn record_work_trace(&self, class: usize, outer: Option<(ConversationId, EventId)>) {
+    pub(in crate::node) fn record_work_trace(
+        &self,
+        class: usize,
+        outer: Option<(ConversationId, EventId)>,
+    ) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };
@@ -499,14 +562,15 @@ impl Node {
         }
     }
 
-    pub(super) fn observe_mailbox_work_count(&self, class: usize, count: u64) {
+    pub(super) fn observe_retained_hits(&self, origin: RetainedOrigin, count: u64) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };
-        if let Ok(mut observer) = slot.try_lock()
-            && let Some(total) = observer.churn.counts.get_mut(class)
-        {
+        if let Ok(mut observer) = slot.try_lock() {
+            let total = &mut observer.churn.counts[reason::RETAINED_HIT];
             *total = total.saturating_add(count);
+            let bucket = &mut observer.churn.retained[origin as usize];
+            *bucket = bucket.saturating_add(count);
         }
     }
 
@@ -553,6 +617,7 @@ impl Node {
         let header_cursor = observer.header_cursor;
         let age_ms = observer.started.elapsed().as_millis();
         let counts = observer.churn.counts;
+        let retained = observer.churn.retained;
         let queries = observer.churn.queries;
         let receive = observer.churn.receive;
         let repeats = observer.churn.repeats;
@@ -570,7 +635,7 @@ impl Node {
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage} retained_by_origin={retained:?} retained_labels=missing,session_expired,local_change,invalid,no_cursor,resume,delta,relay_reset,read_error,retry",
                 receive,
                 counts,
                 queries,
@@ -800,6 +865,91 @@ mod tests {
     }
 
     #[test]
+    fn host_replay_inputs_and_results_exclude_account_fanout() {
+        use crate::node::channels::FanoutProgress;
+        let observed = |class| {
+            let mut slot = None;
+            Node::record_host_activity(class, |event| slot = Some(event as usize));
+            slot
+        };
+        for (class, expected) in [
+            (reason::REPLAY_METADATA_INPUT, Activity::ReplayMetadata),
+            (reason::REPLAY_NETWORK_INPUT, Activity::ReplayNetwork),
+            (reason::REPLAY_ROSTER_INPUT, Activity::ReplayRoster),
+            (
+                reason::REPLAY_AVAILABILITY_INPUT,
+                Activity::ReplayAvailability,
+            ),
+            (
+                reason::REPLAY_MAINTENANCE_INPUT,
+                Activity::ReplayMaintenance,
+            ),
+        ] {
+            assert_eq!(observed(class), Some(expected as usize));
+        }
+        for (progress, replay, account) in [
+            (
+                FanoutProgress::Complete,
+                Activity::ReplayComplete,
+                Activity::AccountFanoutComplete,
+            ),
+            (
+                FanoutProgress::More,
+                Activity::ReplayMore,
+                Activity::AccountFanoutMore,
+            ),
+            (
+                FanoutProgress::Limited,
+                Activity::ReplayLimited,
+                Activity::AccountFanoutLimited,
+            ),
+            (
+                FanoutProgress::Deferred,
+                Activity::ReplayDeferred,
+                Activity::AccountFanoutDeferred,
+            ),
+        ] {
+            let offset = progress.observation_offset();
+            assert_eq!(
+                observed(reason::FANOUT_REPLAY_COMPLETE + offset),
+                Some(replay as usize)
+            );
+            assert_eq!(
+                observed(reason::FANOUT_ACCOUNT_COMPLETE + offset),
+                Some(account as usize)
+            );
+        }
+    }
+
+    #[test]
+    fn host_consent_hints_exclude_incoming_control_processing() {
+        for (class, expected) in [
+            (reason::CONSENT_HIT, Activity::ConsentHit),
+            (reason::CONSENT_MAIN_CHANGED, Activity::ConsentMainChanged),
+            (
+                reason::CONSENT_POLICY_CHANGED,
+                Activity::ConsentPolicyChanged,
+            ),
+            (
+                reason::CONSENT_REMOTE_CHANGED,
+                Activity::ConsentRemoteChanged,
+            ),
+            (reason::CONSENT_FLOOR_CHANGED, Activity::ConsentFloorChanged),
+            (reason::CONSENT_EXPIRED, Activity::ConsentExpired),
+            (reason::CONSENT_ABSENT, Activity::ConsentAbsent),
+            (reason::CONSENT_LEARNED, Activity::ConsentLearned),
+            (reason::CONSENT_PREPARE_MOVED, Activity::ConsentPrepareMoved),
+        ] {
+            let mut observed = None;
+            Node::record_host_activity(class, |event| observed = Some(event as usize));
+            assert_eq!(observed, Some(expected as usize));
+        }
+        for class in [reason::CONSENT_HANDLED, reason::CONSENT_DEFERRED] {
+            Node::record_host_activity(class, |_| panic!("unexpected consent hint"));
+        }
+    }
+
+    #[test]
     fn drain_deferrals_are_separate_from_exchange_failures() {
         use crate::eventlog::LogError;
         use crate::node::session::SessionError;
@@ -864,6 +1014,8 @@ mod tests {
         node.observe_mailbox_work(reason::OUTER, None);
         node.observe_mailbox_work(reason::QUERY_META_HIT, None);
         node.observe_mailbox_work(reason::RECEIVE_DRAIN_START, None);
+        node.observe_retained_hits(RetainedOrigin::SessionExpired, 16);
+        node.observe_retained_hits(RetainedOrigin::Retry, 1);
         let capture = OwnerCapture(Mutex::new(Vec::new()));
         let held = node.log.lock().unwrap();
         node.observe_order_work_with_logger(&capture);
@@ -882,6 +1034,7 @@ mod tests {
             "captured query counters must survive unrelated held repository"
         );
         assert!(receive.contains("age_ms="));
+        assert!(receive.contains("retained_by_origin=[0, 16, 0, 0, 0, 0, 0, 0, 0, 1]"));
         assert!(
             rows.iter().any(|row| row.contains("skipped=owner_busy")),
             "busy diagnostic skip is explicit"

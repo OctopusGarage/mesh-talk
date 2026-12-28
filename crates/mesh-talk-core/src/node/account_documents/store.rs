@@ -587,6 +587,14 @@ impl AccountDocumentStore {
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()
     }
+    /// Recheck a local publication under the store lock. The caller must have
+    /// read or committed its bytes in this turn. Metadata alone cannot prove them.
+    pub(super) fn inventory_still_current(&self, meta: &AccountDocumentMeta) -> bool {
+        matches!(meta.key, AccountDocumentKey::GroupInventory { .. })
+            && !meta.tombstone
+            && self.current.get(&meta.key) == Some(meta)
+            && !self.incomplete.contains(&meta.key)
+    }
     // Grant payloads are certified at merge. Listing needs only current signed
     // heads, including phones enrolled on another desktop.
     pub(in crate::node) fn granted_phone_ids(&self) -> Vec<String> {
@@ -732,15 +740,32 @@ impl AccountDocumentStore {
         include_legacy: bool,
         include_personal: bool,
     ) -> impl Iterator<Item = &'a AccountDocumentMeta> {
-        self.current.values().filter(move |meta| {
-            scope_contains(
-                &meta.key,
-                domain,
-                include_operations,
-                include_legacy,
-                include_personal,
-            ) && after.is_none_or(|after| &meta.key > after)
-        })
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        // Public profiles occupy one contiguous key variant. Other domains
+        // can span several variants and must keep filtering across gaps.
+        let profiles = domain == AccountDocumentDomain::PublicProfile
+            && after.is_none_or(|key| key.domain() == domain);
+        let start = match after {
+            Some(key) => Excluded(key.clone()),
+            None if profiles => Included(AccountDocumentKey::PublicProfile {
+                account: String::new(),
+                source_device: String::new(),
+            }),
+            None => Unbounded,
+        };
+        self.current
+            .range((start, Unbounded))
+            .map(|(_, meta)| meta)
+            .take_while(move |meta| !profiles || meta.key.domain() == domain)
+            .filter(move |meta| {
+                scope_contains(
+                    &meta.key,
+                    domain,
+                    include_operations,
+                    include_legacy,
+                    include_personal,
+                )
+            })
     }
 
     /// A matching access-only digest makes these role rows redundant, not
@@ -1843,6 +1868,58 @@ impl AccountDocumentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn access_publication_reads_local_control_once_per_turn_and_rechecks_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = super::super::tests::node(&dir.path().join("node"), &Account::generate());
+        let owner = super::super::tests::node(&dir.path().join("owner"), &Account::generate());
+        let group =
+            super::super::tests::group_inventory_legacy_fixture(&owner, &node, "Local control");
+        node.publish_account_group_access_for(group);
+        let key = AccountDocumentKey::GroupControl {
+            channel: hex::encode(group.as_bytes()),
+            source_device: node.user_id(),
+        };
+        let document = node
+            .account_documents
+            .lock()
+            .unwrap()
+            .get(&key)
+            .unwrap()
+            .unwrap();
+        let blob = ConversationId::new(document.meta.content_hash);
+        let check = |failed| {
+            let before = node.account_documents.lock().unwrap().body_read_count();
+            let turn = node.publish_account_group_access(&mut None);
+            assert_eq!(turn.is_failed(), failed);
+            assert!(!turn.is_pending());
+            let store = node.account_documents.lock().unwrap();
+            assert_eq!(store.meta(&key).as_ref(), Some(&document.meta));
+            assert_eq!(store.body_read_count() - before, 1);
+        };
+        check(false);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        check(true);
+        let replace = |bytes: &[u8]| {
+            let store = node.account_documents.lock().unwrap();
+            store
+                .media
+                .store_bytes(blob, "document.bin", bytes)
+                .unwrap();
+        };
+        replace(&vec![0; document.payload().len()]);
+        check(true);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        replace(document.payload());
+        check(false);
+    }
+
     #[test]
     fn control_memo_checks_durable_bytes_and_shares_inventory_budget() {
         use crate::node::account_group::wire::{GroupControlHead, control_head_body_validations};

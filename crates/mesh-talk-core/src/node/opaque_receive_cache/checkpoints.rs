@@ -2,7 +2,7 @@
 //! Callers own envelope authentication and exact protocol-key construction.
 use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
-use crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS;
+use crate::node::opaque_relay::incremental::{RETAINED_PREFIX_LIMIT, WRAPPER_PAGE_IDS};
 use crate::storage::database::MainWriteStamp;
 use rusqlite::OptionalExtension;
 
@@ -640,27 +640,29 @@ impl OpaqueReceiveCache {
         let Some(source) = &self.source else {
             return Ok(0);
         };
-        let inner_ids = source.profile().database().read(|c| {
+        let mut inner_ids = [EventId::new([0; 32]); RETAINED_PREFIX_LIMIT];
+        if ids.len() > inner_ids.len() {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let count = source.profile().database().read(|c| {
             let mut statement = c.prepare_cached(
                 "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2",
             )?;
-            let mut inner_ids = Vec::with_capacity(ids.len());
-            for outer in ids {
-                let mut rows = statement.query(params![
-                    mailbox.as_bytes().as_slice(),
-                    outer.as_bytes().as_slice(),
-                ])?;
+            statement.raw_bind_parameter(1, mailbox.as_bytes().as_slice())?;
+            for (index, outer) in ids.iter().enumerate() {
+                statement.raw_bind_parameter(2, outer.as_bytes().as_slice())?;
+                let mut rows = statement.raw_query();
                 let Some(row) = rows.next()? else {
-                    break;
+                    return Ok(index);
                 };
-                inner_ids.push(id(row, 0)?);
+                inner_ids[index] = id(row, 0)?;
             }
-            Ok(inner_ids)
+            Ok(ids.len())
         })?;
-        if inner_ids.is_empty() {
+        if count == 0 {
             return Ok(0);
         }
-        log.retained_prefix_len(&inner_ids, scope_hint)
+        log.retained_prefix_len(&inner_ids[..count], scope_hint)
     }
 
     fn selected_hints(

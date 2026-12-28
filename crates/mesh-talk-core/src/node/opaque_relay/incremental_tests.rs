@@ -180,7 +180,7 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         let changed = changed.clone();
         let weak = Arc::downgrade(&node);
         move |_, phase| {
-            if phase == "consent_controls_prepared"
+            if phase == "pending_controls_checked"
                 && !changed.swap(true, std::sync::atomic::Ordering::SeqCst)
             {
                 let node = weak.upgrade().unwrap();
@@ -264,6 +264,80 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         );
     }
 
+    // Mixed page with an unpublished pending prefix. The previous signed
+    // acceptance has never reached this relay. Reverse it between discovery
+    // and selection, before the first upload (no prior HAVE to force a recheck).
+    let (last_file, last_manifest) = offers[7];
+    node.decide_attachment(last_file, true).unwrap();
+    let old = node
+        .direct_file_consent_control(&sender.public(), last_file, last_manifest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        super::super::file_consent::Decision::open(&old)
+            .unwrap()
+            .decision,
+        crate::node::ReceiveDecision::Accepted
+    );
+    let reversed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let reversed = reversed.clone();
+        let weak = Arc::downgrade(&node);
+        move |_, phase| {
+            if phase == "consent_controls_prepared"
+                && !reversed.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                weak.upgrade()
+                    .unwrap()
+                    .decide_attachment(last_file, false)
+                    .unwrap();
+            }
+        }
+    }));
+    counted_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &sender.public(),
+        conversation,
+        true,
+        None,
+    )
+    .await;
+    *node.account_client_test_hook.lock().unwrap() = None;
+    assert!(reversed.load(std::sync::atomic::Ordering::SeqCst));
+    let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
+    let (fresh, decision) = node
+        .file_consent
+        .lock()
+        .unwrap()
+        .published_control_with_decision(last_manifest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.decision, crate::node::ReceiveDecision::Declined);
+    for (event, expected) in [(&old, false), (&fresh, true)] {
+        assert_eq!(
+            NetworkSyncStore::durable_have(
+                &office,
+                &mailbox.id(),
+                &mailbox.wrap(event).unwrap().id,
+            )
+            .unwrap(),
+            expected
+        );
+    }
+    // Restore a quiet hint for the direct-request check below.
+    counted_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &sender.public(),
+        conversation,
+        true,
+        None,
+    )
+    .await;
+
     // Direct requests explicitly include Pending and must bypass a quiet
     // background hint, performing the original current-offer checks.
     let (file, manifest) = offers[0];
@@ -289,7 +363,6 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         None,
     )
     .await;
-    let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
     assert!(NetworkSyncStore::durable_have(
         &office, &mailbox.id(), &mailbox.wrap(&pending).unwrap().id,
     ).unwrap(), "a newly published Pending control invalidates the no-control hint");
@@ -433,9 +506,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             "every current signed consent control must reach actual relay custody"
         );
     }
-    assert!(
-        (8..=16).contains(&checks),
-        "one discovery of eight offers plus one fresh singleton check per selected control must examine at most sixteen offers, actual={checks}"
+    assert_eq!(
+        checks,
+        expected.len(),
+        "admit each signed control once, without preparing the whole page before selection"
     );
     // The first completed exchange may publish its final receive checkpoint.
     // One unchanged round establishes stable local/remote control evidence.
@@ -544,6 +618,7 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         );
         // Continue from the original check time. A quiet read must not renew it:
         // 75 + 226 seconds crosses the finite 300-second repair deadline.
+        super::super::file_consent::signature_observations::reset();
         assert_eq!(
             node.age_quiet_consent_hints_for_test(std::time::Duration::from_secs(226)),
             expected.len()
@@ -559,9 +634,15 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             None,
         )
         .await;
-        assert!(
-            super::super::file_consent::offered_observations::count() >= expected.len(),
-            "301-second sparse repair must recheck the actual offers"
+        assert_eq!(
+            super::super::file_consent::offered_observations::count(),
+            expected.len(),
+            "301-second sparse repair must recheck each offer exactly once on a positive HAVE"
+        );
+        assert_eq!(
+            super::super::file_consent::signature_observations::count(),
+            0,
+            "queuing unchanged verified controls must not verify their signatures again"
         );
         assert!(
             custody >= expected.len(),
@@ -751,13 +832,59 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
     }
     node.set_attachment_global_auto(true).unwrap();
     expected = node.file_consent_events(&sender.public()).unwrap();
-    let progress = OpaqueMailboxProgress::new(
+    // Head admission must not read or freeze the next offer. A local read
+    // failure leaves that offer available, and a later policy change must
+    // be observed when it is finally selected.
+    {
+        use super::super::file_consent::{ConsentControlOutcome, Decision};
+        let mut queue = expected[..2]
+            .iter()
+            .map(|event| {
+                let decision = Decision::open(event).unwrap();
+                (decision.file, decision.manifest)
+            })
+            .collect::<Vec<_>>();
+        let later = queue[1];
+        node.log.lock().unwrap().fail_read_for(Some(later.1));
+        let head = node
+            .next_file_consent_control(&sender.public(), &mut queue)
+            .unwrap();
+        assert!(
+            matches!(head.as_slice(), [ConsentControlOutcome::Prepared(event, _)] if event.id == expected[0].id)
+        );
+        assert_eq!(queue, vec![later]);
+        assert!(
+            node.next_file_consent_control(&sender.public(), &mut queue)
+                .is_err()
+        );
+        assert_eq!(queue, vec![later]);
+        node.log.lock().unwrap().fail_read_for(None);
+        node.set_attachment_global_auto(false).unwrap();
+        let next = node
+            .next_file_consent_control(&sender.public(), &mut queue)
+            .unwrap();
+        assert!(
+            matches!(next.as_slice(), [ConsentControlOutcome::Prepared(event, offer)] if *offer == later && event.id != expected[1].id)
+        );
+        assert!(queue.is_empty());
+        node.set_attachment_global_auto(true).unwrap();
+        expected = node.file_consent_events(&sender.public()).unwrap();
+    }
+    let mut progress = OpaqueMailboxProgress::new(
         &relay.public(),
         &sender.public(),
         Some(conversation),
         mailbox,
     );
-    let selected = SelectedOpaqueControl::from_event(&expected[0]).unwrap();
+    let selected = node
+        .legacy_opaque_controls(
+            &mut progress,
+            &|| true,
+            SelectedOpaqueControl::from_prepared,
+        )
+        .unwrap()
+        .remove(&expected[0].id)
+        .expect("the queued control must refer to this exact signed decision");
     assert_eq!(
         node.selected_opaque_control(&progress, &selected, &|| true)
             .unwrap()
@@ -788,7 +915,8 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         .pop()
         .unwrap();
     assert_ne!(replacement.id, selected.id);
-    let replacement = SelectedOpaqueControl::from_event(&replacement).unwrap();
+    let replacement =
+        SelectedOpaqueControl::from_prepared(replacement, Some((decision.file, decision.manifest)));
     assert!(
         node.selected_opaque_control(&progress, &replacement, &|| true)
             .unwrap()
@@ -815,7 +943,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         .unwrap()
         .pop()
         .unwrap();
-    let other = SelectedOpaqueControl::from_event(&other).unwrap();
+    let other = SelectedOpaqueControl::from_prepared(
+        other,
+        Some((other_decision.file, other_decision.manifest)),
+    );
     assert!(
         node.selected_opaque_control(&progress, &other, &|| true)
             .unwrap()
@@ -977,7 +1108,7 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
         .await
         .unwrap();
     let bundle = node.file_message_identity_bundle(card).unwrap().unwrap();
-    let selected = SelectedOpaqueControl::from_event(&bundle).unwrap();
+    let selected = SelectedOpaqueControl::from_prepared(bundle.clone(), None);
     let SelectedOpaqueControlKind::Identity(references) = &selected.kind else {
         panic!("fixture must exercise the selected identity descriptor branch");
     };
@@ -3264,6 +3395,192 @@ fn cold_history(
     (directory, node, remote, conversation, previous)
 }
 
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_shares_sliding_limits_without_partial_windows() {
+    let first = ControlHistoryBudget::default();
+    let other = first.clone();
+    let limit = ControlHistoryBudget::LIMIT;
+    first.admit(8, |w| &mut w.probes).unwrap();
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    other.admit(limit - 9, |w| &mut w.probes).unwrap();
+    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    assert_eq!(other.0.lock().unwrap().probes.len(), limit - 1);
+    // No window reset at an arbitrary wall-clock boundary. Only the first
+    // eight reservations become reusable after the next 29 seconds.
+    tokio::time::advance(std::time::Duration::from_secs(29)).await;
+    assert!(other.resume_at().is_none());
+    other.admit(8, |w| &mut w.probes).unwrap();
+    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    first.admit(2, |w| &mut w.probes).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs() {
+    use crate::node::session::{SessionError, durable_have_response_for_test};
+
+    let (_directory, node, remote, conversation, _) = cold_history(0);
+    let peer = remote.public();
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![7; 62_000],
+    );
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let [tail, head] = mailbox.segment_event(&event).unwrap().map(|part| part.id);
+    node.log.lock().unwrap().append_durable(event).unwrap();
+
+    // The second office shares only the immutable wrapper shape. Neither
+    // office holds a part when the first successful reservation is made.
+    for _ in 0..2 {
+        let root = tempfile::tempdir().unwrap();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let relay = DeviceIdentity::generate();
+        let budget = ControlHistoryBudget::default();
+        let replay =
+            crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+        for (available, revoke) in [(1, false), (2, true), (2, false)] {
+            budget
+                .admit(ControlHistoryBudget::LIMIT - available, |w| &mut w.probes)
+                .unwrap();
+            let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+            if revoke {
+                let source = node.clone();
+                channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                    if !sent && durable_have_response_for_test(bytes).is_some() {
+                        source.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+            }
+            let result = node
+                .opaque_mailbox_round_confirmed_observing(
+                    &mut channel,
+                    &peer,
+                    Some(conversation),
+                    RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                    None,
+                    MailboxIntent::HistoryPublication,
+                    RoundObservation::ControlReplay(&replay),
+                )
+                .await;
+            drop(channel);
+            let (_, probes) = task.await.unwrap();
+            let stored = office
+                .mailbox_delta_page(&mailbox.id(), None, 64)
+                .unwrap()
+                .ids;
+            if available == 1 {
+                assert!(matches!(result, Err(SessionError::ResourceUnavailable)));
+                assert!(probes.is_empty() && stored.is_empty());
+            } else if revoke {
+                assert!(matches!(
+                    result,
+                    Err(SessionError::Store(LogError::StaleCursor))
+                ));
+                assert_eq!(probes, [(mailbox.id(), tail, false)]);
+                assert!(stored.is_empty());
+            } else {
+                result.unwrap();
+                // Each negative existence probe must be followed by exactly
+                // one upload and its positive durable acknowledgement. The
+                // wire opcode is shared. The latter confirms a new write.
+                assert_eq!(
+                    probes,
+                    [
+                        (mailbox.id(), tail, false),
+                        (mailbox.id(), tail, true),
+                        (mailbox.id(), head, false),
+                        (mailbox.id(), head, true),
+                    ]
+                );
+                assert_eq!(
+                    budget.0.lock().unwrap().probes.len(),
+                    ControlHistoryBudget::LIMIT
+                );
+                assert_eq!(stored.len(), 2);
+            }
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
+    let limit = ControlHistoryBudget::LIMIT;
+    let (_directory, node, remote, conversation, _) = cold_history((limit + 7) as u64);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    // The second office knows the wrappers but has no local completion.
+    recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    let replay =
+        crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+    let mut checked = HashSet::new();
+    for (turn, expected) in [limit, 7, 0].into_iter().enumerate() {
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await;
+        drop(channel);
+        let (_, observed) = task.await.unwrap();
+        assert_eq!(observed.len(), expected);
+        for (_, outer, held) in observed {
+            assert!(
+                held && checked.insert(outer),
+                "a prior acknowledged row was probed again"
+            );
+        }
+        if turn == 0 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+            assert!(budget.resume_at().is_some());
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+    assert_eq!(checked.len(), limit + 7);
+}
+
 #[tokio::test]
 async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
     use crate::node::session::{durable_have_query_for_test, durable_have_response_for_test};
@@ -3304,9 +3621,17 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
     for (store, present) in [(office, true), (empty, false)] {
         let relay = DeviceIdentity::generate();
         let public = relay.public();
-        if present {
-            // Replay the first reply in place of the second. Even the first
-            // rank must be retried on a new connection after this failure.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Fault {
+            Duplicate,
+            Revoke,
+            ChangeSource,
+        }
+        for fault in [Fault::Duplicate, Fault::Revoke, Fault::ChangeSource]
+            .into_iter()
+            .filter(|_| present)
+        {
+            // All three failures must leave even the first rank pending.
             let bad_store = Mutex::new(store.clone());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -3335,6 +3660,20 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
                         for _ in 1..8 {
                             let next = channel.recv().await.unwrap();
                             assert!(durable_have_query_for_test(&next).is_some());
+                            if fault == Fault::ChangeSource {
+                                crate::postoffice::mailbox_service::serve(
+                                    &mut channel,
+                                    &bad_store,
+                                    &next,
+                                    &budget,
+                                    &mut authorized,
+                                )
+                                .await
+                                .unwrap();
+                            }
+                        }
+                        if fault != Fault::Duplicate {
+                            break;
                         }
                         crate::postoffice::mailbox_service::serve(
                             &mut channel,
@@ -3357,6 +3696,35 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .await
             .unwrap();
             node.guard_channel(&mut channel, node.privacy.generation.load(Ordering::SeqCst));
+            let generation = node.privacy.generation.load(Ordering::SeqCst);
+            let replies = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let received = replies.clone();
+            let source = node.clone();
+            channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                if sent || durable_have_response_for_test(bytes).is_none() {
+                    return;
+                }
+                let count = received.fetch_add(1, Ordering::SeqCst) + 1;
+                match (fault, count) {
+                    (Fault::Revoke, 1) => source.set_post_office_permissions(false, true),
+                    (Fault::ChangeSource, 8) => {
+                        // Invalidate just the database view after the last reply.
+                        let control = Event::new(
+                            &source.identity,
+                            ConversationId::new([217; 32]),
+                            1,
+                            vec![],
+                            1,
+                            0,
+                            EventKind::ChannelReplica,
+                            vec![0],
+                        );
+                        source.log.lock().unwrap().append_durable(control).unwrap();
+                    }
+                    _ => {}
+                }
+            }));
+            incremental::HISTORY_PROBE_CHECKS.set(0);
             let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
@@ -3372,6 +3740,31 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .await;
             drop(channel);
             task.await.unwrap();
+            if fault == Fault::ChangeSource {
+                assert_eq!(replies.load(Ordering::SeqCst), 8);
+                assert_eq!(generation, node.privacy.generation.load(Ordering::SeqCst));
+                assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), 9);
+                assert!(
+                    matches!(
+                        result,
+                        Ok(Err(crate::node::session::SessionError::Store(
+                            crate::eventlog::LogError::StaleCursor
+                        )))
+                    ),
+                    "stale window: {result:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                incremental::HISTORY_PROBE_CHECKS.get(),
+                8,
+                "no commit check on an aborted window"
+            );
+            if fault == Fault::Revoke {
+                assert_eq!(replies.load(Ordering::SeqCst), 1);
+                assert!(!node.relay_send_allowed(&public));
+                node.set_post_office_permissions(true, true);
+            }
             assert!(matches!(
                 result,
                 Ok(Err(crate::node::session::SessionError::UnexpectedMessage))
@@ -3406,6 +3799,7 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         }));
         let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
         let scope = mailbox.id();
+        incremental::HISTORY_PROBE_CHECKS.set(0);
         let selected = node
             .opaque_mailbox_round_confirmed(
                 &mut channel,
@@ -3438,6 +3832,11 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         assert!(windows.iter().all(|&n| n <= 8));
         if present {
             assert_eq!(windows.iter().sum::<usize>(), 32);
+            assert_eq!(
+                incremental::HISTORY_PROBE_CHECKS.get(),
+                32 + windows.len(),
+                "one fresh check per outgoing request and one per complete reply window",
+            );
             assert!(
                 windows.len() <= 5,
                 "old rows must not each wait a round trip"
@@ -3986,6 +4385,61 @@ async fn sparse_history_publication_reuses_only_acknowledged_selections() {
     )
     .await;
     assert!(confirmed.iter().any(|(_, id, _)| *id == first[0].1));
+
+    // The excluded first rank keeps the publication sparse. Split a second
+    // page on an established mailbox so the new stream sees the same binding.
+    let batch: Vec<_> = (52..=75).map(&mut append).collect();
+    let mut progress = OpaqueMailboxProgress::new_history_publication(
+        &relay.public(),
+        &peer,
+        conversation,
+        RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap(),
+    );
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    for _ in 0..128 {
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+        );
+        if progress.uploaded.len() == 19 {
+            break;
+        }
+    }
+    let accepted = std::mem::take(&mut progress.uploaded);
+    assert!(
+        accepted
+            .iter()
+            .map(|pair| pair.0)
+            .eq(batch[..19].iter().copied())
+    );
+    drop(progress);
+    drop(channel);
+    task.await.unwrap();
+    let (_, probes, resumed) = publish().await;
+    assert!(
+        resumed
+            .iter()
+            .map(|pair| pair.0)
+            .eq(batch[19..].iter().copied())
+    );
+    assert!(
+        !probes
+            .iter()
+            .any(|(_, outer, _)| accepted.iter().any(|pair| pair.1 == *outer))
+    );
+
+    // Only the signed checkpoint survives. It must cover both streams and
+    // the older selection while leaving the excluded rank available below.
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let added = append(76);
+    let (_, probes, selected) = publish().await;
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].0, added);
+    assert!(!probes.iter().any(|(_, outer, _)| {
+        old.contains(outer) || accepted.iter().chain(&resumed).any(|pair| pair.1 == *outer)
+    }));
     node.set_invisible(false).await.unwrap();
     node.opaque_upload_cache.lock().unwrap().clear();
     let (_, _, revealed) = publish().await;

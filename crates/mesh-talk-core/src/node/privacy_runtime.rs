@@ -1,5 +1,7 @@
 //! Serialized durable privacy decisions and authenticated disclosure boundaries.
 use super::peer_directory::PeerDirectory;
+use super::route_timing::poll_before;
+use super::session_pool::DialFailure;
 use super::*;
 use crate::discovery::{Announce, visibility::DiscoveryVisibility};
 use crate::eventlog::LogError;
@@ -163,15 +165,18 @@ impl ConnectBudget {
             Self::HistoricalProbe => super::transport::HANDSHAKE_TIMEOUT * 4 / 5,
             Self::SlowRetry => Duration::from_secs(4),
         };
-        tokio::time::timeout(limit, connect).await.map_err(|_| {
-            use crate::storage::work_summary::{Activity, activity};
-            activity(if self == Self::HistoricalProbe {
-                Activity::HistoricalConnectExpired
-            } else {
-                Activity::SlowRetryExpired
-            });
-            io::Error::from(io::ErrorKind::TimedOut)
-        })?
+        let until = tokio::time::Instant::now() + limit;
+        poll_before(until, std::pin::pin!(connect))
+            .await
+            .ok_or_else(|| {
+                use crate::storage::work_summary::{Activity, activity};
+                activity(if self == Self::HistoricalProbe {
+                    Activity::HistoricalConnectExpired
+                } else {
+                    Activity::SlowRetryExpired
+                });
+                io::Error::from(io::ErrorKind::TimedOut)
+            })?
     }
 }
 
@@ -1745,12 +1750,24 @@ impl Node {
         // One caller owns every route attempt and the disclosure lease. Keep
         // that lease across Noise identity disclosure, but never accumulate a
         // fresh full deadline for each capacity wait or candidate wave.
-        tokio::time::timeout(
-            super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            self.privacy_dial_inner(addr, expected, priority, purpose, admission),
+        let deadline =
+            tokio::time::Instant::now() + super::route_timing::MAX_AUTHENTICATION_DEADLINE;
+        let result = poll_before(
+            deadline,
+            std::pin::pin!(
+                self.privacy_dial_inner(addr, expected, priority, purpose, admission, deadline)
+            ),
         )
         .await
-        .map_err(|_| TransportError::Noise("dial deadline exceeded".into()))?
+        .unwrap_or_else(|| Err(DialFailure::DialDeadline.transport()));
+        if result
+            .as_ref()
+            .is_err_and(|error| DialFailure::classify(error) == Some(DialFailure::DialDeadline))
+        {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::DialDeadline);
+        }
+        result
     }
 
     async fn privacy_dial_inner(
@@ -1760,6 +1777,7 @@ impl Node {
         priority: super::session_pool::AuthenticationPriority,
         purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
+        deadline: tokio::time::Instant,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("dial-own-presence");
@@ -1890,7 +1908,7 @@ impl Node {
                         let now = std::time::Instant::now();
                         let network = *self.network_changes.borrow();
                         if self.sessions.slow_route_paused(&authentication_key, network, now) {
-                            return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                            return Err(DialFailure::SlowRouteCooldown.transport());
                         }
                         if let Some(pause) = self.sessions.historical_probe_pause(&authentication_key, network, now)
                             && self.historical_route_candidate(candidate, expected, now)
@@ -1935,7 +1953,7 @@ impl Node {
                     if pacing == HistoricalPacing::Speculative
                         && self.sessions.slow_route_paused(&authentication_key, probe_epoch.1, now)
                     {
-                        return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                        return Err(DialFailure::SlowRouteCooldown.transport());
                     }
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
@@ -1978,11 +1996,10 @@ impl Node {
                     let mut tcp_ready = None;
                     let budget = self.sessions.authentication_timeout(expected, candidate);
                     let armed = started.elapsed();
-                    let outcome = tokio::time::timeout(
-                        budget,
-                        async {
-                            #[cfg(test)]
-                            self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
+                    let until = (tokio::time::Instant::now() + budget).min(deadline);
+                    let outcome = poll_before(
+                        until,
+                        std::pin::pin!(async {
                             if !route_allowed(candidate) {
                                 return Err(TransportError::AdmissionDenied);
                             }
@@ -1991,6 +2008,12 @@ impl Node {
                                 let budget = purpose.connect_budget(historical, pacing, || {
                                     self.sessions.short_connect_retry(&authentication_key, probe_epoch.1, std::time::Instant::now())
                                 });
+                                // Synchronous policy checks can outlast the poll's budget.
+                                if tokio::time::Instant::now() >= until {
+                                    return Err(DialFailure::DialDeadline.transport());
+                                }
+                                #[cfg(test)]
+                                self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
                                 let connection = budget.connect(TcpStream::connect(candidate)).await;
                                 if historical && purpose == DialPurpose::ScheduledProbe
                                     && connection.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut))
@@ -2031,6 +2054,9 @@ impl Node {
                                 return Err(TransportError::AdmissionDenied);
                             }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
+                            if tokio::time::Instant::now() >= until {
+                                return Err(DialFailure::DialDeadline.transport());
+                            }
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());
                             let channel = SecureChannel::connect_with_transitions(
@@ -2046,14 +2072,20 @@ impl Node {
                                 crate::transport::diagnostics::record_message(|m| m.chat_authentication.observe(connected.elapsed()));
                             }
                             channel
-                        },
+                        }),
                     )
                     .await;
                     let returned = started.elapsed();
-                    let expired = outcome.is_err();
-                    let result = outcome.unwrap_or_else(|_| {
+                    // An aggregate expiry or a poll that ran across the
+                    // deadline is not evidence of a stalled remote route.
+                    let now = tokio::time::Instant::now();
+                    if now >= deadline || (outcome.is_some() && now >= until) {
+                        return Err(DialFailure::DialDeadline.transport());
+                    }
+                    let expired = outcome.is_none();
+                    let result = outcome.unwrap_or_else(|| {
                         self.sessions.authentication_timed_out(expected, candidate);
-                        Err(super::session_pool::DialFailure::RemoteTimeout.transport())
+                        Err(DialFailure::RemoteTimeout.transport())
                     });
 
                     if let Some(attempt) = &mut historical_attempt {
@@ -2124,6 +2156,10 @@ impl Node {
         let mut successful = None;
         let mut shared_pressure = None;
         while !attempts.is_empty() {
+            // One poll may admit more than one wave of immediately ready routes.
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DialFailure::DialDeadline.transport());
+            }
             tokio::select! {
                 result = attempts.next() => {
                     let Some((candidate, result)) = result else { break };
@@ -2136,7 +2172,7 @@ impl Node {
                             // Changing routes cannot bypass the same exhausted pool.
                             // Let the other in-flight attempt finish, without starting
                             // a new wave or losing local backpressure on a later error.
-                            if super::session_pool::DialFailure::shared_budget_exhausted(&error) {
+                            if DialFailure::shared_budget_exhausted(&error) {
                                 shared_pressure = Some(error);
                                 continue;
                             }
@@ -2159,6 +2195,9 @@ impl Node {
             }
         }
         drop(attempts);
+        if tokio::time::Instant::now() >= deadline {
+            return Err(DialFailure::DialDeadline.transport());
+        }
         let requested_addr = addr;
         let (addr, mut channel, permits, elapsed) =
             successful.ok_or(shared_pressure.unwrap_or(last_error))?;
@@ -2246,9 +2285,9 @@ impl Node {
             format!("responder_noise_begin socket_ports={observer_socket_ports:?}")
         });
         let admission_error = std::sync::Mutex::new(None);
-        let channel_result = tokio::time::timeout(
-            super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            SecureChannel::accept_with_transitions(
+        let channel_result = poll_before(
+            tokio::time::Instant::now() + super::route_timing::MAX_AUTHENTICATION_DEADLINE,
+            std::pin::pin!(SecureChannel::accept_with_transitions(
                 stream,
                 &self.identity,
                 own.as_ref(),
@@ -2265,10 +2304,10 @@ impl Node {
                         false
                     }
                 },
-            ),
+            )),
         )
         .await
-        .map_err(|_| TransportError::Noise("accept timed out".into()));
+        .ok_or_else(|| TransportError::Noise("accept timed out".into()));
         if let Some(error) = admission_error.into_inner().expect("admission error lock") {
             return Err(TransportError::Io(io::Error::other(error)));
         }

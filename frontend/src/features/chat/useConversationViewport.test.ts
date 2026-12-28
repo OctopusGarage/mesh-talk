@@ -2,7 +2,7 @@
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage } from "@/store/chat";
 import {
   rememberDecodedImage,
@@ -14,6 +14,7 @@ import {
   estimateMessageRowHeights,
   useConversationViewport,
 } from "./useConversationViewport";
+import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 
 const messages: ChatMessage[] = [
   {
@@ -148,6 +149,11 @@ function Harness({
   onViewed?: (key: string, ids: string[]) => void;
   reportInitialBottom?: boolean;
 }) {
+  // The virtual list can publish a temporary bottom before the parent
+  // restores its anchor in a layout effect, including on a visibility change.
+  useLayoutEffect(() => {
+    if (reportInitialBottom) viewport.atBottomStateChange(true);
+  });
   viewport = useConversationViewport(
     conversation,
     rows,
@@ -156,9 +162,6 @@ function Harness({
     search,
     onViewed,
   );
-  useLayoutEffect(() => {
-    if (reportInitialBottom) viewport.atBottomStateChange(true);
-  }, [conversation, reportInitialBottom]);
   return createElement("div", {
     ref: viewport.scrollerRef,
     onPointerDown: viewport.stopRestoring,
@@ -203,6 +206,49 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("keeps the live scroll listener across rerenders and measures the replacement conversation", async () => {
+  function List({ conversation }: { conversation: string }) {
+    viewport = useConversationViewport(
+      conversation,
+      messages,
+      false,
+      false,
+      null,
+    );
+    return createElement(Virtuoso, {
+      key: conversation,
+      totalCount: messages.length,
+      scrollerRef: viewport.scrollerRef,
+    });
+  }
+  const show = (conversation: string) =>
+    act(async () => root.render(createElement(List, { conversation })));
+
+  await show("account:alice");
+  const first = container.firstElementChild as HTMLElement;
+  const added = vi.spyOn(first, "addEventListener");
+  const removed = vi.spyOn(first, "removeEventListener");
+  const readTop = vi.fn(() => 0);
+  Object.defineProperty(first, "scrollTop", { get: readTop });
+  const listenerWork = () => ({
+    attached: added.mock.calls.filter(([type]) => type === "scroll").length,
+    detached: removed.mock.calls.filter(([type]) => type === "scroll").length,
+    reads: readTop.mock.calls.length,
+  });
+
+  for (let i = 0; i < 5; i++) await show("account:alice");
+  expect(listenerWork()).toEqual({ attached: 0, detached: 0, reads: 0 });
+
+  await show("account:bob");
+  expect(listenerWork().detached).toBe(1);
+  const second = container.firstElementChild as HTMLElement;
+  expect(second).not.toBe(first);
+  Object.defineProperty(second, "scrollHeight", { value: 1000 });
+  await act(async () => viewport.atBottomStateChange(true));
+  expect(viewport.showJump).toBe(true);
 });
 
 it.each([false, true])(
@@ -429,6 +475,168 @@ it("marks only actual intersecting rows viewed and does not read background cont
   expect(viewed).toHaveBeenLastCalledWith("channel:group", ["visible"]);
   vi.restoreAllMocks();
 });
+
+it.each(["hidden", "minimized"])(
+  "pauses viewport work while %s and restores the saved position before reporting visible rows",
+  async (reason) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const minimized = vi.spyOn(nativeVisibility, "isNativeWindowMinimized");
+    const unsubscribe = vi.fn();
+    let notifyNative!: () => void;
+    vi.spyOn(
+      nativeVisibility,
+      "subscribeNativeWindowMinimized",
+    ).mockImplementation((notify) => {
+      notifyNative = notify;
+      return unsubscribe;
+    });
+    const pause = (paused: boolean) =>
+      act(async () => {
+        if (reason === "hidden") {
+          visibility.mockReturnValue(paused ? "hidden" : "visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+        } else {
+          minimized.mockReturnValue(paused);
+          notifyNative?.();
+        }
+      });
+    const observing = new Set<ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        disconnect: () => void;
+        constructor(callback: ResizeObserverCallback) {
+          observing.add(callback);
+          this.disconnect = () => observing.delete(callback);
+        }
+        observe() {}
+      },
+    );
+    await render("account:alice");
+    const scroller = container.firstElementChild as HTMLElement;
+    let listHeight = 1000;
+    let top = 120;
+    const height = vi.fn(() => listHeight);
+    const writeTop = vi.fn((value: number) => {
+      top = Math.max(0, Math.min(value, listHeight - 100));
+    });
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: height },
+      clientHeight: { value: 100 },
+      scrollTop: { get: () => top, set: writeTop },
+    });
+    const bounds = vi.fn(() => ({ top: 0, bottom: 100 }) as DOMRect);
+    scroller.getBoundingClientRect = bounds;
+    const addRow = (id: string, y: number) => {
+      const row = document.createElement("div");
+      row.dataset.messageId = id;
+      row.getBoundingClientRect = () =>
+        ({
+          top: y - scroller.scrollTop,
+          bottom: y + 80 - scroller.scrollTop,
+        }) as DOMRect;
+      scroller.append(row);
+      return row;
+    };
+    const target = addRow("target", 120);
+    await act(async () => {
+      viewport.stopRestoring();
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    const viewed = vi.fn();
+    await act(async () =>
+      root.render(
+        createElement(Harness, {
+          conversation: "account:alice",
+          onViewed: viewed,
+          reportInitialBottom: true,
+        }),
+      ),
+    );
+    const queued = [...frames.values()];
+    const resizing = [...observing];
+    expect(queued).toHaveLength(1);
+    expect(resizing).toHaveLength(1);
+    await pause(true);
+    const readRows = vi.spyOn(scroller, "querySelectorAll");
+    height.mockClear();
+    bounds.mockClear();
+    listHeight = 100;
+    scroller.scrollTop = 0;
+    writeTop.mockClear();
+    await act(async () => {
+      addRow("first", 0);
+      for (const callback of resizing) callback([], {} as ResizeObserver);
+      for (const frame of queued) frame(0);
+      window.dispatchEvent(new Event("focus"));
+      viewport.onScrollingChange(false);
+      viewport.atBottomStateChange(true);
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    expect(height).not.toHaveBeenCalled();
+    expect(readRows).not.toHaveBeenCalled();
+    readRows.mockRestore();
+    expect(bounds).not.toHaveBeenCalled();
+    expect(observing.size).toBe(0);
+    expect(frames.size).toBe(0);
+    expect(scroller.scrollTop).toBe(0);
+    expect(viewed).not.toHaveBeenCalled();
+
+    await pause(false);
+    expect(observing.size).toBe(1);
+    await act(async () => {
+      for (const callback of observing) callback([], {} as ResizeObserver);
+    });
+    await nextAnimationFrame();
+    expect(writeTop).not.toHaveBeenCalled();
+    expect(viewed).not.toHaveBeenCalled();
+    await act(async () => {
+      target.remove();
+      viewport.onScrollingChange(false);
+    });
+    expect(viewed).not.toHaveBeenCalled();
+    listHeight = 1000;
+    await act(async () => scroller.append(target));
+    await nextAnimationFrame();
+    expect(scroller.scrollTop).toBe(120);
+    expect(viewed.mock.calls).toEqual([["account:alice", ["target"]]]);
+    focus.mockReturnValue(false);
+    bounds.mockClear();
+    await act(async () => scroller.append(document.createElement("div")));
+    await nextAnimationFrame();
+    expect(bounds).toHaveBeenCalled();
+    expect(viewed).toHaveBeenCalledTimes(1);
+
+    // A new gesture must supersede an unreachable target, including the
+    // retry already queued by a second resume.
+    await pause(true);
+    listHeight = 100;
+    scroller.scrollTop = 0;
+    await pause(false);
+    await nextAnimationFrame();
+    await act(async () => {
+      viewport.stopRestoring();
+      listHeight = 1000;
+      scroller.scrollTop = 40;
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    await nextAnimationFrame();
+    expect(scroller.scrollTop).toBe(40);
+    await act(async () => scroller.setAttribute("aria-busy", "true"));
+    expect(frames.size).toBe(0);
+    await act(async () => root.render(null));
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(observing.size).toBe(0);
+    expect(frames.size).toBe(0);
+  },
+);
 
 it("reports an unavailable unread target rather than pretending navigation succeeded", async () => {
   await render("channel:group");
@@ -1325,34 +1533,39 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
   }
 });
 
-it("retains a reading target when row geometry arrives after the frame budget", async () => {
-  await render("account:alice");
-  const scroller = container.firstElementChild as HTMLElement;
-  let height = 1000;
-  Object.defineProperties(scroller, {
-    scrollHeight: { get: () => height },
-    clientHeight: { value: 300 },
-  });
-  scroller.scrollTop = 120;
-  viewport.stopRestoring();
-  await act(async () =>
-    viewport.onScroll({
-      currentTarget: scroller,
-    } as React.UIEvent<HTMLElement>),
-  );
-  await render("account:bob");
-  height = 300;
-  scroller.scrollTop = 0;
-  await render("account:alice");
-  for (let i = 0; i < 35; i++) await nextAnimationFrame();
-  expect(frames.size).toBe(0);
-  height = 1000;
-  await act(async () => {
-    scroller.appendChild(document.createElement("div"));
-  });
-  await nextAnimationFrame();
-  expect(scroller.scrollTop).toBe(120);
-});
+it.each(["insertion", "measurement"])(
+  "retains a reading target when row %s arrives after the frame budget",
+  async (change) => {
+    await render("account:alice");
+    const scroller = container.firstElementChild as HTMLElement;
+    let height = 1000;
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => height },
+      clientHeight: { value: 300 },
+    });
+    scroller.scrollTop = 120;
+    viewport.stopRestoring();
+    await act(async () =>
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>),
+    );
+    await render("account:bob");
+    height = 300;
+    scroller.scrollTop = 0;
+    await render("account:alice");
+    for (let i = 0; i < 35; i++) await nextAnimationFrame();
+    expect(frames.size).toBe(0);
+    height = 1000;
+    await act(async () => {
+      if (change === "measurement") scroller.dataset.knownSize = "180";
+      else scroller.appendChild(document.createElement("div"));
+    });
+    if (change === "measurement") expect(frames.size).toBe(0);
+    else await nextAnimationFrame();
+    expect(scroller.scrollTop).toBe(120);
+  },
+);
 
 it("lets reader intent cancel a queued geometry restoration", async () => {
   const callbacks: ResizeObserverCallback[] = [];

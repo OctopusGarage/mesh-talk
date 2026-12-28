@@ -556,11 +556,11 @@ impl Node {
             return Err(invalid());
         }
         let store = self.account_documents.lock().expect("documents mutex");
-        let mut items = store.list(domain, after, 64);
+        let mut items = store.list(domain, after, (limit + 1).min(64));
         let next = if items.len() > limit {
             items.truncate(limit);
             items.last().map(|m| m.key.clone())
-        } else if items.len() == limit {
+        } else if items.len() == 64 {
             let key = &items.last().unwrap().key;
             (!store.list(domain, Some(key), 1).is_empty()).then(|| key.clone())
         } else {

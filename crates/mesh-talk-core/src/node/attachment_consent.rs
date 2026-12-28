@@ -191,23 +191,18 @@ pub(super) enum ReceiveClass {
     Attachment,
 }
 
-impl IndexedAttachmentConsent {
-    pub(super) fn resolve(
-        &self,
-        class: ReceiveClass,
+impl ReceiveClass {
+    // Explicit decisions and unconditional media never need preference reads.
+    fn resolve_with(
+        self,
         explicit: Option<bool>,
-        account: &str,
+        automatic: impl FnOnce() -> Result<bool, LogError>,
     ) -> Result<ReceiveDecision, LogError> {
         use ReceiveDecision::*;
-        Ok(match (class, explicit) {
-            (ReceiveClass::Automatic, _) | (_, Some(true)) => Accepted,
+        Ok(match (self, explicit) {
+            (Self::Automatic, _) | (_, Some(true)) => Accepted,
             (_, Some(false)) => Declined,
-            (ReceiveClass::Video, None)
-                if self.video_auto()? && self.contact_auto(account)? != Some(false) =>
-            {
-                Accepted
-            }
-            (ReceiveClass::Attachment, None) if self.preference(account)? => Accepted,
+            (_, None) if automatic()? => Accepted,
             _ => Pending,
         })
     }
@@ -255,12 +250,11 @@ impl Node {
         retained: Option<&crate::eventlog::Event>,
     ) -> Result<Option<(IncomingOffer, crate::file::AnyManifest)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        let Some(manifest) = book.manifest(file)? else {
+        let Some(manifest) = book.manifest_for_offer(file, event_id)? else {
             return Ok(None);
         };
         let ids: Box<dyn Iterator<Item = Result<EventId, LogError>>> = match event_id {
-            Some(id) if book.has_manifest_event(file, id)? => Box::new(std::iter::once(Ok(id))),
-            Some(_) => return Ok(None),
+            Some(id) => Box::new(std::iter::once(Ok(id))),
             None => Box::new(
                 book.offers(Some(file), None)
                     .map(|offer| offer.map(|offer| offer.event)),
@@ -573,6 +567,24 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_implicit_receive_preferences_propagate_lookup_failures() {
+        use ReceiveClass::{Attachment, Automatic, Video};
+        use ReceiveDecision::{Accepted, Declined};
+        let failed = || Err(LogError::StaleCursor);
+        for class in [Attachment, Video] {
+            assert!(matches!(
+                class.resolve_with(None, failed),
+                Err(LogError::StaleCursor)
+            ));
+            assert_eq!(class.resolve_with(Some(false), failed).unwrap(), Declined);
+            assert_eq!(class.resolve_with(Some(true), failed).unwrap(), Accepted);
+        }
+        for explicit in [None, Some(true), Some(false)] {
+            assert_eq!(Automatic.resolve_with(explicit, failed).unwrap(), Accepted);
+        }
+    }
 
     #[test]
     fn attachment_consent_warm_open_does_not_decode_retained_decisions() {

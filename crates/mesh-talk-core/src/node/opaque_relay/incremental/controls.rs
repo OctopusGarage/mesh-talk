@@ -4,12 +4,42 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-const MAX_QUIET_CONSENTS: usize = 256;
+// The previous 256 inline scopes allowed 128 KiB of keys alone.
+// Share equal scope evidence, keeping both metadata and offer counts bounded.
+const MAX_QUIET_CONSENTS: usize = 512;
+const MAX_SHARED_SCOPE_BYTES: usize = 128 * 1024;
 const MAX_SCOPE_BYTES: usize = 512;
 const QUIET_CONSENT_TTL: Duration = Duration::from_secs(300);
 type Offer = (ConversationId, EventId);
 
-#[derive(Clone)]
+/// Only identifiers survive a network wait. Consent decisions have no event
+/// ID until the corresponding offer reaches the front of the send queue.
+#[derive(Default)]
+pub(super) struct ControlQueue {
+    identities: VecDeque<SelectedOpaqueControl>,
+    offers: Vec<Offer>,
+    identity_due: bool,
+}
+
+impl ControlQueue {
+    pub(super) fn is_empty(&self) -> bool {
+        self.identities.is_empty() && self.offers.is_empty()
+    }
+
+    // A slow series of identity HAVE requests can exhaust the entire drain
+    // budget. Start with a consent turn and alternate while both have work.
+    fn next_identity(&mut self) -> Option<SelectedOpaqueControl> {
+        if self.offers.is_empty() || self.identity_due {
+            self.identity_due = false;
+            self.identities.pop_front()
+        } else {
+            self.identity_due = !self.identities.is_empty();
+            None
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ControlScope {
     key: Vec<u8>,
     source: [u8; 32],
@@ -44,7 +74,7 @@ enum QuietConsentKind {
 
 struct QuietConsent {
     kind: QuietConsentKind,
-    scope: ControlScope,
+    scope: Arc<ControlScope>,
     offer: Offer,
     checked: Instant,
     #[cfg(test)]
@@ -63,10 +93,23 @@ impl QuietConsent {
 #[derive(Default)]
 pub(super) struct QuietConsentCache {
     entries: VecDeque<QuietConsent>,
-    victim: u8,
+    scope_bytes: usize,
+    victim: usize,
+    pending_victim: usize,
 }
 
 impl QuietConsentCache {
+    // An ordered sweep one offer larger than the available slots must not
+    // evict exactly the next offer on every admission. The pending subset
+    // can have any size, so scale the reversed rank instead of masking it.
+    fn eviction_rank(cursor: &mut usize, slots: usize) -> usize {
+        const { assert!(MAX_QUIET_CONSENTS.is_power_of_two()) };
+        debug_assert!((1..=MAX_QUIET_CONSENTS).contains(&slots));
+        let rank = cursor.reverse_bits() >> (usize::BITS - MAX_QUIET_CONSENTS.ilog2());
+        *cursor = cursor.wrapping_add(1);
+        rank * slots / MAX_QUIET_CONSENTS
+    }
+
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -74,7 +117,7 @@ impl QuietConsentCache {
         let Some(hint) = self
             .entries
             .iter()
-            .find(|hint| hint.scope.key == scope.key && hint.offer == *offer)
+            .find(|hint| hint.offer == *offer && hint.scope.key == scope.key)
         else {
             return reason::CONSENT_ABSENT;
         };
@@ -94,19 +137,34 @@ impl QuietConsentCache {
     }
     fn contains(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> bool {
         self.entries.iter().any(|hint| {
-            hint.scope.permits_reuse(scope)
-                && hint.offer == *offer
+            hint.offer == *offer
+                && hint.scope.permits_reuse(scope)
                 && hint.elapsed_at(now) < QUIET_CONSENT_TTL
         })
     }
 
-    fn remember(&mut self, scope: ControlScope, offer: Offer, now: Instant) -> bool {
+    // Shared scopes never escape this cache. The last offer releases the
+    // charge for its exact key, binding and local observation.
+    fn scope_cost(scope: &ControlScope) -> usize {
+        std::mem::size_of::<ControlScope>()
+            + 2 * std::mem::size_of::<usize>()
+            + scope.key.capacity()
+    }
+
+    fn remove(&mut self, index: usize) {
+        let entry = self.entries.remove(index).expect("selected consent hint");
+        if let Some(scope) = Arc::into_inner(entry.scope) {
+            self.scope_bytes -= Self::scope_cost(&scope);
+        }
+    }
+
+    fn remember(&mut self, scope: &ControlScope, offer: Offer, now: Instant) -> bool {
         self.remember_outcome(scope, offer, now, QuietConsentKind::Confirmed)
     }
 
     fn remember_outcome(
         &mut self,
-        scope: ControlScope,
+        scope: &ControlScope,
         offer: Offer,
         now: Instant,
         kind: QuietConsentKind,
@@ -114,39 +172,67 @@ impl QuietConsentCache {
         if scope.key.len() > MAX_SCOPE_BYTES {
             return false;
         }
-        self.entries
-            .retain(|hint| hint.elapsed_at(now) < QUIET_CONSENT_TTL);
-        // Negative scheduling knowledge must never consume a live positive's
-        // slot, including a same-offer observation under a different scope.
-        if kind == QuietConsentKind::NoControlDue
-            && self.entries.iter().any(|hint| {
-                hint.kind == QuietConsentKind::Confirmed
-                    && hint.scope.key == scope.key
-                    && hint.offer == offer
-            })
+        // Admission samples time under the cache lock. Removal preserves
+        // order and a hit never extends the original deadline.
+        while self
+            .entries
+            .front()
+            .is_some_and(|hint| hint.elapsed_at(now) >= QUIET_CONSENT_TTL)
         {
-            return false;
+            self.remove(0);
         }
-        self.entries
-            .retain(|hint| !(hint.scope.key == scope.key && hint.offer == offer));
-        if self.entries.len() >= MAX_QUIET_CONSENTS {
-            if let Some(index) = self
-                .entries
-                .iter()
-                .position(|hint| hint.kind == QuietConsentKind::NoControlDue)
+        // Reserve the exact scope before removing its last offer. A newer
+        // upper can qualify a lookup, but must never replace the original
+        // floor or lifetime of any other confirmation.
+        let (scope, cost) = match self
+            .entries
+            .iter()
+            .rev()
+            .find(|hint| hint.scope.as_ref() == scope)
+        {
+            Some(entry) => (Arc::clone(&entry.scope), 0),
+            None => {
+                let owned = Arc::new(scope.clone());
+                let cost = Self::scope_cost(&owned);
+                (owned, cost)
+            }
+        };
+        let needed = (self.scope_bytes + cost).saturating_sub(MAX_SHARED_SCOPE_BYTES);
+        let fits = |hint: &QuietConsent| {
+            needed == 0
+                || (Arc::strong_count(&hint.scope) == 1 && Self::scope_cost(&hint.scope) >= needed)
+        };
+        // Plan at most one removal. Refusal leaves all live hints intact.
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|hint| hint.offer == offer && hint.scope.key == scope.key)
+        {
+            let old = &self.entries[index];
+            if !fits(old)
+                || (kind == QuietConsentKind::NoControlDue
+                    && old.kind == QuietConsentKind::Confirmed)
             {
-                self.entries.remove(index);
-            } else if kind == QuietConsentKind::Confirmed {
-                // FIFO evicts exactly the next offer on a repeated capacity+1
-                // scan. Bit-reversed ranks visit both halves, then quarters,
-                // while keeping the first victim and the expiry order intact.
-                const { assert!(MAX_QUIET_CONSENTS == u8::MAX as usize + 1) };
-                self.entries.remove(usize::from(self.victim.reverse_bits()));
-                self.victim = self.victim.wrapping_add(1);
+                return false;
+            }
+            self.remove(index);
+        } else if self.entries.len() == MAX_QUIET_CONSENTS || needed != 0 {
+            let mut pending = self.entries.iter().enumerate().filter_map(|(index, hint)| {
+                (hint.kind == QuietConsentKind::NoControlDue && fits(hint)).then_some(index)
+            });
+            let slots = pending.clone().count();
+            if slots != 0 {
+                let rank = Self::eviction_rank(&mut self.pending_victim, slots);
+                let index = pending.nth(rank).expect("eligible pending entry");
+                self.remove(index);
+            } else if kind == QuietConsentKind::Confirmed && needed == 0 {
+                let rank = Self::eviction_rank(&mut self.victim, MAX_QUIET_CONSENTS);
+                self.remove(rank);
             } else {
                 return false;
             }
         }
+        self.scope_bytes += cost;
         self.entries.push_back(QuietConsent {
             kind,
             scope,
@@ -245,32 +331,35 @@ impl Node {
             }))
     }
 
-    pub(in crate::node::opaque_relay) fn unsettled_consent_offers(
+    fn unsettled_consent_offers(
         &self,
-        p: &OpaqueMailboxProgress,
+        scope: Option<&ControlScope>,
+        offers: Vec<Offer>,
     ) -> Vec<Offer> {
-        let offers = p.consent_offers.as_deref().unwrap_or(&[]);
-        let Mode::Active(active) = &p.incremental else {
-            return offers.to_vec();
+        use crate::storage::work_summary::{self, Activity};
+        if offers.is_empty() {
+            return offers;
+        }
+        let Some(scope) = scope else {
+            work_summary::activity_count(Activity::ConsentUnscoped, offers.len() as u64);
+            return offers;
         };
-        let Some(scope) = active.control_scope.as_ref() else {
-            return offers.to_vec();
-        };
+        let observe = self.order_work_observation.is_some() || work_summary::is_installed();
         let cache = self.opaque_upload_cache.lock().expect("upload cache");
         let now = Instant::now();
-        if self.order_work_observation.is_some() {
-            let classified: Vec<_> = offers
-                .iter()
-                .map(|offer| {
-                    (
-                        *offer,
-                        cache.quiet_consents.observed_reason(scope, offer, now),
-                    )
-                })
-                .collect();
+        // One bounded discovery page. Classify once and release the cache
+        // before touching either observer. The ordinary lookup remains the
+        // fallback for hosts without diagnostics and any larger page.
+        use crate::node::filebook::indexed::CONSENT_OFFER_PAGE as PAGE;
+        if observe && offers.len() <= PAGE {
+            let mut reasons = [0; PAGE];
+            for (class, offer) in reasons.iter_mut().zip(&offers) {
+                *class = cache.quiet_consents.observed_reason(scope, offer, now);
+            }
             drop(cache);
-            return classified
+            return offers
                 .into_iter()
+                .zip(reasons)
                 .filter_map(|(offer, class)| {
                     self.observe_mailbox_work(class, None);
                     (class != reason::CONSENT_HIT).then_some(offer)
@@ -278,56 +367,104 @@ impl Node {
                 .collect();
         }
         offers
-            .iter()
+            .into_iter()
             .filter(|offer| !cache.quiet_consents.contains(scope, offer, now))
-            .copied()
             .collect()
     }
 
-    pub(in crate::node::opaque_relay) fn remember_no_control_due(
+    pub(super) async fn advance_incremental_control<IO, F>(
         &self,
-        p: &OpaqueMailboxProgress,
-        offers: &[(ConversationId, EventId)],
-    ) -> Result<(), LogError> {
-        if offers.is_empty() {
-            return Ok(());
-        }
-        let Some(before) = state(p).control_scope.as_ref() else {
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+        observe: RoundObservation<'_>,
+    ) -> Result<(), session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    {
+        let control_deadline = observe.start_preparation(DrainPhase::Control);
+        let mut pending = Vec::new();
+        let Some((selected, event)) =
+            self.next_incremental_control(p, current, observe, &mut pending)?
+        else {
+            #[cfg(test)]
+            if !pending.is_empty() {
+                self.trace_account_client(&p.recipient, || "pending_controls_checked".into());
+            }
+            self.remember_control_results(p, None, &pending)?;
             return Ok(());
         };
-        let after = self.consent_control_scope(p)?;
-        if !after
-            .as_ref()
-            .is_some_and(|after| before.permits_reuse(after))
-        {
+        if !self.upload_permitted(p, current) {
             return Ok(());
         }
-        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
-        let now = Instant::now();
-        for offer in offers {
-            cache.quiet_consents.remember_outcome(
-                before.clone(),
-                *offer,
-                now,
-                QuietConsentKind::NoControlDue,
-            );
+        let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
+        observe.check_preparation(control_deadline)?;
+        if known.is_some() {
+            observe.phase(DrainPhase::ControlHaveSend);
         }
+        let outer = if let Some(outer) = known
+            && session::request_durable_have_observed(channel, p.mailbox.id(), outer, || {
+                observe.phase(DrainPhase::ControlHave);
+            })
+            .await?
+        {
+            observe.phase(DrainPhase::ControlRecheck);
+            if !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            outer
+        } else {
+            // A duplex relay can miss a known wrapper after its offer was
+            // revoked or replaced. Reopen only the selected binding after the
+            // wait. A new decision belongs to the next ordinary selection.
+            let event = if known.is_some() && p.intent == MailboxIntent::Duplex {
+                let deadline = observe.start_preparation(DrainPhase::ControlRecheck);
+                let fresh = self.selected_opaque_control(p, &selected, current)?;
+                observe.check_preparation(deadline)?;
+                let Some(fresh) = fresh else {
+                    if !self.upload_permitted(p, current) {
+                        return Err(session::SessionError::UnexpectedMessage);
+                    }
+                    observe.phase(DrainPhase::Control);
+                    return Ok(());
+                };
+                fresh
+            } else {
+                event
+            };
+            observe.phase(DrainPhase::ControlUpload);
+            self.upload_mailbox_event(channel, p, event, current, false)
+                .await?
+        };
+        observe.phase(DrainPhase::Control);
+        self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
+        // No negative-hint bookkeeping between selecting a decision and
+        // sending it. A failed/revoked turn discards the whole prefix.
+        if let SelectedOpaqueControlKind::Consent(file, manifest) = selected.kind {
+            self.remember_control_results(p, Some((file, manifest)), &pending)?;
+        }
+        self.opaque_receive_cache
+            .lock()
+            .expect("opaque cache")
+            .remember_session(p.mailbox.id(), &[outer]);
         Ok(())
     }
 
-    pub(super) fn next_incremental_control<F: Fn() -> bool + Sync>(
+    fn next_incremental_control<F: Fn() -> bool + Sync>(
         &self,
         p: &mut OpaqueMailboxProgress,
         current: &F,
         observe: RoundObservation<'_>,
+        pending: &mut Vec<Offer>,
     ) -> Result<Option<(SelectedOpaqueControl, Event)>, LogError> {
         if state(p).controls.is_none() {
             if p.intent == MailboxIntent::FileDispatch {
                 // Dispatch already names its manifest. Resolve the live guarded
                 // binding once, at admission, with no deferred descriptor.
                 let mut control = None;
-                if self.upload_permitted(p, current)
-                    && let Some((file, manifest)) = p.dispatch_identity
+                if let Some((file, manifest)) = p.dispatch_identity
+                    && self.upload_permitted(p, current)
                     && let Some(event) = self
                         .sync_store(&p.recipient)
                         .lock()
@@ -343,7 +480,7 @@ impl Node {
                     ));
                 }
                 state_mut(p).controls_initially_empty = control.is_none();
-                state_mut(p).controls = Some(VecDeque::new());
+                state_mut(p).controls = Some(ControlQueue::default());
                 return Ok(control);
             }
             // Only duplex rounds process consent offers. Ordinary history
@@ -353,31 +490,78 @@ impl Node {
             {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }
-            let selected = self
-                .opaque_controls(p, current)?
-                .values()
-                .map(SelectedOpaqueControl::from_event)
-                .collect::<Result<VecDeque<_>, _>>()?;
-            state_mut(p).controls_initially_empty = selected.is_empty();
-            state_mut(p).controls = Some(selected);
+            let mut queue = ControlQueue::default();
+            if RelayMailbox::short_expiry(&p.mailbox.id()).is_none()
+                && self.upload_permitted(p, current)
+            {
+                // Discovery already resolves each bundle using the guarded
+                // store. The exact binding is rechecked when dequeued.
+                let mut seen = HashSet::new();
+                for event in self.file_message_identity_controls_for(&p.recipient, false)? {
+                    if seen.insert(event.id) {
+                        queue
+                            .identities
+                            .push_back(SelectedOpaqueControl::from_prepared(event, None));
+                    }
+                }
+                if p.intent == MailboxIntent::Duplex {
+                    let offers = self.file_consent_offers(&p.recipient)?;
+                    queue.offers =
+                        self.unsettled_consent_offers(state(p).control_scope.as_ref(), offers);
+                }
+            }
+            #[cfg(test)]
+            if p.intent == MailboxIntent::Duplex {
+                self.trace_account_client(&p.recipient, || "consent_controls_prepared".into());
+            }
+            state_mut(p).controls_initially_empty = queue.is_empty();
+            state_mut(p).controls = Some(queue);
         }
-        if let Some(selected) = state_mut(p).controls.as_mut().and_then(VecDeque::pop_front)
-            && self.upload_permitted(p, current)
-            && let Some(event) = self.selected_opaque_control(p, &selected, current)?
-        {
-            return Ok(Some((selected, event)));
+        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+        if let Some(selected) = queue.next_identity() {
+            return Ok(self
+                .selected_opaque_control(p, &selected, current)?
+                .map(|event| (selected, event)));
+        }
+        if queue.offers.is_empty() {
+            return Ok(None);
+        }
+        if !self.upload_permitted(p, current) {
+            // No selection can run on this stream. Leave discovery to the
+            // next operation rather than spinning on a revoked offer.
+            state_mut(p).controls = Some(ControlQueue::default());
+            return Ok(None);
+        }
+        let recipient = p.recipient.clone();
+        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+        let outcomes = self.next_file_consent_control(&recipient, &mut queue.offers)?;
+        for outcome in outcomes {
+            use crate::node::file_consent::ConsentControlOutcome;
+            match outcome {
+                ConsentControlOutcome::Prepared(event, (file, manifest)) => {
+                    let selected = SelectedOpaqueControl {
+                        id: event.id,
+                        kind: SelectedOpaqueControlKind::Consent(file, manifest),
+                    };
+                    return Ok(Some((selected, event)));
+                }
+                ConsentControlOutcome::PendingNoPublishedControl(file, manifest) => {
+                    pending.push((file, manifest));
+                }
+            }
         }
         Ok(None)
     }
 
-    pub(super) fn remember_quiet_consent(
+    fn remember_control_results(
         &self,
         p: &OpaqueMailboxProgress,
-        selected: &SelectedOpaqueControl,
+        confirmed: Option<Offer>,
+        pending: &[Offer],
     ) -> Result<(), LogError> {
-        let SelectedOpaqueControlKind::Consent(file, manifest) = &selected.kind else {
+        if confirmed.is_none() && pending.is_empty() {
             return Ok(());
-        };
+        }
         let Some(before) = state(p).control_scope.as_ref() else {
             return Ok(());
         };
@@ -386,15 +570,23 @@ impl Node {
             .as_ref()
             .is_some_and(|after| before.permits_reuse(after))
         {
-            // The caller already obtained actual durable HAVE/upload success.
-            // No database work or authority callbacks run under this guard.
-            self.opaque_upload_cache
-                .lock()
-                .expect("upload cache")
-                .quiet_consents
-                .remember(before.clone(), (*file, *manifest), Instant::now());
-            self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
-        } else {
+            let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+            let now = Instant::now();
+            let remembered =
+                confirmed.is_some_and(|offer| cache.quiet_consents.remember(before, offer, now));
+            for &offer in pending {
+                cache.quiet_consents.remember_outcome(
+                    before,
+                    offer,
+                    now,
+                    QuietConsentKind::NoControlDue,
+                );
+            }
+            drop(cache);
+            if remembered {
+                self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
+            }
+        } else if confirmed.is_some() {
             self.observe_mailbox_work(reason::CONSENT_PREPARE_MOVED, None);
             if let Some(after) = after.as_ref() {
                 let class = if !before.work_stamp.unchanged_since(&after.work_stamp) {
@@ -406,7 +598,9 @@ impl Node {
                 } else {
                     reason::CONSENT_FLOOR_CHANGED
                 };
-                self.observe_mailbox_work(class, None);
+                // Keep the trace's failure breakdown without counting the
+                // post-upload check as another desktop offer lookup.
+                self.record_work_trace(class, None);
             }
         }
         Ok(())
@@ -416,6 +610,213 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consent_turns_alternate_with_backlogged_identity_controls() {
+        let mut queue = ControlQueue::default();
+        for index in 1..=8 {
+            let id = EventId::new([index; 32]);
+            let file = ConversationId::new([index; 32]);
+            queue.identities.push_back(SelectedOpaqueControl {
+                id,
+                kind: SelectedOpaqueControlKind::Identity(vec![(file, id)]),
+            });
+            queue.offers.push((file, id));
+        }
+        for index in 1..=8 {
+            assert!(queue.next_identity().is_none());
+            queue.offers.remove(0);
+            assert_eq!(queue.next_identity().unwrap().id, EventId::new([index; 32]));
+        }
+        assert!(queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn duplex_control_miss_rechecks_a_replaced_consent_before_upload() {
+        use crate::{
+            discovery::Announce,
+            file::FileManifest,
+            identity::{account::Account, device::DeviceIdentity},
+            node::{
+                ReceiveDecision, conversation::dm_conversation_id, received_log::ReceivedEntry,
+            },
+            transport::SecureChannel,
+        };
+        use mesh_talk_protocol::{
+            legacy_wire::SyncWire,
+            mailbox::{
+                rpc::{Frame, encode_frame},
+                service::probe_scope,
+            },
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let sender = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&sender, &Account::generate(), "Sender", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_bridge_discovery_enabled(true);
+        node.set_attachment_global_auto(false).unwrap();
+        node.cached_peer_snapshot_async().await.unwrap();
+        let conversation = dm_conversation_id(&sender.public(), &node.identity.public());
+        let file = ConversationId::new([7; 32]);
+        let manifest = FileManifest {
+            name: "empty.txt".into(),
+            size: 0,
+            mime: "text/plain".into(),
+            checksum: crate::file::file_checksum(&[]),
+            file_key: [3; 32],
+            file_conv: file,
+            chunk_count: 1,
+        };
+        let offer = Event::new(
+            &sender,
+            conversation,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::FileManifest,
+            crate::dm::seal(
+                &sender,
+                &node.identity.public().x25519_pub,
+                &manifest.encode(),
+            )
+            .unwrap(),
+        );
+        node.accept_manifest_event(
+            &offer,
+            &proof,
+            ReceivedEntry {
+                event_id: offer.id,
+                conversation,
+                from: sender.user_id(),
+                wall_clock: 1,
+                plaintext: manifest.encode(),
+            },
+        )
+        .unwrap();
+        let pending = node
+            .direct_file_consent_control(&sender.public(), file, offer.id)
+            .unwrap()
+            .unwrap();
+        let relay = DeviceIdentity::generate();
+        let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
+        let id = mailbox.id();
+        let outer = mailbox.wrap(&pending).unwrap().id;
+        node.remember_upload_wrapper(id, pending.id, outer);
+        let mut progress =
+            OpaqueMailboxProgress::new(&relay.public(), &sender.public(), None, mailbox);
+        let (a, b) = tokio::io::duplex(65536);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &node.identity, None),
+            SecureChannel::accept(b, &relay)
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        crate::node::file_consent::offered_observations::reset();
+        let exchange = async {
+            assert!(
+                !node
+                    .advance_opaque_mailbox(&mut client, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                node.advance_opaque_mailbox(&mut client, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            drop(client);
+        };
+        let revoke = async {
+            assert_eq!(probe_scope(&server.recv().await.unwrap()), Some(id));
+            server
+                .send(&encode_frame(&Frame::Supported { conversation: id }).unwrap())
+                .await
+                .unwrap();
+            let page = MailboxDeltaPage {
+                cursor: MailboxCursor {
+                    store_uuid: [1; 16],
+                    conversation: id,
+                    epoch: 0,
+                    first_seen: None,
+                    revision: 0,
+                    after: 0,
+                    window: None,
+                },
+                ids: vec![],
+                complete: true,
+                reset: false,
+            };
+            assert!(matches!(
+                mesh_talk_protocol::mailbox::rpc::decode_frame(&server.recv().await.unwrap()).unwrap(),
+                Frame::Delta { conversation, prior: None } if conversation == id
+            ));
+            server
+                .send(&encode_frame(&Frame::Page(page)).unwrap())
+                .await
+                .unwrap();
+            assert!(matches!(
+                session::decode(&server.recv().await.unwrap()).unwrap(),
+                SyncWire::DurableHaveRequest { conversation, event_id }
+                    if conversation == id && event_id == outer
+            ));
+            node.decide_attachment(file, false).unwrap();
+            server
+                .send(
+                    &session::encode(&SyncWire::DurableHaveResponse {
+                        conversation: id,
+                        event_id: outer,
+                        stored: false,
+                    })
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            // A stale Followup would be the very next frame. The control
+            // step must finish without waiting for an upload acknowledgement.
+            assert!(
+                server.recv().await.is_err(),
+                "uploaded the superseded decision"
+            );
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(exchange, revoke)
+        })
+        .await
+        .unwrap();
+        assert!(!state(&progress).wrote);
+        assert_eq!(
+            crate::node::file_consent::offered_observations::count(),
+            2,
+            "one live selection and one fresh check after the missing HAVE"
+        );
+        assert_eq!(
+            node.opaque_upload_cache
+                .lock()
+                .unwrap()
+                .observed_control_hints(),
+            0
+        );
+        let (declined, decision) = node
+            .file_consent
+            .lock()
+            .unwrap()
+            .published_control_with_decision(offer.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision.decision, ReceiveDecision::Declined);
+        assert_ne!(declined.id, pending.id);
+        assert_eq!(
+            node.file_consent_events(&sender.public()).unwrap(),
+            vec![declined]
+        );
+    }
 
     fn scope() -> ControlScope {
         ControlScope {
@@ -438,37 +839,57 @@ mod tests {
         let scope = scope();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
         let now = Instant::now();
-        cache.remember(scope.clone(), offer, now);
+        cache.remember(&scope, offer, now);
         assert!(cache.contains(&scope, &offer, now));
-        for changed in [
-            ControlScope {
-                key: vec![0],
-                ..scope.clone()
-            },
-            ControlScope {
-                source: [0; 32],
-                ..scope.clone()
-            },
-            ControlScope {
-                remote: RemoteBinding {
-                    epoch: 2,
-                    ..scope.remote.clone()
+        assert_eq!(
+            cache.observed_reason(&scope, &offer, now),
+            reason::CONSENT_HIT
+        );
+        for (changed, expected) in [
+            (
+                ControlScope {
+                    key: vec![0],
+                    ..scope.clone()
                 },
-                ..scope.clone()
-            },
-            ControlScope {
-                remote: RemoteBinding {
-                    store_uuid: [0; 16],
-                    ..scope.remote.clone()
+                reason::CONSENT_ABSENT,
+            ),
+            (
+                ControlScope {
+                    source: [0; 32],
+                    ..scope.clone()
                 },
-                ..scope.clone()
-            },
-            ControlScope {
-                floor: (7, 8),
-                ..scope.clone()
-            },
+                reason::CONSENT_POLICY_CHANGED,
+            ),
+            (
+                ControlScope {
+                    remote: RemoteBinding {
+                        epoch: 2,
+                        ..scope.remote.clone()
+                    },
+                    ..scope.clone()
+                },
+                reason::CONSENT_REMOTE_CHANGED,
+            ),
+            (
+                ControlScope {
+                    remote: RemoteBinding {
+                        store_uuid: [0; 16],
+                        ..scope.remote.clone()
+                    },
+                    ..scope.clone()
+                },
+                reason::CONSENT_REMOTE_CHANGED,
+            ),
+            (
+                ControlScope {
+                    floor: (7, 8),
+                    ..scope.clone()
+                },
+                reason::CONSENT_FLOOR_CHANGED,
+            ),
         ] {
             assert!(!cache.contains(&changed, &offer, now));
+            assert_eq!(cache.observed_reason(&changed, &offer, now), expected);
         }
         assert!(!cache.contains(&scope, &(offer.0, EventId::new([0; 32])), now));
         assert!(cache.contains(&scope, &offer, now + Duration::from_secs(59)));
@@ -489,20 +910,15 @@ mod tests {
             (ConversationId::new([8; 32]), EventId::new(id))
         };
         for index in 0..MAX_QUIET_CONSENTS {
-            assert!(cache.remember(scope.clone(), offer(index), now));
+            assert!(cache.remember(&scope, offer(index), now));
         }
         assert!(!cache.remember_outcome(
-            scope.clone(),
+            &scope,
             offer(MAX_QUIET_CONSENTS),
             now,
             QuietConsentKind::NoControlDue
         ));
-        assert!(!cache.remember_outcome(
-            scope.clone(),
-            offer(0),
-            now,
-            QuietConsentKind::NoControlDue
-        ));
+        assert!(!cache.remember_outcome(&scope, offer(0), now, QuietConsentKind::NoControlDue));
         assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
         for index in 0..MAX_QUIET_CONSENTS {
             assert!(cache.contains(&scope, &offer(index), now));
@@ -516,17 +932,12 @@ mod tests {
         }
         let mut cache = QuietConsentCache::default();
         for index in 0..MAX_QUIET_CONSENTS - 1 {
-            assert!(cache.remember(scope.clone(), offer(index), now));
+            assert!(cache.remember(&scope, offer(index), now));
         }
         let negative = offer(MAX_QUIET_CONSENTS);
-        assert!(cache.remember_outcome(
-            scope.clone(),
-            negative,
-            now,
-            QuietConsentKind::NoControlDue
-        ));
+        assert!(cache.remember_outcome(&scope, negative, now, QuietConsentKind::NoControlDue));
         let new_positive = offer(MAX_QUIET_CONSENTS + 1);
-        assert!(cache.remember(scope.clone(), new_positive, now));
+        assert!(cache.remember(&scope, new_positive, now));
         assert!(
             !cache.contains(&scope, &negative, now),
             "eviction reenables normal preparation"
@@ -546,7 +957,7 @@ mod tests {
         let scope = scope();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
         let now = Instant::now();
-        assert!(cache.remember_outcome(scope.clone(), offer, now, QuietConsentKind::NoControlDue));
+        assert!(cache.remember_outcome(&scope, offer, now, QuietConsentKind::NoControlDue));
         for seconds in [1, 30, 59] {
             assert!(cache.contains(&scope, &offer, now + Duration::from_secs(seconds)));
         }
@@ -583,7 +994,7 @@ mod tests {
             let prior = scope();
             let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
             let now = Instant::now();
-            assert!(cache.remember_outcome(prior.clone(), offer, now, kind));
+            assert!(cache.remember_outcome(&prior, offer, now, kind));
             let advanced = ControlScope {
                 floor: (prior.floor.0 + 100, prior.floor.1),
                 ..prior.clone()
@@ -668,16 +1079,16 @@ mod tests {
         let scope = scope();
         let now = Instant::now();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
-        cache.remember(scope.clone(), offer, now);
+        cache.remember(&scope, offer, now);
         for index in 0..MAX_QUIET_CONSENTS {
             let mut id = [0; 32];
             id[..8].copy_from_slice(&index.to_le_bytes());
-            cache.remember(scope.clone(), (offer.0, EventId::new(id)), now);
+            cache.remember(&scope, (offer.0, EventId::new(id)), now);
         }
         assert_eq!(cache.entries.len(), MAX_QUIET_CONSENTS);
         assert!(!cache.contains(&scope, &offer, now));
         cache.remember(
-            ControlScope {
+            &ControlScope {
                 key: vec![0; MAX_SCOPE_BYTES + 1],
                 ..scope
             },
@@ -688,36 +1099,146 @@ mod tests {
     }
 
     #[test]
-    fn quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry() {
+    fn quiet_consent_shares_exact_scopes_and_reclaims_all_charges() {
+        let mut cache = QuietConsentCache::default();
+        let now = Instant::now();
+        let first = scope();
+        let offer = |i: u8| (ConversationId::new([8; 32]), EventId::new([i; 32]));
+        assert!(cache.remember(&first, offer(0), now));
+        let charge = cache.scope_bytes;
+        assert!(cache.remember(&first, offer(1), now + Duration::from_secs(1)));
+        assert_eq!(cache.scope_bytes, charge);
+        let newer = ControlScope {
+            floor: (first.floor.0 + 1, first.floor.1),
+            ..first.clone()
+        };
+        assert!(cache.remember(&newer, offer(2), now + Duration::from_secs(2)));
+        assert_eq!(cache.scope_bytes, 2 * charge);
+        assert!(!cache.contains(&first, &offer(2), now));
+        assert!(cache.remember(&newer, offer(0), now + QUIET_CONSENT_TTL));
+        assert_eq!(
+            cache.scope_bytes,
+            2 * charge,
+            "second offer retains its earlier floor"
+        );
+        assert!(cache.remember(
+            &newer,
+            offer(3),
+            now + QUIET_CONSENT_TTL + Duration::from_secs(1)
+        ));
+        assert_eq!(cache.scope_bytes, charge);
+        assert!(cache.remember(&first, offer(4), now + 3 * QUIET_CONSENT_TTL));
+        assert_eq!((cache.len(), cache.scope_bytes), (1, charge));
+    }
+
+    #[test]
+    fn quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal() {
+        let mut cache = QuietConsentCache::default();
+        let now = Instant::now();
+        let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
+        let large = |i: usize| {
+            let mut key = vec![0; MAX_SCOPE_BYTES];
+            key[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            ControlScope { key, ..scope() }
+        };
+        let limit = MAX_SHARED_SCOPE_BYTES / QuietConsentCache::scope_cost(&large(0));
+        assert!(limit > 1 && limit < MAX_QUIET_CONSENTS);
+        assert!(cache.remember_outcome(&large(0), offer, now, QuietConsentKind::NoControlDue));
+        for i in 1..=limit {
+            assert!(cache.remember(&large(i), offer, now));
+            assert!(cache.scope_bytes <= MAX_SHARED_SCOPE_BYTES);
+        }
+        assert!(!cache.contains(&large(0), &offer, now));
+        let charged = cache.scope_bytes;
+        assert!(!cache.remember(&large(limit + 1), offer, now));
+        assert_eq!((cache.len(), cache.scope_bytes), (limit, charged));
+        for i in 1..=limit {
+            assert!(cache.contains(&large(i), &offer, now));
+        }
+        // The same scope is reusable even at the byte bound.
+        assert!(cache.remember(&large(1), (offer.0, EventId::new([10; 32])), now));
+        assert_eq!(cache.scope_bytes, charged);
+        assert!(cache.remember(&large(limit + 1), offer, now + QUIET_CONSENT_TTL));
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn quiet_consent_pending_sweeps_keep_hits_without_displacing_confirmations() {
         let scope = scope();
         let now = Instant::now();
-        for count in [256u32, 257, 320, 512] {
+        let offer = |index: usize| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&(index as u64).to_le_bytes());
+            (ConversationId::new([8; 32]), EventId::new(id))
+        };
+        for slots in [7, 8, MAX_QUIET_CONSENTS] {
+            let mut cache = QuietConsentCache::default();
+            let confirmed = MAX_QUIET_CONSENTS - slots;
+            for index in 0..confirmed {
+                assert!(cache.remember(&scope, offer(index), now));
+            }
+            for pass in 0..4 {
+                let at = now + Duration::from_secs(pass);
+                let mut misses = 0;
+                for index in confirmed..=MAX_QUIET_CONSENTS {
+                    if !cache.contains(&scope, &offer(index), at) {
+                        misses += 1;
+                        assert!(cache.remember_outcome(
+                            &scope,
+                            offer(index),
+                            at,
+                            QuietConsentKind::NoControlDue
+                        ));
+                    }
+                }
+                assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+                assert!(
+                    pass == 0 || misses <= 4,
+                    "slots={slots} pass={pass} misses={misses}"
+                );
+                assert!((0..confirmed).all(|index| cache.contains(&scope, &offer(index), at)));
+                assert_eq!(cache.scope_bytes, QuietConsentCache::scope_cost(&scope));
+            }
+            for hint in &cache.entries {
+                assert!(!cache.contains(&scope, &hint.offer, hint.checked + QUIET_CONSENT_TTL));
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry() {
+        let mut scope = scope();
+        scope.key.resize(193, 0);
+        let now = Instant::now();
+        for count in [256u32, 257, 320, 512, 513, 640, 1024] {
             let mut cache = QuietConsentCache::default();
             for pass in 0..4 {
                 let mut hits = 0;
                 for index in 0..count {
+                    scope.key[0] = (index % 8) as u8;
                     let mut id = [0; 32];
                     id[..4].copy_from_slice(&index.to_le_bytes());
                     let offer = (ConversationId::new([8; 32]), EventId::new(id));
                     if cache.contains(&scope, &offer, now + Duration::from_secs(pass)) {
                         hits += 1;
                     } else {
-                        assert!(cache.remember(scope.clone(), offer, now));
+                        assert!(cache.remember(&scope, offer, now));
                     }
                 }
-                assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+                assert_eq!(cache.len(), (count as usize).min(MAX_QUIET_CONSENTS));
+                assert!(cache.scope_bytes <= 8 * QuietConsentCache::scope_cost(&scope));
                 if pass > 0 {
                     let minimum = match count {
-                        256 => 256,
-                        257 => 250,
-                        320 => 160,
-                        _ => 64,
+                        0..=512 => count,
+                        513 => 500,
+                        640 => 320,
+                        _ => 128,
                     };
                     assert!(hits >= minimum, "count={count} pass={pass} hits={hits}");
                 }
             }
             for hint in &cache.entries {
-                assert!(!cache.contains(&scope, &hint.offer, now + QUIET_CONSENT_TTL));
+                assert!(!cache.contains(&hint.scope, &hint.offer, now + QUIET_CONSENT_TTL));
             }
         }
     }

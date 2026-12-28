@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 enum ProjectionScope {
     Display,
     AccountChannelMaintenance,
+    AccountChannelWake,
     FileAuthority,
     ChannelCustody,
 }
@@ -532,6 +533,13 @@ impl Node {
             .await
     }
 
+    pub(in crate::node) async fn observe_account_channel_wake_revision(
+        self: &std::sync::Arc<Self>,
+    ) -> Result<[u8; 32], LogError> {
+        self.observe_projection_scope(ProjectionScope::AccountChannelWake)
+            .await
+    }
+
     pub(in crate::node) async fn observe_channel_custody_revision(
         self: &std::sync::Arc<Self>,
     ) -> Result<[u8; 32], LogError> {
@@ -583,9 +591,15 @@ impl Node {
             let repository = log.repository()?;
             if matches!(
                 scope,
-                ProjectionScope::Display | ProjectionScope::AccountChannelMaintenance
+                ProjectionScope::Display
+                    | ProjectionScope::AccountChannelMaintenance
+                    | ProjectionScope::AccountChannelWake
             ) {
-                let (source, destructive) = repository.projection_revisions()?;
+                let (source, destructive) = if scope == ProjectionScope::AccountChannelWake {
+                    repository.projection_revisions_for_wake()?
+                } else {
+                    repository.projection_revisions()?
+                };
                 (Some(source), None, destructive)
             } else {
                 let (source, destructive, mut controls) =
@@ -636,7 +650,9 @@ impl Node {
                 .group_file_delivery
                 .document_revision
                 .load(Ordering::Acquire),
-            ProjectionScope::AccountChannelMaintenance | ProjectionScope::ChannelCustody => self
+            ProjectionScope::AccountChannelMaintenance
+            | ProjectionScope::AccountChannelWake
+            | ProjectionScope::ChannelCustody => self
                 .channel_custody_document_revision
                 .load(Ordering::Acquire),
         };
@@ -976,17 +992,13 @@ impl Node {
                 channel: channel_id.clone(),
                 source_device: own.clone(),
             };
-            let (previous, old, receipt) = {
-                let store = self.account_documents.lock().expect("documents mutex");
-                let previous = store.meta(&key);
-                let old = store.get(&key).ok().flatten().and_then(|document| {
-                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
-                });
-                let receipt = previous.as_ref().and_then(|meta| {
-                    store.local_publication_frontier(meta, &self.identity.public())
-                });
-                (previous, old, receipt)
-            };
+            // A cold directory can need many turns. Check the tombstone now
+            // but defer opening the signed body until preparation succeeds.
+            let previous = self
+                .account_documents
+                .lock()
+                .expect("documents mutex")
+                .meta(&key);
             if previous.as_ref().is_some_and(|meta| meta.tombstone) {
                 continue;
             }
@@ -1006,6 +1018,19 @@ impl Node {
                 };
                 let view = self.directory_observation(&log, *id)?;
                 (state, view, history_policy)
+            };
+            let (old, receipt) = if let Some(meta) = &previous {
+                let store = self.account_documents.lock().expect("documents mutex");
+                if store.meta(&key).as_ref() != Some(meta) {
+                    return Err(LogError::StaleCursor.into());
+                }
+                let old = store.get(&key).ok().flatten().and_then(|document| {
+                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
+                });
+                let receipt = store.local_publication_frontier(meta, &self.identity.public());
+                (old, receipt)
+            } else {
+                (None, None)
             };
             let fingerprint = hex::encode(view.fingerprint);
             if let Some(directory) = old
@@ -1166,13 +1191,15 @@ impl Node {
                     .iter()
                     .any(|member| member.public == binding.public)
             });
+            let complete_frontier = directory.complete_frontier;
             reference.sign_directory(&self.identity);
             let payload = serde_json::to_vec(&reference).expect("directory serializes");
+            let hash = content_hash(&payload);
             // Missing local blobs can heal the exact signed body, but cannot
             // discard a later unreadable source floor using a guessed snapshot.
             if previous
                 .as_ref()
-                .is_some_and(|meta| old.is_none() && meta.content_hash != content_hash(&payload))
+                .is_some_and(|meta| old.is_none() && meta.content_hash != hash)
             {
                 return Err(LogError::CorruptFile(
                     "unreadable group inventory source floor".into(),
@@ -1181,40 +1208,56 @@ impl Node {
             }
             let log = self.log.lock().expect("log mutex");
             view.check(log.repository()?)?;
+            // The first get verified the encrypted body and its exact hash.
+            // A restored wide head may still need its private frontier receipt.
+            if let Some(meta) = previous.as_ref().filter(|meta| {
+                old.is_some()
+                    && meta.content_hash == hash
+                    && (complete_frontier || receipt.is_some())
+            }) {
+                let current = self
+                    .account_documents
+                    .lock()
+                    .expect("documents mutex")
+                    .inventory_still_current(meta);
+                if current {
+                    drop(log);
+                    self.try_publish_group_activity_for(*id, Some(meta))?;
+                    continue;
+                }
+            }
             log.sync()?;
-            let changed = {
+            let (changed, published) = {
                 let mut store = self.account_documents.lock().expect("documents mutex");
                 if store.meta(&key) != previous {
                     return Err(LogError::StaleCursor.into());
                 }
-                let meta = if let Some(old) = previous
-                    .as_ref()
-                    .filter(|old| old.content_hash == content_hash(&payload))
-                {
-                    old.clone()
-                } else {
-                    let revision = previous
-                        .map_or(0, |meta| meta.revision)
-                        .saturating_add(1)
-                        .max(super::super::node::now_millis());
-                    AccountDocumentMeta::new(
-                        &self.account,
-                        own.clone(),
-                        key,
-                        revision,
-                        &payload,
-                        false,
-                    )
-                };
-                store.merge_local_group_inventory(meta, &payload, view.frontier)
+                let meta =
+                    if let Some(old) = previous.as_ref().filter(|old| old.content_hash == hash) {
+                        old.clone()
+                    } else {
+                        let revision = previous
+                            .map_or(0, |meta| meta.revision)
+                            .saturating_add(1)
+                            .max(super::super::node::now_millis());
+                        AccountDocumentMeta::new(
+                            &self.account,
+                            own.clone(),
+                            key,
+                            revision,
+                            &payload,
+                            false,
+                        )
+                    };
+                let changed =
+                    store.merge_local_group_inventory(meta.clone(), &payload, view.frontier)?;
+                (changed, meta)
             };
             drop(log);
-            match changed {
-                Ok(true) => self.documents_changed(),
-                Ok(false) => {}
-                Err(error) => return Err(error.into()),
+            if changed {
+                self.documents_changed();
             }
-            self.try_publish_group_activity_for(*id)?;
+            self.try_publish_group_activity_for(*id, Some(&published))?;
         }
         Ok(())
     }
@@ -1225,6 +1268,51 @@ mod metadata_digest_tests {
     use super::*;
     use crate::identity::account::Account;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn account_maintenance_wakes_skip_storage_but_observe_live_changes() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let remote = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&remote, &account, "Peer", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        let fresh = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelMaintenance)
+                .unwrap()
+        };
+        let wake = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelWake)
+                .unwrap()
+        };
+        let initial = fresh();
+        let before = READ_GUARDS.get();
+        for _ in 0..64 {
+            assert_eq!(wake(), initial);
+        }
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            0,
+            "unchanged early wakes touched storage"
+        );
+        node.privacy
+            .projection_revision
+            .fetch_add(1, Ordering::SeqCst);
+        let changed = wake();
+        assert_ne!(changed, initial);
+        assert_eq!(READ_GUARDS.get(), before);
+        assert_eq!(fresh(), changed);
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            1,
+            "a due turn must still verify storage"
+        );
+    }
 
     #[test]
     fn metadata_digest_warm_projection_keeps_policy_privacy_and_document_inputs_live() {

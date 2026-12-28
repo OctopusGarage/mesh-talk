@@ -63,6 +63,40 @@ fn batch_on(
     .transpose()
 }
 impl ChannelCheckpointStore {
+    /// An empty file turn needs neither a preview reset, a scheduling cursor
+    /// nor a terminal commit. Probe only the indexed heads used by those
+    /// owners. A retry chain can require cleanup even with no matching event.
+    pub(in crate::node) fn file_reception_idle(
+        &self,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            if self.current_source_on(c, channel)?.is_none() {
+                return Ok(false);
+            }
+            c.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
+                    WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_file_preview
+                    WHERE channel=?1 AND kind=?2 AND reason=4)
+                 AND NOT EXISTS(SELECT 1 FROM channel_retry_chains WHERE channel=?1 AND kind=?2)
+                 AND NOT EXISTS(SELECT 1 FROM channel_reception_batches
+                    WHERE channel=?1 AND account=?3 AND role=?4)",
+            )?
+            .query_row(
+                params![
+                    channel.as_bytes().as_slice(),
+                    crate::eventlog::EventKind::FileManifest as i64,
+                    self.account.as_slice(),
+                    ChannelReceptionRole::File.code(),
+                ],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+    }
+
     /// The receiver CAS must be installed first in this transaction. The caller
     /// then installs the body/projection/effect with these exact metadata and
     /// saves progress only if that body was newly retained.
