@@ -1790,6 +1790,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    explicit action and any needed defaults on the same checked connection.
    Multiple SQL statements may share that guard. Reuse compiled statements
    only and recheck generation on publication. Retain no authorization.
+   Read the policy and previous signed publication under one guard per
+   eligible offer. Verify the publication barrier first, and share the live
+   owner check only for the same profile database, account and adoption
+   generation. Eight cold or settled offers use eight combined read guards.
+   Exercise mismatched owners, distinct databases and fresh decisions in
+   `consent_publication_inputs_share_only_the_checked_owner_and_guard`.
    Read the signed body and action provenance together.
    Count one signature verification per newly published control and no extra
    verification to queue an unchanged prepared decision for incremental upload.

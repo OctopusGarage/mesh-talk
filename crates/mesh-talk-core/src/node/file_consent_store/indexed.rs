@@ -5,6 +5,7 @@ use crate::{
     identity::{account::AccountPublic, device::PublicIdentity},
     node::{
         ReceiveDecision,
+        attachment_consent::{IndexedAttachmentConsent, PublicationPolicy, ReceiveClass},
         delivery_store::DeliveryLimits,
         file_consent::Decision,
         filebook::indexed::{FileOffer, IndexedFileBook},
@@ -597,56 +598,89 @@ impl IndexedFileConsentStore {
             .map(|row| (row.event, row.decision)))
     }
 
-    /// Match the signed decision and its action provenance from one selected row.
+    /// Caller holds delivery, attachment policy and consent in that order.
+    /// Check the filesystem barrier before entering the shared SQL guard.
+    pub(in crate::node) fn publication_inputs(
+        &self,
+        policy: &IndexedAttachmentConsent,
+        file: crate::eventlog::ConversationId,
+        class: ReceiveClass,
+        contact: &str,
+        manifest: EventId,
+    ) -> Result<(PublicationPolicy, Option<PublishedControl>), LogError> {
+        self.source.check_barrier()?;
+        policy.with_publication_policy(file, class, contact, |c, profile, owner| {
+            // The policy already verified this exact account and adoption
+            // generation. An equal account alone cannot qualify a different DB.
+            if !std::ptr::eq(profile.database(), self.source.profile().database())
+                || self.owner.as_ref() != Some(owner)
+            {
+                return Err(LogError::StaleCursor);
+            }
+            self.published_control_on(c, owner, manifest)
+        })
+    }
+
+    #[cfg(test)]
     pub(in crate::node) fn published_control_snapshot(
         &self,
         id: EventId,
     ) -> Result<Option<PublishedControl>, LogError> {
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c| {
-            #[cfg(test)]
-            self.publication_reads.set(self.publication_reads.get() + 1);
-            let owner = self.check_on(c)?;
-            let mut statement = c.prepare_cached(
-                "SELECT CASE WHEN length(body)<=?3 THEN body END, session IS ?4,
+        self.source
+            .profile()
+            .database()
+            .read(|c| self.published_control_on(c, self.check_on(c)?, id))
+    }
+
+    /// Match the signed decision and its action provenance from one selected row.
+    fn published_control_on(
+        &self,
+        c: &Connection,
+        owner: &ParticipantEventOwner,
+        id: EventId,
+    ) -> Result<Option<PublishedControl>, LogError> {
+        #[cfg(test)]
+        self.publication_reads.set(self.publication_reads.get() + 1);
+        let mut statement = c.prepare_cached(
+            "SELECT CASE WHEN length(body)<=?3 THEN body END, session IS ?4,
                         CASE WHEN length(generation)=8 THEN generation END
                  FROM file_consent_published WHERE account=?1 AND manifest=?2",
-            )?;
-            let mut rows = statement.query(params![
-                owner.namespace(),
-                id.as_bytes().as_slice(),
-                CONTROL_BYTES as i64,
-                FILE_ACTION_MARKER.as_slice(),
-            ])?;
-            let Some(row) = rows.next()? else {
-                return Ok(None);
-            };
-            let body = row
-                .get_ref(0)?
+        )?;
+        let mut rows = statement.query(params![
+            owner.namespace(),
+            id.as_bytes().as_slice(),
+            CONTROL_BYTES as i64,
+            FILE_ACTION_MARKER.as_slice(),
+        ])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let body = row
+            .get_ref(0)?
+            .as_blob()
+            .map_err(|_| invalid("invalid published consent body"))?;
+        let (event, decision) = self.decode_control(body, id, None)?;
+        // A legacy generation cannot attest an action. A current marker
+        // with missing or invalid bytes must fail even for action zero.
+        let action_sequence = if row.get::<_, bool>(1)? {
+            let bytes = row
+                .get_ref(2)?
                 .as_blob()
-                .map_err(|_| invalid("invalid published consent body"))?;
-            let (event, decision) = self.decode_control(body, id, None)?;
-            // A legacy generation cannot attest an action. A current marker
-            // with missing or invalid bytes must fail even for action zero.
-            let action_sequence = if row.get::<_, bool>(1)? {
-                let bytes = row
-                    .get_ref(2)?
-                    .as_blob()
-                    .map_err(|_| invalid("missing consent action sequence"))?;
-                Some(u64::from_be_bytes(
-                    bytes
-                        .try_into()
-                        .map_err(|_| invalid("invalid consent action sequence"))?,
-                ))
-            } else {
-                None
-            };
-            Ok(Some(PublishedControl {
-                event,
-                decision,
-                action_sequence,
-            }))
-        })
+                .map_err(|_| invalid("missing consent action sequence"))?;
+            Some(u64::from_be_bytes(
+                bytes
+                    .try_into()
+                    .map_err(|_| invalid("invalid consent action sequence"))?,
+            ))
+        } else {
+            None
+        };
+        Ok(Some(PublishedControl {
+            event,
+            decision,
+            action_sequence,
+        }))
     }
     #[cfg(test)]
     pub(crate) fn published_generation(&self, id: EventId) -> Result<Option<u64>, LogError> {
@@ -1484,6 +1518,86 @@ mod tests {
             assert_eq!(check(&policy, video, expected), sequence);
             assert_eq!(check(&policy, Automatic, Accepted), sequence);
         }
+    }
+
+    #[test]
+    fn consent_publication_inputs_share_only_the_checked_owner_and_guard() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_dir, node, sender) = consent_offer_fixture(8);
+        let offers = node.file_consent_offers(&sender.public()).unwrap();
+        assert_eq!(offers.len(), 8);
+        let contact = "b".repeat(32);
+        let class = ReceiveClass::Attachment {
+            group: None,
+            size: 1,
+        };
+        for published in [false, true] {
+            if published {
+                assert_eq!(
+                    node.file_consent_controls(&sender.public(), &offers, false)
+                        .unwrap()
+                        .len(),
+                    8
+                );
+            }
+            let policy = node.attachment_consent.lock().unwrap();
+            let store = node.file_consent.lock().unwrap();
+            let before = READ_GUARDS.get();
+            for &(file, manifest) in &offers {
+                policy.publication_policy(file, class, &contact).unwrap();
+                assert_eq!(
+                    store
+                        .published_control_snapshot(manifest)
+                        .unwrap()
+                        .is_some(),
+                    published
+                );
+            }
+            assert_eq!(READ_GUARDS.get() - before, 16);
+            let before = READ_GUARDS.get();
+            for &(file, manifest) in &offers {
+                let (decision, prior) = store
+                    .publication_inputs(&policy, file, class, &contact, manifest)
+                    .unwrap();
+                assert_eq!(decision.decision, ReceiveDecision::Accepted);
+                assert_eq!(prior.is_some(), published);
+                if let Some(prior) = prior {
+                    assert_eq!(prior.decision.manifest, manifest);
+                    assert_eq!(prior.action_sequence, Some(decision.action_sequence));
+                }
+            }
+            assert_eq!(READ_GUARDS.get() - before, 8);
+        }
+
+        let (file, manifest) = offers[0];
+        node.set_attachment_global_auto(false).unwrap();
+        let (_other_dir, other, _) = consent_offer_fixture(1);
+        let other_owner = other.file_consent.lock().unwrap().owner.clone();
+        let other_policy = other.attachment_consent.lock().unwrap();
+        let policy = node.attachment_consent.lock().unwrap();
+        let mut store = node.file_consent.lock().unwrap();
+        let (decision, prior) = store
+            .publication_inputs(&policy, file, class, &contact, manifest)
+            .unwrap();
+        assert_eq!(decision.decision, ReceiveDecision::Pending);
+        assert_eq!(prior.unwrap().decision.decision, ReceiveDecision::Accepted);
+
+        let owner = store.owner.take();
+        assert!(matches!(
+            store.publication_inputs(&policy, file, class, &contact, manifest),
+            Err(LogError::StaleCursor)
+        ));
+        store.owner = other_owner;
+        assert!(matches!(
+            store.publication_inputs(&policy, file, class, &contact, manifest),
+            Err(LogError::StaleCursor)
+        ));
+        // Even a caller presenting the same owner on a different profile fails.
+        assert!(matches!(
+            store.publication_inputs(&other_policy, file, class, &contact, manifest),
+            Err(LogError::StaleCursor)
+        ));
+        store.owner = owner;
     }
 
     #[test]

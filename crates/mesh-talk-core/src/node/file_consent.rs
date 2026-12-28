@@ -392,22 +392,23 @@ impl Node {
             {
                 return Ok(Vec::new());
             }
+            if delivery.manifest_event_erased(manifest) {
+                continue;
+            }
             let policy = self
                 .attachment_consent
                 .lock()
                 .expect("consent lock not poisoned");
-            let snapshot = policy.publication_policy(file, class, &account)?;
-            let generation = snapshot.generation;
-            let action_sequence = snapshot.action_sequence;
-            let decision = snapshot.decision;
             let mut store = self
                 .file_consent
                 .lock()
                 .expect("file consent lock not poisoned");
             {
-                if delivery.manifest_event_erased(manifest) {
-                    continue;
-                }
+                let (snapshot, previous) =
+                    store.publication_inputs(&policy, file, class, &account, manifest)?;
+                let generation = snapshot.generation;
+                let action_sequence = snapshot.action_sequence;
+                let decision = snapshot.decision;
                 let card = delivery.file_card(manifest).filter(|card| {
                     card.completion_binding.as_ref().is_some_and(|binding| {
                         binding.owner_account == self.account_id()
@@ -432,7 +433,6 @@ impl Node {
                     decision,
                     completion,
                 };
-                let previous = store.published_control_snapshot(manifest)?;
                 if decision == ReceiveDecision::Pending
                     && previous.is_none()
                     && !matches!(

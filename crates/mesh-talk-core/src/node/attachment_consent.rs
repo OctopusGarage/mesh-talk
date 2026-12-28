@@ -18,6 +18,7 @@ const MAGIC: &[u8; 6] = b"MTACPT";
 const COMPACT_AFTER: usize = 8192;
 mod indexed;
 pub(crate) use indexed::IndexedAttachmentConsent;
+pub(super) use indexed::PublicationPolicy;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ReceiveDecision {

@@ -651,6 +651,11 @@ to the same offer. A discovery result may enqueue work but cannot authorize a
 network transfer. The transfer owner checks the latest consent, membership
 and source again. Preserve the periodic repair for missed wakes.
 
+Read the attachment policy and any earlier signed consent under one checked
+participant connection. Reject a different database or owner generation.
+Check the publication barrier before taking the database guard and retain
+the independent generation check when committing a new decision.
+
 For outgoing consent controls, reuse a membership projection only within one
 synchronous page and only when the next manifest independently proves the same
 current channel source. A sender or channel ID alone cannot establish this.

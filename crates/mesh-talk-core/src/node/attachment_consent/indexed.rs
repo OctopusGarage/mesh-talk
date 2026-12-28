@@ -442,13 +442,26 @@ impl IndexedAttachmentConsent {
         })
     }
 
-    /// One owner check per offer. Publication still fences the generation at commit.
+    #[cfg(test)]
     pub(in crate::node) fn publication_policy(
         &self,
         file: ConversationId,
         class: ReceiveClass,
         contact: &str,
     ) -> Result<PublicationPolicy, LogError> {
+        self.with_publication_policy(file, class, contact, |_, _, _| Ok(()))
+            .map(|(policy, ())| policy)
+    }
+
+    /// The companion read must use this connection and match its checked
+    /// participant and profile. Publication still fences the generation at commit.
+    pub(in crate::node) fn with_publication_policy<T>(
+        &self,
+        file: ConversationId,
+        class: ReceiveClass,
+        contact: &str,
+        read: impl FnOnce(&Connection, &ProfileStorage, &ParticipantEventOwner) -> Result<T, LogError>,
+    ) -> Result<(PublicationPolicy, T), LogError> {
         self.source.profile().database().read(|c| {
             let owner = self.check_on(c)?;
             let generation = Self::generation_on(c, owner)?;
@@ -456,11 +469,12 @@ impl IndexedAttachmentConsent {
             let decision = class.resolve_with(explicit.map(|(accepted, _)| accepted), || {
                 Self::automatic_on(c, owner, class, contact)
             })?;
-            Ok(PublicationPolicy {
+            let policy = PublicationPolicy {
                 generation,
                 decision,
                 action_sequence: explicit.map_or(0, |(_, sequence)| sequence),
-            })
+            };
+            Ok((policy, read(c, self.source.profile(), owner)?))
         })
     }
 

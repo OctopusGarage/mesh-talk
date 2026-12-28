@@ -4925,6 +4925,7 @@
             "incremental_receive_mixed_unknown_control_keeps_restart_repair",
             "incremental_receive_failed_consent_hint_keeps_restart_repair",
             "incremental_receive_shared_manifest_reuses_only_the_exact_device_decision",
+            "consent_publication_inputs_share_only_the_checked_owner_and_guard",
             "consent_publication_reads_each_offer_once_and_rejects_missing_action",
             "incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet",
             "settled_history_publication_does_not_refill_replaced_relay_without_a_target",
