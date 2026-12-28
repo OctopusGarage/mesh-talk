@@ -4321,6 +4321,11 @@ When A's terminal page leaves the digest unsettled, request one comparison
 after child and pair retirement. Require actual settlement before opening A.
 Keep the Wake fixture and the production sender on the same
 [account session admission path](../crates/mesh-talk-core/src/node/account_session.rs).
+When startup work competes for a bounded resource, exercise its first poll
+between timer ticks. An interval scheduled for now can still yield to other
+ready owners. In `account_wake_admits_the_initial_revision_before_the_first_timer_turn`,
+the sender must own real work before the clock advances and release it on
+cancellation. This proves local admission only.
 Only local peer socket pressure before the first write permits one bounded
 wait for that device. Release global permits first, then repeat authenticated
 admission with the same account, epoch and revision under the original deadline.
@@ -4496,8 +4501,10 @@ during authentication. Preserve that proof across
 and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/files.rs).
 The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
 checks both cached sibling proofs before advertising the offline holder.
-A successful pull cannot certify the outgoing Wake.
-Observe the exact executor's acknowledgement under the existing cold deadline.
+A successful pull cannot certify an outgoing Wake. Before the explicit role
+pull in simultaneous message and File fixtures, observe each publisher's
+acknowledgement from its exact sibling under the existing cold deadline.
+The requester's acknowledgement alone cannot prove the result path.
 Both single-executor partial-page cases keep the real owner Wake. Check that
 no requester Wake reached the owner during prefix setup, then start that
 publisher at admission within the original receipt budget. Multi-executor

@@ -2425,8 +2425,12 @@ Authenticated sibling Wake hints carry invalidation metadata only. Their bounded
 existing worker remains active when optional history, attachment, appearance and
 contact synchronization are disabled, so mandatory account control requests and
 results can progress promptly. Every subsequent content exchange independently
-enforces its category permissions. Before the first V2 Wake write, a full
-per-device socket budget permits one wait of up to two seconds inside the
+enforces its category permissions. The publisher admits the initial snapshot
+of eligible siblings on its first poll, sharing the same two senders with
+later publications. The first periodic repair is due five minutes after
+startup. Admission does not imply a connection or an acknowledgement.
+Before the first V2 Wake write, a full per-device socket budget permits
+one wait of up to two seconds inside the
 existing five-second exchange. The failed dial releases its permits first.
 On a matching release or idle return, recheck the certified sibling and repeat
 normal checkout and authenticated admission for the same revision. This adds

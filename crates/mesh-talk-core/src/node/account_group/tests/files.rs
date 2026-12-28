@@ -791,17 +791,12 @@ async fn wait_file_fixture_capabilities(
     source: &Node,
     origin: &Node,
     reverse_page: &Mutex<ReverseFilePage>,
-    startup: Option<&super::message_action_reference::ColdReferenceTrace<'_>>,
 ) {
     loop {
         let [forward, reverse] = file_fixture_capabilities(source, origin);
         let request = {
             let mut page = reverse_page.lock().unwrap();
-            if forward
-                && reverse
-                && page.retired()
-                && startup.is_none_or(|trace| trace.wake_acknowledged())
-            {
+            if forward && reverse && page.retired() {
                 return;
             }
             page.take_reverse_demand(reverse)
@@ -817,14 +812,14 @@ async fn wait_file_fixture_capabilities(
 }
 
 #[derive(Clone, Copy)]
-enum FileControlSetup {
-    Initial,
+enum FileControlSetup<'a> {
+    Initial(Option<&'a super::message_action_reference::ColdReferencePair<'a>>),
     Fresh,
 }
-impl FileControlSetup {
+impl FileControlSetup<'_> {
     fn label(self) -> &'static str {
         match self {
-            Self::Initial => "initial requester",
+            Self::Initial(_) => "initial requester",
             Self::Fresh => "fresh inbound-only requester",
         }
     }
@@ -835,7 +830,7 @@ async fn prepare_file_source_control(
     source: &Node,
     address: std::net::SocketAddr,
     group: crate::eventlog::ConversationId,
-    setup: FileControlSetup,
+    setup: FileControlSetup<'_>,
 ) {
     eprintln!(
         "file fixture Control setup: {} cold protocol",
@@ -880,11 +875,18 @@ async fn prepare_file_source_control(
                 }
             }
             super::observe_account_fixture_condition(|| {
-                super::has_account_group_operation_support(
-                    target,
-                    source,
-                    Some(AccountGroupOperationKind::File),
-                )
+                // The explicit role pull also spends a peer socket. Let both
+                // existing publishers finish before adding that competition.
+                let publishers_ready = match setup {
+                    FileControlSetup::Initial(Some(pair)) => pair.ready(),
+                    _ => true,
+                };
+                publishers_ready
+                    && super::has_account_group_operation_support(
+                        target,
+                        source,
+                        Some(AccountGroupOperationKind::File),
+                    )
             })
             .await;
         },
@@ -1332,10 +1334,9 @@ async fn file_result_roundtrip(mode: u8) {
     // Transfer every listener to its final reactor before the source can dial
     // the requester. Neither direction may rely on a prewarmed receipt.
     assert_eq!(file_fixture_capabilities(&source, &origin), [false, false]);
-    // Only the ordinary requester starts its Wake publisher immediately.
-    // Successful role pulls in both directions cannot certify that publisher.
+    // Only the ordinary case starts both publishers immediately.
     let startup = (mode == 0)
-        .then(|| super::message_action_reference::ColdReferenceTrace::install(&origin, &source));
+        .then(|| super::message_action_reference::ColdReferencePair::install(&origin, &source));
     for runtime in &mut peer_runtimes {
         runtime.launch();
     }
@@ -1345,7 +1346,7 @@ async fn file_result_roundtrip(mode: u8) {
         &source,
         addresses[0],
         group,
-        FileControlSetup::Initial,
+        FileControlSetup::Initial(startup.as_ref()),
     )
     .await;
     assert_eq!(
@@ -1376,7 +1377,7 @@ async fn file_result_roundtrip(mode: u8) {
                 ),
                 "the held reverse response must still lack its File capability receipt"
             );
-            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page, None);
+            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page);
             tokio::pin!(setup);
             assert!(
                 futures_util::poll!(setup.as_mut()).is_pending(),
@@ -1390,13 +1391,13 @@ async fn file_result_roundtrip(mode: u8) {
             hold.release.close();
             setup.await;
         } else {
-            wait_file_fixture_capabilities(&source, &origin, &reverse_page, startup.as_ref()).await;
+            wait_file_fixture_capabilities(&source, &origin, &reverse_page).await;
         }
     })
     .await
     .unwrap_or_else(|_| {
         let [forward, reverse] = file_fixture_capabilities(&source, &origin);
-        let wake_ack = startup.as_ref().map(|trace| trace.wake_acknowledged());
+        let wake_ack = startup.as_ref().map(|pair| pair.acknowledgements());
         panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse} wake_ack={wake_ack:?}");
     });
     drop(startup);

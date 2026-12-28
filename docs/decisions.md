@@ -80,6 +80,11 @@ The [account session](network-design-reference.md#g-linking-and-ongoing-account-
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication
 otherwise waits ten seconds for reconciliation.
+The publisher admits its startup snapshot on the first poll. Waiting for
+the interval's initial tick can give competing document pulls the available
+sockets. Simultaneous request and result publishers each need a real WakeAck
+before an explicit fixture role pull. The periodic repair cadence and
+remote failure cooldown stay unchanged.
 
 ## Keep first recovery within the active operation
 

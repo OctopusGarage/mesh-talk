@@ -70,8 +70,12 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
-For a sibling Wake, hold all four peer sockets and release one after the
-first local rejection. Require the original revision's authenticated reply
+For a sibling Wake, start the publisher between timer ticks with a reachable
+certified sibling. Require sender admission on the first poll and retirement
+on cancellation. Use the existing two senders and a single five-minute
+repair interval without a duplicate startup tick.
+Hold all four peer sockets and release one after the first local rejection.
+Require the original revision's authenticated reply
 without a second publication. Under sustained pressure, the single wait ends
 at two seconds within the five-second exchange. The two existing senders
 hold no global TCP or authentication permits while waiting. Cancellation

@@ -910,6 +910,7 @@
             "a_new_terminal_publication_retries_a_locally_busy_wake_without_remote_cooldown",
             "local_capacity_retry_requires_a_new_publication_but_remote_failure_keeps_its_cooldown",
             "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
+            "account_wake_admits_the_initial_revision_before_the_first_timer_turn",
             "account_wake_reclaims_a_peer_slot_without_a_new_publication",
             "account_wake_stops_after_one_saturated_peer_wait",
             "account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint",
@@ -996,11 +997,11 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Ordinary and private-copy retry Text/Sticker fixtures start all hosts together, reuse the advertised host proof and observe the requester's authenticated startup WakeAck from the exact executor alongside both operation capabilities within cold setup. The deliberately held Control variant starts its requester Wake only after release.",
+            "name": "Ordinary and private-copy retry Text/Sticker fixtures start all hosts together, reuse the advertised host proof and observe authenticated startup Wake acknowledgements in both directions between requester and executor alongside both operation capabilities within cold setup. The deliberately held Control variant starts its requester Wake only after release.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires the selected source's startup WakeAck, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup, keeps the external route cold and requires real propagation during the hold and recovery after release within the original eight seconds each.",
+            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires both startup Wake acknowledgements before the explicit signed-role pull, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup, keeps the external route cold and requires real propagation during the hold and recovery after release within the original eight seconds each.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1088,7 +1089,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Before the first V2 Wake write, a local peer socket rejection permits one device-specific wait of at most two seconds inside the five-second exchange. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
+            "name": "The publisher admits the initial revision on its first poll and retires queued work on cancellation. Periodic repair starts one interval later. Before the first V2 Wake write, a local peer socket rejection permits one device-specific wait of at most two seconds inside the five-second exchange. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

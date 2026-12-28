@@ -361,7 +361,34 @@ impl Drop for OperationTrace<'_> {
     }
 }
 
-pub(super) struct ColdReferenceTrace<'a> {
+// Requests and results are separate local publications. A successful pull or
+// a WakeAck in one direction says nothing about the other publisher's route.
+pub(super) struct ColdReferencePair<'a> {
+    requester: ColdReferenceTrace<'a>,
+    executor: ColdReferenceTrace<'a>,
+}
+
+impl<'a> ColdReferencePair<'a> {
+    pub(super) fn install(requester: &'a Node, executor: &'a Node) -> Self {
+        Self {
+            requester: ColdReferenceTrace::install(requester, executor),
+            executor: ColdReferenceTrace::install(executor, requester),
+        }
+    }
+
+    pub(super) fn acknowledgements(&self) -> [bool; 2] {
+        [
+            self.requester.wake_acknowledged(),
+            self.executor.wake_acknowledged(),
+        ]
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.acknowledgements() == [true, true]
+    }
+}
+
+struct ColdReferenceTrace<'a> {
     target: &'a Node,
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
@@ -370,7 +397,7 @@ pub(super) struct ColdReferenceTrace<'a> {
     wake_acknowledged: Arc<std::sync::atomic::AtomicBool>,
 }
 impl<'a> ColdReferenceTrace<'a> {
-    pub(super) fn install(target: &'a Node, source: &Node) -> Self {
+    fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let wake_acknowledged = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -431,7 +458,7 @@ impl<'a> ColdReferenceTrace<'a> {
         }
     }
 
-    pub(super) fn wake_acknowledged(&self) -> bool {
+    fn wake_acknowledged(&self) -> bool {
         self.wake_acknowledged
             .load(std::sync::atomic::Ordering::Acquire)
     }
@@ -1942,16 +1969,25 @@ async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack(
     let alternate = reference_control_announcement(&source, 45002);
     assert!(alternate.verify() && alternate.tcp_port == 45002 && alternate.public() == peer.public);
 
-    let trace = ColdReferenceTrace::install(&target, &source);
+    let pair = ColdReferencePair::install(&target, &source);
     let other = DeviceIdentity::generate().public();
     target.trace_account_client(&other, || "wake_send_ack revision=1".into());
     target.trace_account_client(&peer.public, || "wake_send_begin revision=1".into());
     target.trace_account_client(&peer.public, || "wake_received revision=1".into());
     target.trace_account_client(&peer.public, || "wake_send_ack revision=0".into());
     target.trace_account_client(&peer.public, || "wake_send_ack revision=invalid".into());
-    assert!(!trace.wake_acknowledged());
+    assert_eq!(pair.acknowledgements(), [false, false]);
     target.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
-    assert!(trace.wake_acknowledged());
+    assert_eq!(pair.acknowledgements(), [true, false]);
+    source.trace_account_client(&other, || "wake_send_ack revision=1".into());
+    source.trace_account_client(&target.identity.public(), || {
+        "wake_received revision=1".into()
+    });
+    assert!(!pair.ready());
+    source.trace_account_client(&target.identity.public(), || {
+        "wake_send_ack revision=2".into()
+    });
+    assert!(pair.ready());
 }
 
 #[tokio::test]

@@ -536,17 +536,14 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         });
     }
     source.publish_account_group_access(&mut None);
-    let forward = super::message_action_reference::ColdReferenceTrace::install(&reference, &source);
-    let reverse = super::message_action_reference::ColdReferenceTrace::install(&source, &reference);
+    let startup = super::message_action_reference::ColdReferencePair::install(&reference, &source);
     source_host.launch();
     external_host.launch();
     reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            // A successful pull does not prove that the requester's startup
-            // Wake was acknowledged. Observe its existing worker before
-            // admission, except when this fixture deliberately gates it.
-            (held_cold_control || forward.wake_acknowledged())
+            // The held variant deliberately delays the requester publisher.
+            (held_cold_control || startup.ready())
                 && super::has_account_group_operation_support(
                     &reference,
                     &source,
@@ -557,7 +554,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         pull_group_control(&reference, &source, addresses[0], group),
     )
     .await;
-    drop((forward, reverse));
+    drop(startup);
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member

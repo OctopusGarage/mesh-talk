@@ -4514,6 +4514,28 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn account_wake_admits_the_initial_revision_before_the_first_timer_turn() {
+    let (_dir, source, receiver) = sibling_nodes();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    sibling_peer(&source, &receiver, listener.local_addr().unwrap());
+    // Start between timer ticks. Other cold document owners can be ready on
+    // their very first poll and compete for all four sockets on this route.
+    tokio::time::advance(Duration::from_micros(500)).await;
+    assert!(futures_util::poll!(Box::pin(source.runtime_work.drain())).is_ready());
+    let mut worker = Box::pin(source.clone().run_account_wake_loop());
+    assert!(futures_util::poll!(worker.as_mut()).is_pending());
+    // No yield or clock advance here. The actual sender owns the permit.
+    assert!(
+        futures_util::poll!(Box::pin(source.runtime_work.drain())).is_pending(),
+        "the first poll must admit the existing startup Wake"
+    );
+    drop(worker);
+    tokio::time::timeout(Duration::from_secs(1), source.runtime_work.drain())
+        .await
+        .expect("cancelling the publisher retires the queued sender");
+}
+
 #[tokio::test]
 async fn account_wake_reclaims_a_peer_slot_without_a_new_publication() {
     let (_dir, source, receiver) = sibling_nodes();

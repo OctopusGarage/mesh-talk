@@ -1249,19 +1249,22 @@ would have no producer to satisfy it. No extra warmup exchange is added.
 
 Reference Text/Sticker, owner rename and private policy/dissolve scenarios use the
 same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
-observe the requester's existing startup WakeAck from the selected executor
-alongside both capabilities. Keep the held cold case's delayed publisher.
+observe both existing startup Wake acknowledgements between the requester
+and selected executor alongside both capabilities. Keep the held cold
+case's delayed publisher.
 `cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
 checks proof stability and rejects another peer's acknowledgement, a send
-attempt and a receiver notification. The live hosts retain the original
-post-admission deadline and receive no extra Wake or pull.
+attempt, a receiver notification and a one-way acknowledgement. The live
+hosts retain the original post-admission deadline and receive no extra
+Wake or pull.
 
 Reuse the configured listener's signed announcement when refreshing presence
 in a partial Control comparison or introducing a fresh File requester. Finish
 initial discovery writes before starting the hosts. The simultaneous File
-case also requires the selected source's authenticated startup WakeAck,
-both File capabilities and retirement of the reverse page in the existing
-cold budget. Leave deliberately gated publishers behind their original gates.
+case requires authenticated startup Wake acknowledgements in both directions
+before the explicit signed-role pull spends another peer socket. Check both
+File capabilities and retirement of the reverse page before admission.
+Keep the existing cold deadlines and all deliberately gated publishers.
 
 Before the first signed role pull in a same-source comparison, require every
 sibling direction to finish its active Directory and Optional setup pages.

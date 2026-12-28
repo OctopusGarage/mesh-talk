@@ -359,7 +359,14 @@ impl Node {
     }
 
     pub(in crate::node) async fn run_account_wake_loop(self: Arc<Self>) {
-        let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
+        // The first interval tick can wait for the next timer turn. Admit the
+        // initial snapshot on this poll, before cold pulls can take every
+        // peer socket. Only subsequent repairs belong to the interval.
+        let mut startup = true;
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + RECONCILE_INTERVAL,
+            RECONCILE_INTERVAL,
+        );
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut roster = self
             .roster
@@ -418,6 +425,7 @@ impl Node {
                     if let Some(at) = capacity_retry { tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await; }
                     else { std::future::pending::<()>().await; }
                 } => {}
+                _ = std::future::ready(()), if startup => {}
                 _ = tick.tick() => {}
                 _ = availability.changed() => {}
                 _ = self.account_wake.changed.notified(), if batch.due.is_none() => {
@@ -463,6 +471,7 @@ impl Node {
                     }
                 }
             }
+            startup = false;
             batch.observe(
                 self.account_wake.revision.load(Ordering::Acquire),
                 tokio::time::Instant::now(),
