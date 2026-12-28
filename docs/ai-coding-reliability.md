@@ -2542,6 +2542,14 @@ for dialogs and context menus; preserve consumer cancellation and ordinary trigg
 restoration. The real Radix controls hold old unmount cleanup until a newer
 popover owns focus, then require that popover and its action to remain usable.
 
+An element with negative tabindex can receive pointer focus and gain a
+browser outline on the next keystroke. Keep message rows and the log's
+fallback container flat. In WebKit a click can leave focus on that container,
+so focus the actual button before dispatching a synthetic menu event.
+The [message row regression](../frontend/e2e/media-scroll.spec.ts) checks
+computed outlines after a gutter click and keypress, then verifies the
+visible button and bubble indicators when Escape closes their menus.
+
 When adding a new message body, check every projection that copies selected
 history. Reject an unsupported body before projecting it into empty fields.
 Exercise mixed selections at the canonical source and renderer, as in

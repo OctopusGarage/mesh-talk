@@ -1034,7 +1034,7 @@ export function ConversationView() {
           )
             focusedRow.current = null;
         }}
-        className="conversation-log-surface relative flex-1 overflow-hidden"
+        className="conversation-log-surface relative flex-1 overflow-hidden outline-none"
       >
         <HistorySelectionAction
           context={
@@ -1270,7 +1270,8 @@ export function ConversationView() {
                     tabIndex={-1}
                     data-message-id={messageRowKey(m, i)}
                     className={cn(
-                      "mx-auto max-w-[820px] px-0 pb-1 transition-colors duration-500 motion-reduce:transition-none",
+                      // This row is a focus fallback. Only its interactive children draw focus.
+                      "mx-auto max-w-[820px] px-0 pb-1 outline-none transition-colors duration-500 motion-reduce:transition-none",
                       viewport.highlightedKey === messageRowKey(m, i) &&
                         "rounded-md bg-signal/10",
                     )}

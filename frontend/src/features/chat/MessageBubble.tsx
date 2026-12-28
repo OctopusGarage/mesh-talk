@@ -2529,10 +2529,15 @@ function Actions({
         aria-label={t("meshDrive.moreActions")}
         data-testid="message-more"
         className={cn(
-          "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-11 [@media(hover:hover)_and_(min-width:900px)]:absolute",
+          "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus:outline-hidden focus:ring-2 focus:ring-ring [@media(hover:none)]:size-11 [@media(hover:hover)_and_(min-width:900px)]:absolute",
           onRight ? "right-full" : "left-full",
         )}
-        onClick={(event) => onMenu(event.currentTarget)}
+        onClick={(event) => {
+          // WebKit can leave focus on the row after a button click. Give
+          // Radix the actual opener to restore before opening the menu.
+          event.currentTarget.focus({ preventScroll: true });
+          onMenu(event.currentTarget);
+        }}
       >
         <Ellipsis className="size-4" />
       </button>

@@ -821,11 +821,16 @@ it("keeps reaction counts separate from toggles and anchors keyboard and pointer
       menu.dispatchEvent(key);
     });
     expect(key.defaultPrevented).toBe(true);
-    await act(async () =>
-      el
-        .querySelector<HTMLButtonElement>('[data-testid="message-more"]')!
-        .click(),
-    );
+    const more = el.querySelector<HTMLButtonElement>(
+      '[data-testid="message-more"]',
+    )!;
+    // WebKit does not focus a clicked button before Radix records its opener.
+    const opener = vi.fn();
+    menu.addEventListener("contextmenu", () => opener(document.activeElement), {
+      once: true,
+    });
+    await act(async () => more.click());
+    expect(opener).toHaveBeenCalledWith(more);
     expect(opened).toHaveBeenCalledTimes(2);
     const count = el.querySelector<HTMLButtonElement>(
       '[data-testid="reaction-count"]',

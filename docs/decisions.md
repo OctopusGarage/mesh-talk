@@ -3421,6 +3421,12 @@ language button, including when the message already has a translation.
 See [copying messages](help/topics/history.md#copy-messages) and
 [chat translation](features/settings.md#desktop-chat-translation).
 
+Keep message rows and the history surface available for focus recovery
+without drawing full-width outlines. Show keyboard focus on the bubble or
+action button. Focus the More button before opening its menu so the
+[shared focus owner](architecture/module-boundaries.md#dialog-focus-ownership)
+can restore the opener without overriding a newer control.
+
 ## Require explicit selection for online chat translation
 
 Use Apple on supported Macs and leave translation off elsewhere by default.

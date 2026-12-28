@@ -639,6 +639,8 @@
     {
       "id": "frontend-dialog-focus",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/components/ui/app-select.test.ts",
@@ -659,12 +661,18 @@
       "frontend": [
         "src/components/ui/dialog.test.ts",
         "src/components/ui/app-select.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
         "src/components/ui/context-menu.test.ts"
       ],
       "capability": {
         "summary": "Preserve active focus ownership and visible keyboard indication across shared dialogs, menus and subsequent user interactions.",
         "guide": "docs/architecture/module-boundaries.md#dialog-focus-ownership",
         "invariants": [
+          {
+            "name": "The message row and history fallback retain focus without a full-width outline. Escape restores visible focus to the More button or keyboard menu trigger unless a newer control owns focus.",
+            "reference": "docs/architecture/module-boundaries.md#dialog-focus-ownership"
+          },
           {
             "name": "Restoring trigger focus keeps hints closed until deliberate focus or hover. Default dialog close restoration preserves a newer connected focus owner outside the closing content; ordinary and nested trigger restoration, consumer handlers and neutral document/focus-guard behavior remain intact.",
             "reference": "docs/architecture/module-boundaries.md#dialog-focus-ownership"
@@ -4171,12 +4179,14 @@
     {
       "id": "frontend-message-actions-acceptance",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/MessageTranslationActions.tsx",
         "frontend/src/features/chat/favorites/MessageCollection.tsx",
         "frontend/src/features/chat/favorites/selection.ts"
       ],
       "browser": [
+        "e2e/media-scroll.spec.ts",
         "e2e/portable-core.spec.ts",
         "e2e/chat.spec.ts",
         "e2e/minimum-window.spec.ts"

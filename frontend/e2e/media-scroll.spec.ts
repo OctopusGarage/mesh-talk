@@ -117,6 +117,73 @@ async function readMediaRow(
   }, messageId);
 }
 
+test("message rows stay flat and Escape restores the actual menu opener", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 990, height: 760 });
+  await seedImages(page, 3, undefined, true, true);
+  await releaseImages(page);
+  const imageRow = page.locator('[data-message-id="scroll-message-1"]');
+  const textRow = page.locator('[data-message-id="scroll-message-2"]');
+  await expect(imageRow.getByTestId("file-image")).toBeVisible();
+
+  for (const [row, key] of [
+    [imageRow, "Escape"],
+    [textRow, "ArrowDown"],
+  ] as const) {
+    // A click in the gutter focuses the fallback row. A key then exposes
+    // the browser outline, even though the click alone looked correct.
+    await row.click({ position: { x: 8, y: 12 } });
+    await page.keyboard.press(key);
+    await expect(row).toBeFocused();
+    await expect(row).toHaveCSS("outline-style", "none");
+  }
+  const history = page.locator(".conversation-log-surface");
+  await history.focus();
+  await expect(history).toBeFocused();
+  await expect(history).toHaveCSS("outline-style", "none");
+
+  const menu = page.getByTestId("message-context-menu");
+  const more = imageRow.getByTestId("message-more");
+  await imageRow.hover();
+  await more.click();
+  await expect(menu).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(more.locator("..")).toHaveCSS("opacity", "1");
+  await expect(more).not.toHaveCSS("box-shadow", "none");
+
+  // Reopen from the keyboard and navigate inside the menu before dismissal.
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Home");
+  await expect(
+    menu
+      .getByRole("menuitem")
+      .and(page.locator(':not([aria-disabled="true"])'))
+      .first(),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(more.locator("..")).toHaveCSS("opacity", "1");
+  await expect(more).not.toHaveCSS("box-shadow", "none");
+
+  const bubble = textRow.locator('[aria-keyshortcuts="Shift+F10"]');
+  await textRow.focus();
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press("Tab");
+    if (await bubble.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(bubble).toBeFocused();
+  await expect(bubble).not.toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Shift+F10");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bubble).toBeFocused();
+  await expect(bubble).not.toHaveCSS("outline-style", "none");
+});
+
 test("image rows reserve their final geometry before bytes load", async ({
   page,
 }) => {
