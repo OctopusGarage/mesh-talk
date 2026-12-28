@@ -5111,10 +5111,10 @@ Each retry revalidates durable readiness. Route and full-batch deadlines remain
 in force. Fixed per-edge fields require no new polling or persistent storage.
 
 Federation wakes on durable mailbox, directory and effective route changes,
-coalesces bursts and caches unchanged inventories. Consecutive full mailbox
-batches continue with a per-edge delay growing from 100 milliseconds to at most
-five seconds, so inconsistent inventories or retention churn cannot create
-unbounded immediate reconciliation. A drained batch resets that delay. Mail and
+coalesces bursts and caches unchanged inventories. Full or deferred batches
+and local failures each accumulate a separate per-edge delay from 100 milliseconds
+to five seconds. Alternating between these outcomes preserves both histories.
+Only a successful short batch with no deferred work resets both delays. Mail and
 presence notifications do not bypass a saturated edge's continuation deadline;
 other healthy edges retain independent progress. Complete outgoing and inbound exchanges
 have absolute deadlines and rotate mailbox attempts across failures. Bridge

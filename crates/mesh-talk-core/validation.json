@@ -2705,6 +2705,7 @@
         }
       ],
       "escalation": [
+        "For federation scheduling, run cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime::tests:: including local_failures_and_unfinished_batches_keep_independent_backoff_until_drained. Verify both caps, independent peer progress and reset after draining.",
         "For scheduled V6 batch admission, run slow_mailbox_finishes_before_resuming_on_the_same_socket and the federation_runtime:: binary tests. Require exact counts, paced continuation after a short batch, both durable IDs, socket reuse and a drained refresh.",
         "For conditional inventory staging, run selected_tail_keeps_a_second_append_in_the_same_mailbox_without_certifying_it and a_selected_tail_cannot_expand_to_another_mailbox_or_skip_an_unbounded_gap. Verify exact durable IDs, fresh equality confirmation and unchanged mailbox bounds.",
         "Require preparation_churn_does_not_erase_pressure_or_spin and repeated_rounds_share_one_handshake_and_deliver_new_mail for mixed pressure and idle expiry. For readiness run cargo test -p mesh-talk-core --lib -- postoffice::federation::indexed::reusable::tests:: digest_publications_coalesce_one_preparation_ready_wake. For federation timing run cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: and cargo test -p mesh-talk-core --test indexed_relay_cli. Preserve preparation and retry gaps, reset on suppressed success and bound reporting across peers.",

@@ -19,7 +19,7 @@ const MAX_RELAY_SYNCS: usize = 8;
 const MAX_KNOWN_EDGES: usize = 2048;
 // Match discovery's bounded routes per identity; aliases do not own workers.
 const MAX_EDGE_ROUTES: usize = 8;
-const MAX_CONTINUATION_DELAY: Duration = Duration::from_secs(5);
+const MAX_LOCAL_RETRY_DELAY: Duration = Duration::from_secs(5);
 // A five-second registration renewal already refreshes every healthy edge.
 const RECENT_EXCHANGE_WINDOW: Duration = Duration::from_secs(6);
 type EdgeKey = ([u8; 32], [u8; 32]);
@@ -211,11 +211,10 @@ impl Edge {
 
     fn failed(&mut self, addr: SocketAddr, error: &IndexedRelayError, now: Instant) {
         self.waiting_preparation = None;
-        self.continuation_batches = 0;
         self.pending = true;
         if error.is_local_retry() {
-            // Transport failures already back off per route. Only local deferrals
-            // consume the identity-wide budget, retained until a complete round.
+            // Transport failures already back off per route. Local pressure
+            // belongs to the identity across all of its routes.
             let delay = local_retry_delay(self.local_failures);
             self.local_failures = self.local_failures.saturating_add(1);
             self.retry_at = now + delay;
@@ -229,18 +228,14 @@ impl Edge {
         self.preparation_misses = 0;
         self.expedited = false;
         self.last_success = Some(now);
-        self.local_failures = 0;
         if deferred || count == MAX_MAILBOXES_PER_EXCHANGE {
-            // Neither a time limit nor a full batch proves convergence. A peer
-            // may reject data or retain less than its neighbor. Pace successive
-            // batches independently per edge instead of reconnecting forever.
+            // Keep the two histories independent until a batch drains. Otherwise
+            // alternating local failures and partial rounds restart both delays.
+            self.retry_at = now + local_retry_delay(self.continuation_batches);
             self.continuation_batches = self.continuation_batches.saturating_add(1);
-            let delay =
-                Duration::from_millis(100u64 << self.continuation_batches.saturating_sub(1).min(6))
-                    .min(MAX_CONTINUATION_DELAY);
-            self.retry_at = now + delay;
             self.pending = true;
         } else {
+            self.local_failures = 0;
             self.continuation_batches = 0;
             self.retry_at = now;
         }
@@ -255,8 +250,8 @@ struct Probe {
     retry_at: Instant,
 }
 
-fn local_retry_delay(failures: u32) -> Duration {
-    Duration::from_millis(100u64 << failures.min(6)).min(Duration::from_secs(5))
+fn local_retry_delay(prior_attempts: u32) -> Duration {
+    Duration::from_millis(100u64 << prior_attempts.min(6)).min(MAX_LOCAL_RETRY_DELAY)
 }
 
 fn jittered_delay(ceiling_secs: u64) -> Duration {
@@ -1075,6 +1070,61 @@ mod tests {
             assert_eq!(edge.retry_at, now + Duration::from_millis(delay));
             now = edge.retry_at;
         }
+    }
+
+    #[test]
+    fn local_failures_and_unfinished_batches_keep_independent_backoff_until_drained() {
+        use mesh_talk_core::eventlog::LogError;
+
+        let mut edges = HashMap::new();
+        let addr = "127.0.0.1:47479".parse().unwrap();
+        let peer = DeviceIdentity::generate().public();
+        let healthy = DeviceIdentity::generate().public();
+        let key = (peer.ed25519_pub, peer.x25519_pub);
+        let healthy_key = (healthy.ed25519_pub, healthy.x25519_pub);
+        observe_edge(&mut edges, addr, peer);
+        observe_edge(&mut edges, "127.0.0.1:47480".parse().unwrap(), healthy);
+        let mut now = Instant::now();
+        for (i, millis) in [100, 200, 400, 800, 1600, 3200, 5000, 5000]
+            .into_iter()
+            .enumerate()
+        {
+            let edge = edges.get_mut(&key).unwrap();
+            let (failure, count, deferred) = if i % 2 == 0 {
+                (LogError::StaleCursor, MAX_MAILBOXES_PER_EXCHANGE, false)
+            } else {
+                (LogError::RelayCapacityUnavailable, 1, true)
+            };
+            edge.pending = false;
+            edge.failed(addr, &IndexedRelayError::Store(failure), now);
+            assert!(edge.pending);
+            assert_eq!(edge.ready_at(), now + Duration::from_millis(millis));
+            now = edge.ready_at();
+
+            edge.pending = false;
+            edge.succeeded(count, deferred, now);
+            assert!(edge.pending);
+            edge.request_change(true, None);
+            assert_eq!(edge.ready_at(), now + Duration::from_millis(millis));
+            let retry = edge.ready_at();
+            let other = edges.get_mut(&healthy_key).unwrap();
+            other.pending = false;
+            other.succeeded(0, false, now);
+            other.request_change(true, None);
+            assert!(other.pending && other.ready_at() <= now);
+            now = retry;
+        }
+
+        let edge = edges.get_mut(&key).unwrap();
+        edge.pending = false;
+        edge.succeeded(0, false, now);
+        assert!(!edge.pending);
+        assert_eq!(edge.ready_at(), now);
+        edge.failed(addr, &IndexedRelayError::Store(LogError::StaleCursor), now);
+        assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
+        now = edge.ready_at();
+        edge.succeeded(1, true, now);
+        assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
     }
 
     #[test]

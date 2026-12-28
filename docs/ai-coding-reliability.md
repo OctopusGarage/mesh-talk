@@ -1275,6 +1275,11 @@ the original deadline and unrelated changes with
 `committed_preparation_releases_only_its_own_wait` and
 `local_preparation_wait_is_cleared_before_transport`.
 
+A successful partial round can still leave the same work pending. Alternate
+local failures with full and deferred batches through the backoff cap. Verify
+that only a drained round resets both histories and another peer stays ready
+in `local_failures_and_unfinished_batches_keep_independent_backoff_until_drained`.
+
 Separate participant continuity from current route evidence. Exercise short
 lease gaps with and without an intervening observation, a fresh directory
 masking direct loss, and a first lease that expires before work is consumed.

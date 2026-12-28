@@ -874,7 +874,9 @@ Keep the wait on the original send so cancellation cannot start a later dial.
 
 One failed address must not increase the delay of a later local retry on a
 healthy alternate. Keep address failures per route and local deferrals per
-peer until a successful exchange. See the
+peer. A full or deferred exchange leaves reconciliation pending. Preserve
+both local failure and continuation histories across alternating outcomes
+until a successful batch drains the edge. See the
 [relay budgets](network-design-reference.md) and the
 [federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs).
 
