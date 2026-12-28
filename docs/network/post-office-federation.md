@@ -501,14 +501,28 @@ mailbox. An empty array enables no access. Use a `config.json` like this:
 {
   "port": 8878,
   "host": "office.local",
-  "origin": "https://chat.example",
+  "origin": "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev,https://octopusgarage.github.io",
   "request_account": "0123456789abcdef0123456789abcdef"
 }
 ```
 
 Set `host` to the machine’s lowercase mDNS name, such as `mac-mini.local`.
 Confirm the phone can resolve it on the intended Wi-Fi network. Specify the
-installed PWA’s exact HTTPS origin. Omit `ip`. The listener follows IPv4
+exact HTTPS origins of the installations that the office serves. For the
+Mesh Talk fleet keep both hosted origins above on every LAN office and on
+the shared public office. Retain existing authorized custom origins. Use
+comma separators without spaces, paths or wildcards. A self-hosted service
+should explicitly select its own trusted origins. An origin never grants
+account access. Each installed device still needs a valid enrollment.
+
+During a rolling update check each listener directly. Send a fresh challenge
+to `POST /v1/identity` with each hosted Origin. Require the same signed
+office identity and the matching single CORS origin for both. A lookalike
+origin must return 403 without an allow-origin header. Confirm the same TLS
+identity and the native service listeners before updating another node.
+Automatic fallback can otherwise hide an outdated listener.
+
+Omit `ip`. The listener follows IPv4
 address changes without a DNS lookup at startup, a service restart or new
 certificates. The OS advertises the hostname. A host rename needs a matching
 certificate and a new trust check.

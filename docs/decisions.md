@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Admit both hosted PWA origins on every managed office
+
+Keep the development and stable sites on the same
+[managed office origin list](network/post-office-federation.md#serve-a-local-office-over-https).
+Check each listener independently during updates. An aggregate reachability
+test can succeed via fallback while an individual node rejects one site.
+
 ## Signed contact permissions are opt-in
 
 Only request an audience projection for an approved office. Regular contact

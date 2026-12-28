@@ -279,6 +279,11 @@ export async function verifyIndependentAvailability(page, dir) {
     }));
   });
   const accounts = [roots[0].account, roots[2].account];
+  const origins = await page.evaluate(async () => {
+    const { hostedHomes } = await import("./install.js");
+    return hostedHomes.map((home) => new URL(home).origin);
+  });
+  assert.equal(new Set(origins).size, 2);
   const source = await officeModules();
   const launch = () =>
     startOfficeRuntime({
@@ -286,7 +291,7 @@ export async function verifyIndependentAvailability(page, dir) {
       resourcePersistencePath: join(dir, "independent-presence"),
       bindings: {
         ACCOUNT_KEYS: accounts.join(","),
-        PWA_ORIGIN: "https://presence.invalid",
+        PWA_ORIGIN: origins.join(","),
         NODE_SIGNING_PKCS8: privateKey
           .export({ format: "der", type: "pkcs8" })
           .toString("hex"),
@@ -295,11 +300,12 @@ export async function verifyIndependentAvailability(page, dir) {
     });
   let runtime = launch(),
     base;
-  const dispatch = async (path, body, manage = false) => {
+  const dispatch = async (path, body, manage = false, origin) => {
     const options = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(origin ? { Origin: origin } : {}),
         ...(manage ? { Authorization: admin } : {}),
       },
       body,
@@ -309,6 +315,7 @@ export async function verifyIndependentAvailability(page, dir) {
       : await runtime.dispatchFetch("https://office.test" + path, options);
     return {
       status: result.status,
+      allowed: result.headers.get("access-control-allow-origin"),
       body: await result.json().catch(() => ({})),
     };
   };
@@ -323,6 +330,42 @@ export async function verifyIndependentAvailability(page, dir) {
   const notes = (key, mode) =>
     page.evaluate(([key, mode]) => window.testNotes(key, mode), [key, mode]);
   async function verify(key) {
+    const verifier = await crypto.subtle.importKey(
+      "raw",
+      Buffer.from(key, "hex"),
+      "Ed25519",
+      false,
+      ["verify"],
+    );
+    for (const origin of [...origins, origins[0] + ".invalid"]) {
+      const client = Buffer.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+      ).toString("hex");
+      const response = await dispatch(
+        "/v1/identity",
+        JSON.stringify({ client }),
+        false,
+        origin,
+      );
+      if (origins.includes(origin)) {
+        assert.equal(response.status, 200);
+        assert.equal(response.allowed, origin);
+        assert.ok(
+          await crypto.subtle.verify(
+            "Ed25519",
+            verifier,
+            Buffer.from(response.body.signature, "hex"),
+            Buffer.from("mesh-talk-public-office-identity-v1\n" + client),
+          ),
+        );
+      } else {
+        assert.equal(response.status, 403);
+        assert.equal(response.allowed, null);
+      }
+    }
+    console.log(
+      "Verified both hosted PWA origins and exclusion of an unrelated origin",
+    );
     const stored = await notes(key, "write");
     assert.equal(stored.exposed, false);
     assert.equal(stored.status, 200);
@@ -427,7 +470,7 @@ export async function verifyIndependentAvailability(page, dir) {
           "--office-http-grants",
           grants,
           "--pwa-origin",
-          "https://presence.invalid",
+          origins.join(","),
           ...(profile === "public" ? ["--office-http-public"] : []),
         ],
         { stdio: ["ignore", "ignore", "inherit"] },
