@@ -119,7 +119,7 @@ The drawing shows ownership and dependencies, not a requirement that every messa
 
 ### Glossary
 
-The [canonical domain glossary](../GLOSSARY.md) defines identity, conversations,
+The [canonical domain glossary](glossary.md) defines identity, conversations,
 network availability, acceptance and delivery. Use its terms here rather than
 maintaining a second set of definitions. [DDD conventions](architecture/domain-design.md)
 explain overloaded code identifiers and translation rules.
@@ -937,7 +937,7 @@ Alternatively, `--relay-network` plus `--relay-membership` enables automatic dis
 
 The versioned public manifest provides enrollment, listing and whole-identity revocation, with serialized edits. Changes take effect after restarting each affected relay. Identity rotation requires verified replacement enrollment and removal of the old identity. Revocation cannot erase copies a previously trusted operator already obtained.
 
-See [federation operations](network/post-office-federation.md), [deployment](../specifications/deployment_guide.md), [macOS service](network/post-office-macos-service.md), [Windows service](network/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
+See [federation operations](network/post-office-federation.md), [deployment](operations/deployment-guide.md), [macOS service](operations/post-office-macos-service.md), [Windows service](operations/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
 
 ### Tailscale link shapes and application participation
 
@@ -1821,7 +1821,7 @@ requiring an upgrade, even while the older supported domains continue.
 
 ### Device-local reception source
 
-[Reception source](../GLOSSARY.md#acceptance-and-delivery) names the authenticated
+[Reception source](glossary.md#acceptance-and-delivery) names the authenticated
 application peer at the first retained ingress, independently of live versus
 catch-up timing. The message footer distinguishes the sender account, another
 member, a post office and a linked device. A routed connection pinned to a member

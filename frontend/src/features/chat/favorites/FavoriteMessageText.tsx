@@ -1,7 +1,7 @@
 import { usePacks } from "@/store/packs";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { useTranslation } from "react-i18next";
-import { StickerThumb } from "../StickerThumb";
+import { StickerThumb } from "../stickers/StickerThumb";
 export function FavoriteMessageText({
   text,
   sticker,

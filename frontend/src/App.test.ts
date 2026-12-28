@@ -95,7 +95,7 @@ vi.mock("@/features/auth/SensitiveVerificationDialog", () => ({
   SensitiveVerificationDialog: () => null,
 }));
 vi.mock("@/components/WindowControls", () => ({ WindowControls: () => null }));
-vi.mock("@/lib/linkedAppearance", () => ({
+vi.mock("@/lib/linkedDevices/appearance", () => ({
   startLinkedAppearance: () => () => {},
 }));
 vi.mock("@/lib/initialPresentation", async (original) => {

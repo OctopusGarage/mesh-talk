@@ -85,4 +85,4 @@ directly from the author.
 
 ## Further reference
 
-[Network troubleshooting](https://github.com/OctopusGarage/mesh-talk/blob/main/specifications/troubleshooting_guide.md)
+[Network troubleshooting](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/troubleshooting-guide.md)

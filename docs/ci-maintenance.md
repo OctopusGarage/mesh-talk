@@ -13,7 +13,7 @@ introduce another workflow, command catalog or acceptance policy.
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
 | Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](development/documentation-guidelines.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -69,8 +69,10 @@ and metadata by immutable artifact ID. The collector checks each receipt against
 the latest execution of its default shard or Linux ignored cohort and requires
 that execution to have succeeded. GitHub copies unchanged jobs into a partial
 rerun with new job IDs. Match their runner ID and execution interval to the
-original attempt that uploaded the receipt. The collector retrieves up to 100
-jobs per page. It retries the paginated lookup and resolution up to three times,
+original attempt that uploaded the receipt. The Linux and macOS collectors
+fetch all attempts in pages of 50 jobs. Larger pages can time out on runs with
+many attempts. Reject incomplete responses even when every shard appears in
+the pages received. Each collector tries the full lookup up to three times,
 waiting 5 and 10 seconds between tries, and exports execution attempts only after
 validating the complete response. If the one-day binary artifact has expired,
 rerun the corresponding archive producer and its dependents.
@@ -214,7 +216,7 @@ existing validation plan before publication. A syntax pass or a hand-picked
 filename sample cannot detect stale semantic routing expectations; cheap PR
 checks do not certify those tests passed.
 
-The frontend precheck reads the target from `codecov.yml`, includes partially
+The frontend precheck reads the target from `.github/codecov.yml`, includes partially
 covered branches in the uncovered denominator and rejects omitted changed files.
 Exercise report readers against actual producer output as well as small fixtures;
 negative V8 branch counts remain uncovered rather than invalidating the report.
@@ -482,7 +484,7 @@ When no supported installer exists, keep download logic in its owning script.
 Use the provider's supported asset API, bound transport attempts, verify the
 reviewed digest before extraction and preserve the scanner's exit status.
 Integrity failures must not trigger another source or unverified execution; see
-the [Gitleaks owner](../scripts/ci-gitleaks.sh) and its behavioral controls.
+the [Gitleaks owner](../scripts/ci/gitleaks.sh) and its behavioral controls.
 Classify generic-key matches against their actual source expression before
 adding an exception. The [scanner configuration](../.gitleaks.toml) combines an
 exact fixture path and exact public-field expression with `AND`; the same value
@@ -728,7 +730,7 @@ path-wide exclusions. The pinned scanner checks the same synthetic credential se
 in production, test, documentation, specification and Cargo lockfile paths.
 Since the default scanner excludes npm lockfile paths, the same job also scans
 Cargo and npm lockfile patches through stdin, including deleted files.
-Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+Use `bash scripts/ci/gitleaks.sh --local` with the installed scanner to run both
 history checks. Revoke confirmed credentials before coordinating any history
 cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan

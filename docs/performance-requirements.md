@@ -826,7 +826,7 @@ Repeat with a reordered event and verify that it arrives.
 
 Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
-[24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
+[24-page regression](../frontend/src/lib/linkedDevices/readReceipts.test.ts), a
 repeat wake with unchanged content needs one page. Changed or incomplete
 domains still require traversal. This bounds IPC calls on a hit. Measure
 physical reads independently on the installed app.

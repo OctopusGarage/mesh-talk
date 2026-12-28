@@ -330,7 +330,7 @@ export async function runArchivedBackend(directory, output, options = {}) {
     if (!options.fixtureRuntime && !options.skipPwaScenarios) {
       const env = plan[0].env;
       for (const [name, script] of [
-        ["pwa-custody", "scripts/e2e-pwa-enrollment.mjs"],
+        ["pwa-custody", "scripts/e2e/pwa-enrollment.mjs"],
         ["pwa-office-upstream", "scripts/validation/pwa-office-upstream.mjs"],
       ]) {
         const result = await runCargo(name, {

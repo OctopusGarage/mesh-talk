@@ -14,7 +14,6 @@ on:
       - "Cargo.lock"
       - "docs/help/**"
       - "docs/**/*.md"
-      - "specifications/*.md"
       - "SECURITY.md"
       - "tools/help/**"
       - "Cargo.toml"

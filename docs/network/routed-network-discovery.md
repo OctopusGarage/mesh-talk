@@ -105,7 +105,7 @@ message state. A configured federation seed whose IP actually changes may need
 its explicit endpoint updated if neither LAN discovery nor another retained route
 can find that identity.
 
-`scripts/e2e-network-handoff.py` moves disposable Linux container interfaces between
+`scripts/e2e/network-handoff.py` moves disposable Linux container interfaces between
 two real Docker bridge networks without restarting the node processes or manually
 probing/rescanning. It checks queued/new messages, duplicate-free history and
 recipient-authenticated receipt convergence in both directions of the handoff,
@@ -118,7 +118,7 @@ WebView latency measurement. Build Linux `mesh-talk-node` and the
 `network-acceptance` example with `fast-test-kdf` into a Docker volume, then run:
 
 ```bash
-python3 scripts/e2e-network-handoff.py --image <linux-runtime-image> \
+python3 scripts/e2e/network-handoff.py --image <linux-runtime-image> \
   --binaries-volume <docker-volume> --binaries-subdir <directory-containing-binaries>
 ```
 
@@ -156,7 +156,7 @@ endpoints, not all machines on their neighboring LANs. Tailscale-only and
 EasyTier-only devices still need a shared permitted route or a separately
 configured Mesh Talk relay topology.
 
-Use `scripts/e2e-easytier-macos.py` for opt-in two-Mac acceptance of automatic
+Use `scripts/e2e/easytier-macos.py` for opt-in two-Mac acceptance of automatic
 inventory discovery and bidirectional encrypted DM/group/file exchange. This
 scenario does not establish WebRTC media, every operating system, or internet
 NAT/relay behavior. Record exact source and observations in the PR or CI artifacts;
@@ -239,11 +239,11 @@ cannot provide it. Transport/custody success is not recipient confirmation.
 
 ## Two-Mac tailnet test and other focused checks
 
-The opt-in `scripts/e2e-tailnet-macos.py <ssh-host>` rig checks direct signed
+The opt-in `scripts/e2e/tailnet-macos.py <ssh-host>` rig checks direct signed
 routed discovery, bidirectional encrypted DMs and consented file SHA-256 over an
 existing two-Mac tailnet. Its header owns build prerequisites and cleanup.
-`scripts/e2e-four-machine-tailnet.py` separately supports federation modes;
-`scripts/e2e-federation-recovery.py` tests an actual surviving alternate chain and
+`scripts/e2e/four-machine-tailnet.py` separately supports federation modes;
+`scripts/e2e/federation-recovery.py` tests an actual surviving alternate chain and
 partition recovery. [Script entry points](../../scripts/README.md) distinguishes
 these scenarios.
 

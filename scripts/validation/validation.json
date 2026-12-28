@@ -186,22 +186,22 @@
     {
       "id": "post-office-service-installers",
       "paths": [
-        "scripts/install-post-office-macos.sh",
-        "scripts/install-post-office-turn.py",
-        "scripts/install-post-office-windows.ps1",
+        "services/native-post-office/install-post-office-macos.sh",
+        "services/native-post-office/install-post-office-turn.py",
+        "services/native-post-office/install-post-office-windows.ps1",
         "scripts/diagnostics/post-office-installer.test.mjs",
-        "docs/network/post-office-macos-service.md",
-        "docs/network/post-office-windows-service.md",
-        "scripts/e2e-four-machine-tailnet.py",
-        "scripts/e2e-post-office-lan.py",
-        "docker/post-office/Dockerfile",
-        "scripts/e2e-network-handoff.py",
+        "docs/operations/post-office-macos-service.md",
+        "docs/operations/post-office-windows-service.md",
+        "scripts/e2e/four-machine-tailnet.py",
+        "scripts/e2e/post-office-lan.py",
+        "services/native-post-office/container/",
+        "scripts/e2e/network-handoff.py",
         "scripts/README.md"
       ],
       "node": ["scripts/diagnostics/post-office-installer.test.mjs"],
       "escalation": [
         "Run the four-machine tailnet test with temporary mutual pins and with installed relays. Require all 12 directed DMs, group delivery from each site and consented file hashes in both modes.",
-        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/network/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
+        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/operations/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
       ]
     },
     {
@@ -290,7 +290,7 @@
           },
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
+            "reference": "docs/features/customization-packs.md#built-in-defaults-on-macos"
           },
           {
             "name": "Stable and Nightly share a download-first layout, retain exact-version changes and separate optional operator instructions. Check the current curated entry for ordered categories and replay historical notes without rewriting them.",
@@ -362,6 +362,7 @@
     {
       "id": "validation-tooling",
       "paths": [
+        ".claude/commands/dev.md",
         ".claude/agents/e2e-runner.md",
         "scripts/validation/affected.mjs",
         "scripts/validation/changed.mjs",
@@ -377,7 +378,7 @@
         "scripts/validation/browser.mjs",
         "Makefile",
         "AGENTS.md",
-        "CONTRIBUTING.md",
+        ".github/CONTRIBUTING.md",
         "scripts/diagnostics/affected-plan.test.mjs",
         "scripts/diagnostics/changed-validation.test.mjs",
         "scripts/diagnostics/test-fixtures/tool-versions.mjs",
@@ -422,7 +423,8 @@
         ".github/pull_request_template.md",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
         "docs/evals/validation-velocity-ai-eval-suite.json",
-        "scripts/patch-coverage.mjs",
+        ".github/codecov.yml",
+        "scripts/validation/patch-coverage.mjs",
         "scripts/diagnostics/patch-coverage.test.mjs"
       ],
       "node": [
@@ -464,7 +466,7 @@
           },
           {
             "name": "Documented source setup fetches locked dependencies without compiling ungenerated frontend resources; desktop development and packaging use the installed local Tauri CLI without relying on an ambient Cargo subcommand.",
-            "reference": "specifications/deployment_guide.md#gui-version-deployment"
+            "reference": "docs/operations/deployment-guide.md#gui-version-deployment"
           },
           {
             "name": "Preserve command status only after verified owned-scope retirement; persist lease retirement requirements before detached admission, and never recover unknown ownership from PID death alone. Cancellation and unverifiable cleanup cannot admit later work or create successful reusable evidence.",
@@ -496,6 +498,7 @@
     {
       "id": "repository-hygiene",
       "paths": [
+        ".github/CODE_OF_CONDUCT.md",
         ".gitattributes",
         ".gitignore",
         "hooks/pre-commit",
@@ -513,7 +516,7 @@
     {
       "id": "pr-preparation",
       "paths": [
-        "specifications/git_standards.md",
+        "docs/development/git-workflow.md",
         "scripts/prepare-pr.sh",
         "scripts/create-pr.sh",
         "scripts/pr-preflight.sh",
@@ -591,6 +594,7 @@
         ]
       },
       "paths": [
+        ".github/renovate.json",
         "_typos.toml",
         "scripts/ai-eval-smoke.sh",
         "scripts/check-health.sh",
@@ -648,7 +652,8 @@
         "scripts/ci/codeql-results.mjs",
         "scripts/diagnostics/codeql-results.test.mjs",
         ".github/workflows/gitleaks.yml",
-        "scripts/ci-gitleaks.sh",
+        "scripts/ci/gitleaks.sh",
+        "scripts/ci/shellcheck.sh",
         "scripts/diagnostics/ci-gitleaks.test.mjs",
         ".github/workflows/dependency-review.yml",
         "scripts/ci/collect-ui-coverage.mjs",
@@ -764,6 +769,7 @@
       ],
       "consumers": ["release-publication"],
       "escalation": [
+        "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Verify Linux crash diagnostics have both pinned Cargo tools on fresh and reused runs. Main frontend coverage requires a verified unit and browser pair or fresh execution of both producers. Validate both uploads and candidate checks independently.",
         "Require full candidate and first-pass job proof for every reused Rust platform, including shared frontend build, syntax and upload, separate Linux static checks, and exact execution intervals across retries. Verify the real dispatch run file independently of the GitHub event payload.",
@@ -795,7 +801,10 @@
     {
       "id": "public-help",
       "paths": [
-        "PROJECT.md",
+        "docs/operations/",
+        "docs/features/customization-packs.md",
+        "specifications/platform_permissions.md",
+        "specifications/troubleshooting_guide.md",
         "docs/evals/prompts/blog-review.md",
         "tools/help/",
         "docs/help/",
@@ -841,7 +850,7 @@
         "docs/evals/product-regression-suite.json",
         "scripts/validation/pwa-mobile.mjs",
         "scripts/validation/pwa-shell.mjs",
-        "scripts/e2e-pwa-enrollment.mjs",
+        "scripts/e2e/pwa-enrollment.mjs",
         "scripts/validation/pwa-office-fixture.mjs",
         "scripts/validation/pwa-native-office-fixture.mjs",
         "docs/evals/person-presence-ai-eval-suite.json",

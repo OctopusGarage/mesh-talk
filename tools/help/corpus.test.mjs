@@ -7,6 +7,20 @@ import { loadHelp, repositoryRoot } from "./load.mjs";
 import { buildHelp } from "./build.mjs";
 import { escapeHtml, renderMarkdown } from "./render.mjs";
 
+test("guide links shipped in older desktop help still reach the current guides", async () => {
+  for (const [legacy, current] of [
+    ["platform_permissions", "platform-permissions"],
+    ["troubleshooting_guide", "troubleshooting-guide"],
+  ]) {
+    const folder = join(repositoryRoot, "specifications");
+    const pointer = await readFile(join(folder, legacy + ".md"), "utf8");
+    const target = "../docs/operations/" + current + ".md";
+    assert.ok(pointer.includes("](" + target + ")"), legacy);
+    const guide = await readFile(join(folder, target), "utf8");
+    assert.match(guide, /^# /);
+  }
+});
+
 test("authored help links remain clickable in the shared article renderer", async () => {
   const { topics } = await loadHelp();
   for (const { id, body } of topics) {

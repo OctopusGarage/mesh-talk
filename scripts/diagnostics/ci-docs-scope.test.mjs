@@ -176,7 +176,11 @@ for (const file of [
   "docs/quality-gates.md",
   "docs/testing-feedback-loop.md",
   "docs/ai-coding-reliability.md",
-  "docs/DOCUMENTATION_GUIDELINES.md",
+  "docs/implementation-status.md",
+  "docs/development/documentation-guidelines.md",
+  "docs/development/conventions.md",
+  "docs/development/completion-criteria.md",
+  "docs/development/testing-guidelines.md",
   "docs/.hidden.md",
   "docs/a\nb.md",
 ])
@@ -392,11 +396,16 @@ test("invalid payload and failed Git execution reject", async (t) => {
   );
   await assert.rejects(resolve({ ...f, root: tmpdir() }));
 });
-for (const guide of ["docs/updates.md", "docs/post-office-release.md"]) {
-  test(`release input ${guide} selects full CI scope`, async (t) => {
-    const f = await fixture(t, async (root) =>
-      writeFile(path.join(root, guide), "changed"),
-    );
+for (const guide of [
+  "docs/updates.md",
+  "docs/post-office-release.md",
+  "docs/operations/troubleshooting-guide.md",
+]) {
+  test(`published input ${guide} selects full CI scope`, async (t) => {
+    const f = await fixture(t, async (root) => {
+      await mkdir(path.dirname(path.join(root, guide)), { recursive: true });
+      await writeFile(path.join(root, guide), "changed");
+    });
     for (const file of contractFiles)
       await copyFile(path.join(repository, file), path.join(f.root, file));
     assert.equal((await resolve(f)).full, true);

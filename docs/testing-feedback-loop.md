@@ -1346,7 +1346,7 @@ peers. The test-local `capture_account_sync_before_cleanup` owns that observatio
 boundary while still awaiting all caller-owned cleanup before the assertion.
 Never clear errors or wait for them to disappear. Validate the captured statuses
 with the unchanged no-document-error predicate; diagnostics follow the
-[sensitive diagnostic rules](../specifications/development_conventions.md#sensitive-diagnostics).
+[sensitive diagnostic rules](development/conventions.md#sensitive-diagnostics).
 `account_fixture_health_snapshot_precedes_real_peer_shutdown` runs one pulling
 account worker against a real inbound peer. Hold the authenticated Draft response
 and require the client's matching SessionReady before the snapshot. Closing the
@@ -2714,10 +2714,10 @@ host is not a protocol pass. Windows fixtures, working directories, profiles and
 temporary files belong on drive D. No installed relay or network service needs
 to be stopped.
 
-- `scripts/e2e-routed-sibling.py`: build `network-acceptance` for arm64 and Intel
+- `scripts/e2e/routed-sibling.py`: build `network-acceptance` for arm64 and Intel
   macOS, then exercise real SDK pairing, restart, history sharing off/on and
   continued catch-up across mac2015 and mac-mini.
-- `scripts/e2e-federation-recovery.py`: build `mesh-talk-node` for arm64 macOS,
+- `scripts/e2e/federation-recovery.py`: build `mesh-talk-node` for arm64 macOS,
   Intel macOS and Windows GNU, plus the arm64 `network-acceptance` example.
   Exercise preferred-relay outage, a surviving three-relay route, consented file
   delivery with sender restart and SHA-256, and bridge partition/recovery.

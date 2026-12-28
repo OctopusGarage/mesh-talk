@@ -95,7 +95,7 @@ else
     node scripts/validation/standards.mjs
     echo "Fast PR creation: full platform, browser and native checks run in CI. Merge only after CI passes."
 fi
-node scripts/patch-coverage.mjs --pre-pr "$base_ref"
+node scripts/validation/patch-coverage.mjs --pre-pr "$base_ref"
 if [ "$(git rev-parse HEAD)" != "$candidate" ] || [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse --verify "$base_ref")" != "$base_sha" ]; then
     echo "The candidate or comparison base changed during PR checks. Retry with the committed revision." >&2
     exit 1
