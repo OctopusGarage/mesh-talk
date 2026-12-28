@@ -5078,7 +5078,11 @@ threshold waiver. The [CI maintenance owner](ci-maintenance.md#synchronizing-an-
 For result reuse, trace the tools called by every retained diagnostic and
 collector on both the fresh and reused paths. Compare coverage inputs per
 producer before comparing percentages. Exercise missing and malformed inputs
-and require fresh execution when evidence cannot be verified. The
+and require fresh execution when evidence cannot be verified. For paginated
+job history, exercise later pages and reject a truncated history even if each
+required job appears once. A later page can change which attempt is authoritative.
+The [archive tests](../scripts/diagnostics/windows-coverage.test.mjs) cover
+this check for Linux and macOS. The
 [workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
 [coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
 cover these dependencies.

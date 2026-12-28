@@ -69,8 +69,10 @@ and metadata by immutable artifact ID. The collector checks each receipt against
 the latest execution of its default shard or Linux ignored cohort and requires
 that execution to have succeeded. GitHub copies unchanged jobs into a partial
 rerun with new job IDs. Match their runner ID and execution interval to the
-original attempt that uploaded the receipt. The collector retrieves up to 100
-jobs per page. It retries the paginated lookup and resolution up to three times,
+original attempt that uploaded the receipt. The Linux and macOS collectors
+fetch all attempts in pages of 50 jobs. Larger pages can time out on runs with
+many attempts. Reject incomplete responses even when every shard appears in
+the pages received. Each collector tries the full lookup up to three times,
 waiting 5 and 10 seconds between tries, and exports execution attempts only after
 validating the complete response. If the one-day binary artifact has expired,
 rerun the corresponding archive producer and its dependents.

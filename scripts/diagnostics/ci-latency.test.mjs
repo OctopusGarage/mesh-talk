@@ -1270,6 +1270,9 @@ test("Linux archive consumers bind tools, binaries, metadata and receipts to the
   assert.ok(consumer.includes("MESH_LINUX_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}"));
   assert.ok(aggregate.includes("artifact-ids: ${{ needs.checks.outputs.metadataId }}"));
   assert.ok(aggregate.includes("ARCHIVE_PLATFORM: linux"));
+  const lookup = step(aggregate, "Resolve successful Linux execution attempts on partial reruns");
+  assert.ok(lookup.includes("run: &resolve_archive_attempts"));
+  assert.match(lookup, /gh api --paginate --slurp "[^"]+\/jobs\?filter=all&per_page=50"/u);
   for (const role of ["SHARD_1", "SHARD_2", "IGNORED"]) {
     assert.ok(aggregate.includes(`env.MESH_LINUX_${role}_ATTEMPT || github.run_attempt`));
   }

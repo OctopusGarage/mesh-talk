@@ -1299,7 +1299,9 @@ position. See [inline media](architecture/module-boundaries.md#inline-media-pres
 Allow one provider-confirmed retry of an interrupted Windows workspace shard
 or ASan archive producer. Require a current open PR and preserve the complete
 evidence chain and original failure. Keep main recovery manual and investigate
-test failures directly. See [CI maintenance](ci-maintenance.md).
+test failures directly. For partial reruns, fetch smaller pages of job history
+to keep long runs readable while retaining all attempts for verification.
+See [CI maintenance](ci-maintenance.md).
 
 ## Protect shared-route audio keys beyond the lifetime of signaling
 

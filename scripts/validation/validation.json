@@ -757,6 +757,7 @@
       ],
       "consumers": ["release-publication"],
       "escalation": [
+        "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Verify Linux crash diagnostics have both pinned Cargo tools on fresh and reused runs. Main frontend coverage requires a verified unit and browser pair or fresh execution of both producers. Validate both uploads and candidate checks independently.",
         "Require full candidate and first-pass job proof for every reused Rust platform, including shared frontend build, syntax and upload, separate Linux static checks, and exact execution intervals across retries. Verify the real dispatch run file independently of the GitHub event payload.",
