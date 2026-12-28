@@ -3167,6 +3167,12 @@ separately. These best-effort totals include repeated IDs and omit blocked
 observer updates. They carry no mailbox or event identifiers and measure
 neither payload reads nor physical bytes.
 
+In the same opt-in summary, `history_probe_repeats` counts a repeat only
+when the relay, mailbox and wrapper all match the last observation in
+one of 1,024 runtime slots. All three contribute to slot selection.
+Collisions and contention can hide repeats. The cumulative count includes
+legitimate retries. No tuple is written to the log or to persistent storage.
+
 The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
 and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;

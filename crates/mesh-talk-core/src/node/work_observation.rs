@@ -553,8 +553,15 @@ impl Node {
             if churn.custody_slots.is_empty() {
                 churn.custody_slots.resize(SLOTS, None);
             }
-            let id = outer.as_bytes();
-            let index = usize::from(u16::from_be_bytes([id[0], id[1]])) % SLOTS;
+            // One wrapper can alternate between offices or mailboxes. Index
+            // all three components so this does not force a collision. Only
+            // exact tuple equality below counts a repeat.
+            let prefix = |bytes: &[u8; 32]| u16::from_be_bytes([bytes[0], bytes[1]]);
+            let index = usize::from(
+                prefix(outer.as_bytes())
+                    ^ prefix(mailbox.as_bytes()).rotate_left(5)
+                    ^ prefix(&relay).rotate_left(10),
+            ) % SLOTS;
             let key = (relay, mailbox, outer);
             if churn.custody_slots[index].replace(key) == Some(key) {
                 churn.custody_repeats = churn.custody_repeats.saturating_add(1);
@@ -1016,6 +1023,17 @@ mod tests {
         node.observe_mailbox_work(reason::RECEIVE_DRAIN_START, None);
         node.observe_retained_hits(RetainedOrigin::SessionExpired, 16);
         node.observe_retained_hits(RetainedOrigin::Retry, 1);
+        let outer = EventId::new([5; 32]);
+        let mailbox = ConversationId::new([3; 32]);
+        for _ in 0..2 {
+            node.observe_history_custody_probe([1; 32], mailbox, outer, false);
+            node.observe_history_custody_probe([2; 32], mailbox, outer, false);
+            node.observe_history_custody_probe([1; 32], ConversationId::new([4; 32]), outer, false);
+        }
+        // Same slot, different key. A collision must never invent a repeat.
+        let mut collision = [1; 32];
+        collision[31] = 2;
+        node.observe_history_custody_probe(collision, mailbox, outer, false);
         let capture = OwnerCapture(Mutex::new(Vec::new()));
         let held = node.log.lock().unwrap();
         node.observe_order_work_with_logger(&capture);
@@ -1035,6 +1053,7 @@ mod tests {
         );
         assert!(receive.contains("age_ms="));
         assert!(receive.contains("retained_by_origin=[0, 16, 0, 0, 0, 0, 0, 0, 0, 1]"));
+        assert!(receive.contains(" history_probe_repeats=3 "));
         assert!(
             rows.iter().any(|row| row.contains("skipped=owner_busy")),
             "busy diagnostic skip is explicit"
