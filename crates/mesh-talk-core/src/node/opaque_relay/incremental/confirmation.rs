@@ -10,22 +10,6 @@ struct ConfirmationLookup {
     unselected: bool,
 }
 
-// Keep admission owned until cancellation cleanup finishes, independent of the
-// caller progress's drop order. Only ready views created for this lookup retire;
-// partial preparation and preexisting uploads retain their normal protection.
-struct ReadyConfirmationView {
-    lease: Lease,
-    retire: bool,
-}
-impl Drop for ReadyConfirmationView {
-    fn drop(&mut self) {
-        if self.retire {
-            let retired = self.lease.0.lock().expect("upload entry").view.take();
-            drop(retired);
-        }
-    }
-}
-
 impl Node {
     fn validate_opaque_confirmation_source(
         &self,
@@ -78,7 +62,7 @@ impl Node {
                 .expect("upload entry")
                 .view
                 .is_none();
-        let mut cleanup = ReadyConfirmationView {
+        let mut cleanup = TransientReadyView {
             lease: state(p).lease.retain(),
             retire: false,
         };

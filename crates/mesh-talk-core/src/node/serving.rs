@@ -584,7 +584,7 @@ impl Node {
     pub(in crate::node) async fn observe_profile_relay(
         &self,
         recipient: &crate::identity::device::PublicIdentity,
-        conv: ConversationId,
+        prepared: super::profile_io::PreparedProfile,
         history: &super::opaque_relay::ControlHistoryBudget,
     ) -> Result<
         (
@@ -593,9 +593,9 @@ impl Node {
         ),
         SessionError,
     > {
-        let targets = self.published_office_targets(recipient, conv);
+        let targets = self.published_office_targets(recipient, prepared.conversation);
         let (_, observation, proofs) = self
-            .replicate_profile_observing(conv, targets, history)
+            .replicate_profile_observing(prepared, targets, history)
             .await?;
         Ok((observation, proofs))
     }
@@ -638,7 +638,7 @@ impl Node {
 
     pub(in crate::node) async fn replicate_profile_observing(
         &self,
-        conv: ConversationId,
+        prepared: super::profile_io::PreparedProfile,
         targets: Vec<crate::identity::device::PublicIdentity>,
         history: &super::opaque_relay::ControlHistoryBudget,
     ) -> Result<
@@ -650,12 +650,13 @@ impl Node {
         SessionError,
     > {
         use super::opaque_relay::RoundObservation;
+        let contact = prepared.contact.as_ref().filter(|_| targets.len() == 1);
         self.replicate_publication(
-            conv,
+            prepared.conversation,
             targets,
             None,
             None,
-            RoundObservation::Publication(history),
+            RoundObservation::Publication(history, contact),
         )
         .await
     }
@@ -685,7 +686,7 @@ impl Node {
         };
         let history = match mode {
             RoundObservation::ControlReplay(r) => Some(&r.history),
-            RoundObservation::Publication(history) => Some(history),
+            RoundObservation::Publication(history, _) => Some(history),
             _ => None,
         };
         let throttled = || history.is_some_and(|budget| budget.blocked());
@@ -740,8 +741,8 @@ impl Node {
                     quiet = false;
                     continue;
                 }
-                let result = if let RoundObservation::Publication(budget) = mode {
-                    self.observe_history_publication(&mut channel, recipient, conv, budget)
+                let result = if matches!(mode, RoundObservation::Publication(..)) {
+                    self.observe_history_publication(&mut channel, recipient, conv, mode)
                         .await
                         .map(|(events, observation, proofs)| (events, observation, proofs, false))
                 } else {

@@ -497,7 +497,7 @@ impl Node {
             // publication still selects identities, but has no quiet-proof
             // consumer unless the profile publisher requested observation.
             if p.intent == MailboxIntent::Duplex
-                || matches!(observe, RoundObservation::Publication(_))
+                || matches!(observe, RoundObservation::Publication(..))
             {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }

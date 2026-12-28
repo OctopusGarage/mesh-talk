@@ -486,6 +486,19 @@ Compare the sparse budget cursor counters with
 admission counts, keeping distinct units for selections and probes.
 The allowance bounds bursts. Long DM catch-up can span several windows.
 
+For contact profile publication into a larger ready DM with no active
+continuation, sample at most three selected IDs for a card and avatar,
+four with a status or clear. Charge the sample and any extra target
+lookups together, at most seven IDs per mailbox. Only two or three
+profile records may reach wrapper dispatch in this path. Segmented
+wrappers still pay for each part. Retain IDs only with the existing
+per-peer revision. Release temporary views even on cancellation.
+The cold authorization and export preparation cost remains separate.
+`profile_publication_targets_only_current_records_in_both_long_mailboxes`
+checks a 71-message DM and subsequent ordinary catch-up.
+`profile_publication_preserves_older_cursor_without_reporting_false_success`
+checks a 16-row interruption before a profile append.
+
 Only an active history publication can have a window of up to eight
 outstanding exact checks on a host TCP stream. Keep the current page
 and connection budgets. Do not enqueue payloads in the window or retain

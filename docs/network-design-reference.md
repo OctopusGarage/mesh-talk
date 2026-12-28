@@ -3587,6 +3587,17 @@ for modern history work. Preserve the order, receipt and quiet-proof rules
 of both mailbox generations. Return a local refusal to the profile owner
 with its release time. Direct profile delivery retains its own admission.
 
+For a known contact, keep the IDs returned while preparing the current
+signed card, its dependent avatar and any publishable status or clear.
+On a modern mailbox with a larger selection and no active history cursor,
+check those IDs against the recipient's ready export. Deliver just the
+authorized records in dependency order. Each required mailbox must finish
+its own publication or have a matching completion. Leave ordinary DM ranks
+and whole-history receipts untouched. An older interrupted history cut
+can still finish, but its unrelated results cannot settle a newer profile.
+Keep sibling reconciliation, legacy negotiation and missing prerequisites
+on their existing paths.
+
 When the runtime history cache is full, first find an eligible inactive
 owner. If admission would block, leave both hint queues untouched.
 Otherwise claim the incoming scope's completion or continuation before

@@ -3,10 +3,13 @@
 //! holds the handles. Tauri-agnostic — inbound DMs are delivered via an injected
 //! `on_dm` callback, so this is unit-testable without a GUI.
 
+use super::profile_io::PreparedProfile;
 use super::{ParticipantConfig, ParticipantRuntime, PreparedParticipant};
 use crate::discovery::candidates::CandidateSource;
 use crate::discovery::{PeerRecord, Roster};
-use crate::eventlog::{ConversationId, LogError};
+#[cfg(test)]
+use crate::eventlog::ConversationId;
+use crate::eventlog::LogError;
 use crate::identity::account_keystore;
 use crate::identity::device::PublicIdentity;
 use crate::identity::keystore;
@@ -45,7 +48,7 @@ struct ProfilePublication {
     presence_until: Option<std::time::Instant>,
     // A replaced or removed target cannot be settled by an older owned future.
     owner: Arc<()>,
-    conversation: Option<ConversationId>,
+    prepared: Option<PreparedProfile>,
     complete: bool,
     last_attempt: Option<std::time::Instant>,
     failures: u8,
@@ -227,7 +230,7 @@ fn profile_republish_targets<'a>(
                     scope,
                     presence_until,
                     owner: Arc::new(()),
-                    conversation: None,
+                    prepared: None,
                     complete: false,
                     last_attempt: None,
                     failures: 0,
@@ -284,15 +287,15 @@ fn finish_profile_publication(
 fn prepare_profile_publication(
     publication: &mut ProfilePublication,
     now: std::time::Instant,
-    prepare: impl FnOnce() -> Result<Option<ConversationId>, NodeError>,
-) -> Result<Option<ConversationId>, NodeError> {
+    prepare: impl FnOnce() -> Result<Option<PreparedProfile>, NodeError>,
+) -> Result<Option<PreparedProfile>, NodeError> {
     publication.last_attempt = Some(now);
-    if let Some(conversation) = publication.conversation {
-        return Ok(Some(conversation));
+    if let Some(ready) = publication.prepared {
+        return Ok(Some(ready));
     }
-    let conversation = prepare()?;
-    publication.conversation = conversation;
-    Ok(conversation)
+    let ready = prepare()?;
+    publication.prepared = ready;
+    Ok(ready)
 }
 
 fn pending_profile_retry_deadline(
@@ -488,10 +491,10 @@ async fn run_profile_publisher(
             let owner = publication.owner.clone();
             let prepared =
                 prepare_profile_publication(publication, std::time::Instant::now(), || {
-                    node.prepare_current_profile_delivery(peer)
+                    node.prepare_current_profile(peer)
                 });
-            let conversation = match prepared {
-                Ok(Some(conversation)) => conversation,
+            let ready = match prepared {
+                Ok(Some(ready)) => ready,
                 result => {
                     if let Err(error) = result {
                         eprintln!("[profile] publication read failed: {error}");
@@ -512,7 +515,7 @@ async fn run_profile_publisher(
             let attempt = history.new_attempt();
             attempts.push(Box::pin(async move {
                 let complete =
-                    Box::pin(node.deliver_profile_observing(&peer, conversation, &attempt)).await;
+                    Box::pin(node.deliver_profile_observing(&peer, ready, &attempt)).await;
                 (uid, owner, complete)
             }));
         }

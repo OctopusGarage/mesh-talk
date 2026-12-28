@@ -334,7 +334,10 @@ impl ControlHistoryBudget {
 #[derive(Clone, Copy)]
 pub(in crate::node) enum RoundObservation<'a> {
     None,
-    Publication(&'a ControlHistoryBudget),
+    Publication(
+        &'a ControlHistoryBudget,
+        Option<&'a super::profile_io::ContactProfileIds>,
+    ),
     ControlReplay(&'a super::channels::ControlReplayTargets),
     Drain(&'a DrainBudget),
 }
@@ -891,7 +894,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         conversation: ConversationId,
-        history: &ControlHistoryBudget,
+        mode: RoundObservation<'_>,
     ) -> Result<
         (
             Vec<(EventId, EventId)>,
@@ -910,7 +913,7 @@ impl Node {
                 Some(conversation),
                 None,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::Publication(history),
+                mode,
             )
             .await?;
         let observation = if !result.selected.is_empty() {
@@ -1119,7 +1122,7 @@ impl Node {
         if intent == MailboxIntent::HistoryPublication {
             progress.control_history = match observe {
                 RoundObservation::ControlReplay(targets) => Some(targets.history.clone()),
-                RoundObservation::Publication(history) => Some(history.clone()),
+                RoundObservation::Publication(history, _) => Some(history.clone()),
                 _ => None,
             };
         }
@@ -1129,9 +1132,21 @@ impl Node {
             intent == MailboxIntent::HistoryPublication
                 && RelayMailbox::is_federated_id(&progress.mailbox.id())
         });
+        let contact = match observe {
+            RoundObservation::Publication(_, contact) => contact,
+            _ => None,
+        };
+        let federated = RelayMailbox::is_federated_id(&progress.mailbox.id());
+        let current = || {
+            contact.is_none()
+                || (self.privacy.generation.load(Ordering::SeqCst) == privacy
+                    && (!federated
+                        || (self.bridge_directory_allowed()
+                            && self.bridge_generation.load(Ordering::SeqCst) == bridge)))
+        };
         loop {
             let done = self
-                .advance_opaque_mailbox_observing(channel, &mut progress, &|| true, observe)
+                .advance_opaque_mailbox_observing(channel, &mut progress, &current, observe)
                 .await?;
             if let Some(target) = priority.take()
                 && let incremental::Mode::Active(active) = &mut progress.incremental
@@ -1140,6 +1155,23 @@ impl Node {
             }
             if done {
                 break;
+            }
+        }
+        if let Some(ids) = contact
+            && let incremental::Mode::Active(active) = &progress.incremental
+        {
+            if !current() || !channel.io_admitted() || !self.relay_send_allowed(&progress.relay) {
+                return Err(super::session::SessionError::UnexpectedMessage);
+            }
+            // A continuation can finish an older finite DM cut after a new
+            // profile was appended. Preserve its progress without crediting
+            // the new publication for unrelated records.
+            if !active.history_skipped
+                && !ids
+                    .ids()
+                    .all(|id| progress.uploaded.iter().any(|(inner, _)| *inner == id))
+            {
+                return Err(super::session::SessionError::NoProgress);
             }
         }
         let mut confirmed = false;
@@ -1217,7 +1249,7 @@ impl Node {
                 }
             }
         }
-        let local = if matches!(observe, RoundObservation::Publication(_))
+        let local = if matches!(observe, RoundObservation::Publication(..))
             && confirm.is_none()
             && channel.io_admitted()
             && channel.peer_identity() == &progress.relay
@@ -1908,7 +1940,7 @@ mod drain_budget_tests {
         assert_eq!(budget.phase(), DrainPhase::Control);
         assert!(observe.start_preparation(DrainPhase::Control).is_none());
         assert!(
-            RoundObservation::Publication(&Default::default())
+            RoundObservation::Publication(&Default::default(), None)
                 .start_preparation(DrainPhase::Control)
                 .is_none()
         );

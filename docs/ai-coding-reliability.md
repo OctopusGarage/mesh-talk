@@ -1212,6 +1212,13 @@ round cannot earn it. Preserve existing callers' result meaning through an
 additive internal observation, and keep delivery/custody proof independent. The
 same profile publisher controls exercise warm relay publication with unavailable
 direct delivery; mailbox controls retain source-change and relay-reset recovery.
+When work targets a few records inside a shared export, retain the exact
+prepared IDs and require evidence for that set on each destination. Interrupt
+an older cut before appending the targets. Completing the old cut must leave
+the newer request pending. Conversely, completing just the targets must leave
+unrelated history eligible. Exercise both directions with
+`profile_publication_preserves_older_cursor_without_reporting_false_success`
+and `profile_publication_targets_only_current_records_in_both_long_mailboxes`.
 Do not discard a sync error while returning a successful byte count to the
 distribution owner. Whole-history `NoProgress` or local `Store(StaleCursor)` can
 coexist with an exact retained message. A stale source view invalidates the

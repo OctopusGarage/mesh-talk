@@ -4892,6 +4892,8 @@
             "node::serving::post_office_drain_schedule_tests::",
             "profile_publisher_",
             "profile_publication_unchanged_relay_round_uses_quiet_deadline",
+            "profile_publication_targets_only_current_records_in_both_long_mailboxes",
+            "profile_publication_preserves_older_cursor_without_reporting_false_success",
             "profile_publication_quiet_retains_recovery_and_rejects_stale_owner",
             "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
             "healthy_relay_receive_",

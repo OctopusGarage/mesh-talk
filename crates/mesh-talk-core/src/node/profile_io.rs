@@ -50,6 +50,39 @@ enum ProfileTurn {
     Retry,
 }
 
+/// A retry retains only the IDs sealed for this peer and revision. Other
+/// profile shapes continue through ordinary history reconciliation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) struct PreparedProfile {
+    pub conversation: ConversationId,
+    pub contact: Option<ContactProfileIds>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) struct ContactProfileIds {
+    pub pair: [EventId; 2],
+    pub status: Option<EventId>,
+}
+
+impl ContactProfileIds {
+    pub(in crate::node) fn ids(self) -> impl Iterator<Item = EventId> {
+        self.pair.into_iter().chain(self.status)
+    }
+
+    pub(in crate::node) fn len(self) -> usize {
+        self.pair.len() + usize::from(self.status.is_some())
+    }
+}
+
+impl PreparedProfile {
+    pub(in crate::node) fn history(conversation: ConversationId) -> Self {
+        Self {
+            conversation,
+            contact: None,
+        }
+    }
+}
+
 /// Optional sender provenance at the existing local event-allocation owner.
 pub(super) struct LocalProfilePublication<'a> {
     pub required_parent: Option<EventId>,
@@ -254,20 +287,22 @@ impl Node {
     pub(in crate::node) async fn deliver_profile_to(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
     ) -> bool {
-        Box::pin(self.deliver_profile_observing(peer, conv, &Default::default())).await
+        Box::pin(self.deliver_profile_observing(peer, prepared, &Default::default())).await
             == ProfilePublicationOutcome::Complete
     }
 
     // A contact may have more missing history than a single compatibility
     // turn can drain. Send the current signed card and its avatar projection
-    // in order, using only records already sealed for this particular peer.
+    // in order, followed by any prepared status or clear for this peer.
     pub(super) fn contact_profile_records(
         &self,
         peer: &PeerRecord,
-        conv: ConversationId,
-    ) -> Option<[Event; 2]> {
+        prepared: PreparedProfile,
+    ) -> Option<Vec<Event>> {
+        let conv = prepared.conversation;
+        let expected = prepared.contact?;
         if peer.post_office
             || peer.account_id.as_deref()? == self.account_id()
             || conv != dm_conversation_id(&self.identity.public(), &peer.public)
@@ -297,22 +332,41 @@ impl Node {
         };
         let primary = load(&card.encode(), None)?;
         let projection = load(&avatar.encode(), Some(primary.id))?;
-        Some([primary, projection])
+        if [primary.id, projection.id] != expected.pair {
+            return None;
+        }
+        let mut records = vec![primary, projection];
+        if let Some(id) = expected.status {
+            let status = self
+                .profiles
+                .lock()
+                .expect("profiles mutex")
+                .status(&self.account_id())
+                .ok()??;
+            if !self.feature_enabled(super::OptionalFeature::Status)
+                || !status.publishable(super::node::now_millis())
+            {
+                return None;
+            }
+            records.push(load(&status.wire(), None).filter(|event| event.id == id)?);
+        }
+        Some(records)
     }
 
     async fn deliver_current_profile(
         self: &Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
     ) -> Result<(), super::session::SessionError> {
         if peer.post_office {
             return Err(super::session::SessionError::UnexpectedMessage);
         }
         // Failed routes need neither the card nor its sealed projection. Resolve
         // the current pair after dialing, before sending anything on this channel.
+        let conv = prepared.conversation;
         let mut exchange = super::session_pool::SyncExchange::default();
         let (mut channel, origin) = exchange.dial(self, peer).await?;
-        if let Some(records) = self.contact_profile_records(peer, conv) {
+        if let Some(records) = self.contact_profile_records(peer, prepared) {
             for event in &records {
                 if !self.known_account_allowed(&peer.public) {
                     return Err(super::session::SessionError::ResourceUnavailable);
@@ -335,28 +389,27 @@ impl Node {
     pub(in crate::node) async fn deliver_profile_observing(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
         history: &super::opaque_relay::ControlHistoryBudget,
     ) -> ProfilePublicationOutcome {
         let direct = async {
-            let delivered =
-                Box::pin(self.adaptive_control_timeout(
-                    &peer.public,
-                    self.deliver_current_profile(peer, conv),
-                ))
-                .await
-                .is_some_and(|result| result.is_ok());
+            let delivered = Box::pin(self.adaptive_control_timeout(
+                &peer.public,
+                self.deliver_current_profile(peer, prepared),
+            ))
+            .await
+            .is_some_and(|result| result.is_ok());
             if delivered {
                 // Reconciliation can pull a newer sibling profile while pushing
                 // ours. Apply it before recording this publication as complete.
-                self.process_profile_events(conv);
+                self.process_profile_events(prepared.conversation);
             }
             delivered
         };
         let relay = async {
             tokio::time::timeout(
                 super::route_timing::MAX_CONTROL_DEADLINE,
-                self.observe_profile_relay(&peer.public, conv, history),
+                self.observe_profile_relay(&peer.public, prepared, history),
             )
             .await
             .ok()
@@ -1040,10 +1093,7 @@ mod compaction_lease_tests {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
         peer.addr = socket.local_addr().unwrap();
-        let conv = node
-            .prepare_current_profile_delivery(&peer)
-            .unwrap()
-            .unwrap();
+        let prepared = node.prepare_current_profile(&peer).unwrap().unwrap();
         let reads = || {
             node.log
                 .lock()
@@ -1053,11 +1103,11 @@ mod compaction_lease_tests {
                 .body_read_counts()
         };
         let cold = reads();
-        assert!(node.contact_profile_records(&peer, conv).is_some());
+        assert!(node.contact_profile_records(&peer, prepared).is_some());
         let warm = reads();
         assert_eq!(warm.0, cold.0 + 2);
         for _ in 0..3 {
-            assert!(node.deliver_current_profile(&peer, conv).await.is_err());
+            assert!(node.deliver_current_profile(&peer, prepared).await.is_err());
         }
         assert_eq!(reads(), warm, "failed dials must not fetch retained bodies");
     }

@@ -634,6 +634,22 @@ impl UploadEntry {
     }
 }
 struct Lease(UploadEntryOwner);
+
+// Keep admission owned until cancellation cleanup finishes, independent of the
+// caller progress's drop order. Only ready views borrowed for exact targets retire;
+// partial preparation and preexisting uploads retain their normal protection.
+struct TransientReadyView {
+    lease: Lease,
+    retire: bool,
+}
+impl Drop for TransientReadyView {
+    fn drop(&mut self) {
+        if self.retire {
+            let retired = self.lease.0.lock().expect("upload entry").view.take();
+            drop(retired);
+        }
+    }
+}
 impl Lease {
     // Cleanup retains actual admission; dropping the caller cannot admit a new
     // user of this entry before its temporary selection has retired.
@@ -1006,7 +1022,7 @@ pub(super) struct State {
     early_upload: Option<(EventId, EventId)>,
     history_checked: bool,
     history_done: bool,
-    history_skipped: bool,
+    pub(super) history_skipped: bool,
     controls_initially_empty: bool,
     history_ids: VecDeque<(EventId, Option<EventId>)>,
     history_hints: Vec<(EventId, EventId)>,
@@ -1355,15 +1371,19 @@ impl Node {
         let mut retired = retired.into_inner().expect("upload entry");
         let resume = retired.resumable_selection();
         if let Some(upload) = retired.view.take() {
-            let recipient = upload.recipient().clone();
-            let owner = self.sync_store(&recipient);
-            if let Err(error) = owner
-                .lock()
-                .expect("projection")
-                .retain_history_upload_for(upload, resume)
-            {
-                log::debug!("retired history preparation not reusable: {error}");
-            }
+            self.retain_mailbox_selection(upload, resume);
+        }
+    }
+
+    fn retain_mailbox_selection(&self, upload: HistoryUpload, resume: Option<[u8; 16]>) {
+        let recipient = upload.recipient().clone();
+        let owner = self.sync_store(&recipient);
+        if let Err(error) = owner
+            .lock()
+            .expect("projection")
+            .retain_history_upload_for(upload, resume)
+        {
+            log::debug!("retired history preparation not reusable: {error}");
         }
     }
 
@@ -3215,7 +3235,16 @@ impl Node {
         if p.conversation.is_some() {
             observe.check_preparation(local_deadline.take())?;
         }
-        self.incremental_history_step(channel, p, current).await?;
+        let contact = match observe {
+            RoundObservation::Publication(_, contact)
+                if p.intent == MailboxIntent::HistoryPublication =>
+            {
+                contact
+            }
+            _ => None,
+        };
+        self.incremental_history_step(channel, p, current, contact)
+            .await?;
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
             && state(p).history_done
@@ -3319,6 +3348,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         p: &mut OpaqueMailboxProgress,
         current: &F,
+        contact: Option<&crate::node::profile_io::ContactProfileIds>,
     ) -> Result<(), session::SessionError> {
         let Some(conv) = p.conversation else {
             state_mut(p).history_done = true;
@@ -3327,7 +3357,7 @@ impl Node {
         if !self.upload_permitted(p, current) {
             // A refused continuation must abort its transfer, never settle a
             // partial selection or let a second read hide the first failure.
-            if p.private_file_history_continuation() {
+            if p.private_file_history_continuation() || contact.is_some() {
                 return Err(session::SessionError::UnexpectedMessage);
             }
             state_mut(p).history_done = true;
@@ -3491,7 +3521,7 @@ impl Node {
             return Ok(());
         }
         if state(p).history_ids.is_empty() {
-            let (mut page, dense_page, generation) = {
+            let (mut page, dense_page, generation, profile) = {
                 let owner = self.sync_store(&p.recipient);
                 let store = owner.lock().expect("projection");
                 let mut e = state(p).lease.0.lock().expect("upload entry");
@@ -3526,11 +3556,20 @@ impl Node {
                 // the repository's logical ranks. Skip only a hole-free run of
                 // acknowledged IDs. No selected pair or current custody is implied.
                 let start = previous.map_or(e.rank, |prefix| e.rank.max(prefix.last));
+                // Read one more ID than this publication needs to distinguish a
+                // larger DM from a profile-only history. Preserve live continuations.
+                let profile = contact.filter(|_| {
+                    start < 0
+                        && !e.has_history_cursor()
+                        && e.pending_dispatch.is_none()
+                        && state(p).sparse.is_none()
+                        && state(p).priority_target.is_none()
+                });
                 let mut page = store.history_upload_id_page(
                     e.view.as_ref().expect("upload view"),
                     start,
                     crate::eventlog::sync::network::IdPageBudget {
-                        ids: WRAPPER_PAGE_IDS,
+                        ids: profile.map_or(WRAPPER_PAGE_IDS, |ids| ids.len() + 1),
                         examined: 64,
                     },
                 )?;
@@ -3566,8 +3605,16 @@ impl Node {
                                 as usize,
                         })
                     });
-                (page, dense_page, generation)
+                (page, dense_page, generation, profile)
             };
+            let sampled = profile.filter(|ids| page.ids.len() > ids.len());
+            if let Some(ids) = sampled
+                && self
+                    .try_publish_contact_profile(channel, p, current, *ids, &page.ids)
+                    .await?
+            {
+                return Ok(());
+            }
             // A dense prefix could jump past the requested manifest. For DM
             // dispatch, filter only actual ranks from the new authorized page.
             let manifest = p.private_manifest_target();
@@ -3609,7 +3656,9 @@ impl Node {
                     active.sparse = None;
                 }
             }
-            if let Some(budget) = &p.control_history {
+            if sampled.is_none()
+                && let Some(budget) = &p.control_history
+            {
                 budget.admit(HistoryBatch::Selected(page.ids.len()))?;
             }
             let active = state_mut(p);
@@ -3634,7 +3683,7 @@ impl Node {
                     store.history_upload_contains(view, target)?
                 };
                 if selected {
-                    let cached = self.cached_wrapper_id(p.mailbox.id(), target);
+                    let cached = self.known_upload_wrapper(p.mailbox.id(), target);
                     let result = self
                         .dispatch_history_row(channel, p, target, cached, current)
                         .await?;
@@ -3688,6 +3737,61 @@ impl Node {
         }
         Ok(())
     }
+    /// A prepared profile identifies the work, never its eligibility. Reuse the
+    /// current selection and wrapper transport without acknowledging DM ranks.
+    async fn try_publish_contact_profile<
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    >(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+        profile: crate::node::profile_io::ContactProfileIds,
+        sample: &[EventId],
+    ) -> Result<bool, session::SessionError> {
+        let mut cleanup = TransientReadyView {
+            lease: state(p).lease.retain(),
+            retire: true,
+        };
+        let budget = p.control_history.as_ref().ok_or(LogError::StaleCursor)?;
+        let extra = profile.ids().filter(|id| !sample.contains(id)).count();
+        // One reservation includes the sample, even on a membership miss.
+        budget.admit(HistoryBatch::Selected(sample.len() + extra))?;
+        {
+            let owner = self.sync_store(&p.recipient);
+            let store = owner.lock().expect("projection");
+            let entry = state(p).lease.0.lock().expect("upload entry");
+            let view = entry.view.as_ref().ok_or(LogError::StaleCursor)?;
+            for id in profile.ids() {
+                if !sample.contains(&id) && !store.history_upload_contains(view, id)? {
+                    // Keep the checked page for ordinary reconciliation.
+                    cleanup.retire = false;
+                    return Ok(false);
+                }
+            }
+        }
+        let mut results = Vec::with_capacity(profile.len());
+        for id in profile.ids() {
+            let known = self.known_upload_wrapper(p.mailbox.id(), id);
+            let outer = self
+                .dispatch_history_row(channel, p, id, known, current)
+                .await?
+                .ok_or(LogError::StaleCursor)?;
+            results.push((id, outer));
+        }
+        // All profile records reached this mailbox. Only this request is done. The
+        // upload entry remains incomplete and carries no rank or last row.
+        p.uploaded.extend(results);
+        state_mut(p).history_done = true;
+        let upload = cleanup.lease.0.lock().expect("upload entry").view.take();
+        cleanup.retire = false;
+        if let Some(upload) = upload {
+            self.retain_mailbox_selection(upload, None);
+        }
+        Ok(true)
+    }
+
     fn finish_history_row(
         &self,
         p: &mut OpaqueMailboxProgress,

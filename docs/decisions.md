@@ -82,9 +82,11 @@ Keep journal refills separate from network retries. An already selected
 revision can retry without reopening unrelated local maintenance. Share
 one extra admission across queued and active groups to prevent repeated
 eviction and immediate redispatch when both workers defer.
-The profile publisher also needs its own window because
-its relay fallback can visit DM history. Keep exact custody checks and
-direct sends independent.
+The profile publisher keeps its own window. Carry the prepared contact
+record IDs through retries so a modern relay can check current membership
+and publish them without replaying a long DM. An explicit status clear
+is part of the publication. Only the history owner may advance DM ranks.
+See the [relay contract](network-design-reference.md).
 See [scheduled work](architecture/scheduled-work.md).
 
 ## Scope repeated authorization work to the current step

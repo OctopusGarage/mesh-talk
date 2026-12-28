@@ -3323,7 +3323,7 @@ async fn history_publication_legacy_round_never_qualifies_quiet() {
                 &mut channel,
                 &recipient.public(),
                 conversation,
-                &Default::default(),
+                RoundObservation::Publication(&Default::default(), None),
             )
             .await
             .unwrap();
@@ -3847,7 +3847,7 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
             ControlReplayTargets::new(&budget, std::slice::from_ref(&peer))
         };
         let mode = if matches!(retry, HistoryRetry::Profile) {
-            RoundObservation::Publication(&replay.history)
+            RoundObservation::Publication(&replay.history, None)
         } else {
             RoundObservation::ControlReplay(&replay)
         };
@@ -4297,6 +4297,161 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn profile_publication_targets_only_current_records_in_both_long_mailboxes() {
+    let (_directory, node, remote, conversation, old) = cold_history(71);
+    let peer = node.routing_peer(&remote.public().user_id()).unwrap();
+    node.set_profile_display_name("Publisher").unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let relay = DeviceIdentity::generate();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let history = ControlHistoryBudget::default();
+    let mut previous_status = None;
+    for turn in 0..3 {
+        if turn > 0 {
+            let text = (turn == 1).then(|| crate::node::StatusText {
+                emoji: "☕".into(),
+                preset: None,
+                name: "Coffee".into(),
+                message: String::new(),
+            });
+            node.set_personal_status("Publisher".into(), text).unwrap();
+        }
+        let prepared = node.prepare_current_profile(&peer).unwrap().unwrap();
+        let ids = prepared.contact.unwrap();
+        assert_eq!(ids.len(), if turn == 0 { 2 } else { 3 });
+        if turn != 0 {
+            assert_ne!(ids.status, previous_status);
+        }
+        previous_status = ids.status;
+        let expected: Vec<_> = ids.ids().collect();
+        let direct = node.contact_profile_records(&peer, prepared).unwrap();
+        assert_eq!(
+            direct.iter().map(|record| record.id).collect::<Vec<_>>(),
+            expected
+        );
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let (selected, observation, proofs) = node
+            .observe_history_publication(
+                &mut channel,
+                &peer.public,
+                conversation,
+                RoundObservation::Publication(&history.new_attempt(), Some(&ids)),
+            )
+            .await
+            .unwrap();
+        drop(channel);
+        let (_, probes) = task.await.unwrap();
+        assert_eq!(observation, PublicationObservation::SelectedResults);
+        assert!(proofs.is_empty());
+        assert_eq!(
+            selected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            expected.repeat(2)
+        );
+        assert!(
+            probes
+                .iter()
+                .all(|(_, outer, _)| selected.iter().any(|(_, sent)| outer == sent))
+        );
+        assert!(history.resume_at().is_none());
+    }
+    // Profile delivery did not acknowledge a single ordinary DM rank.
+    for federated in [false, true] {
+        let (_, _, selected) = recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &peer.public,
+            conversation,
+            federated,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+        .await;
+        assert!(selected.iter().any(|(id, _)| Some(*id) == old));
+    }
+}
+
+#[tokio::test]
+async fn profile_publication_preserves_older_cursor_without_reporting_false_success() {
+    let (_directory, node, remote, conversation, _) = cold_history(19);
+    let peer = node.routing_peer(&remote.public().user_id()).unwrap();
+    let relay = DeviceIdentity::generate();
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let partial = ControlHistoryBudget::default();
+    partial
+        .admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT - 16))
+        .unwrap();
+    let mailbox = || RelayMailbox::federated(&node.identity, &peer.public).unwrap();
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    let result = node
+        .opaque_mailbox_round_confirmed_observing(
+            &mut channel,
+            &peer.public,
+            Some(conversation),
+            mailbox(),
+            None,
+            MailboxIntent::HistoryPublication,
+            RoundObservation::Publication(&partial, None),
+        )
+        .await;
+    drop(channel);
+    task.await.unwrap();
+    assert!(partial.refused_at().is_some() && result.is_err());
+    assert_eq!(
+        office
+            .mailbox_delta_page(&mailbox().id(), None, 64)
+            .unwrap()
+            .ids
+            .len(),
+        16
+    );
+    node.set_profile_display_name("Publisher").unwrap();
+    let ready = node.prepare_current_profile(&peer).unwrap().unwrap();
+    let ids = ready.contact.unwrap();
+    for attempt in 0..2 {
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer.public,
+                Some(conversation),
+                mailbox(),
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::Publication(&Default::default(), Some(&ids)),
+            )
+            .await;
+        drop(channel);
+        task.await.unwrap();
+        match result {
+            Ok(round) => {
+                assert!(
+                    ids.ids()
+                        .all(|id| round.selected.iter().any(|(inner, _)| *inner == id))
+                );
+                return;
+            }
+            Err(crate::node::session::SessionError::NoProgress) if attempt == 0 => {}
+            Err(error) => panic!("unexpected profile publication failure: {error:?}"),
+        }
+    }
+    panic!("the current profile must remain publishable after the older cursor finishes");
 }
 
 #[tokio::test]

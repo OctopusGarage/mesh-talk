@@ -14025,13 +14025,15 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
     // confirms both the current card and its linked compatibility projection.
     alice_node.set_profile_display_name("Alice").unwrap();
     let contact = alice_node.routing_peer(&bob_node.user_id()).unwrap();
-    alice_node
-        .prepare_current_profile_delivery(&contact)
+    let prepared = alice_node
+        .prepare_current_profile(&contact)
         .unwrap()
         .unwrap();
-    let records = alice_node.contact_profile_records(&contact, conv).unwrap();
+    let records = alice_node
+        .contact_profile_records(&contact, prepared)
+        .unwrap();
     assert_eq!(records[1].parents, vec![records[0].id]);
-    assert!(alice_node.deliver_profile_to(&contact, conv).await);
+    assert!(alice_node.deliver_profile_to(&contact, prepared).await);
     for record in records {
         assert!(
             bob_node
