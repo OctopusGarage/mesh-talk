@@ -50,12 +50,43 @@ struct CustodyPage {
     verified: std::collections::BTreeSet<([u8; 32], usize)>,
 }
 
+fn custody_holder(holder: &PublicIdentity, post_office: bool) -> String {
+    if post_office {
+        format!("relay:{}", holder.user_id())
+    } else {
+        holder.user_id()
+    }
+}
+
 impl Node {
     #[cfg(test)]
     pub(in crate::node) fn custody_certificate_builds(&self) -> usize {
         CUSTODY_CERTIFICATES.with(std::cell::Cell::get)
     }
 
+    /// Publish or verify the signed head before updating the compatibility
+    /// journal. Neither owner lock crosses the other write or notification.
+    pub(in crate::node) fn publish_and_record_channel_custody(
+        &self,
+        channel: ConversationId,
+        event: EventId,
+        holder: &PublicIdentity,
+        held: bool,
+        post_office: bool,
+    ) -> Result<bool, NodeError> {
+        self.publish_custody_observation(channel, event, holder, held, post_office, None)?;
+        let changed = self
+            .channel_custody
+            .lock()
+            .expect("channel custody mutex")
+            .record_published(event, &custody_holder(holder, post_office), held)?;
+        if changed {
+            self.note_delivery_change();
+        }
+        Ok(changed)
+    }
+
+    #[cfg(test)]
     pub(in crate::node) fn publish_channel_custody(
         &self,
         channel: ConversationId,
@@ -96,11 +127,7 @@ impl Node {
         let key = AccountDocumentKey::ChannelCustody {
             channel: hex::encode(channel.as_bytes()),
             event: hex::encode(event.as_bytes()),
-            holder: if post_office {
-                format!("relay:{}", holder.user_id())
-            } else {
-                holder.user_id()
-            },
+            holder: custody_holder(holder, post_office),
         };
         let holder_certificate = self
             .historical_author(&holder.ed25519_pub)

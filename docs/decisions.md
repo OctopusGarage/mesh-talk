@@ -371,6 +371,10 @@ A complete journal revision with a signed head for every mapped observation
 needs no further projection wake. Continue observing projections while any
 row lacks a scope or complete head. Keep rotating repair independent and
 validate current bytes on live observations. Coverage cannot grant custody.
+The online writer publishes the signed observation before recording the
+same event, holder and role in the compatibility journal. Its revision
+invalidates live readers. Only changes lacking a signed publication can
+restart migration. A holder report cannot fill a missing historical scope.
 See [performance requirements](performance-requirements.md).
 
 ## Keep document locator batches private to account open

@@ -191,6 +191,12 @@ success and replace the lease map on every observation. Never skip a due
 deadline, a failed observation retry or another subscription. An unchanged
 heartbeat cannot postpone repair. Scheduling hints grant no authorization.
 
+The channel custody journal serves two readers. Live replication follows
+every committed change. Account migration starts on open, follows unsigned
+changes and watches membership and event history while mappings are missing.
+An online observation already published its signed head. Preserve migration
+progress and the independent five-minute repair deadline on that write.
+
 Group recovery runs its local reception pass before the peer exchange and
 skips a second pass after a clean peer turn with no applied events. A targeted
 group wake does not reset the failure backoff of the broad repair sweep.

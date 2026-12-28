@@ -3438,6 +3438,11 @@ every source row has a superseding head, keep the repair deadline and stop
 restarting migration for that projection. Never use migration coverage as
 live delivery evidence. Exercise later history arrival and changed journal
 inputs in `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+When the live writer also updates a compatibility journal, invalidate
+migration only for changes that still need conversion. Require the primary
+write to finish first. Inject failures on both sides of publication and
+retry the same key. Check an older uncovered change and the repair clock with
+`published_custody_updates_refresh_live_readers_without_restarting_migration`.
 During private replay, derive projections from the verified body before
 dropping it and defer whole-set digests until the last row. Verify that a
 missing history floor still stops startup and a live read sees subsequent

@@ -37,8 +37,8 @@ impl PublicationInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CustodyInput {
-    // None only after an entire journal revision has signed heads. No
-    // projection can supply a missing mapping until the journal changes.
+    // A cold pass covers imported rows. Online changes have already
+    // published a signed head, so only legacy changes can reopen that pass.
     projection: Option<[u8; 32]>,
     journal: u64,
 }
@@ -58,7 +58,7 @@ impl CustodyInput {
             .channel_custody
             .lock()
             .expect("custody mutex")
-            .revision();
+            .migration_revision();
         let covered =
             completed.is_some_and(|prior| prior.journal == journal && prior.projection.is_none());
         let projection = if covered {
@@ -876,7 +876,7 @@ mod tests {
     async fn migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history() {
         use crate::eventlog::{Author, Event, EventKind};
         use crate::node::account_documents::AccountDocumentDomain;
-        let (_directory, node, channel, _) = custody_fixture().await;
+        let (_directory, node, channel, live) = custody_fixture().await;
         let mut state = settle_publication(&node, LocalMaintenance::default()).await;
         let builds = node.custody_certificate_builds();
         let bodies = || node.account_documents.lock().unwrap().body_read_count();
@@ -919,9 +919,32 @@ mod tests {
             .unwrap()
             .confirm(event, &node.user_id())
             .unwrap();
+        // An intervening signed write cannot acknowledge this legacy gap.
+        assert!(
+            node.publish_and_record_channel_custody(
+                channel,
+                live,
+                &node.identity.public(),
+                false,
+                false
+            )
+            .unwrap()
+        );
         assert_eq!(state.maintain_custody(&node), (true, false));
         assert_eq!(state.maintain_custody(&node), (false, true));
         assert!(node.account_document_meta(&key).is_none());
+        // A holder report cannot supply the missing event. The append below can.
+        assert!(
+            node.publish_and_record_channel_custody(
+                channel,
+                live,
+                &node.identity.public(),
+                true,
+                false
+            )
+            .unwrap()
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
         let before = node.custody_certificate_builds();
         node.log.lock().unwrap().append_durable(pending).unwrap();
         assert_eq!(state.maintain_custody(&node), (true, false));
@@ -933,6 +956,109 @@ mod tests {
             "only the newly mapped event needs a witness"
         );
         assert_eq!(state.maintain_custody(&node), (false, false));
+    }
+
+    #[tokio::test]
+    async fn published_custody_updates_refresh_live_readers_without_restarting_migration() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, channel, event) = custody_fixture().await;
+        let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        let holder = node.identity.public();
+        let publish =
+            |held| node.publish_and_record_channel_custody(channel, event, &holder, held, false);
+        let revision = || node.channel_custody.lock().unwrap().revision();
+        let bodies = || node.account_documents.lock().unwrap().body_read_count();
+        let repair = state.custody_repair_at;
+        let settled = state.custody_input.unwrap();
+        assert!(settled.projection.is_none());
+        let initial = revision();
+        node.account_documents
+            .lock()
+            .unwrap()
+            .fail_index_for_test(true);
+        assert!(publish(false).is_err());
+        assert_eq!(revision(), initial);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .fail_index_for_test(false);
+        // Fail after publishing the signed revocation. A retry must be able
+        // to complete just the journal change without a migration sweep.
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TRIGGER fail_custody_record
+                BEFORE UPDATE ON channel_custody_observations
+                BEGIN SELECT RAISE(ABORT,'failed journal write'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(publish(false).is_err());
+        let key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(event.as_bytes()),
+            holder: node.user_id(),
+        };
+        assert!(node.account_document_meta(&key).unwrap().tombstone);
+        assert_eq!(revision(), initial);
+        assert!(
+            node.channel_custody
+                .lock()
+                .unwrap()
+                .peers(event)
+                .unwrap()
+                .contains(&node.user_id())
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch("DROP TRIGGER fail_custody_record")?;
+                Ok(())
+            })
+            .unwrap();
+        for index in 0..16 {
+            let held = index % 2 != 0;
+            assert!(publish(held).unwrap());
+            assert_eq!(revision(), initial + index + 1);
+            assert_eq!(
+                node.channel_custody
+                    .lock()
+                    .unwrap()
+                    .peers(event)
+                    .unwrap()
+                    .contains(&node.user_id()),
+                held
+            );
+            let before = (
+                bodies(),
+                node.custody_certificate_builds(),
+                READ_GUARDS.get(),
+            );
+            assert_eq!(state.maintain_custody(&node), (false, false));
+            assert_eq!(state.custody_input, Some(settled));
+            assert_eq!(state.custody_repair_at, repair);
+            assert_eq!(
+                (
+                    bodies(),
+                    node.custody_certificate_builds(),
+                    READ_GUARDS.get()
+                ),
+                before
+            );
+        }
+        // A repeated live confirmation still verifies its own body.
+        let before = bodies();
+        assert!(!publish(true).unwrap());
+        assert_eq!(revision(), initial + 16);
+        assert!(bodies() > before);
+        // A new maintenance owner still examines the imported journal.
+        let before = bodies();
+        let mut cold = LocalMaintenance::default();
+        assert_eq!(cold.maintain_custody(&node), (true, false));
+        assert!(bodies() > before);
     }
 
     #[tokio::test]

@@ -767,19 +767,8 @@ impl Node {
                 quiet &=
                     observation == super::opaque_relay::PublicationObservation::QualifiedUnchanged;
                 if let Some(id) = confirm.filter(|_| held) {
-                    self.publish_channel_custody(conv, id, &po.public, true, false, true)
+                    self.publish_and_record_channel_custody(conv, id, &po.public, true, true)
                         .map_err(|error| SessionError::Serialization(error.to_string()))?;
-                    let changed = {
-                        let mut store = self.channel_custody.lock().expect("channel custody lock");
-                        let before = store.revision();
-                        store
-                            .confirm(id, &format!("relay:{}", po.public.user_id()))
-                            .map_err(|error| SessionError::Serialization(error.to_string()))?;
-                        store.revision() != before
-                    };
-                    if changed {
-                        self.note_delivery_change();
-                    }
                 }
                 self.recycle_sync_channel(channel);
                 uploaded |= !events.is_empty();

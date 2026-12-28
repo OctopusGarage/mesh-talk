@@ -3073,8 +3073,14 @@ document invalidations require zero migration pages, certificate builds
 and body reads. If event history is missing, keep following projection
 changes and publish only uncovered rows when history arrives. Retain the
 independent five-minute, one-page repair deadline across projection changes.
-Changed journal revisions, restart, live observations and integrity repair
-still take the normal validation path. See
+Only unbacked journal changes restart migration. An online confirmation or
+revocation already has a signed document. Keep the journal revision for
+live readers and track migration invalidation separately. After settling,
+16 alternating live changes must add zero migration read guards, body reads
+or certificate builds and must preserve the repair deadline. Before settling,
+holder reports alone cannot supply missing history. Restart still checks
+the journal and each repeated live confirmation checks the actual payload.
+Exercise `published_custody_updates_refresh_live_readers_without_restarting_migration` and
 `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
 
 During account custody migration, select scopes for at most 32 journal rows

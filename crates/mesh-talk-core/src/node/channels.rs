@@ -5205,28 +5205,13 @@ impl Node {
             match request_durable_have(&mut conn, channel, event_id).await {
                 Ok(held) => {
                     if held {
-                        let device = peer.public.user_id();
-                        let witnessed = self
-                            .publish_channel_custody(
-                                channel,
-                                event_id,
-                                &peer.public,
-                                true,
-                                false,
-                                false,
-                            )
-                            .is_ok();
-                        let changed = if witnessed {
-                            let mut store =
-                                self.channel_custody.lock().expect("channel custody mutex");
-                            let before = store.revision();
-                            store.confirm(event_id, &device).is_ok() && store.revision() != before
-                        } else {
-                            false
-                        };
-                        if changed {
-                            self.note_delivery_change();
-                        }
+                        let _ = self.publish_and_record_channel_custody(
+                            channel,
+                            event_id,
+                            &peer.public,
+                            true,
+                            false,
+                        );
                     }
                     true
                 }
@@ -5356,32 +5341,13 @@ impl Node {
             self.trace_account_client(&peer.public, || "custody_probe_unconfirmed".into());
             return;
         };
-        if let Err(_error) =
-            self.publish_channel_custody(channel, event_id, &peer.public, held, false, false)
-        {
-            #[cfg(test)]
-            self.trace_account_client(&peer.public, || {
-                format!("custody_probe_failed stage=publish error={_error}")
-            });
-            return;
-        }
-        let changed = {
-            let mut store = self.channel_custody.lock().expect("channel custody mutex");
-            let before = store.revision();
-            let recorded = if held {
-                store.confirm(event_id, &peer.public.user_id())
-            } else {
-                store.revoke(event_id, &peer.public.user_id())
-            };
-            recorded.is_ok() && store.revision() != before
-        };
+        let _result =
+            self.publish_and_record_channel_custody(channel, event_id, &peer.public, held, false);
         #[cfg(test)]
-        self.trace_account_client(&peer.public, || {
-            format!("custody_probe_recorded changed={changed}")
+        self.trace_account_client(&peer.public, || match _result {
+            Ok(changed) => format!("custody_probe_recorded changed={changed}"),
+            Err(error) => format!("custody_probe_failed stage=publish_and_record error={error}"),
         });
-        if changed {
-            self.note_delivery_change();
-        }
     }
 
     /// Retry one insufficiently replicated own message per tick. The event log is

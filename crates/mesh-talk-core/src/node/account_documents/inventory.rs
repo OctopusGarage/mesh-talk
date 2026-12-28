@@ -16,6 +16,7 @@ enum ProjectionScope {
     AccountChannelWake,
     FileAuthority,
     ChannelCustody,
+    CustodyMigration,
 }
 
 const MAX_MEMBERS: usize = 256;
@@ -575,7 +576,7 @@ impl Node {
     pub(in crate::node) fn channel_custody_projection_revision(
         &self,
     ) -> Result<[u8; 32], LogError> {
-        self.group_projection_work_revision(ProjectionScope::ChannelCustody)
+        self.group_projection_work_revision(ProjectionScope::CustodyMigration)
     }
 
     pub(in crate::node) fn group_file_authority_revision(&self) -> Result<[u8; 32], LogError> {
@@ -602,12 +603,14 @@ impl Node {
                 };
                 (Some(source), None, destructive)
             } else {
-                let (source, destructive, mut controls) =
-                    if scope == ProjectionScope::ChannelCustody {
-                        repository.custody_work_revisions(&groups)?
-                    } else {
-                        repository.network_authority_revisions()?
-                    };
+                let (source, destructive, mut controls) = if matches!(
+                    scope,
+                    ProjectionScope::ChannelCustody | ProjectionScope::CustodyMigration
+                ) {
+                    repository.custody_work_revisions(&groups)?
+                } else {
+                    repository.network_authority_revisions()?
+                };
                 if let Some(revisions) = &mut controls {
                     for kind in [
                         EventKind::Message,
@@ -646,7 +649,9 @@ impl Node {
         let policy = self.device_sync_policy_snapshot().1;
         let documents = match scope {
             ProjectionScope::Display => *self.account_document_updates.borrow(),
-            ProjectionScope::FileAuthority => self
+            // Holder reports change live custody, but cannot supply a
+            // missing event scope or restore a member's identity proof.
+            ProjectionScope::FileAuthority | ProjectionScope::CustodyMigration => self
                 .group_file_delivery
                 .document_revision
                 .load(Ordering::Acquire),
