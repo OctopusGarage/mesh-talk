@@ -691,6 +691,7 @@ function FileBubble({
               key={file.fileConv}
               fileConv={file.fileConv}
               video={video}
+              receivingVideo={(status?.done ?? 0) > 0}
               onPlaying={(playing) =>
                 setPlayingFile(playing ? file.fileConv : undefined)
               }
@@ -751,6 +752,7 @@ function FileBubble({
           key={file.fileConv}
           fileConv={file.fileConv}
           video={video}
+          receivingVideo={(status?.done ?? 0) > 0}
         >
           {videoFrame}
         </ProgressiveMedia>

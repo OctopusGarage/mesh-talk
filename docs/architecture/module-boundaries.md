@@ -228,7 +228,11 @@ authorized sources in `node/serving/progressive.rs`. These paths cannot advance
 attachment progress. A mounted video row may retain its last playback position
 across manual retry and offscreen pause. Only the same offer and live chat session
 can restore it. Seek within the fresh reader's existing preview budget without
-autoplay. Discard the position at end of playback or unmount. See
+autoplay. Discard the position at end of playback or unmount.
+A failed open or network error on a visible video can reopen the reader
+on a same-owner roster event, network restoration or the first received
+chunk. Coalesce simultaneous hints and allow at most two automatic attempts
+before manual retry. Decoder and activation errors keep manual fallback. See
 [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.

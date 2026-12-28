@@ -237,7 +237,7 @@ impl Node {
         let overlap = tokio::time::Instant::now() + Duration::from_millis(50);
         for index in start / stride..=(read.bytes.end - 1) / stride {
             let idx = u32::try_from(index).map_err(|_| unavailable())?;
-            let open = |e: Event| {
+            let open = |e: &Event| {
                 if e.conversation_id != file
                     || e.author != author
                     || e.seq != index + 1
@@ -259,7 +259,7 @@ impl Node {
                     .expect("log lock")
                     .repository()?
                     .authored_file_chunk(&file, author, idx, 4 * 57 * 1024)?;
-                Ok(chunk.and_then(open))
+                Ok(chunk.as_ref().and_then(open))
             };
             let mut body = local()?;
             if body.is_none()
@@ -272,49 +272,72 @@ impl Node {
                 body = local()?;
             }
             while body.is_none() {
-                if connection.is_none() {
-                    if sources.is_none() {
-                        sources = Some(
-                            self.file_recovery_sources(
-                                file,
-                                (start / RANGE) as usize,
-                                Some(&peer),
-                            )?
-                            .into_iter(),
-                        );
-                    }
-                    let route = sources.as_mut().unwrap().next().ok_or_else(unavailable)?;
-                    connection = tokio::time::timeout(
-                        Duration::from_secs(2),
-                        self.privacy_sync_dial(route.addr, &route.public),
-                    )
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|c| (route.public, c));
-                    continue;
+                if sources.is_none() {
+                    sources = Some(crate::node::content::Sources::new(
+                        self.file_recovery_sources(file, (start / RANGE) as usize, Some(&peer))?,
+                    ));
                 }
-                let (source, channel) = connection.as_mut().unwrap();
+                let sources = sources.as_mut().unwrap();
+                let route = sources.current().ok_or_else(unavailable)?;
+                let source = &route.public;
                 if !self.attachment_chunk_author_allowed(file, &peer.ed25519_pub)? {
                     return Err(unavailable());
                 }
-                body = tokio::time::timeout(
-                    Duration::from_secs(2),
-                    super::super::session::request_signed_chunk(channel, file, author, idx),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .and_then(open);
+                let flight = self
+                    .signed_downloads
+                    .playback(file, offer, author, idx, source.ed25519_pub)
+                    .ok_or_else(unavailable)?;
+                let reply = flight
+                    .get_or_init(|| async {
+                        if connection.is_none() {
+                            let dial = tokio::time::timeout(
+                                Duration::from_secs(2),
+                                self.privacy_sync_dial(route.addr, source),
+                            )
+                            .await
+                            .map_err(|_| ())?
+                            .map_err(|_| ())?;
+                            connection = Some(dial);
+                        }
+                        if !self
+                            .attachment_chunk_author_allowed(file, &peer.ed25519_pub)
+                            .unwrap_or(false)
+                        {
+                            return Err(());
+                        }
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            super::super::session::request_signed_chunk(
+                                connection.as_mut().unwrap(),
+                                file,
+                                author,
+                                idx,
+                            ),
+                        )
+                        .await
+                        .map_err(|_| ())?
+                        .map_err(|_| ())
+                    })
+                    .await;
+                // Followers independently verify the signed chunk, decrypt it
+                // and recheck the source. Only ciphertext crosses requests.
+                body = reply.as_ref().ok().and_then(Option::as_ref).and_then(open);
                 if body.is_none() {
                     connection = None;
-                } else if !self
-                    .file_recovery_sources(file, (start / RANGE) as usize, Some(&peer))?
-                    .iter()
-                    .any(|r| r.public == *source)
-                {
-                    return Err(unavailable());
+                    if reply.is_err() {
+                        sources.retire();
+                    } else {
+                        sources.reject_segment();
+                    }
+                } else {
+                    if !self
+                        .file_recovery_sources(file, (start / RANGE) as usize, Some(&peer))?
+                        .iter()
+                        .any(|r| r.public == *source)
+                    {
+                        return Err(unavailable());
+                    }
+                    sources.advanced_in_place();
                 }
             }
             let bytes = body.unwrap();
@@ -339,6 +362,72 @@ mod tests {
         identity::{account::Account, device::DeviceIdentity},
         node::test_support::node_with_files,
     };
+
+    #[tokio::test]
+    async fn concurrent_cold_seeks_share_one_authenticated_chunk_and_refetch_after_release() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let aa = Account::generate();
+        let bb = Account::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ap =
+            Announce::new_with_account(&alice, &aa, "Alice", listener.local_addr().unwrap().port());
+        let bp = Announce::new_with_account(&bob, &bb, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bb, &ap);
+        b.set_attachment_global_auto(false).unwrap();
+        let path = source.path().join("seek.mp4");
+        let bytes: Vec<u8> = (0..CHUNK_SIZE * 8).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        b.decide_attachment(file, true).unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = connections.clone();
+        let server = tokio::spawn(async move {
+            let mut jobs = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                count.fetch_add(1, Ordering::Relaxed);
+                let node = a.clone();
+                jobs.spawn(async move {
+                    if let Ok(channel) = node.privacy_accept(stream).await {
+                        node.serve_connection(channel).await;
+                    }
+                });
+                while jobs.try_join_next().is_some() {}
+            }
+        });
+        let tail = bytes.len() as u64 - 128;
+        let (one, two) = tokio::join!(
+            b.video_range(file, offer.id, tail, 128),
+            b.video_range(file, offer.id, tail + 64, 16)
+        );
+        assert_eq!(one.unwrap(), bytes[bytes.len() - 128..]);
+        assert_eq!(two.unwrap(), bytes[bytes.len() - 64..bytes.len() - 48]);
+        assert_eq!(connections.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            b.video_range(file, offer.id, tail, 8).await.unwrap(),
+            bytes[bytes.len() - 128..bytes.len() - 120]
+        );
+        assert_eq!(connections.load(Ordering::Relaxed), 2);
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
+        b.decide_attachment(file, false).unwrap();
+        assert!(b.video_range(file, offer.id, tail, 8).await.is_err());
+        assert_eq!(connections.load(Ordering::Relaxed), 2);
+        server.abort();
+        let _ = server.await;
+    }
 
     #[tokio::test]
     async fn playback_uses_committed_download_when_source_has_disconnected() {

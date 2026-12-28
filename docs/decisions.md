@@ -2942,7 +2942,9 @@ failure leaves playback available.
 Keep [partial media reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.
 Video decoders can seek using original-author signed chunks from permitted
-replicas. No preview can establish custody, completion or a verified export.
+replicas. Coalesce overlapping requests only for the same signed ciphertext
+and provider. Each reader checks its own authority and decrypts independently.
+No preview can establish custody, completion or a verified export.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

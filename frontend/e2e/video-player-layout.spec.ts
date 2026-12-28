@@ -339,6 +339,27 @@ test("accepted incomplete video decodes a frame from ranges without a full read"
     .toBeCloseTo(position, 2);
   await expect(video).toHaveJSProperty("paused", true);
   expect(ranges).toBeGreaterThan(beforeRetry);
+  // A route recovery must reopen the same position without another click.
+  await video.evaluate((el: HTMLVideoElement) => {
+    Object.defineProperty(el, "error", { value: { code: 2 } });
+    el.dispatchEvent(new Event("error"));
+  });
+  const retry = page
+    .locator("[data-video-reader] button")
+    .filter({ hasText: /Retry/i });
+  await expect(retry).toBeVisible();
+  const beforeOnline = ranges;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(video).toBeVisible();
+  await expect
+    .poll(() =>
+      video.evaluate((el: HTMLVideoElement) =>
+        el.readyState >= 2 && !el.seeking ? el.currentTime : -1,
+      ),
+    )
+    .toBeCloseTo(position, 2);
+  expect(ranges).toBeGreaterThan(beforeOnline);
+  await expect(video).toHaveJSProperty("paused", true);
   await video.evaluate(async (el: HTMLVideoElement) => {
     el.muted = true;
     await el.play();

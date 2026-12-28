@@ -154,6 +154,22 @@ fn interval(value: &str, size: u64) -> Option<(u64, u64)> {
     Some((start, (end - start).min(256 * 1024)))
 }
 
+// Do not hold an initial metadata probe behind up to four sequential remote
+// chunk exchanges. Preserve small probes, tail reads and active playback.
+fn admitted_length(start: u64, len: u64, budget: Option<&mut u64>) -> Option<u64> {
+    let Some(remaining) = budget else {
+        return Some(len);
+    };
+    let first = mesh_talk_core::file::CHUNK_SIZE as u64;
+    let take = if start < first {
+        len.min(first - start)
+    } else {
+        len
+    };
+    *remaining = remaining.checked_sub(take)?;
+    Some(take)
+}
+
 async fn serve(
     admission: RuntimeAdmission,
     app: &AppState,
@@ -220,10 +236,12 @@ async fn serve(
                     }
                     (response.header(header::CONTENT_LENGTH, r.size), vec![])
                 } else {
-                    if let Some(remaining) = r.speculative.lock().expect("preview budget").as_mut()
-                    {
-                        *remaining = remaining.checked_sub(len).ok_or_else(unavailable)?;
-                    }
+                    let len = admitted_length(
+                        start,
+                        len,
+                        r.speculative.lock().expect("preview budget").as_mut(),
+                    )
+                    .ok_or_else(unavailable)?;
                     let bytes = tokio::select! {
                         biased;
                         _ = closed.changed() => return Err(unavailable()),
@@ -296,7 +314,27 @@ pub(crate) async fn test_video_response(
 
 #[cfg(test)]
 mod tests {
-    use super::interval;
+    use super::{admitted_length, interval};
+
+    #[test]
+    fn startup_reads_do_not_wait_for_unrelated_chunks_or_increase_the_budget() {
+        let first = mesh_talk_core::file::CHUNK_SIZE as u64;
+        let mut remaining = first * 2;
+        assert_eq!(admitted_length(0, 2, Some(&mut remaining)), Some(2));
+        assert_eq!(
+            admitted_length(2, first * 4, Some(&mut remaining)),
+            Some(first - 2)
+        );
+        assert_eq!(remaining, first);
+        assert_eq!(
+            admitted_length(first * 9, 17, Some(&mut remaining)),
+            Some(17)
+        );
+        assert_eq!(admitted_length(first, first, Some(&mut remaining)), None);
+        assert_eq!(remaining, first - 17);
+        assert_eq!(admitted_length(0, first * 4, None), Some(first * 4));
+    }
+
     #[test]
     fn video_intervals_bound_seek_tail_and_reject_invalid_ranges() {
         assert_eq!(interval("bytes=0-", 1 << 33), Some((0, 256 * 1024)));

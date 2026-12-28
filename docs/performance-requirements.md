@@ -662,7 +662,13 @@ For [incomplete media](architecture/attachment-transfer.md#preview-an-incomplete
 start work on visible, accepted offers only. Allow one thumbnail generator,
 four concurrent desktop reads, at most two per reader, and sixteen window-bound
 readers. Bound each response to 256 KiB and speculative video reads to 2 MiB
-per reader before play. Cap a range request at ten seconds and an early
+per reader before play. A speculative request starting in the first chunk
+stops at its boundary so metadata admission need not wait for later chunks.
+Only the returned length spends the existing byte budget. At most sixteen
+distinct playback fetches per node can share in-flight responses. The weak
+index drops expired keys on the next admission and retains no usable bytes
+between reads. Failed visible players use at most two recovery hints without
+starting an idle timer. Cap a range request at ten seconds and an early
 thumbnail at five.
 An unused reader expires after four hours at most. Release the object URL
 or reader on unmount and on leaving the viewport unless playing. Test
@@ -671,6 +677,15 @@ withdrawal, tail seeks and an offline author with
 `saved_channel_file_remains_downloadable_from_member_after_author_disconnects`
 and `video-player-layout.spec.ts`. The browser fixture checks decoding over
 multiple ranges with mocked IPC. Measure native WebView requests separately.
+
+Distinguish the 48 KiB signed network chunks from 64 KiB local media
+records. An unaligned 256 KiB read can span seven signed chunks. Measure
+sequential metadata probes separately from concurrent seeks. WKWebView can
+issue many small requests for one chunk before decoding the first frame.
+On Linux, verify actual playback through the registered scheme even when
+the decoder advertises codec support. WebKitGTK 2.52.6 with GStreamer
+rejected `meshvideo` in a headless playback probe. A working save fallback
+does not establish native playback support.
 
 Keep synchronous plaintext storage operations inside the owning transfer turn
 and outside the range allocation lock. On the multi-thread runtime, isolate

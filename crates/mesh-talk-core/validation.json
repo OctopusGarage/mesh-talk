@@ -4482,6 +4482,7 @@
             "node::content_flights::tests::",
             "encrypted_signed_pull_commits_a_window_in_one_transaction",
             "node::serving::progressive::tests::",
+            "node::node::tests::saved_channel_file_remains_downloadable_from_member_after_author_disconnects",
             "encrypted_media_",
             "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
             "media_lands_in_durable_store_survives_prune_and_restart",
@@ -4510,6 +4511,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Concurrent video reads share only an in-flight signed chunk from the same provider and offer. Readers independently recheck authority, never advance receipts, recover after cancellation and reconsider sparse sources after verified progress.",
+            "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
+          },
           {
             "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and preserves verified chat media independently of exports and attachment retention.",
             "reference": "docs/architecture/attachment-transfer.md#chat-images-and-video"

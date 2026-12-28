@@ -365,3 +365,86 @@ it("recovers on the first partial chunk without polling on subsequent renders", 
   expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(2);
   await act(async () => root.unmount());
 });
+it("recovers the playhead on a matching route change without autoplay and caps retries", async () => {
+  mocks.openVideoReader
+    .mockResolvedValueOnce("first")
+    .mockRejectedValueOnce(new Error("still offline"))
+    .mockResolvedValueOnce("fresh");
+  const { host, close } = await mount(true);
+  const first = host.querySelector("video")!;
+  await act(async () => first.dispatchEvent(new Event("play")));
+  first.currentTime = 43;
+  Object.defineProperty(first, "error", { value: { code: 2 } });
+  await act(async () => first.dispatchEvent(new Event("error")));
+  const roster = (owner: string) =>
+    notifySyncInvalidation({ kind: "roster", owner });
+  await act(async () => roster("bob"));
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    roster("alice");
+    roster("alice");
+  });
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(2);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  const restored = host.querySelector("video")!;
+  Object.defineProperty(restored, "duration", { value: 100 });
+  await act(async () => restored.dispatchEvent(new Event("loadedmetadata")));
+  expect(restored.currentTime).toBe(43);
+  expect(restored.paused).toBe(true);
+  expect(mocks.activateVideoReader).toHaveBeenCalledExactlyOnceWith("first");
+  Object.defineProperty(restored, "error", { value: { code: 2 } });
+  await act(async () => restored.dispatchEvent(new Event("error")));
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toContain("download");
+  await close();
+});
+
+it("leaves codec errors, stale sessions and withdrawn videos on manual fallback", async () => {
+  mocks.openVideoReader.mockResolvedValueOnce("bad-codec");
+  const { host, close } = await mount(true);
+  const first = host.querySelector("video")!;
+  Object.defineProperty(first, "error", { value: { code: 3 } });
+  await act(async () => first.dispatchEvent(new Event("error")));
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(1);
+  mocks.openVideoReader.mockRejectedValueOnce(new Error("missing"));
+  await act(async () => host.querySelector("button")!.click());
+  mocks.current.mockReturnValue(false);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  mocks.current.mockReturnValue(true);
+  await close();
+  window.dispatchEvent(new Event("online"));
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(2);
+});
+
+it("wakes a failed visible reader on the first chunk and never polls for more", async () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  mocks.openVideoReader
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce("receiving");
+  const render = (receivingVideo: boolean) =>
+    act(async () => {
+      root.render(
+        createElement(ProgressiveMedia, {
+          fileConv: "movie",
+          video: true,
+          receivingVideo,
+        }),
+      );
+    });
+  await render(false);
+  expect(host.querySelector("video")).toBeNull();
+  await render(true);
+  expect(host.querySelector("video")?.src).toContain("receiving");
+  await render(true);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(mocks.openVideoReader).toHaveBeenCalledTimes(2);
+  expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("receiving");
+  expect(vi.getTimerCount()).toBe(0);
+});

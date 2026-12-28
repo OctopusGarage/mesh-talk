@@ -232,6 +232,12 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   After waking, check the current offer and read verified local records again.
   Never share a grant, plaintext or a transfer permit. A timeout, failed write,
   untracked request or different transport may still require a separate fetch.
+  Concurrent playback reads of the same offer, author, chunk and provider
+  share only an in-flight signed ciphertext response. Each read authenticates
+  the chunk, opens it and checks source eligibility independently. A dropped
+  initializer yields to a waiter. A missing chunk excludes that replica until
+  verified progress on another provider. A broken connection retires the
+  provider for this range. Sequential reads keep the successful connection.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
 - The opaque reader token is scoped to the window, node and app-lock revision.

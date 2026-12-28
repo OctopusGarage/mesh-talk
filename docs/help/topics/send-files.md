@@ -36,8 +36,10 @@ and videos show a short label. Paperclip attachments show their filenames.
 
 Larger photos and videos follow the file receiving policy.
 Once accepted, a video may play while the download continues. Items beyond the
-media transfer limit appear as files. If playback fails, retry or save the completed
-video and open it in your player.
+media transfer limit appear as files. If the connection drops, keep the video
+in view. When a route returns, the player can reopen at the previous position.
+Press Play to continue. Leaving the conversation can clear that position.
+If playback still fails, retry or save the completed video and open it in your player.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can

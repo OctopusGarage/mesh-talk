@@ -3425,7 +3425,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions.",
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {

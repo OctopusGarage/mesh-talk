@@ -2,6 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { requestEarlyThumbnail } from "./earlyThumbnail";
+import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import { chat } from "@/lib/api";
 import { captureChatOwnership } from "@/store/chat";
 import { captureRuntimeOwner } from "@/store/ownership";
@@ -13,11 +14,13 @@ export function ProgressiveMedia({
   children,
   onPlaying,
   inlineThumbnail,
+  receivingVideo = false,
 }: {
   fileConv: string;
   video: boolean;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
+  receivingVideo?: boolean;
   inlineThumbnail?: {
     request: boolean;
     receiving?: boolean;
@@ -53,7 +56,38 @@ export function ProgressiveMedia({
     typeof IntersectionObserver === "undefined",
   );
   const [playing, setPlaying] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"route" | "manual">();
+  const attempts = useRef(0);
+  const wasReceivingVideo = useRef(receivingVideo);
+  useEffect(() => {
+    const started = receivingVideo && !wasReceivingVideo.current;
+    wasReceivingVideo.current = receivingVideo;
+    if (!video || !visible || failed !== "route" || attempts.current >= 2)
+      return;
+    const lease = captureChatOwnership();
+    let retired = false;
+    function recover() {
+      if (
+        retired ||
+        !lease.current() ||
+        (resume.current && !resume.current.current())
+      )
+        return;
+      retired = true;
+      attempts.current++;
+      setFailed(undefined);
+    }
+    const stop = subscribeSyncInvalidation((change) => {
+      if (change.kind === "roster" && change.owner === lease.owner) recover();
+    });
+    window.addEventListener("online", recover);
+    if (started) recover();
+    return () => {
+      retired = true;
+      stop();
+      window.removeEventListener("online", recover);
+    };
+  }, [failed, video, visible, receivingVideo]);
   const [source, setSource] = useState<string>();
   useEffect(() => {
     if (!host.current || typeof IntersectionObserver === "undefined") return;
@@ -102,7 +136,7 @@ export function ProgressiveMedia({
       setSource(url);
     };
     void load().catch(() => {
-      if (!disposed) setFailed(true);
+      if (!disposed && lease.current()) setFailed("route");
     });
     return () => {
       disposed = true;
@@ -169,7 +203,7 @@ export function ProgressiveMedia({
                 void chat.activateVideoReader(token).catch(() => {
                   if (reader.current !== token) return;
                   setPlaying(false);
-                  setFailed(true);
+                  setFailed("manual");
                   onPlaying?.(false);
                 });
             }}
@@ -186,7 +220,7 @@ export function ProgressiveMedia({
             onError={({ currentTarget: clip }) => {
               rememberPosition(clip);
               setPlaying(false);
-              setFailed(true);
+              setFailed(clip.error?.code === 2 ? "route" : "manual");
               onPlaying?.(false);
             }}
           />
@@ -215,7 +249,7 @@ export function ProgressiveMedia({
             alt=""
             onError={() => {
               setPlaying(false);
-              setFailed(true);
+              setFailed("manual");
               onPlaying?.(false);
             }}
           />
@@ -227,7 +261,10 @@ export function ProgressiveMedia({
             <button
               type="button"
               className="my-1 rounded-md border px-2 py-1 text-xs"
-              onClick={() => setFailed(false)}
+              onClick={() => {
+                attempts.current = 0;
+                setFailed(undefined);
+              }}
             >
               {t("contactVisibility.retry")} · {t("files.playVideo")}
             </button>
