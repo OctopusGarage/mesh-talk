@@ -113,6 +113,8 @@ test("eight group members hear all remote tracks through two offices and recover
   expect(measured.memberOpens).toBe(0);
   expect(measured.peak).toBeLessThanOrEqual(2);
   for (const c of measured.counts) {
+    const bytes = process.env.VITE_GROUP_VOICE_OPUS === "1" ? 60 : 160;
+    expect(c.sealedBytes).toBe(c.uploads * (bytes + 80));
     expect(c.crossings).toBe(c.uploads);
     expect(c.deliveries).toBe(7 * c.uploads);
   }
@@ -207,6 +209,12 @@ test("a publisher accepts a downstream grant across two office refresh windows",
 }) => {
   const member = (i: number) =>
     page.frameLocator('iframe[name="' + devices[i] + '"]');
+  // One shared-route member has no WebCodecs. The same publisher must
+  // reach both listeners without requiring a second upload for that member.
+  const legacy = page.frame({ name: devices[5] })!;
+  await legacy.evaluate(() => {
+    Object.defineProperty(window, "AudioDecoder", { value: undefined });
+  });
   await page.evaluate(() => {
     const net = window.fanoutFixture;
     const deliver = net.signal.bind(net);
@@ -244,6 +252,11 @@ test("a publisher accepts a downstream grant across two office refresh windows",
       { timeout: 24000 },
     )
     .toBe(2);
+  await expect
+    .poll(() => legacy.evaluate(() => window.playedTones()), {
+      timeout: 15000,
+    })
+    .toEqual([0, 4]);
 });
 
 test("sharing consent is visible and reversible while the host waits alone", async ({

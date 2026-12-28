@@ -3,6 +3,7 @@ export const DISTRIBUTED_CAPACITY = 8;
 export type TrackControl =
   | {
       op: "want";
+      opus?: true;
       receiverKey: string;
       hosts: string[];
       retry?: true;
@@ -25,6 +26,7 @@ export type TrackControl =
   | { op: "unavailable" | "release"; stream: string }
   | {
       op: "receive";
+      codec?: "opus";
       stream: string;
       generation: number;
       ticket: string;
@@ -50,6 +52,7 @@ export function parseTrackControl(x: unknown): TrackControl | null {
     return list(v.hosts) && point(v.receiverKey)
       ? {
           op: "want",
+          ...(v.opus === true ? { opus: true } : {}),
           hosts: v.hosts,
           receiverKey: v.receiverKey,
           ...(v.retry === true ? { retry: true } : {}),
@@ -108,7 +111,8 @@ export function parseTrackControl(x: unknown): TrackControl | null {
         : null;
     }
     case "receive":
-      return Number.isSafeInteger(v.generation) &&
+      return (v.codec === undefined || v.codec === "opus") &&
+        Number.isSafeInteger(v.generation) &&
         Number(v.generation) > 0 &&
         ticket(v.ticket) &&
         !("secret" in v) &&
@@ -120,6 +124,7 @@ export function parseTrackControl(x: unknown): TrackControl | null {
             op: v.op,
             stream,
             generation: Number(v.generation),
+            ...(v.codec === "opus" ? { codec: "opus" } : {}),
             ticket: v.ticket,
             senderKey: v.senderKey,
             wrappedKey: v.wrappedKey,

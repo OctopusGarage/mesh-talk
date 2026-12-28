@@ -1,6 +1,8 @@
 import type { VoiceRelay } from "@/lib/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { opusDecoder, opusEncoder, OPUS_BYTES } from "./groupAudioOpus";
+import { FRAME_SAMPLES } from "./groupAudioCodecSamples";
 import { openGroupAudio } from "./groupAudioCodec";
 import {
   createVoiceKey,
@@ -25,6 +27,8 @@ type Received = Scope & {
   bytes: number[];
 };
 type Publication = {
+  opus: boolean;
+  encoder?: ReturnType<typeof opusEncoder>;
   stream: string;
   revision: number;
   delegates: Set<string>;
@@ -36,6 +40,8 @@ type Publication = {
   born: number;
 };
 type Subscription = {
+  opus: boolean;
+  decoder?: ReturnType<typeof opusDecoder>;
   stream: string;
   generation: number;
   handle: string;
@@ -80,7 +86,10 @@ export async function openVoiceFanout(
     await createVoiceExchange();
   const demand = new Map<
     string,
-    Pick<Extract<TrackControl, { op: "want" }>, "hosts" | "receiverKey">
+    Pick<
+      Extract<TrackControl, { op: "want" }>,
+      "hosts" | "receiverKey" | "opus"
+    >
   >();
   const pending = new Map<string, (g: Grant | null) => void>();
   const hosted = new Map<string, string>();
@@ -201,11 +210,20 @@ export async function openVoiceFanout(
   const live = (v: number) => !closed && version === v;
   let probed = now(),
     probing = false;
-  const scopeOf = (stream: string) =>
-    JSON.stringify([scope.group, scope.meeting, stream]);
+  // Keep the original scope byte-for-byte for old listeners. An Opus
+  // selection is bound to both the key grant and sealed audio.
+  const scopeOf = (stream: string, opus: boolean) =>
+    JSON.stringify([
+      scope.group,
+      scope.meeting,
+      stream,
+      ...(opus ? ["opus"] : []),
+    ]);
+  let encoderFailed = false;
+  const pcmuOnly = new Set<string>();
 
   function transmit(p: Publication | undefined, frame: Uint8Array, n: number) {
-    if (!p?.handle || closed) return;
+    if (!p?.handle || closed || (publication !== p && retiring !== p)) return;
 
     if (n >= 0xffffffff) {
       dropPublication();
@@ -217,7 +235,7 @@ export async function openVoiceFanout(
       return;
     }
     inFlight++;
-    void sealVoiceFrame(p.key.key, scopeOf(p.stream), n, frame)
+    void sealVoiceFrame(p.key.key, scopeOf(p.stream, p.opus), n, frame)
       .then((bytes) => {
         if (!closed && (publication === p || retiring === p))
           return native("send", {
@@ -231,22 +249,72 @@ export async function openVoiceFanout(
         inFlight--;
       });
   }
-  const codec = await openGroupAudio(mic, (frame) => {
+  function updateCapture() {
+    if (codec.opus)
+      codec.setRawCapture(
+        !encoderFailed && !!(publication?.opus || retiring?.opus),
+      );
+  }
+  function encode(
+    p: Publication,
+    n: number,
+    pcmu: Uint8Array,
+    raw?: Float32Array<ArrayBuffer>,
+  ) {
+    if (!p.opus) return transmit(p, pcmu, n);
+    if (encoderFailed || !raw) return;
+    const fallback = () => {
+      if (closed || publication !== p || encoderFailed) return;
+      encoderFailed = true;
+      version++;
+      updateCapture();
+      schedule(0);
+    };
+    try {
+      p.encoder ??= opusEncoder(
+        (seq, data) => transmit(p, data, seq),
+        fallback,
+      );
+      p.encoder.encode(n, raw);
+    } catch {
+      fallback();
+    }
+  }
+  const codec = await openGroupAudio(mic, (frame, raw) => {
     if (!publication) return;
     const n = captureSequence++;
-    transmit(publication, frame, n);
-    transmit(retiring, frame, n);
+    encode(publication, n, frame, raw);
+    if (retiring) encode(retiring, n, frame, raw);
   });
+  function retire(sub: Subscription) {
+    sub.decoder?.close();
+    void disconnect(sub.handle);
+  }
+  function fallbackReceiver(source: string, sub: Subscription) {
+    if (
+      closed ||
+      (trials.get(source) !== sub && subscriptions.get(source) !== sub)
+    )
+      return;
+    if (trials.get(source) === sub) trials.delete(source);
+    else {
+      subscriptions.delete(source);
+      codec.remove(source);
+    }
+    retire(sub);
+    pcmuOnly.add(source);
+    want(source, true);
+  }
   function forget(source: string) {
     const trial = trials.get(source);
     if (trial) {
       trials.delete(source);
-      void disconnect(trial.handle);
+      retire(trial);
     }
     const sub = subscriptions.get(source);
     if (sub) {
       subscriptions.delete(source);
-      void disconnect(sub.handle);
+      retire(sub);
       codec.remove(source);
     }
     connected(
@@ -254,6 +322,42 @@ export async function openVoiceFanout(
         (s) => s.last > 0 && now() - s.last < expire,
       ),
     );
+  }
+  // Do not evict a working route until the replacement actually decodes.
+  function play(
+    source: string,
+    sub: Subscription,
+    sequence: number,
+    decoded: Uint8Array | Float32Array,
+  ) {
+    if (closed) return;
+    if (trials.get(source) === sub) {
+      const old = subscriptions.get(source);
+      trials.delete(source);
+      subscriptions.set(source, sub);
+      if (old) retire(old);
+    }
+    if (subscriptions.get(source) !== sub) return;
+    if (sub.frames === 0) {
+      sub.firstSequence = sequence;
+      sub.window = now();
+    }
+    sub.highSequence = Math.max(sub.highSequence, sequence);
+    sub.frames++;
+    if (now() - sub.window >= 3000) {
+      const expected = sub.highSequence - sub.firstSequence + 1;
+      const lossy = expected > 60 && sub.frames / expected < 0.88;
+      if (lossy) congestion();
+      if (lossy && now() - (lastRepair.get(source) ?? -Infinity) > 15000) {
+        lastRepair.set(source, now());
+        want(source, true, true);
+      }
+      sub.frames = 0;
+    }
+    const first = !sub.last;
+    sub.last = now();
+    codec.play(source, sequence, decoded);
+    if (first) connected(true);
   }
   let unlisten;
   try {
@@ -282,42 +386,34 @@ export async function openVoiceFanout(
         sub.decoding++;
         void openVoiceFrame(
           sub.key,
-          scopeOf(e.stream),
+          scopeOf(e.stream, sub.opus),
           e.sequence,
           new Uint8Array(e.bytes),
         )
           .then((bytes) => {
-            if (closed) return;
-            if (trials.get(source) === sub) {
-              const old = subscriptions.get(source);
-              trials.delete(source);
-              subscriptions.set(source, sub);
-              if (old) void disconnect(old.handle);
+            if (
+              closed ||
+              (trials.get(source) !== sub && subscriptions.get(source) !== sub)
+            )
+              return;
+            const frame = new Uint8Array(bytes);
+            if (!sub.opus) {
+              if (frame.length === FRAME_SAMPLES)
+                play(source, sub, e.sequence, frame);
+              return;
             }
-            if (subscriptions.get(source) !== sub) return;
-            if (sub.frames === 0) {
-              sub.firstSequence = e.sequence;
-              sub.window = now();
+            if (frame.length !== OPUS_BYTES)
+              return fallbackReceiver(source, sub);
+            const fail = () => fallbackReceiver(source, sub);
+            try {
+              sub.decoder ??= opusDecoder(
+                (seq, pcm) => play(source, sub, seq, pcm),
+                fail,
+              );
+              sub.decoder.decode(e.sequence, frame);
+            } catch {
+              fail();
             }
-            sub.highSequence = Math.max(sub.highSequence, e.sequence);
-            sub.frames++;
-            if (now() - sub.window >= 3000) {
-              const expected = sub.highSequence - sub.firstSequence + 1;
-              const lossy = expected > 60 && sub.frames / expected < 0.88;
-              if (lossy) congestion();
-              if (
-                lossy &&
-                now() - (lastRepair.get(source) ?? -Infinity) > 15000
-              ) {
-                lastRepair.set(source, now());
-                want(source, true, true);
-              }
-              sub.frames = 0;
-            }
-            const first = !sub.last;
-            sub.last = now();
-            codec.play(source, e.sequence, new Uint8Array(bytes));
-            if (first) connected(true);
           })
           .catch(() => {})
           .finally(() => {
@@ -333,6 +429,7 @@ export async function openVoiceFanout(
   }
 
   const cleanupPublication = (p: Publication) => {
+    p.encoder?.close();
     if (p.handle) void disconnect(p.handle);
     for (const d of p.delegates) {
       if (d === self) void release(p.stream);
@@ -343,11 +440,13 @@ export async function openVoiceFanout(
     clearTimeout(releaseTimer);
     if (retiring) cleanupPublication(retiring);
     retiring = undefined;
+    updateCapture();
   }
   function dropPublication() {
     dropRetiring();
     if (publication) cleanupPublication(publication);
     publication = undefined;
+    updateCapture();
   }
   function schedule(delay = 180) {
     if (closed) return;
@@ -414,12 +513,16 @@ export async function openVoiceFanout(
       if (!live(v)) return;
       // One bounded batch per publication. A malformed point must not prevent
       // other listeners from receiving their grants, or trigger relay failover.
+      const opus =
+        !!codec.opus &&
+        !encoderFailed &&
+        [...demand.values()].every((r) => r.opus);
       const prepared = await Promise.all(
         [...demand].map(async ([device, request]) => {
           try {
             const wrapped = await wrapVoiceKey(
               key,
-              scopeOf(stream),
+              scopeOf(stream, opus),
               device,
               request.receiverKey,
             );
@@ -463,6 +566,7 @@ export async function openVoiceFanout(
           plan.branches.splice(plan.branches.indexOf(b), 1);
         }
       p = {
+        opus,
         stream,
         revision: 0,
         delegates: new Set(),
@@ -535,9 +639,11 @@ export async function openVoiceFanout(
         retiring = old;
         releaseTimer = setTimeout(dropRetiring, 3000);
       }
+      updateCapture();
       for (const { device, wrapped } of listeners) {
         const message = {
           op: "receive" as const,
+          ...(p.opus ? { codec: "opus" as const } : {}),
           stream: p.stream,
           generation: p.revision,
           ticket: tickets[device],
@@ -566,6 +672,7 @@ export async function openVoiceFanout(
     lastWant.set(to, now());
     void send(to, {
       op: "want",
+      ...(codec.opus && !pcmuOnly.has(to) ? { opus: true } : {}),
       receiverKey: receiver.publicKey,
       hosts: offered(),
       ...(retry
@@ -581,10 +688,16 @@ export async function openVoiceFanout(
     if (closed || !roster.has(from) || from === self) return;
     if (m.op === "want") {
       const previous = demand.get(from);
-      const request = { hosts: m.hosts, receiverKey: m.receiverKey };
-      if (previous && previous.receiverKey !== m.receiverKey) {
-        // A returning listener owns a new private key. Invalidate pending
-        // wraps and never resend the previous admission's cached grant.
+      const request = {
+        hosts: m.hosts,
+        receiverKey: m.receiverKey,
+        opus: m.opus,
+      };
+      if (
+        previous &&
+        (previous.receiverKey !== m.receiverKey || previous.opus !== m.opus)
+      ) {
+        // A key or codec change invalidates pending wraps and cached grants.
         version++;
         publication?.messages.delete(from);
         demand.set(from, request);
@@ -731,8 +844,20 @@ export async function openVoiceFanout(
     )
       return;
     latest.set(from, m.generation);
+    if (m.codec && (!codec.opus || pcmuOnly.has(from))) {
+      if (!pcmuOnly.has(from)) {
+        pcmuOnly.add(from);
+        want(from, true);
+      }
+      return;
+    }
     try {
-      const key = await importVoiceKey(receiver, scopeOf(m.stream), self, m);
+      const key = await importVoiceKey(
+        receiver,
+        scopeOf(m.stream, !!m.codec),
+        self,
+        m,
+      );
       if (closed || latest.get(from) !== m.generation) return;
       const handle = await native<string>("connect", {
         stream: m.stream,
@@ -744,8 +869,9 @@ export async function openVoiceFanout(
         return;
       }
       const trial = trials.get(from);
-      if (trial) void disconnect(trial.handle);
+      if (trial) retire(trial);
       trials.set(from, {
+        opus: !!m.codec,
         firstSequence: 0,
         highSequence: 0,
         frames: 0,
@@ -769,6 +895,7 @@ export async function openVoiceFanout(
     for (const d of roster)
       if (!next.has(d)) {
         demand.delete(d);
+        pcmuOnly.delete(d);
         listenerFailures.delete(d);
         latest.delete(d);
         lastRepair.delete(d);
@@ -878,13 +1005,13 @@ export async function openVoiceFanout(
       clearTimeout(timer);
       clearInterval(monitor);
       unlisten();
-      codec.close();
       dropPublication();
+      codec.close();
       for (const finish of [...pending.values()]) finish(null);
       if (building) cleanupPublication(building);
-      for (const s of subscriptions.values()) void disconnect(s.handle);
+      for (const s of subscriptions.values()) retire(s);
       subscriptions.clear();
-      for (const s of trials.values()) void disconnect(s.handle);
+      for (const s of trials.values()) retire(s);
       trials.clear();
       for (const s of hosted.keys()) void release(s);
       hosted.clear();

@@ -4,6 +4,7 @@ import {
   FRAME_SAMPLES,
   VOICE_RATE,
 } from "./groupAudioCodecSamples";
+import { supportsGroupOpus, OPUS_RATE, OPUS_SAMPLES } from "./groupAudioOpus";
 import { DISTRIBUTED_CAPACITY } from "./groupVoiceTrackPacket";
 
 const FRAME_SECONDS = FRAME_SAMPLES / VOICE_RATE;
@@ -17,16 +18,36 @@ interface Speaker {
 }
 
 export interface GroupAudio {
-  play(source: string, sequence: number, frame: Uint8Array): void;
+  opus: boolean;
+  setRawCapture(enabled: boolean): void;
+  play(
+    source: string,
+    sequence: number,
+    frame: Uint8Array | Float32Array,
+  ): void;
   remove(source: string): void;
   close(): void;
 }
 
 export async function openGroupAudio(
   microphone: MediaStream,
-  onFrame: (data: Uint8Array) => void,
+  onFrame: (data: Uint8Array, pcm?: Float32Array<ArrayBuffer>) => void,
 ): Promise<GroupAudio> {
-  const context = new AudioContext({ latencyHint: "interactive" });
+  const optIn = import.meta.env.VITE_GROUP_VOICE_OPUS === "1";
+  const context = (() => {
+    if (optIn && typeof AudioEncoder !== "undefined") {
+      try {
+        return new AudioContext({
+          latencyHint: "interactive",
+          sampleRate: OPUS_RATE,
+        });
+      } catch {
+        /* Use the device rate and PCMU on older WebViews. */
+      }
+    }
+    return new AudioContext({ latencyHint: "interactive" });
+  })();
+  let opus = false;
   const speakers = new Map<string, Speaker>();
   let input: MediaStreamAudioSourceNode | undefined;
   let capture: AudioWorkletNode | undefined;
@@ -60,6 +81,8 @@ export async function openGroupAudio(
 
   let startupDeadline: ReturnType<typeof setTimeout> | undefined;
   try {
+    const support =
+      optIn && context.sampleRate === OPUS_RATE && supportsGroupOpus();
     await Promise.race([
       Promise.all([
         context.resume(),
@@ -72,6 +95,16 @@ export async function openGroupAudio(
         );
       }),
     ]);
+    // A blocked support query must never block a working PCMU call.
+    if (support) {
+      clearTimeout(startupDeadline);
+      opus = await Promise.race([
+        support,
+        new Promise<false>((resolve) => {
+          startupDeadline = setTimeout(() => resolve(false), 300);
+        }),
+      ]);
+    }
     input = context.createMediaStreamSource(microphone);
     capture = new AudioWorkletNode(context, "group-voice-capture", {
       channelCount: 1,
@@ -79,10 +112,15 @@ export async function openGroupAudio(
       outputChannelCount: [1],
     });
     const port = capture.port;
-    port.onmessage = ({ data }: MessageEvent<Uint8Array>) => {
+    port.onmessage = ({
+      data,
+    }: MessageEvent<
+      Uint8Array | { frame: Uint8Array; pcm: Float32Array<ArrayBuffer> }
+    >) => {
       if (closed) return;
       port.postMessage("consumed");
-      onFrame(data);
+      if ("pcm" in data) onFrame(data.frame, data.pcm);
+      else onFrame(data);
     };
     input.connect(capture);
     // The processor leaves its output silent. A connection keeps the graph
@@ -96,10 +134,15 @@ export async function openGroupAudio(
   }
 
   return {
+    opus,
+    setRawCapture(enabled) {
+      if (!closed && opus) capture?.port.postMessage(enabled ? "raw" : "pcmu");
+    },
     play(source, sequence, frame) {
+      const raw = frame instanceof Float32Array;
       if (
         closed ||
-        frame.length !== FRAME_SAMPLES ||
+        frame.length !== (raw ? OPUS_SAMPLES : FRAME_SAMPLES) ||
         sequence >>> 0 !== sequence
       )
         return;
@@ -126,10 +169,16 @@ export async function openGroupAudio(
         speaker.sequence = sequence;
         speaker.start = start;
       }
-      const buffer = context.createBuffer(1, FRAME_SAMPLES, VOICE_RATE);
+      const buffer = context.createBuffer(
+        1,
+        frame.length,
+        raw ? OPUS_RATE : VOICE_RATE,
+      );
       const samples = buffer.getChannelData(0);
-      for (let i = 0; i < FRAME_SAMPLES; i++)
-        samples[i] = decodeMuLaw[frame[i]];
+      if (raw) samples.set(frame);
+      else
+        for (let i = 0; i < FRAME_SAMPLES; i++)
+          samples[i] = decodeMuLaw[frame[i]];
       const node = context.createBufferSource();
       node.buffer = buffer;
       node.connect(context.destination);

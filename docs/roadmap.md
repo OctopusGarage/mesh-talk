@@ -376,7 +376,9 @@ devices cannot reconnect.
 one click away. Retain WebRTC for small calls and older clients, and develop
 distributed audio for larger groups. Keep the one-call override available.
 
-1. **Evaluate Opus for distributed audio first.** Compare Opus with the
+1. **Evaluate Opus for distributed audio first.** An [offline benchmark](evals/README.md#distributed-voice-benchmark)
+   and [opt-in negotiation trial](network-design-reference.md#distributed-audio-codec-negotiation)
+   are available. Compare Opus with the
    current 8 kHz G.711 PCMU codec using the same speech, devices and network
    conditions. Include blind listening tests, constrained uplinks, packet loss
    and jitter. Measure speech clarity, audio gaps, end-to-end delay, bandwidth

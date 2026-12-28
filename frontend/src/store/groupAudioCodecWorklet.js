@@ -19,8 +19,12 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.frame = new Uint8Array(FRAME_SAMPLES);
     this.position = 0;
     this.credits = 2;
+    this.raw = false;
+    this.pcm = null;
     this.closed = false;
     this.port.onmessage = ({ data }) => {
+      if (data === "raw") this.raw = sampleRate === 48000;
+      if (data === "pcmu") this.raw = false;
       if (data === "close") this.closed = true;
       if (data === "consumed") this.credits = Math.min(2, this.credits + 1);
     };
@@ -33,6 +37,11 @@ class VoiceCapture extends AudioWorkletProcessor {
     // Integrate native-rate samples over each 1/8000 s window, carrying the
     // fractional boundary across render quanta (including 44.1 kHz devices).
     for (const sample of channel) {
+      // Only switch at a frame boundary. Keep PCMU for a retiring generation.
+      if (this.position === 0 && this.phase === 0)
+        this.pcm = this.raw ? new Float32Array(960) : null;
+      if (this.pcm)
+        this.pcm[this.position * 6 + this.phase / VOICE_RATE] = sample;
       const weight = Math.min(VOICE_RATE, sampleRate - this.phase);
       this.sum += sample * weight;
       this.phase += weight;
@@ -43,7 +52,12 @@ class VoiceCapture extends AudioWorkletProcessor {
         if (this.position === FRAME_SAMPLES) {
           if (this.credits > 0) {
             this.credits--;
-            this.port.postMessage(this.frame, [this.frame.buffer]);
+            if (this.pcm)
+              this.port.postMessage({ frame: this.frame, pcm: this.pcm }, [
+                this.frame.buffer,
+                this.pcm.buffer,
+              ]);
+            else this.port.postMessage(this.frame, [this.frame.buffer]);
             this.frame = new Uint8Array(FRAME_SAMPLES);
           }
           this.position = 0;

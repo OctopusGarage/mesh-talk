@@ -61,7 +61,12 @@ export class FanoutNetwork {
   uploadsAfterReport = 0;
   counts = new Map<
     string,
-    { uploads: number; crossings: number; deliveries: number }
+    {
+      uploads: number;
+      crossings: number;
+      deliveries: number;
+      sealedBytes: number;
+    }
   >();
   stopOffice(office: string) {
     this.offline.add(office);
@@ -158,12 +163,14 @@ export class FanoutNetwork {
         if (!this.grants.has(root)) return;
         const counts = this.counts.get(self) ?? {
           uploads: 0,
+          sealedBytes: 0,
           crossings: 0,
           deliveries: 0,
         };
         if (this.measure) {
           this.counts.set(self, counts);
           counts.uploads++;
+          counts.sealedBytes += args.bytes.length;
         }
         for (const [handle, b] of this.handles) {
           const g = b.grant;

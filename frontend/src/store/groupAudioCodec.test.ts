@@ -57,6 +57,73 @@ describe("group voice codec", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("probes both directions only when opted in and plays decoded mono samples", async () => {
+    const support = vi.fn(async (config) => ({ supported: true, config }));
+    vi.stubEnv("VITE_GROUP_VOICE_OPUS", "1");
+    const buffer = new Float32Array(960);
+    context.createBuffer.mockReturnValueOnce({ getChannelData: () => buffer });
+    Object.assign(context, { sampleRate: 48000 });
+    vi.stubGlobal("AudioEncoder", { isConfigSupported: support });
+    vi.stubGlobal("AudioDecoder", { isConfigSupported: support });
+    vi.stubGlobal("AudioData", class {});
+    vi.stubGlobal("EncodedAudioChunk", class {});
+    try {
+      const onFrame = vi.fn();
+      const audio = await openGroupAudio(stream, onFrame);
+      expect(audio.opus).toBe(true);
+      audio.setRawCapture(true);
+      expect(capture.port.postMessage).toHaveBeenCalledWith("raw");
+      const pcm = new Float32Array(960).fill(0.5);
+      const post = capture.port.onmessage as unknown as (e: unknown) => void;
+      post({ data: { frame, pcm } });
+      expect(onFrame).toHaveBeenCalledWith(frame, pcm);
+      audio.play("a", 1, pcm);
+      expect(context.createBuffer).toHaveBeenCalledWith(1, 960, 48000);
+      expect(buffer).toEqual(pcm);
+      audio.setRawCapture(false);
+      expect(capture.port.postMessage).toHaveBeenCalledWith("pcmu");
+      audio.close();
+    } finally {
+      Reflect.deleteProperty(context, "sampleRate");
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("switches raw capture only on whole frame boundaries while preserving PCMU", async () => {
+    const messages: unknown[] = [];
+    const port = {
+      postMessage: (data: unknown) => messages.push(data),
+      onmessage: null as null | ((event: { data: string }) => void),
+    };
+    vi.stubGlobal("sampleRate", 48000);
+    vi.stubGlobal(
+      "AudioWorkletProcessor",
+      class {
+        port = port;
+      },
+    );
+    let capture!: { process(inputs: Float32Array[][]): boolean };
+    vi.stubGlobal(
+      "registerProcessor",
+      (_: string, ctor: new () => typeof capture) => {
+        capture = new ctor();
+      },
+    );
+    const script = await import("./groupAudioCodecWorklet.js?raw");
+    Function(script.default)();
+    capture.process([[new Float32Array(128)]]);
+    port.onmessage?.({ data: "raw" });
+    const raw = Float32Array.from({ length: 960 }, (_, i) => i / 960);
+    capture.process([[new Float32Array(832)]]);
+    capture.process([[raw]]);
+    expect(messages[0]).toEqual(new Uint8Array(160).fill(255));
+    expect(messages[1]).toEqual({ frame: expect.any(Uint8Array), pcm: raw });
+    port.onmessage?.({ data: "consumed" });
+    port.onmessage?.({ data: "pcmu" });
+    capture.process([[raw]]);
+    expect(messages[2]).toEqual((messages[1] as { frame: Uint8Array }).frame);
+  });
+
   it("decodes standard PCMU silence and peaks", () => {
     expect(decodeMuLaw[255]).toBe(0);
     expect(decodeMuLaw[128]).toBe(32124 / 32768);

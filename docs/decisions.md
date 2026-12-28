@@ -1293,6 +1293,14 @@ or ASan archive producer. Require a current open PR and preserve the complete
 evidence chain and original failure. Keep main recovery manual and investigate
 test failures directly. See [CI maintenance](ci-maintenance.md).
 
+## Choose one codec per distributed voice publication
+
+Keep PCMU as the default while evaluating opt-in WebCodecs Opus. A listener
+without Opus keeps the shared publication on PCMU so a site still receives
+one upstream copy. Bind the choice to the generation and preserve the existing
+[grant and media scope](network-design-reference.md#distributed-audio-codec-negotiation)
+for legacy peers.
+
 ## Protect shared-route audio keys beyond the lifetime of signaling
 
 Use group-voice-3 for shared-route meetings. Wrap each publication key for the

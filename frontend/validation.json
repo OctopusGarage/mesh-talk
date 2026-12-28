@@ -3151,6 +3151,8 @@
         "frontend/e2e/helpers/group-fanout-room.html",
         "frontend/src/store/groupAudioCodec.test.ts",
         "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioOpus.ts",
+        "frontend/src/store/groupAudioOpus.test.ts",
         "frontend/src/store/groupAudioCodecSamples.ts",
         "frontend/src/store/groupAudioCodecWorklet.js",
         "frontend/src/store/groupVoiceDistribution.test.ts",
@@ -3199,6 +3201,7 @@
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
         "src/store/groupAudioCodec.test.ts",
+        "src/store/groupAudioOpus.test.ts",
         "src/store/groupVoiceDistribution.test.ts",
         "src/store/groupVoiceFanout.test.ts",
         "src/store/groupVoiceTrackPacket.test.ts",
@@ -3226,6 +3229,10 @@
           {
             "name": "Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
+          },
+          {
+            "name": "Select Opus for a publication only after every listener opts in. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
+            "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
           },
           {
             "name": "Each shared-route audio grant carries a listener-bound wrapped key. Reject legacy raw keys, altered context and stale grants after roster removal.",
@@ -4821,6 +4828,8 @@
         "frontend/src/store/groupVoiceTrackPacket.ts",
         "frontend/src/store/groupAudioCodec.test.ts",
         "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioOpus.ts",
+        "frontend/src/store/groupAudioOpus.test.ts",
         "frontend/src/store/groupAudioCodecSamples.ts",
         "frontend/src/store/groupAudioCodecWorklet.js",
         "frontend/e2e/group-voice-fanout.spec.ts",
