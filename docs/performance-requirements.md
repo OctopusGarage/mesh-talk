@@ -246,13 +246,21 @@ process it individually. Charge skipped headers to the turn. Keep per-event
 authorization in the subsequent selection pass. Exercise
 `rank_header_run_charges_one_guard_and_stops_before_control_work` and
 `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
-Public selection can read up to 32 consecutive message, profile or manifest
-headers per guard within the same rank, row and byte limits. Stop before a
-possible sealed receipt or any other kind. The same regression above checks
+If the legacy reducer excludes content after departure, removal or dissolution,
+use the same limits and check its skip rule on each header. Stop at the first
+required control. The same regression covers 40 excluded rows in four guards
+with constrained budgets, without parent reads, and retains acceptance.
+Public selection can read up to 32 consecutive content headers per guard
+within the same rank, row and byte limits. Content includes messages, edits,
+deletions, reactions, read markers, profiles and file manifests. Stop before a
+possible sealed receipt or any other kind. Only lengths 96 through 608 can
+pass the existing strict decoder. Verify this with
+`receipt_wire_length_prefilter_covers_every_strict_envelope_size`.
+The participant regression above checks
 30 ordinary rows in three guards under changing budgets, then one independent
 prefix check. Preserve the original policy and size checks for each row.
 Outside the legacy prepass, non-public selection reads up to 16 consecutive
-ordinary messages with at most one parent each under one guard. Reserve one
+content rows with at most one parent each under one guard. Reserve one
 edge and its 64 bytes per row before admission. Charge actual edges and all
 examined rows, including rejections. Stop before potential receipts, skipped
 legacy rows, other kinds and wider graphs. A single row keeps the resumable

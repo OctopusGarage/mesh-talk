@@ -3670,12 +3670,14 @@ The legacy membership prepass may classify consecutive raw header kinds
 under one validated guard. Check each rank and cutoff, reject holes, and stop
 at the first event requiring the membership reducer. Keep the cursor and any
 pending control header in the existing preparation progress. The repository
-never evaluates membership policy. See the [turn limits](performance-requirements.md).
+never evaluates membership policy. During selection the legacy reducer may
+also skip consecutive excluded headers up to the first required control,
+charging the same [turn limits](performance-requirements.md).
 Public selection can collect a bounded run of headers that cannot be sealed
 receipts. Stop before a possible receipt or control and retain that header
 for individual processing. After releasing storage, apply live policy and the
 profile size limit in rank order. Only the existing selection owns progress.
-For ordinary message runs in selection, the repository returns persisted
+For content runs in selection, the repository returns persisted
 parent membership and the unresolved parent identity. The participant checks
 earlier accepted rows in the same turn before deciding each child. Release
 storage before evaluating live authority. No run crosses a preparation step,

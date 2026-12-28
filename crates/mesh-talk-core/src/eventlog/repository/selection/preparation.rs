@@ -38,6 +38,23 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 pub(crate) const MAX_RANK_RUN: usize = 32;
 pub(crate) const MAX_MESSAGE_RUN: usize = 16;
 
+impl EventHeader {
+    /// Only content rows that cannot change the selection reducer for
+    /// subsequent ranks. Receipt and parent checks remain independent.
+    pub(crate) fn is_batchable_content(&self) -> bool {
+        matches!(
+            self.kind,
+            EventKind::Message
+                | EventKind::Edit
+                | EventKind::Delete
+                | EventKind::React
+                | EventKind::ReadMarker
+                | EventKind::FileManifest
+                | EventKind::Profile
+        )
+    }
+}
+
 // Drive exact index seeks from at most 16 slots. SQL row order need not
 // match rank order. A second edge for any slot invalidates the whole page.
 const _: () = assert!(MAX_MESSAGE_RUN == 16);
@@ -248,7 +265,7 @@ impl EventRepository {
         })
     }
 
-    /// Read consecutive ordinary messages within one step. An unresolved
+    /// Read consecutive content headers within one step. An unresolved
     /// single parent can still be admitted by an earlier row in this run.
     /// Body-dependent rows and wider DAGs keep the resumable scalar path.
     /// The predicate is pure and may not acquire locks or reenter storage.
@@ -269,7 +286,7 @@ impl EventRepository {
             let (_, boundary) =
                 self.rank_run_on(c, view, job, (rank, limit), finite, |header| {
                     if limit == 1
-                        || header.kind != EventKind::Message
+                        || !header.is_batchable_content()
                         || header.parent_count > 1
                         || defer_parents(&header)
                     {

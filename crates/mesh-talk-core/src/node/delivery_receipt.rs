@@ -434,7 +434,10 @@ pub(in crate::node) fn valid_sealed_wire(wire: &[u8]) -> bool {
 /// Metadata prefilter for indexed history selection. A possible match still
 /// requires the normal complete, authenticated Event and sealed-wire parser.
 pub(in crate::node) fn possible_sealed_wire_length(length: usize) -> bool {
-    (RECEIPT_FRAME.len()..=MAX_RECEIPT_WIRE).contains(&length)
+    // The strict fixed-int decoder above permits no padding. Even an empty
+    // payload carries the marker, ephemeral key, Vec length and tag.
+    const MIN_WIRE: usize = RECEIPT_FRAME.len() + 32 + 8 + 16;
+    (MIN_WIRE..=MIN_WIRE + MAX_RECEIPT_PLAINTEXT).contains(&length)
 }
 pub(in crate::node) fn possible_sealed_wire(length: usize, prefix: &[u8]) -> bool {
     possible_sealed_wire_length(length) && prefix == RECEIPT_FRAME

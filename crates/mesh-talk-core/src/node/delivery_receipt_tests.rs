@@ -105,10 +105,41 @@ fn control_ciphertext_is_not_legacy_chat_ciphertext() {
 }
 
 #[test]
+fn receipt_wire_length_prefilter_covers_every_strict_envelope_size() {
+    for (length, possible) in [(95, false), (96, true), (608, true), (609, false)] {
+        assert_eq!(possible_sealed_wire_length(length), possible);
+    }
+    // Use the actual codec and parser as the oracle for every ciphertext
+    // size within the original wire budget, including invalid tag sizes.
+    for size in 0..=MAX_RECEIPT_WIRE {
+        let envelope = crate::dm::SealedEnvelope {
+            ephemeral_pub: [1; 32],
+            ciphertext: vec![2; size],
+        };
+        let wire = frame_receipt(bincode::serialize(&envelope).unwrap());
+        assert_eq!(
+            possible_sealed_wire(wire.len(), &wire[..RECEIPT_FRAME.len()]),
+            valid_sealed_wire(&wire),
+            "ciphertext size {size}"
+        );
+    }
+}
+
+#[test]
 fn receipt_only_frame_is_exact_and_rejects_missing_wrong_nonzero_or_truncated_marker() {
     let f = Fixture::new(true);
     let valid = f.event_for(&f.payload());
     assert!(valid.ciphertext.starts_with(&RECEIPT_FRAME));
+    let mut trailing = valid.ciphertext.clone();
+    trailing.push(0);
+    for wire in [&valid.ciphertext, &trailing] {
+        assert!(possible_sealed_wire(
+            wire.len(),
+            &wire[..RECEIPT_FRAME.len()]
+        ));
+    }
+    assert!(valid_sealed_wire(&valid.ciphertext));
+    assert!(!valid_sealed_wire(&trailing));
     assert_eq!(&valid.ciphertext[32..40], &[0; 8]);
     for case in 0..5 {
         let mut wire = valid.ciphertext.clone();

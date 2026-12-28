@@ -2190,7 +2190,8 @@ and a membership boundary in the [rank tests](../crates/mesh-talk-core/src/event
 
 For dependent rows, resolve each parent against persisted membership and
 earlier accepted decisions. A prefetched parent may still fail policy. Test
-a missing root, excluded author, narrow edge budget and a full accepted run
+a missing root, excluded author, narrow edge budget, mixed content and a
+departure followed by a control that must resume individual processing
 with `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
 
 Count view checks at the public operation boundary. Nested preparation can

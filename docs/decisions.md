@@ -98,12 +98,13 @@ See [scheduled work](architecture/scheduled-work.md).
 
 ## Scope repeated authorization work to the current step
 
-Read immutable event permissions together for a bounded ordinary message
-run. Keep live checks on each device and dependent child. A relay reply may
+Read immutable event permissions together for a bounded run of content
+that cannot change membership. Stop at controls and possible receipts.
+Keep live checks on each device and dependent child. A relay reply may
 share the next immediate admission check only before any effect or wait.
 See the [selection and transfer limits](performance-requirements.md).
 
-For a run of eight to sixteen ordinary messages, use one indexed statement
+For a run of eight to sixteen content rows, use one indexed statement
 for parent membership and one for historical permissions when at least
 eight candidates are reachable. Short or sparse lookups keep the scalar
 plan. Return results by input position so duplicate IDs, missing facts and

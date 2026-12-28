@@ -1108,12 +1108,24 @@ impl Preparation {
                 .min((count - self.rank as u64) as usize);
             let mut public_rows = Vec::new();
             let mut batch = None;
+            // A departure can suppress a long suffix. The reducer cannot
+            // change until the first row it needs to inspect. Reuse its
+            // exact skip predicate for every rank, including controls.
+            let excluded = match self.principal.as_ref() {
+                Some(Principal::Legacy(legacy)) if !future && legacy.skip(EventKind::Message) => {
+                    Some(legacy.as_ref())
+                }
+                _ => None,
+            };
             let (skipped, header) = {
                 let log = store.node.log.lock().expect("log lock");
                 let repo = log.repository()?;
                 let job = self.generation.expect("ranked source").job;
-                if !future && !matches!(self.principal, Some(Principal::Public)) {
-                    // Reserve one edge per message so the entire run can be
+                if !future
+                    && excluded.is_none()
+                    && !matches!(self.principal, Some(Principal::Public))
+                {
+                    // Reserve one edge per content row so the entire run can be
                     // classified after releasing log and database guards.
                     let rows = allowance
                         .min((budget.bytes / (row_bytes + 64)).max(1))
@@ -1156,15 +1168,17 @@ impl Preparation {
                             if future {
                                 return skip_future_kind(header.kind);
                             }
+                            if let Some(legacy) = excluded {
+                                return legacy.skip(header.kind);
+                            }
                             // Public rows need no parent closure unless they are
                             // receipts. Leave controls and possible receipts to
                             // the resumable path, including the first boundary.
-                            if !matches!(
-                                header.kind,
-                                EventKind::Message | EventKind::Profile | EventKind::FileManifest
-                            ) || super::super::delivery_receipt::possible_sealed_wire_length(
-                                header.ciphertext_bytes,
-                            ) {
+                            if !header.is_batchable_content()
+                                || super::super::delivery_receipt::possible_sealed_wire_length(
+                                    header.ciphertext_bytes,
+                                )
+                            {
                                 return false;
                             }
                             public_rows.push(header);
@@ -1223,7 +1237,7 @@ impl Preparation {
             if header.is_none() && skipped != limit {
                 return Err(LogError::StaleCursor);
             }
-            if future {
+            if future || excluded.is_some() {
                 self.rank += skipped as i64;
             } else {
                 // Finish in rank order with live device policy and profile
@@ -1767,10 +1781,17 @@ mod parking_tests {
         let conversation = ConversationId::new([77; 32]);
         let mut parent = None;
         for seq in 1..=41 {
-            let kind = if seq == 41 {
-                EventKind::ChannelLeave
-            } else {
-                EventKind::Message
+            // A mixed chain must not degrade into one read per non-message.
+            // Ranks 8..38 fall just outside the possible receipt range.
+            let kind = match seq {
+                41 => EventKind::ChannelAccept,
+                4 | 12 => EventKind::Edit,
+                5 | 13 => EventKind::Delete,
+                6 | 14 => EventKind::React,
+                7 | 15 => EventKind::ReadMarker,
+                8 | 16 => EventKind::FileManifest,
+                9 | 17 => EventKind::Profile,
+                _ => EventKind::Message,
             };
             let event = Event::new(
                 &node.identity,
@@ -1780,7 +1801,14 @@ mod parking_tests {
                 seq,
                 0,
                 kind,
-                vec![7; if (9..=38).contains(&seq) { 1100 } else { 128 }],
+                vec![
+                    7;
+                    match seq {
+                        9..=23 => 95,
+                        24..=38 => 609,
+                        _ => 128,
+                    }
+                ],
             );
             parent = Some(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -1830,6 +1858,7 @@ mod parking_tests {
         }
         assert_eq!(prep.rank, 40);
         assert_eq!(Some(prep.active.unwrap().header.id), parent);
+        check_departed_run(&store, &view, conversation, generation, &peer);
         // The ordinary pass must use the combined read even when a 128-byte
         // message could be a receipt on a different privacy path.
         let selection = node
@@ -1958,7 +1987,7 @@ mod parking_tests {
         direct.metadata.count = 0;
         pending.clear();
         // A full run can depend on an accepted row from the preceding
-        // run. Stop before the departure even if the budget admits more.
+        // run. Stop before acceptance even if the budget admits more.
         let before = READ_GUARDS.get();
         for rows in [16, 16, 8] {
             let step = direct
@@ -2026,6 +2055,68 @@ mod parking_tests {
         ] {
             assert!(!skip_future_kind(kind));
         }
+    }
+
+    fn check_departed_run(
+        store: &GuardedSyncStore<'_>,
+        view: &ParticipantView,
+        conversation: ConversationId,
+        generation: OrderGeneration,
+        peer: &DeviceIdentity,
+    ) {
+        use crate::channel::{ChannelMeta, ChannelState};
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let mut legacy = LegacyChannel::new(store, conversation, false, false);
+        legacy.state = Some(ChannelState::from_meta(
+            conversation,
+            ChannelMeta {
+                name: "joined".into(),
+                members: vec![store.node.identity.public(), peer.public()],
+                epoch: 0,
+                owner: store.node.identity.public().user_id(),
+            },
+        ));
+        let leave = Event::new(
+            peer,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::ChannelLeave,
+            vec![],
+        );
+        assert!(
+            legacy
+                .step(&EventHeader::of(&leave, 0), None, None, || false)
+                .0
+        );
+        let mut prep = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            principal: Some(Principal::Legacy(Box::new(legacy))),
+            ..Default::default()
+        };
+        let mut pending = Vec::new();
+        let unit = std::mem::size_of::<SelectionRow>();
+        let before = READ_GUARDS.get();
+        for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let work = prep.row_step(store, view, budget, &mut pending).unwrap();
+            assert_eq!(
+                (work.rows, work.bytes, work.edges),
+                (expected, expected * unit, 0)
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 4);
+        assert!(pending.is_empty());
+        assert_eq!(prep.rank, 40);
+        assert_eq!(prep.active.unwrap().header.kind, EventKind::ChannelAccept);
     }
 
     #[tokio::test]
