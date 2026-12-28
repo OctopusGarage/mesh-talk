@@ -30,6 +30,18 @@ If the peer is offline or the request is still preparing, choose **Retry history
 Closing the dialog or switching conversations discards pending results from the
 old view. In an account conversation this dialog reads the history already on this device. Linked-device sync can add eligible messages to that local history.
 
+## Copy messages
+
+Right-click a text message and choose **Copy** to copy the whole message.
+To copy just a passage, highlight it first and right-click inside the selection.
+You can also focus the message and press Shift+F10.
+
+To copy several messages, choose **Select messages**, check the messages,
+then choose **Copy** in the selection toolbar. Text and code are separated
+by line breaks in conversation order, regardless of the order you checked them.
+Copy is available only when every checked message is still loaded and has
+visible, eligible text. Uncheck attachments or unavailable messages to continue.
+
 ## Follow a reply
 
 Replies show their quoted context beneath the main bubble, with the original

@@ -89,6 +89,52 @@ test("presence waits for node readiness without showing a startup failure", asyn
   await expect(warning).toHaveCount(0);
 });
 
+test("message Copy ignores automatic word selection and copies checked rows in log order", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  // Keep browser selection real and observe the write without touching the OS clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          document.body.dataset.copied = value;
+        },
+      },
+    });
+  });
+  const log = page.getByRole("log");
+  const first = "hey, welcome to the mesh";
+  const second = "thanks! glad to be here";
+  const text = log.getByText(first, { exact: true });
+  const menu = page.getByTestId("message-context-menu");
+  for (const expected of [first, first, "hey"]) {
+    if (expected === "hey")
+      await text.evaluate((el) => {
+        window
+          .getSelection()!
+          .setBaseAndExtent(el.firstChild!, 0, el.firstChild!, 3);
+      });
+    await page.evaluate(() => {
+      delete document.body.dataset.copied;
+    });
+    await text.click({ button: "right", position: { x: 5, y: 7 } });
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toHaveCount(1);
+    await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-copied", expected);
+  }
+  await log.getByText(second, { exact: true }).click({ button: "right" });
+  await page.getByTestId("msg-select-messages").click();
+  await log.getByRole("checkbox").first().check();
+  await page.getByTestId("selection-copy").click();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-copied",
+    first + "\n" + second,
+  );
+});
+
 test("chat startup does not import each preset image as a module", async ({
   page,
 }) => {

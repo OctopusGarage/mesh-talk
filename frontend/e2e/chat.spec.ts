@@ -523,17 +523,27 @@ test.describe("Mesh-Talk UI flow", () => {
       window.getSelection()!.setBaseAndExtent(leaf, 0, leaf, 3);
     });
     await menuTarget.press("Shift+F10");
-    await page.getByTestId("msg-copy-selection").click({ timeout: 5000 });
+    const menu = page.getByTestId("message-context-menu");
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toHaveCount(1);
+    await page.getByTestId("msg-copy").click({ timeout: 5000 });
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "hey",
     );
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
     // Right-click the bubble → our custom in-app menu opens (not the browser menu).
     await firstBubble
       .getByText("hey, welcome to the mesh")
       .click({ button: "right" });
     await expect(page.getByTestId("message-context-menu")).toBeVisible();
     const copy = page.getByTestId("msg-copy");
-    await expect(copy).toBeVisible();
+    await expect(copy).toHaveText("Copy");
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toHaveCount(1);
+    await expect(
+      menu.locator('[data-testid="msg-reply"] .lucide-corner-up-left'),
+    ).toBeVisible();
+    await expect(
+      menu.locator('[data-testid="msg-forward"] .lucide-corner-up-right'),
+    ).toBeVisible();
     await expect(page.getByTestId("msg-reply")).toBeVisible();
     await expect(page.getByTestId("msg-react")).toBeVisible();
 

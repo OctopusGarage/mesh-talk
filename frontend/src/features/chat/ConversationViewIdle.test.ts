@@ -631,7 +631,10 @@ it("keeps virtual row identity, group presentation and message actions wired thr
   observed.renderRows = true;
   observed.bubble.mockClear();
   observed.collection.selecting = true;
-  observed.collection.selected = [first];
+  observed.collection.selected = [second, first];
+  const write = vi
+    .spyOn(await import("@/lib/sensitiveClipboard"), "copySensitiveText")
+    .mockResolvedValue(true);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -642,6 +645,22 @@ it("keeps virtual row identity, group presentation and message actions wired thr
   try {
     await act(async () => root.render(createElement(ConversationView)));
     expect(observed.keys).toEqual(["first", "second"]);
+    expect(bubble("first").selecting).toBe(true);
+    const copy = host.querySelector<HTMLButtonElement>(
+      '[data-testid="selection-copy"]',
+    )!;
+    await act(async () => copy.click());
+    expect(write).toHaveBeenCalledWith(
+      "@Me hello\nfollow-up",
+      expect.any(String),
+    );
+    expect(host.textContent).toContain("copied");
+    write.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => copy.click());
+    expect(host.textContent).toContain("Check clipboard access");
+    observed.collection.selected = [first];
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(host.textContent).not.toContain("Check clipboard access");
     expect(bubble("second").readHistory?.(1)).toEqual([
       { text: first.text, outgoing: false, speaker: 1 },
     ]);
@@ -724,6 +743,7 @@ it("keeps virtual row identity, group presentation and message actions wired thr
       host.querySelector('[data-testid="reaction-review"]'),
     ).not.toBeNull();
     await act(async () => useChat.setState({ messages: { [key]: [second] } }));
+    expect(copy.disabled).toBe(true);
     expect(host.querySelector('[data-testid="reaction-review"]')).toBeNull();
     await act(async () =>
       useChat.setState({ messages: { [key]: [first, second] } }),

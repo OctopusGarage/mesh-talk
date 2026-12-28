@@ -809,7 +809,8 @@ With AI context enabled, earlier messages may also be sent. Avoid online
 translation for sensitive content. A local endpoint can also forward requests,
 so check its configuration before trusting it with private messages.
 
-To compare one message, right-click it and choose **Compare translations**.
+For one message, hover over it or use Tab to reach the **Chat translation**
+language button beside the message. Open it and choose **Compare translations**.
 Select up to two additional sources and confirm. The three-source limit includes
 the primary service. Apple, Google and each AI profile count separately. Select **Hide sources** before confirming
 to start blind, then reveal the sources to inspect any failures. This does not change your chat settings.
@@ -878,7 +879,7 @@ In **Chat translation → Previous messages**, choose Off (the default), 3, 5,
 For a regular group, open **More → Chat translation → Previous messages**
 in that group. Each group starts with context off. Using device defaults again
 turns group context off. Switching services or replacing the profile clears
-the grant. With context off, right-click a message to translate once with up
+the grant. With context off, use the language button beside a message to translate once with up
 to five previous messages. This does not enable automatic sharing.
 
 Even with one-way translation, the service can receive earlier text from
@@ -916,7 +917,7 @@ If a message or draft needs a language, choose **Download languages** to
 prepare the detected pair and retry that text after approval. You can also
 install languages in System Settings → General → Language & Region.
 
-Right-click a message or focus it and press Shift+F10 to translate it once, hide or copy its translation, or
+Use the language button beside a message to translate it once, hide or copy its translation, or
 listen to an English result when a local voice is available. The original stays
 above the translation. Copying the original, quoting and forwarding use the
 original. Recognition may skip short phrases or mistake their language.

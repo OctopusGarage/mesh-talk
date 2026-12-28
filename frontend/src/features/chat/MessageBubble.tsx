@@ -1,9 +1,9 @@
 import { stickerPackId } from "@/lib/stickerPacks";
 import { StickerPackDialog } from "./StickerPackDialog";
 import { useSettings } from "@/store/settings";
-import { profile, profileLabel } from "./translationSession";
+import { MessageTranslationActions } from "./MessageTranslationActions";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
-import { languageName, translationRestricted } from "./translationQueue";
+import { translationRestricted } from "./translationQueue";
 import {
   useComparison,
   useMessageTranslation,
@@ -60,6 +60,7 @@ import {
   ListChecks,
   Copy,
   CornerUpLeft,
+  CornerUpRight,
   Download,
   FolderOpen,
   Save,
@@ -989,14 +990,6 @@ function ReactionCount({ count, mine }: { count: number; mine: boolean }) {
   );
 }
 
-function translationHost(endpoint?: string) {
-  try {
-    return endpoint ? new URL(endpoint).host : "";
-  } catch {
-    return "";
-  }
-}
-
 export function MessageBubble({
   readHistory,
   layout = DEFAULT_CHAT_LAYOUT,
@@ -1031,6 +1024,7 @@ export function MessageBubble({
   onLanReview,
   onForward,
   onSelectMessages,
+  selecting = false,
   collected = false,
 }: {
   layout?: ChatLayout;
@@ -1038,6 +1032,7 @@ export function MessageBubble({
   onCollect?: (m: ChatMessage) => void;
   onForward?: (m: ChatMessage) => void;
   onSelectMessages?: (m: ChatMessage) => void;
+  selecting?: boolean;
   collected?: boolean;
   readHistory?: import("./translationQueue").HistoryReader;
   m: ChatMessage;
@@ -1091,7 +1086,7 @@ export function MessageBubble({
     }
     return () => arrivalAnimation.stop();
   }, [motionOK, arrivalAnimation]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
   const installedPacks = usePacks((s) => s.packs);
   const conversation = useChat((s) => s.active);
@@ -1241,36 +1236,6 @@ export function MessageBubble({
     }
     translation.request(true);
   };
-  const speaking = useRef<SpeechSynthesisUtterance | null>(null);
-  useEffect(
-    () => () => {
-      if (speaking.current) {
-        window.speechSynthesis?.cancel();
-        speaking.current = null;
-      }
-    },
-    [translated],
-  );
-  const speak = () => {
-    if (!translated?.text) return;
-    const synth = window.speechSynthesis;
-    const voices = synth
-      ?.getVoices()
-      .filter((v) => v.localService && v.lang.startsWith("en"));
-    const voice =
-      voices?.find((v) => v.lang === translation.target) ?? voices?.[0];
-    if (!voice) return;
-    synth.cancel();
-    const utterance = new SpeechSynthesisUtterance(translated.text);
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-    speaking.current = utterance;
-    utterance.onend = utterance.onerror = () => {
-      if (speaking.current === utterance) speaking.current = null;
-    };
-    synth.speak(utterance);
-  };
-
   const originalId =
     mine &&
     !masked &&
@@ -1320,11 +1285,12 @@ export function MessageBubble({
     status: copyStatus,
     reset: resetCopy,
   } = useCopyFeedback();
-  const [excerpt, setExcerpt] = useState<{
-    owner: Element;
-    text: string;
-    source: string | null;
-  }>();
+  const [excerpt, setExcerpt] = useState<ReturnType<typeof selectedExcerpt>>();
+  // WebKit can select the word under a secondary click before contextmenu.
+  // null means the pointer started without a selection; keyboard opens read it live.
+  const pointerExcerpt = useRef<ReturnType<typeof selectedExcerpt> | null>(
+    undefined,
+  );
 
   // A voice caption can supply a selected excerpt even without message text.
   const copyText = (translationText?: string) => {
@@ -1355,6 +1321,14 @@ export function MessageBubble({
       },
     );
   };
+  const translationActions = translation.available && !selecting && (
+    <MessageTranslationActions
+      translation={translation}
+      comparison={comparison}
+      isChannel={isChannel}
+      copyText={copyText}
+    />
+  );
   // Prefer the author's display name (resolved from the roster/members); fall back to the
   // raw `who` user-id (rendered mono when it's a long identifier) only if no name is known.
   const isIdName = !authorName && m.who.length > 20;
@@ -1604,6 +1578,7 @@ export function MessageBubble({
         <div className="flex min-w-0 items-center gap-1">
           {onRight && !masked && (
             <Actions
+              translationActions={translationActions}
               onRight={onRight}
               onMenu={(button) => {
                 if (messageMenu.current)
@@ -1621,27 +1596,15 @@ export function MessageBubble({
             onOpenChange={(open) => {
               if (!open) setExcerpt(undefined);
               if (open) {
-                const selection = window.getSelection();
-                const owner =
-                  selection && !selection.isCollapsed
-                    ? Array.from(
-                        messageMenu.current?.querySelectorAll(
-                          "[data-selection-source], [data-copy-excerpt], [data-testid='message-code-block'] code",
-                        ) ?? [],
-                      ).find(
-                        (node) =>
-                          node.contains(selection.anchorNode) &&
-                          node.contains(selection.focusNode),
-                      )
-                    : undefined;
+                const before = pointerExcerpt.current;
+                pointerExcerpt.current = undefined;
+                const current = selectedExcerpt(messageMenu.current);
+                if (before === null && current)
+                  window.getSelection()?.removeAllRanges();
                 setExcerpt(
-                  owner && !hidden && !restricted && !m.protection && selection
-                    ? {
-                        owner,
-                        text: selection.toString(),
-                        source: owner.textContent,
-                      }
-                    : undefined,
+                  hidden || restricted || m.protection || before === null
+                    ? undefined
+                    : (before ?? current),
                 );
                 setMenuNow(Date.now());
                 if (onForward && canForward(m)) void ForwardDialog.warm();
@@ -1656,6 +1619,16 @@ export function MessageBubble({
                 // custom menu open here (see main.tsx).
                 data-context-menu=""
                 ref={messageMenu}
+                onPointerDownCapture={(event) => {
+                  pointerExcerpt.current =
+                    event.button === 2 || (event.button === 0 && event.ctrlKey)
+                      ? (selectedExcerpt(event.currentTarget, event) ?? null)
+                      : undefined;
+                }}
+                onContextMenuCapture={(event) => {
+                  if (event.button === 0 && !event.ctrlKey)
+                    pointerExcerpt.current = undefined;
+                }}
                 tabIndex={0}
                 aria-keyshortcuts="Shift+F10"
                 onKeyDown={openMessageMenuFromKeyboard}
@@ -1989,11 +1962,16 @@ export function MessageBubble({
             >
               {!masked && (
                 <>
-                  {excerpt && !hidden && !restricted && !m.protection && (
+                  {!selecting && (!originalId || excerpt) && (
                     <ContextMenuItem
-                      data-testid="msg-copy-selection"
+                      data-testid="msg-copy"
+                      disabled={(!m.text && !excerpt) || !!m.protection}
                       onSelect={() => {
+                        if (!excerpt) return void copyText();
                         if (
+                          !hidden &&
+                          !restricted &&
+                          !m.protection &&
                           messageMenu.current?.contains(excerpt.owner) &&
                           excerpt.owner.textContent === excerpt.source &&
                           excerpt.source?.includes(excerpt.text)
@@ -2006,17 +1984,7 @@ export function MessageBubble({
                       }}
                     >
                       <Copy className="h-3.5 w-3.5 opacity-70" />
-                      {t("files.copySelected")}
-                    </ContextMenuItem>
-                  )}
-                  {!originalId && (
-                    <ContextMenuItem
-                      data-testid="msg-copy"
-                      disabled={!m.text || !!m.protection}
-                      onSelect={() => void copyText()}
-                    >
-                      <Copy className="h-3.5 w-3.5 opacity-70" />
-                      {t("common.copyMessage")}
+                      {t("common.copy")}
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem
@@ -2034,119 +2002,9 @@ export function MessageBubble({
                       data-testid="msg-forward"
                       onSelect={() => onForward(m)}
                     >
-                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                      <CornerUpRight className="h-3.5 w-3.5 opacity-70" />
                       {t("messageForwarding.forward")}
                     </ContextMenuItem>
-                  )}
-                  {comparison.available && (
-                    <ContextMenuItem onSelect={comparison.open}>
-                      {t("translation.compare")}
-                    </ContextMenuItem>
-                  )}
-                  {comparison.active && (
-                    <ContextMenuItem
-                      onSelect={() => {
-                        comparison.close();
-                        translation.request(false);
-                      }}
-                    >
-                      {t("translation.hide")}
-                    </ContextMenuItem>
-                  )}
-                  {translation.available &&
-                    translation.withHistory &&
-                    translation.relaySlot &&
-                    translation.source && (
-                      <ContextMenuItem
-                        onSelect={translation.withHistory}
-                        className="flex-col items-start"
-                      >
-                        <span className="break-all text-xs">
-                          {profileLabel(
-                            translation.source,
-                            translation.relaySlot,
-                            t,
-                          )}{" "}
-                          ·{" "}
-                          {translationHost(
-                            profile(translation.source, translation.relaySlot)
-                              ?.endpoint ?? "",
-                          )}
-                        </span>
-                        {t(
-                          isChannel
-                            ? "translation.groupHistoryOnce"
-                            : "translation.historyOnce",
-                        )}
-                      </ContextMenuItem>
-                    )}
-                  {translation.available && !comparison.active && (
-                    <>
-                      {translated?.text && (
-                        <ContextMenuItem
-                          onSelect={() => void copyText(translated.text)}
-                        >
-                          {t("translation.copy")}
-                        </ContextMenuItem>
-                      )}
-                      {translated?.text &&
-                        translation.target?.startsWith("en") &&
-                        window.speechSynthesis
-                          ?.getVoices()
-                          .some(
-                            (v) => v.localService && v.lang.startsWith("en"),
-                          ) && (
-                          <ContextMenuItem onSelect={speak}>
-                            {t("translation.listen")}
-                          </ContextMenuItem>
-                        )}
-                      {translated &&
-                        (translated.status !== 1 ||
-                          translation.manual ||
-                          !!translation.historyWindow) && (
-                          <ContextMenuItem
-                            onSelect={() => translation.request(false)}
-                          >
-                            {t("translation.hide")}
-                          </ContextMenuItem>
-                        )}
-                      {translated?.status === 4 && (
-                        <ContextMenuItem disabled>
-                          {t("translation.unsupported")}
-                        </ContextMenuItem>
-                      )}
-                      {!translated?.text &&
-                        translated?.status !== 5 &&
-                        translated?.status !== 4 &&
-                        (!translation.manual || translated) && (
-                          <ContextMenuItem
-                            onSelect={() => translation.request(true)}
-                          >
-                            {translation.online &&
-                              (translation.relaySlot && translation.source
-                                ? profileLabel(
-                                    translation.source,
-                                    translation.relaySlot,
-                                    t,
-                                  ) + " · "
-                                : "Google · ")}
-                            {translated?.status === 2
-                              ? t("translation.download")
-                              : translated && translated.status > 1
-                                ? t(
-                                    translation.oneTimeHistory
-                                      ? "translation.retryWithoutHistory"
-                                      : "translation.retry",
-                                  )
-                                : t("translation.translate", {
-                                    language: languageName(
-                                      translation.target ?? "en",
-                                      i18n.language,
-                                    ),
-                                  })}
-                          </ContextMenuItem>
-                        )}
-                    </>
                   )}
                   {original && (
                     <>
@@ -2238,7 +2096,7 @@ export function MessageBubble({
                       )}
                     </ContextMenuItem>
                   )}
-                  {onSelectMessages && canCollect(m) && (
+                  {!selecting && onSelectMessages && canCollect(m) && (
                     <ContextMenuItem
                       data-testid="msg-select-messages"
                       onSelect={() => onSelectMessages(m)}
@@ -2328,6 +2186,7 @@ export function MessageBubble({
 
           {!onRight && !masked && (
             <Actions
+              translationActions={translationActions}
               onRight={onRight}
               onMenu={(button) => {
                 if (messageMenu.current)
@@ -2521,6 +2380,43 @@ export function MessageBubble({
   );
 }
 
+function selectedExcerpt(
+  root: HTMLElement | null,
+  pointer?: React.PointerEvent,
+) {
+  const selection = window.getSelection();
+  if (
+    !root ||
+    !selection ||
+    selection.isCollapsed ||
+    selection.rangeCount !== 1
+  )
+    return;
+  const range = selection.getRangeAt(0);
+  const start = range.startContainer;
+  const owner = (
+    start instanceof Element ? start : start.parentElement
+  )?.closest(
+    "[data-selection-source], [data-copy-excerpt], [data-testid='message-code-block'] code",
+  );
+  if (!owner || !root.contains(owner) || !owner.contains(range.endContainer))
+    return;
+  if (
+    pointer &&
+    range.getClientRects &&
+    !Array.from(range.getClientRects()).some(
+      (rect) =>
+        pointer.clientX >= rect.left &&
+        pointer.clientX <= rect.right &&
+        pointer.clientY >= rect.top &&
+        pointer.clientY <= rect.bottom,
+    )
+  )
+    return;
+  const text = selection.toString();
+  if (text) return { owner, text, source: owner.textContent };
+}
+
 function openMessageMenuFromKeyboard(event: React.KeyboardEvent<HTMLElement>) {
   if (
     event.defaultPrevented ||
@@ -2553,6 +2449,7 @@ function openMessageMenu(target: HTMLElement, anchor: HTMLElement) {
 }
 
 function Actions({
+  translationActions,
   onRight,
   onMenu,
   onReply,
@@ -2562,6 +2459,7 @@ function Actions({
   disabled,
 }: {
   onRight: boolean;
+  translationActions: React.ReactNode;
   onMenu: (button: HTMLButtonElement) => void;
   onReply: () => void;
   onPick: (emoji: string) => void;
@@ -2638,6 +2536,7 @@ function Actions({
       >
         <Ellipsis className="size-4" />
       </button>
+      {translationActions}
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
         <PopoverAnchor asChild>
           <span

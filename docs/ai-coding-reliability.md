@@ -2265,6 +2265,12 @@ publication and disabled access to a single-use link in
 [the Drive loopback test](../crates/mesh-talk-core/src/node/drive/tests.rs)
 (`loopback_lists_only_granted_files_and_rechecks_on_download`).
 
+A browser can select a word during a secondary click. Capture the intended
+range at pointer down, check the clicked position and revalidate the source
+before copying. Keyboard menus can use the current range. Exercise both
+unselected and highlighted text with real pointer events in WebKit, as in
+the [portable message Copy test](../frontend/e2e/portable-core.spec.ts).
+
 Clipboard feedback and fallback focus belong to one open surface, one value
 revision and the latest request. Identical text can recur in another message
 or a later reveal. Invalidate success, failure and reset timers on replacement

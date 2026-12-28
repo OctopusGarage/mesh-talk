@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { BOB, CAROL, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import {
@@ -11,6 +12,20 @@ import {
 } from "./helpers/ui-audit";
 
 test.use({ viewport: { width: 760, height: 520 } });
+
+function translationTrigger(page: Page) {
+  return page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "hey, welcome to the mesh" })
+    .getByTestId("message-translation");
+}
+async function translationAction(page: Page, name: string | RegExp) {
+  await translationTrigger(page).click();
+  await page
+    .getByTestId("message-translation-actions")
+    .getByRole("button", { name })
+    .click();
+}
 
 test("first run keeps the form reachable at the minimum window size", async ({
   page,
@@ -382,12 +397,15 @@ test("repeated switches through personal storage, a DM and a group reuse the tra
 
   const message = page.getByText("hey, welcome to the mesh");
   await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Hide translation" }).click();
+  const menu = page.getByTestId("message-context-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu).not.toContainText(/translat|read aloud/i);
+  await page.keyboard.press("Escape");
+  await translationAction(page, "Hide translation");
   await expect(result).toHaveCount(0);
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await openBobDm(page);
-  await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: /Translate to Japanese/ }).click();
+  await translationAction(page, /Translate to Japanese/);
   await expect(result).toBeVisible();
   await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
 
@@ -885,10 +903,12 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
   await message.focus();
   const dialog = page.getByRole("dialog");
   for (const cancel of [true, false]) {
-    await page.keyboard.press("Shift+F10");
-    const compare = page.getByRole("menuitem", {
-      name: "Compare translations",
-    });
+    await translationTrigger(page).press("Enter");
+    const compare = page
+      .getByTestId("message-translation-actions")
+      .getByRole("button", {
+        name: "Compare translations",
+      });
     await compare.press("Enter");
     await expect(dialog).toBeVisible();
     if (cancel) {
@@ -1199,9 +1219,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openBobDm(page);
-  const message = page.getByText("hey, welcome to the mesh");
-  await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await translationAction(page, "Compare translations");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveCSS("animation-name", "none");
   await expect(
@@ -1244,8 +1262,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await more.press("Enter");
   await page.getByRole("button", { name: "Hide sources" }).click();
   await expect(results).not.toContainText("Google");
-  await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await translationAction(page, "Compare translations");
   await expect(
     dialog.getByRole("checkbox", { name: "Hide sources" }),
   ).toBeChecked();
@@ -1288,8 +1305,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(serviceInfo).toBeFocused();
-  await message.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await translationAction(page, "Compare translations");
   await expect(
     dialog.getByRole("checkbox", { name: "Google Translate" }),
   ).toBeChecked();
@@ -1485,8 +1501,7 @@ test("blind comparison conceals sources from the first result and sends a reject
   });
   await page.addStyleTag({ content: "html{font-size:20px!important}" });
   await openBobDm(page);
-  await page.getByText("hey, welcome to the mesh").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await translationAction(page, "Compare translations");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   expect(

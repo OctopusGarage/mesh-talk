@@ -3412,6 +3412,15 @@ limits input to 4,000 characters. Allow one second for input and twenty
 seconds overall. No polling, transcript storage or startup model downloads.
 The companion repository MeshGrove/mesh-talk-chrome owns PROTOCOL.md.
 
+## Keep one Copy action for the current selection
+
+The message menu copies the original or a passage selected before the pointer
+gesture. During message selection, the toolbar owns Copy and uses current
+messages in conversation order. Keep translation commands on the separate
+language button, including when the message already has a translation.
+See [copying messages](help/topics/history.md#copy-messages) and
+[chat translation](features/settings.md#desktop-chat-translation).
+
 ## Require explicit selection for online chat translation
 
 Use Apple on supported Macs and leave translation off elsewhere by default.

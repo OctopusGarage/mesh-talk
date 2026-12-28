@@ -47,6 +47,7 @@ import { canForward, forwardSource } from "./forwarding/selection";
 import type { ForwardSource } from "@/lib/api/messageForwarding";
 import {
   canCollect,
+  copyableSelection,
   MAX_FAVORITE_MESSAGES,
   selectionSource,
 } from "./favorites/selection";
@@ -421,6 +422,22 @@ export function ConversationView() {
     publications,
     myAccountId,
   ]);
+  const copyRows = useMemo(
+    () =>
+      collection.selecting
+        ? copyableSelection(collection.selected, messages, (id) =>
+            isConcealed(concealmentKey(owner ?? undefined, key, id)),
+          )
+        : null,
+    [
+      collection.selecting,
+      collection.selected,
+      messages,
+      isConcealed,
+      owner,
+      key,
+    ],
+  );
   // Retire recalled search snapshots before the bounded live log evicts
   // their replacement. Only this exact search owns the retained rows.
   useLayoutEffect(() => {
@@ -927,6 +944,7 @@ export function ConversationView() {
       )}
       {collection.selecting && (
         <CollectionToolbar
+          copyRows={copyRows}
           inspecting={collection.inspecting}
           selected={collection.selected}
           onCancel={collection.cancel}
@@ -1288,6 +1306,7 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      selecting={collection.selecting}
                       readHistory={
                         (active.kind === "account" ||
                           (currentGroup &&

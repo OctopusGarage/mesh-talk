@@ -11,6 +11,7 @@
         "frontend/src/features/chat/RelaySettings.tsx",
         "frontend/src/features/chat/ConversationTranslation.tsx",
         "frontend/src/features/chat/TranslationComparison.tsx",
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
         "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
         "frontend/e2e/minimum-window.spec.ts",
         "frontend/src/features/chat/Composer.tsx",
@@ -34,12 +35,17 @@
         "src/features/chat/translationQueue.test.ts",
         "src/features/chat/useConversationTranslation.test.ts",
         "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
         "summary": "Offer on-device Apple translation and opt-in Google Translate or up to ten OpenAI-compatible AI translation profiles on desktop.",
         "guide": "docs/features/settings.md#desktop-chat-translation",
         "invariants": [
+          {
+            "name": "Per-message translation, comparison and result controls use the dedicated language button. The shared message context menu contains no translation commands.",
+            "reference": "docs/features/settings.md#desktop-chat-translation"
+          },
           {
             "name": "Search opens translation defaults under Appearance & language. A relay model may be blank. More is the shared entry in direct and group chats. Enabled translation never adds a header control. Online services require explicit selection. Highlight the privacy risk for Google and remote AI in translation settings, service setup and comparison. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Keep bounded results above page navigation across full chat unmounts. Retire cached, queued and late results on account change, logout or lock. Restore exact automatic results during settings reads without authorizing work or revealing hidden results. Keep the loading menu entry identifiable and offer retry on read failure. Never translate protected or expiring messages or drafts, including selections, comparisons and history. Exclude drafts from caching and recheck queued requests before dispatch. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan history in the background. Only an explicitly authorized primary AI service may receive up to 20 preceding loaded rows (3000 characters total). Device history defaults apply to direct chats only. Regular groups require a per-group grant or a one-time action. Reset clears group consent. Send request-local speaker numbers without member identifiers. One-time consent covers at most five rows. Use only the eligible in-window parent for replies. Slide the ordinary history window across pauses without backfilling excluded rows. Report included count and limit, including zero when enabled. Exclude concealed, recalled, protected and expiring content. Bind cache reuse to the exact dialogue. Keep drafts on the primary service. A draft target follows the message target unless overridden. Off hides the button and permits explicit shortcuts. Manual reveals the button without enabling preview. Preserve existing preview grants on upgrade. Tab accepts only a ready preview. Never send on replacement or overwrite a later edit.",
             "reference": "docs/features/settings.md#desktop-chat-translation"
@@ -1036,6 +1042,7 @@
       ],
       "frontend": [
         "src/features/chat/favorites/selection.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
         "src/features/chat/favorites/FavoriteEditor.test.ts",
         "src/features/chat/favorites/FavoritesDialog.test.ts",
         "src/features/chat/favorites/FavoriteAttachment.test.ts",
@@ -1052,6 +1059,10 @@
         "summary": "Collect ordered messages as independent favorites with editable searchable group descriptions and individual notes.",
         "guide": "docs/features/favorites.md",
         "invariants": [
+          {
+            "name": "Copy uses a deliberate excerpt or the original message. During multi-selection only the toolbar copies, in log order, and every selected row must still supply visible text.",
+            "reference": "docs/help/topics/history.md#copy-messages"
+          },
           {
             "name": "Opening Favorites starts a visible read immediately. Loading, search, empty results and detail navigation preserve the viewport and only matching rows remain visible.",
             "reference": "docs/features/favorites.md#collection-and-metadata"
@@ -4156,6 +4167,20 @@
       ],
       "browser": ["e2e/privacy.spec.ts", "e2e/security-levels.spec.ts"],
       "native": ["host"]
+    },
+    {
+      "id": "frontend-message-actions-acceptance",
+      "paths": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
+        "frontend/src/features/chat/favorites/MessageCollection.tsx",
+        "frontend/src/features/chat/favorites/selection.ts"
+      ],
+      "browser": [
+        "e2e/portable-core.spec.ts",
+        "e2e/chat.spec.ts",
+        "e2e/minimum-window.spec.ts"
+      ]
     },
     {
       "id": "frontend-dialog-focus-acceptance",
