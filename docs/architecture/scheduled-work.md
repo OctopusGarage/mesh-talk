@@ -389,6 +389,12 @@ visibility again when a queued read reaches the front. Preserve outstanding
 send reconciliation, explicit navigation, inbox, unread and receipt work.
 Linked avatar hints can wait for the activation digest check.
 
+The sidebar preview queue checks window visibility whenever a read slot
+opens. While hidden or minimized, share one activation subscription across
+waiting rows. Withdraw stale demand on row or owner change and unsubscribe
+when the queue empties or both slots are occupied. In-flight reads retain
+their slots until native settlement. Restoration drains only pending work.
+
 ## Mobile conversation replies
 
 Phone linking opens the camera only on an explicit scan. Keep one 720 × 720

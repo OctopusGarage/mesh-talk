@@ -1229,6 +1229,10 @@ the producer before scheduling and again after waiting. Use successful window
 transitions since a hidden launch can receive no blur event. Verify recovery
 from the authoritative snapshot and exercise a hide during dispatch delay in
 `roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch`.
+A row can remain in the viewport while the native window is minimized.
+Test a full queue, minimize before a slot opens, then restore with fewer
+rows. Check admission and listener cleanup in the
+[contact preview tests](../frontend/src/features/chat/sidebar/ConversationRow.test.ts).
 
 When readiness shares a wake with ordinary changes, retain the dependency's
 publication epoch across the attempt. Recheck it on failure and on the wake.

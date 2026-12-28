@@ -2218,7 +2218,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    For foreground list recovery, reuse a single session-scoped grouping input
    and the shared recovery scheduler. An unchanged order should trigger zero
    layout measurements or animations. Measure mounted rows only on structural
-   changes and stop motion on retirement or reduced motion. See the
+   changes in a visible window. Cancel motion on hide, minimize, retirement or
+   reduced motion. Start zero sidebar preview reads while hidden or minimized.
+   Reconcile each accepted presence snapshot in one pass. Renew deadlines
+   without notifying subscribers when the displayed state is unchanged.
+   Verify expiry, failure recovery and restoration with the
    [sidebar bounds](decisions.md#show-online-contacts-first-in-the-sidebar).
 
 ### Chat view loading

@@ -1298,11 +1298,11 @@
         "guide": "docs/decisions.md#show-online-contacts-first-in-the-sidebar",
         "invariants": [
           {
-            "name": "Foreground repair preserves contact positions until a fresh result, failure or bounded layout deadline. Evidence expires independently. Unchanged order requires no measurement or animation and reduced motion skips transitions.",
+            "name": "Foreground repair preserves contact positions until a fresh result, failure or bounded layout deadline. Evidence expires independently. An unchanged renewal preserves row identity without notifying the store. Hidden or minimized windows cancel motion and skip layout measurements. Unchanged order and reduced motion skip transitions.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
           },
           {
-            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation.",
+            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation. Hidden or minimized windows defer new reads and restoration drains only current demand.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
           },
           {

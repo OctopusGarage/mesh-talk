@@ -136,6 +136,94 @@ it("keeps unchanged records stable and retains missing peers only as offline his
   }
 });
 
+it("compares a renewed presence row once and expires it from the new observation", async () => {
+  getPresence.mockResolvedValue({
+    bob: {
+      online: true,
+      last_seen_secs: 0,
+      devices: [
+        {
+          user_id: "device",
+          evidence: [
+            { source: "local", last_seen_secs: 0, expires_in_secs: 1 },
+          ],
+        },
+      ],
+    },
+    group: { online: false, last_seen_secs: null, member_keys: ["bob"] },
+  });
+  setPushStateSupport("alice");
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const first = usePresence.getState();
+    expect(first.map.group.online_count).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    const serialize = vi.spyOn(JSON, "stringify");
+    try {
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        serialize.mock.calls.filter(([value]) => value === first.map.bob)
+          .length,
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      serialize.mockRestore();
+    }
+    expect(getPresence).toHaveBeenCalledTimes(2);
+    expect(usePresence.getState()).toBe(first);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(usePresence.getState()).toBe(first);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(usePresence.getState().map.bob.online).toBe(false);
+    expect(usePresence.getState().map.group.online_count).toBe(0);
+    expect(first.map.bob.online).toBe(true);
+    expect(first.map.group.online_count).toBe(1);
+  } finally {
+    stop();
+  }
+});
+
+it("keeps a quiet recovery tick silent while continuing to refresh", async () => {
+  getPresence.mockResolvedValue({
+    bob: { online: false, last_seen_secs: null },
+  });
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const changed = vi.fn();
+    const unsubscribe = usePresence.subscribe(changed);
+    try {
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(getPresence).toHaveBeenCalledTimes(3);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    stop();
+  }
+});
+
+it("clears a failed observation even when the recovered map is still empty", async () => {
+  getPresence.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+  setPushStateSupport("alice");
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const failed = usePresence.getState();
+    expect(failed.unavailable).toBe(true);
+    expect(failed.failure?.kind).toBe("request");
+    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map).toBe(failed.map);
+    expect(usePresence.getState().unavailable).toBe(false);
+    expect(usePresence.getState().failure).toBeNull();
+  } finally {
+    stop();
+  }
+});
+
 it("ignores a late poll after the account changes", async () => {
   let finish!: (snapshot: Record<string, unknown>) => void;
   getPresence.mockReturnValue(new Promise((resolve) => (finish = resolve)));

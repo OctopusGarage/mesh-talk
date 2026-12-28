@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { usePrivacy } from "@/store/privacy";
 import { useSettings } from "@/store/settings";
 import { useGroupVoice } from "@/store/groupVoice";
@@ -1643,9 +1644,38 @@ it("keeps refresh failure local, retries, and ignores a rejection after ownershi
   }
 });
 
-it.each([false, true])(
-  "only moves changed rows and closes gaps with reduced motion %s",
-  async (reduced) => {
+it.each([
+  [false, "hidden"],
+  [false, "minimized"],
+  [true, "hidden"],
+] as const)(
+  "only moves changed rows and closes gaps with reduced motion %s across a %s window",
+  async (reduced, reason) => {
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const minimized = vi
+      .spyOn(nativeVisibility, "isNativeWindowMinimized")
+      .mockReturnValue(false);
+    const listeners = new Set<() => void>();
+    const subscribe = vi
+      .spyOn(nativeVisibility, "subscribeNativeWindowMinimized")
+      .mockImplementation((notify) => {
+        listeners.add(notify);
+        return () => {
+          listeners.delete(notify);
+        };
+      });
+    const pause = (paused: boolean) =>
+      act(async () => {
+        if (reason === "hidden") {
+          visibility.mockReturnValue(paused ? "hidden" : "visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+        } else {
+          minimized.mockReturnValue(paused);
+          for (const notify of listeners) notify();
+        }
+      });
     vi.stubGlobal("matchMedia", () => ({
       matches: reduced,
       addEventListener: vi.fn(),
@@ -1731,14 +1761,42 @@ it.each([false, true])(
       );
       await render();
       expect(option("alice")).toBe(alice);
+
+      // Hide with animations still running and without a new layout commit.
+      animated.length = 0;
+      measure.mockClear();
+      await pause(true);
+      expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 6);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      option("bob").focus();
+      presenceState.map = { alice: live, bob: away };
+      await render();
+      expect(document.activeElement).toBe(
+        host.querySelector('[data-testid="offline-contacts-toggle"]'),
+      );
+      expect(measure.mock.instances).not.toContain(nav);
+      expect(animated).toEqual([]);
+
+      await pause(false);
+      await render();
+      expect(animated).toEqual([]);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      expect(animated).toEqual(
+        reduced ? [] : ["account:bob", "account:alice", "channels"],
+      );
     } finally {
       await act(async () => root.unmount());
       host.remove();
       if (original) HTMLElement.prototype.animate = original;
       else Reflect.deleteProperty(HTMLElement.prototype, "animate");
       measure.mockRestore();
+      subscribe.mockRestore();
+      minimized.mockRestore();
+      visibility.mockRestore();
       vi.unstubAllGlobals();
     }
-    expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 6);
+    expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 9);
   },
 );

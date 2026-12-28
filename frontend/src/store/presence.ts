@@ -80,16 +80,28 @@ export const OFFLINE: PresenceInfo = { online: false, last_seen_secs: null };
 export const OFFLINE_FOLD_AGE_SECS = 10 * 60 + 1;
 const EMPTY: PresenceMap = {};
 
-function reconcile(prev: PresenceMap, next: PresenceMap): PresenceMap {
+function reconcile(
+  prev: PresenceMap,
+  next: PresenceMap,
+  baseline?: PresenceMap,
+): PresenceMap {
   let changed = Object.keys(prev).length !== Object.keys(next).length;
   const merged: PresenceMap = {};
   for (const [key, value] of Object.entries(next)) {
-    if (prev[key] && JSON.stringify(prev[key]) === JSON.stringify(value)) {
-      merged[key] = prev[key];
-    } else {
-      merged[key] = value;
-      changed = true;
+    const displayed = prev[key];
+    const observed = baseline?.[key];
+    const encoded = (displayed || observed) && JSON.stringify(value);
+    if (displayed && JSON.stringify(displayed) === encoded) {
+      merged[key] = displayed;
+      continue;
     }
+    // A deadline may have aged the displayed row since the last observation.
+    // A renewal can still reuse that original row without a second map pass.
+    merged[key] =
+      observed && observed !== displayed && JSON.stringify(observed) === encoded
+        ? observed
+        : value;
+    changed = true;
   }
   return changed ? merged : prev;
 }
@@ -397,7 +409,9 @@ export const usePresence = create<PresenceState>((set, get) => ({
       );
     const publishAge = () => {
       if (current()) {
-        set({ map: reconcile(get().map, age()) });
+        const previous = get().map;
+        const map = reconcile(previous, age());
+        if (map !== previous) set({ map });
         scheduleExpiry();
       }
     };
@@ -667,16 +681,21 @@ export const usePresence = create<PresenceState>((set, get) => ({
             }
           }
           lastApplied = pollId;
+          // Ageing builds a new map. Share this immutable snapshot until the
+          // next deadline, even when a renewal only changes the time origin.
+          const previous = get();
           baseline = reconcile(
-            baseline,
+            previous.map,
             agePresence({ ...history, ...withHistory }, 0),
+            baseline,
           );
           baselineAt = performance.now();
-          set({
-            map: reconcile(get().map, baseline),
-            unavailable: false,
-            failure: null,
-          });
+          if (
+            baseline !== previous.map ||
+            previous.unavailable ||
+            previous.failure
+          )
+            set({ map: baseline, unavailable: false, failure: null });
           if (pollId >= resumePoll) releaseLayout();
           scheduleExpiry();
         }

@@ -1,5 +1,9 @@
 import { Component } from "react";
 import { ease, motionTokens } from "@/lib/motion";
+import {
+  isRefreshVisible,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
 import type { ConversationListRow } from "./conversationList";
 
 type Rows = readonly ConversationListRow[];
@@ -36,8 +40,7 @@ function positions(nav: HTMLElement) {
 }
 
 interface Snapshot {
-  scroll: number;
-  before: ReturnType<typeof positions> | null;
+  before: { scroll: number; rows: ReturnType<typeof positions> } | null;
   focused?: string;
 }
 
@@ -49,8 +52,11 @@ export class ConversationLayout extends Component<
   Snapshot | null
 > {
   private running = new Set<Animation>();
+  private stopWatching?: () => void;
 
   private cancel() {
+    this.stopWatching?.();
+    this.stopWatching = undefined;
     for (const animation of this.running) animation.cancel();
     this.running.clear();
   }
@@ -71,10 +77,11 @@ export class ConversationLayout extends Component<
       return null;
     const active = nav.ownerDocument.activeElement;
     return {
-      scroll: nav.scrollTop,
       before:
-        motion && (previous.visible.length || previous.folded.length)
-          ? positions(nav)
+        motion &&
+        isRefreshVisible() &&
+        (previous.visible.length || previous.folded.length)
+          ? { scroll: nav.scrollTop, rows: positions(nav) }
           : null,
       focused:
         active && nav.contains(active) && active.matches("[data-conv-option]")
@@ -106,12 +113,17 @@ export class ConversationLayout extends Component<
         nav.querySelector<HTMLElement>('[data-testid="direct-messages-toggle"]')
       )?.focus({ preventScroll: true });
     }
-    if (!snapshot.before || snapshot.scroll !== nav.scrollTop) return;
+    if (
+      !snapshot.before ||
+      !isRefreshVisible() ||
+      snapshot.before.scroll !== nav.scrollTop
+    )
+      return;
     const after = positions(nav);
     const height = nav.clientHeight;
     for (const [key, { node, top }] of after) {
       if (!node.animate) continue;
-      const old = snapshot.before.get(key);
+      const old = snapshot.before.rows.get(key);
       const dy = old ? old.top - top : -6;
       if (Math.abs(dy) < 1 || Math.abs(dy) > height) continue;
       const animation = node.animate(
@@ -125,7 +137,17 @@ export class ConversationLayout extends Component<
         },
       );
       this.running.add(animation);
-      const remove = () => this.running.delete(animation);
+      // A hidden WebView can suspend the finish callback. Drop transforms
+      // immediately and let the next visible reorder measure the current DOM.
+      this.stopWatching ??= subscribeRefreshActivation(
+        () => {
+          if (!isRefreshVisible()) this.cancel();
+        },
+        { background: false },
+      );
+      const remove = () => {
+        if (this.running.delete(animation) && !this.running.size) this.cancel();
+      };
       animation.finished.then(remove, remove);
     }
   }

@@ -2358,6 +2358,8 @@ previews. Avatar dots and their descriptions carry presence. If the transcript
 is absent, a visible contact can read one latest item under the current
 desktop owner, with two reads in flight across the sidebar. Discard the
 excerpt on exit and leave unread state and the transcript cache untouched.
+A row in the viewport can still belong to a hidden or minimized window.
+Defer new preview reads until the window returns and the row still needs one.
 
 Keep pinned conversations, Message Yourself, online and reconnecting contacts
 visible. Show up to five other offline contacts by default. Always fold
@@ -2375,6 +2377,8 @@ presence result or failure. Only grouping and the stranded prompt use it.
 Presence evidence continues ageing, and contact visibility and session
 changes apply immediately. Preserve unchanged keyed rows. On order changes,
 move visible rows and close gaps over 180 ms unless motion is reduced.
+Cancel motion on hide or minimize. Skip position measurements while hidden
+and never replay missed transitions. Preserve focus recovery independently.
 Never retain removed rows for exit effects.
 
 ## Scope the first collaborative whiteboard to a direct call
