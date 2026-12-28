@@ -1825,6 +1825,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
+   For a cold profile/consent pair, bind exactly two positions and spend
+   fewer VM steps than the padded page on the same keys. Preserve both
+   duplicate slots. Two outstanding keys on a longer page retain their
+   original positions. Check `wrapper_reads_two_keys_skip_unused_page_slots`.
    For 16 cold wrapper keys, use adjacent rowids only as hints. Check both
    endpoints and verify each key within the same snapshot. Fall back to
    the unique index for holes or mismatches. A cold page of consecutive

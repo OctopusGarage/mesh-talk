@@ -49,6 +49,11 @@ impl ProtectedUsage {
 // Keep the last full batch while filling the next, so one more key cannot
 // discard an entire recently read page at the capacity boundary.
 const WRAPPER_READ_LIMIT: usize = 512;
+// Profile and consent lookups need two exact positions in one snapshot.
+// UNION ALL preserves both positions even when the keys coincide.
+const WRAPPER_PAIR_SQL: &str = "SELECT value,0 FROM opaque_wrapper_ids WHERE key=?1
+                               UNION ALL SELECT value,1 FROM opaque_wrapper_ids WHERE key=?2";
+
 #[derive(Default)]
 pub(super) struct WrapperReads {
     revision: Option<MainWriteStamp>,
@@ -142,8 +147,14 @@ impl WrapperReads {
                 c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
             values[index] = WRAPPERS.read_value(&mut query, keys[index])?;
         } else {
-            let mut query = c.prepare_cached(wrapper_page_sql(misses == WRAPPER_PAGE_IDS))?;
-            let mut rows = query.query(rusqlite::params_from_iter(missing))?;
+            // Two misses on a longer page can occupy arbitrary slots.
+            let (sql, bindings) = if keys.len() == 2 {
+                (WRAPPER_PAIR_SQL, &missing[..2])
+            } else {
+                (wrapper_page_sql(misses == WRAPPER_PAGE_IDS), &missing[..])
+            };
+            let mut query = c.prepare_cached(sql)?;
+            let mut rows = query.query(rusqlite::params_from_iter(bindings))?;
             while let Some(row) = rows.next()? {
                 let index = usize::from(row.get::<_, u8>(1)?);
                 values[index] = Some(WRAPPERS.checked_value(row)?);
@@ -855,6 +866,52 @@ mod tests {
             0,
             "unchanged optional cache operations must not synchronize the parent directory"
         );
+    }
+
+    #[test]
+    fn wrapper_reads_two_keys_skip_unused_page_slots() {
+        use rusqlite::StatementStatus;
+        let root = tempfile::tempdir().unwrap();
+        let c = Connection::open(root.path().join("wrappers.db")).unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO opaque_wrapper_ids(key,value) VALUES(x'61',x'01'),(x'62',x'02'),(x'63','bad')",
+        )
+        .unwrap();
+        // Compare the production selector with the same pair on the padded page.
+        let keys: [&[u8]; 2] = [b"a", b"a"];
+        let mut padded = [None; WRAPPER_PAGE_IDS];
+        padded[..2].copy_from_slice(&keys.map(Some));
+        let mut baseline = c.prepare(wrapper_page_sql(false)).unwrap();
+        {
+            let mut rows = baseline.query(rusqlite::params_from_iter(padded)).unwrap();
+            assert!(rows.next().unwrap().is_some());
+            assert!(rows.next().unwrap().is_some());
+            assert!(rows.next().unwrap().is_none());
+        }
+        let mut reads = WrapperReads::default();
+        assert_eq!(
+            reads.select(&c, &keys).unwrap(),
+            [Some(vec![1]), Some(vec![1])]
+        );
+        let steps = c
+            .prepare_cached(WRAPPER_PAIR_SQL)
+            .unwrap()
+            .get_status(StatementStatus::VmStep);
+        assert!(steps > 0 && steps < baseline.get_status(StatementStatus::VmStep));
+
+        // Only positions 1 and 3 are cold. Keep both cached copies in place.
+        let page: [&[u8]; 4] = [b"a", b"x", b"a", b"b"];
+        for _ in 0..2 {
+            assert_eq!(
+                reads.select(&c, &page).unwrap(),
+                [Some(vec![1]), None, Some(vec![1]), Some(vec![2])]
+            );
+        }
+        assert_eq!(reads.queries, 2);
+        let mut cold = WrapperReads::default();
+        assert!(cold.select(&c, &[b"a", b"c"]).is_err());
+        assert!(cold.entries.is_empty() && cold.previous.is_empty());
     }
 
     #[test]
