@@ -1558,18 +1558,21 @@ impl Node {
         &self,
         after: u64,
         limit: usize,
-    ) -> Vec<(u64, ConversationId)> {
+    ) -> (Vec<(u64, ConversationId)>, bool) {
         use std::ops::Bound::{Excluded, Unbounded};
         let journal = self
             .group_operations
             .lock()
             .expect("group operation journal mutex");
-        journal
-            .fanout_order
-            .range((Excluded(after), Unbounded))
+        let mut rows = journal.fanout_order.range((Excluded(after), Unbounded));
+        let page = rows
+            .by_ref()
             .take(limit.clamp(1, 128))
             .map(|(sequence, group)| (*sequence, ConversationId::new(*group)))
-            .collect()
+            .collect();
+        // Check the next key under the same guard without retaining another
+        // group or scheduling a speculative scan after an exact final page.
+        (page, rows.next().is_some())
     }
     /// Exact public Message identity selected from committed source intents,
     /// never from unrelated history or a caller's logical operation identifier.
@@ -2598,7 +2601,8 @@ mod tests {
                 .complete(&accepted.reference, std::slice::from_ref(&effect))
                 .unwrap();
         }
-        let first = node.account_group_fanout_page(0, 128);
+        let (first, more) = node.account_group_fanout_page(0, 1);
+        assert!(!more, "a full terminal page does not require a refill");
         assert_eq!(first.len(), 1);
         assert!(first[0].0 > 0);
         assert_eq!(node.account_group_fanout_sequence(group), Some(first[0].0));
@@ -2636,7 +2640,8 @@ mod tests {
             journal.put(next.clone()).unwrap();
             journal.complete(&next.reference, &[next_effect]).unwrap();
         }
-        let later = node.account_group_fanout_page(0, 128);
+        let (later, more) = node.account_group_fanout_page(0, 128);
+        assert!(!more);
         assert_eq!(
             later.len(),
             1,
@@ -2970,17 +2975,17 @@ mod tests {
             &account,
             DeviceIdentity::from_secret_bytes(secrets.0, secrets.1),
         );
-        let fanout = restarted.account_group_fanout_page(0, 128);
+        let (fanout, more) = restarted.account_group_fanout_page(0, 128);
+        assert!(!more);
         assert_eq!(
             fanout.len(),
             1,
             "bootstrap recovery must retain one durable source group for public fanout"
         );
         assert_eq!(fanout[0].1, group);
-        assert!(
-            restarted
-                .account_group_fanout_page(fanout[0].0, 128)
-                .is_empty()
+        assert_eq!(
+            restarted.account_group_fanout_page(fanout[0].0, 128),
+            (vec![], false)
         );
         assert!(
             restarted

@@ -157,6 +157,7 @@ pub(super) struct LocalMaintenanceTurn {
     pub more_inventory: bool,
     pub fanout_after: u64,
     pub fanout: Vec<(u64, ConversationId)>,
+    pub fanout_more: bool,
     pub affected: Vec<(ConversationId, u64)>,
     pub data: Option<AccountGroupDataWorkTurn>,
 }
@@ -326,7 +327,7 @@ impl LocalMaintenance {
                 .then(|| std::time::Instant::now() + Duration::from_secs(5));
         }
         let affected = node.maintain_account_group_operation_effects();
-        let fanout = node.account_group_fanout_page(fanout_cursor, fanout::CAPACITY);
+        let (fanout, fanout_more) = node.account_group_fanout_page(fanout_cursor, fanout::CAPACITY);
         let affected = affected
             .into_iter()
             .filter_map(|group| {
@@ -400,6 +401,7 @@ impl LocalMaintenance {
             more_inventory,
             fanout_after: fanout_cursor,
             fanout,
+            fanout_more,
             affected,
             data,
         }
@@ -444,31 +446,6 @@ impl LocalMaintenance {
             reserved.push(job);
         }
         reserved
-    }
-}
-
-/// The parent may have returned overflow ownership to an earlier durable row
-/// while this scan ran. Observing its bounded snapshot cannot erase that rewind.
-pub(super) fn observe_fanout_turn(
-    queue: &mut fanout::FanoutQueue,
-    cursor: &mut u64,
-    started_after: u64,
-    page: Vec<(u64, ConversationId)>,
-    affected: Vec<(ConversationId, u64)>,
-) {
-    let advance = *cursor == started_after;
-    for (sequence, group) in page {
-        if !queue.observe(group, sequence) {
-            break;
-        }
-        if advance {
-            *cursor = sequence;
-        }
-    }
-    for (group, sequence) in affected {
-        if !queue.observe(group, sequence) {
-            *cursor = (*cursor).min(sequence.saturating_sub(1));
-        }
     }
 }
 
@@ -2216,16 +2193,19 @@ mod tests {
         // existing fanout freed one queue slot before the scan result arrived.
         let mut cursor = 12;
         assert!(queue.start_next().is_some());
-        observe_fanout_turn(
-            &mut queue,
+        queue.observe_page(
             &mut cursor,
             started_after,
             vec![(501, ConversationId::new([250; 32]))],
+            false,
             vec![],
         );
         assert_eq!(
             cursor, 12,
             "a stale completed scan cannot skip the returned durable prefix"
         );
+        assert!(!queue.needs_refill(), "wait for room in the full queue");
+        assert!(queue.start_next().is_some());
+        assert!(queue.needs_refill(), "the rewound scan must run again");
     }
 }

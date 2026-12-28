@@ -77,6 +77,13 @@ them with ready work at the original deadline. A deferred full sweep or
 overflow stays broad. Unrelated devices neither consume nor renew credit.
 
 Both account fanout workers share one [history budget](../performance-requirements.md).
+Worker retirement releases queue capacity. Request another local maintenance
+turn only for an unread journal suffix, a refused queue admission or a
+concurrent cursor rewind. Check for the next key under the journal guard.
+Keep one pending flag while the queue is full. An ordinary retry owns its
+deadline without triggering inventory, profile or attachment selection.
+New account operations, dirty inputs and repair deadlines remain independent.
+
 Only a matching live request takes the immediate send path. A recovered
 confirmation target can be old. After a local refusal, schedule the pending
 revision at the rolling window's release without advancing failure backoff.

@@ -3281,7 +3281,9 @@ impl Node {
                     attachment_owners.insert(task.id(), owner);
                 }
             }
-            if maintenance_requested && let Some(state) = local_maintenance.take() {
+            if (maintenance_requested || fanout.needs_refill())
+                && let Some(state) = local_maintenance.take()
+            {
                 maintenance_requested = false;
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
@@ -3815,7 +3817,10 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 format!(
                     "account_owner_local_state idle={}",
-                    !maintenance_requested && local_tasks.is_empty() && local_maintenance.is_some(),
+                    !maintenance_requested
+                        && !fanout.needs_refill()
+                        && local_tasks.is_empty()
+                        && local_maintenance.is_some(),
                 )
             });
             tokio::select! {
@@ -3827,9 +3832,9 @@ impl Node {
                             #[cfg(test)]
                             self.trace_account_client(&self.identity.public(), ||
                                 "operation_owner phase=local_turn_completed".into());
-                            local_maintenance::observe_fanout_turn(
-                                &mut fanout, &mut fanout_cursor,
-                                turn.fanout_after, turn.fanout, turn.affected,
+                            fanout.observe_page(
+                                &mut fanout_cursor,
+                                turn.fanout_after, turn.fanout, turn.fanout_more, turn.affected,
                             );
                             if let Some(turn) = turn.data {
                                 // Selection is read-only. Reserve against current
@@ -3968,7 +3973,9 @@ impl Node {
                     self.trace_account_client(&self.identity.public(), || "account_local_work_dirty".into());
                 }
                 result = fanout_tasks.join_next_with_id(), if !fanout_tasks.is_empty() => {
-                    maintenance_requested = true;
+                    // Retirement releases capacity. The queue knows whether
+                    // the journal has more work. Other local lanes own their
+                    // own dirty notifications and repair deadlines.
                     let completion = match result {
                         Some(Ok((task, completion))) => {
                             fanout_owners.remove(&task);

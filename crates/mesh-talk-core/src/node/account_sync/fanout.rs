@@ -30,6 +30,9 @@ pub(super) struct FanoutQueue {
     history: ControlHistoryBudget,
     relay_start: HashMap<ConversationId, usize>,
     queued: VecDeque<ConversationId>,
+    // Only an unfinished or interrupted journal page needs another local scan.
+    // Retrying a known revision is owned by the queue's existing deadlines.
+    refill: bool,
     active: HashMap<ConversationId, ActiveFanout>,
     route_after: HashMap<ConversationId, tokio::time::Instant>,
     seen: HashMap<ConversationId, u64>,
@@ -80,6 +83,37 @@ impl FanoutRoutes {
 }
 
 impl FanoutQueue {
+    pub(super) fn needs_refill(&self) -> bool {
+        self.refill && self.queued.len() < CAPACITY
+    }
+
+    pub(super) fn observe_page(
+        &mut self,
+        cursor: &mut u64,
+        started_after: u64,
+        page: Vec<(u64, ConversationId)>,
+        more: bool,
+        affected: Vec<(ConversationId, u64)>,
+    ) {
+        // A worker may have returned overflow to an earlier durable row
+        // during this scan. Never consume that rewind with a stale snapshot.
+        let advance = *cursor == started_after;
+        self.refill = !advance || more;
+        for (sequence, group) in page {
+            if !self.observe(group, sequence) {
+                break;
+            }
+            if advance {
+                *cursor = sequence;
+            }
+        }
+        for (group, sequence) in affected {
+            if !self.observe(group, sequence) {
+                *cursor = (*cursor).min(sequence.saturating_sub(1));
+            }
+        }
+    }
+
     /// False leaves this new revision unobserved so the durable cursor retries it.
     pub(super) fn observe(&mut self, group: ConversationId, sequence: u64) -> bool {
         if self
@@ -93,6 +127,7 @@ impl FanoutQueue {
             refresh.refreshed = true;
         } else if !self.queued.contains(&group) {
             if self.queued.len() >= CAPACITY {
+                self.refill = true;
                 return false;
             }
             self.queued.push_back(group);
@@ -143,6 +178,7 @@ impl FanoutQueue {
     ) -> bool {
         let active = self.active.remove(&group).unwrap_or_default();
         if self.queued.len() >= CAPACITY {
+            self.refill = true;
             self.seen.remove(&group);
             self.relay_start.remove(&group);
             self.route_after.remove(&group);
@@ -271,6 +307,76 @@ mod tests {
         let mut bytes = [0; 32];
         bytes[..8].copy_from_slice(&(index as u64).to_be_bytes());
         ConversationId::new(bytes)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_fanout_retirement_does_not_rescan_a_settled_journal() {
+        let mut queue = FanoutQueue::default();
+        let mut cursor = 0;
+        queue.observe_page(&mut cursor, 0, vec![(1, group(1))], false, vec![]);
+        for progress in [
+            FanoutProgress::More,
+            FanoutProgress::Limited,
+            FanoutProgress::Deferred,
+            FanoutProgress::Deferred,
+        ] {
+            assert_eq!(queue.start_next(), Some(group(1)));
+            if progress == FanoutProgress::Deferred {
+                queue
+                    .recovery_targets(group(1))
+                    .history
+                    .exhaust_selection_for_test();
+            }
+            assert!(queue.defer_progress(group(1), progress));
+            assert!(!queue.needs_refill());
+            tokio::time::sleep_until(queue.next_retry().unwrap()).await;
+        }
+        assert_eq!(queue.start_next(), Some(group(1)));
+        assert!(!queue.finished(group(1)));
+        assert!(!queue.needs_refill());
+        assert!(queue.next_retry().is_none());
+        // The next journal notification can still enqueue the same group.
+        queue.observe_page(&mut cursor, 1, vec![(2, group(1))], false, vec![]);
+        assert_eq!(queue.start_next(), Some(group(1)));
+        assert_eq!(cursor, 2);
+    }
+
+    #[test]
+    fn account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible() {
+        let mut queue = FanoutQueue::default();
+        let mut cursor = 0;
+        let full = || (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
+        queue.observe_page(&mut cursor, 0, full(), true, vec![]);
+        assert!(!queue.needs_refill(), "no room for the next page");
+        assert_eq!(queue.start_next(), Some(group(1)));
+        assert!(queue.needs_refill());
+        let after = cursor;
+        queue.observe_page(
+            &mut cursor,
+            after,
+            vec![(after + 1, group(0))],
+            false,
+            vec![],
+        );
+        assert!(!queue.defer(group(1)), "the active revision must rewind");
+        cursor = 0;
+        assert!(!queue.needs_refill());
+        assert_eq!(queue.start_next(), Some(group(2)));
+        assert!(queue.needs_refill());
+        queue.observe_page(&mut cursor, 0, full(), true, vec![]);
+        assert_eq!(cursor, after);
+        assert!(!queue.finished(group(2)));
+        assert_eq!(queue.start_next(), Some(group(3)));
+        assert!(queue.needs_refill());
+        queue.observe_page(
+            &mut cursor,
+            after,
+            vec![(after + 1, group(0))],
+            false,
+            vec![],
+        );
+        assert!(!queue.needs_refill());
+        assert_eq!(cursor, after + 1);
     }
 
     #[tokio::test(start_paused = true)]

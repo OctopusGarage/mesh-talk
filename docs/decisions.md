@@ -61,6 +61,8 @@ A confirmation target survives the original interactive request. Give
 background account fanout its own shared rolling history budget, including
 targeted recovery. Resume at the first unfinished recipient on exhaustion
 because another worker may consume the last slot between recipients.
+Keep journal refills separate from network retries. An already selected
+revision can retry without reopening unrelated local maintenance.
 The profile publisher also needs its own window because
 its relay fallback can visit DM history. Keep exact custody checks and
 direct sends independent.

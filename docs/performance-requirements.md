@@ -2695,6 +2695,14 @@ wake generic group recovery for the same unfinished exchange. Phase coalescing
 must yield before a remaining allowance falls below the next phase's minimum;
 it must never turn a valid full budget into an invalid sub-budget.
 
+After selecting the last journal page, require zero additional local
+maintenance turns solely from fanout completion, deferral or retry. Inspect
+at most 128 entries and one lookahead key per page. Retain one refill flag
+for outstanding work until there is queue space. Exercise
+`account_fanout_retirement_does_not_rescan_a_settled_journal`,
+`account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible`
+and `stale_fanout_handoff_preserves_concurrent_overflow_rewind`.
+
 On startup and during retries the two account workers together admit at
 most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.
 This window is independent of the channel control worker. Keep two bounded

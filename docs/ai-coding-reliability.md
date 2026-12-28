@@ -554,6 +554,12 @@ loading, and first and retry GETs after local binding checks. Verify zero remote
 body reads on expiry and one on recovery in
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
 
+Distinguish a worker slot becoming free from a source becoming dirty.
+Check for an unread suffix in the same snapshot as the page. Preserve
+overflow and a concurrent rewind until the queue can accept more. Exercise
+`account_fanout_retirement_does_not_rescan_a_settled_journal` and
+`stale_fanout_handoff_preserves_concurrent_overflow_rewind`.
+
 Distinguish a consumed cleanup budget from remaining work. A producer may
 need to yield after its final mutation even when the maintenance consumer
 can go idle. Check exact budget boundaries and rollback of the retirement

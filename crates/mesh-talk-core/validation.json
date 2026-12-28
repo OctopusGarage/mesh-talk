@@ -891,6 +891,8 @@
             "node::delivery_store::tests::group_control_rejects_valid_payload_bound_to_another_kind_or_digest",
             "node::delivery_store::tests::group_control_requires_exact_original_request_wrappers",
             "node::account_sync::fanout::tests::",
+            "source_terminal_fanout_coalesces_history_per_group_and_rebuilds_on_reopen",
+            "node_restart_recovers_prepared_effect_before_terminal_and_later_allocation",
             "control_history_budget_limits_account_recovery_even_with_a_confirmation_target",
             "node::channels::fanout_tests::replay_progress_keeps_",
             "node::channels::fanout_tests::control_retry_targets_",
