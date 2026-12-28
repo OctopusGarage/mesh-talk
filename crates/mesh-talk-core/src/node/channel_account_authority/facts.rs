@@ -16,6 +16,18 @@ const ORIGIN: i64 = 6;
 const KNOWN_PUBLIC: i64 = 7;
 const LEGACY_SEEN: i64 = 8;
 const ACCEPTANCE: i64 = 9;
+const GET_FACT_SQL: &str =
+    "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4";
+// Four independent primary-key seeks. Return only matches, with the slot
+// identifying the grant even when some keys are absent.
+const REVOKED_BATCH_SQL: &str = "
+    SELECT 0,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4
+    UNION ALL
+    SELECT 1,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?5
+    UNION ALL
+    SELECT 2,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?6
+    UNION ALL
+    SELECT 3,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?7";
 const SCHEMA: &str = "
 CREATE TABLE channel_authority_facts(
  job BLOB NOT NULL CHECK(length(job)=16),channel BLOB NOT NULL CHECK(length(channel)=32),
@@ -186,14 +198,17 @@ impl AuthorityHistory {
         key: Vec<u8>,
     ) -> Result<Option<T>, LogError> {
         let bytes: Option<Vec<u8>> = c
-                .prepare_cached(
-                    "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4",
-                )?
-                .query_row(
-                    params![self.job.as_slice(), self.channel.as_bytes().as_slice(), kind, key],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            .prepare_cached(GET_FACT_SQL)?
+            .query_row(
+                params![
+                    self.job.as_slice(),
+                    self.channel.as_bytes().as_slice(),
+                    kind,
+                    key
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
         bytes.as_deref().map(decode).transpose()
     }
     fn put_on<T: Serialize>(
@@ -610,7 +625,30 @@ impl AccountAuthority {
         let mut grants = self.initial_legacy.keys();
         let mut read_revocations = |c: &Connection| -> Result<bool, LogError> {
             history.guard_on(c)?;
-            for id in grants.by_ref().take(8) {
+            let mut page = grants.by_ref().take(8);
+            if page.len() >= 4 {
+                let mut query = c.prepare_cached(REVOKED_BATCH_SQL)?;
+                while page.len() >= 4 {
+                    let ids: [_; 4] =
+                        std::array::from_fn(|_| page.next().expect("four remaining grants"));
+                    let mut rows = query.query(params![
+                        history.job.as_slice(),
+                        history.channel.as_bytes().as_slice(),
+                        REVOKED,
+                        encode(ids[0])?,
+                        encode(ids[1])?,
+                        encode(ids[2])?,
+                        encode(ids[3])?,
+                    ])?;
+                    while let Some(row) = rows.next()? {
+                        let slot = usize::from(row.get::<_, u8>(0)?);
+                        // A malformed revocation must still fail the entire read.
+                        let _: EventId = decode(&row.get::<_, Vec<u8>>(1)?)?;
+                        self.legacy_revoked.insert(*ids[slot]);
+                    }
+                }
+            }
+            for id in page {
                 if history
                     .get_on::<EventId>(c, REVOKED, encode(id)?)?
                     .is_some()
@@ -1061,6 +1099,23 @@ mod tests {
             Some(EventId::new([0; 32]))
         );
         let original = Announce::new_with_account(&device, &Account::generate(), "legacy", 1);
+        let take_revocation_runs = || {
+            use rusqlite::StatementStatus;
+            profile
+                .database()
+                .read(|c| {
+                    let mut batch = c.prepare_cached(REVOKED_BATCH_SQL)?;
+                    assert_eq!(batch.reset_status(StatementStatus::FullscanStep), 0);
+                    assert_eq!(batch.reset_status(StatementStatus::Sort), 0);
+                    Ok((
+                        batch.reset_status(StatementStatus::Run),
+                        c.prepare_cached(GET_FACT_SQL)?
+                            .reset_status(StatementStatus::Run),
+                    ))
+                })
+                .unwrap()
+        };
+        let _ = take_revocation_runs();
         let mut revoked = HashSet::new();
         for i in 0..17 {
             let grant = AccountGrant {
@@ -1094,13 +1149,15 @@ mod tests {
                     .unwrap();
                 revoked.insert(id);
             }
-            if matches!(i, 0 | 7 | 8 | 16) {
+            if matches!(i, 0 | 1 | 3 | 7 | 8 | 16) {
                 let before = READ_GUARDS.get();
                 authority
                     .prepare_legacy_members(std::iter::empty(), true)
                     .unwrap();
                 assert_eq!(authority.legacy_revoked, revoked);
                 assert_eq!(READ_GUARDS.get() - before, usize::from(i) / 8 + 1);
+                let count = i32::from(i) + 1;
+                assert_eq!(take_revocation_runs(), (count / 4, count % 4));
             }
         }
         for cohort in authority.initial_legacy.values_mut() {
@@ -1112,7 +1169,15 @@ mod tests {
             .unwrap();
         assert_eq!(READ_GUARDS.get() - before, 3);
         assert_eq!(authority.legacy_revoked, revoked);
-        let id = *revoked.iter().next().unwrap();
+        assert_eq!(take_revocation_runs(), (4, 1));
+        // Corrupt a batched value regardless of the map's iteration order.
+        let id = authority
+            .initial_legacy
+            .keys()
+            .take(16)
+            .copied()
+            .find(|id| revoked.contains(id))
+            .unwrap();
         profile.database().transaction(|c| {
             c.execute("UPDATE channel_authority_facts SET value=?1 WHERE job=?2 AND channel=?3 AND kind=?4 AND key=?5", params![vec![1u8], job.as_slice(),channel.as_bytes().as_slice(),REVOKED,encode(&id)?])?;
             Ok(())

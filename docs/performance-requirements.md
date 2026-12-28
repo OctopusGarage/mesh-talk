@@ -335,6 +335,10 @@ a subsequent insert and a stale revision in
 `legacy_member_pages_preserve_sparse_facts_and_source_guards`.
 While preparing legacy membership, read up to eight grant revocations and
 eight distinct member lifetimes per source guard. Page these sets independently.
+For each full group of four grants run one statement with four indexed
+revocation seeks. Use scalar lookups for a shorter tail. Seventeen grants
+require four batched statements and one scalar statement. No statement may
+scan the table or sort the page.
 Seventeen grants with seventeen lifetimes or with no lifetimes require three
 guards. Reject malformed revocation facts and stale sources without trusting
 partial results.
