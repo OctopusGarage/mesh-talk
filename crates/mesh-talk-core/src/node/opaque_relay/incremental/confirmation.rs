@@ -178,6 +178,19 @@ impl Node {
         inner: EventId,
         current: &F,
     ) -> Result<Option<EventId>, session::SessionError> {
+        self.resolve_opaque_confirmation_at(p, inner, None, current)
+            .await
+    }
+
+    pub(in crate::node::opaque_relay) async fn resolve_opaque_confirmation_at<
+        F: Fn() -> bool + Sync,
+    >(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        source: Option<&HistorySyncStamp>,
+        current: &F,
+    ) -> Result<Option<EventId>, session::SessionError> {
         let generation = self
             .privacy
             .generation
@@ -193,14 +206,35 @@ impl Node {
         if !permitted() {
             return Err(session::SessionError::UnexpectedMessage);
         }
-        let before = self.local_confirmation_certificate(p)?;
-        if let Some(outer) = before.as_ref().and_then(|certificate| {
+        let target = |certificate: &CompletedUpload| {
             certificate
                 .targets
                 .iter()
                 .find(|(id, _)| *id == inner)
                 .map(|(_, outer)| *outer)
-        }) {
+        };
+        // Modern publication just captured the exact source for custody.
+        // Only reuse it for a positive selection in this synchronous turn.
+        // Misses and reconstruction keep their independent observations.
+        let selected = match (&p.incremental, source) {
+            (Mode::Active(active), Some(stamp))
+                if p.intent == MailboxIntent::HistoryPublication =>
+            {
+                active
+                    .receipt
+                    .completed
+                    .as_ref()
+                    .filter(|certificate| &certificate.local == stamp)
+                    .and_then(target)
+            }
+            _ => None,
+        };
+        let before = if selected.is_none() {
+            self.local_confirmation_certificate(p)?
+        } else {
+            None
+        };
+        if let Some(outer) = selected.or_else(|| before.as_ref().and_then(target)) {
             if !permitted() {
                 return Err(session::SessionError::UnexpectedMessage);
             }

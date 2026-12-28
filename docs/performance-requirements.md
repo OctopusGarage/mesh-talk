@@ -624,6 +624,14 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
+For a warm explicit publication target, share the freshly captured source
+only with an exact positive receipt lookup in the same synchronous turn.
+Keep four history stamps per unchanged mailbox in
+`confirmed_target_asks_each_unchanged_mailbox_once` covering completion,
+target qualification and both sides of the mandatory remote probe. Misses
+and negative results retain their independent checks. Reject a source
+change in `history_publication_confirmation_rejects_source_change_during_positive_have`.
+
 Stream indexed Profile headers in key order up to the remaining row and
 byte limits of each transaction. Check parent references in the same query.
 Stage at most two eligible leaves for the current author in memory. Save

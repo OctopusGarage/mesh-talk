@@ -3488,11 +3488,21 @@ async fn confirmed_target_asks_each_unchanged_mailbox_once() {
         scopes.push((mailbox.id(), outer, true));
     }
     let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    let stamps = || {
+        node.sync_store(&remote.public())
+            .lock()
+            .unwrap()
+            .qualification_counts()
+            .0
+    };
+    let before = stamps();
     assert!(
         node.confirm_history_relay_custody(&mut channel, &remote.public(), conversation, target)
             .await
             .unwrap()
     );
+    // Per mailbox: completion, exact target source and both sides of HAVE.
+    assert_eq!(stamps() - before, 4 * scopes.len());
     drop(channel);
     let (_, probes) = task.await.unwrap();
     assert_eq!(

@@ -1228,7 +1228,7 @@ impl Node {
                 None
             };
             let outer = self
-                .resolve_opaque_confirmation(&mut progress, inner, &current)
+                .resolve_opaque_confirmation_at(&mut progress, inner, source.as_ref(), &current)
                 .await?;
             let outer = if modern_publication {
                 match outer {
