@@ -41,6 +41,18 @@ impl EventRepository {
             Ok(())
         })
     }
+    // Call after checking the selection owner and source on this connection.
+    // A missing cursor must propagate the storage error even for a ready view.
+    pub(super) fn selected_export_complete_on(
+        c: &Connection,
+        selection: &Selection,
+    ) -> Result<bool, LogError> {
+        let mut statement = c.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows r WHERE r.view=w.view AND r.rank>w.rank) FROM participant_work.participant_sync_export_work w WHERE w.view=?1",
+        )?;
+        Ok(statement.query_row([selection.id.as_slice()], |r| r.get::<_, bool>(0))?)
+    }
+
     pub(crate) fn selected_export_step(
         &self,
         selection: &Selection,
@@ -58,10 +70,7 @@ impl EventRepository {
         let complete = self.database.read(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
-            let mut statement = c.prepare_cached(
-                "SELECT NOT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows r WHERE r.view=w.view AND r.rank>w.rank) FROM participant_work.participant_sync_export_work w WHERE w.view=?1",
-            )?;
-            Ok(statement.query_row([selection.id.as_slice()], |r| r.get::<_, bool>(0))?)
+            Self::selected_export_complete_on(c, selection)
         })?;
         if complete {
             return Ok(PreparationStep {

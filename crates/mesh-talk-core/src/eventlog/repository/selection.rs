@@ -88,6 +88,14 @@ impl Drop for SelectionAdmission {
     }
 }
 
+/// A range inventory uses its own prepared closure. A history publication
+/// must qualify its saved export cursor against the bounded logical cut.
+#[derive(Clone, Copy)]
+pub(crate) enum UploadRankSource {
+    Inventory,
+    History { upper: u64 },
+}
+
 pub(crate) struct Selection {
     id: [u8; 16],
     domain: EventDomainId,
@@ -551,18 +559,28 @@ impl EventRepository {
         selection: &Selection,
         view: &NetworkView,
         after_rank: i64,
-        upper: u64,
+        source: UploadRankSource,
         budget: IdPageBudget,
         mut selected_rank: impl FnMut(i64),
     ) -> Result<(Vec<EventId>, i64, bool), LogError> {
         budget.validate()?;
-        let upper = i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        let upper = match source {
+            UploadRankSource::Inventory => i64::MAX,
+            UploadRankSource::History { upper } => {
+                i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?
+            }
+        };
         if after_rank < -1 || after_rank >= upper.max(0) {
             return Err(LogError::StaleCursor);
         }
         self.database.read(|c| {
-            self.require_selection_on(c,selection)?;
-            self.validate_network_on(c,view)?;
+            self.require_selection_on(c, selection)?;
+            self.validate_network_on(c, view)?;
+            if matches!(source, UploadRankSource::History { .. })
+                && !Self::selected_export_complete_on(c, selection)?
+            {
+                return Err(LogError::StaleCursor);
+            }
             let mut stmt=c.prepare_cached("SELECT id,rank,outgoing FROM participant_work.participant_sync_rows WHERE view=?1 AND rank>?2 AND rank<?3 ORDER BY rank LIMIT ?4")?;
             let mut rows=stmt.query(params![selection.id.as_slice(),after_rank,upper,crate::eventlog::sync::network::scan_limit(budget.examined)?])?;
             let mut ids=Vec::new();let mut examined=0;let mut cursor=after_rank;

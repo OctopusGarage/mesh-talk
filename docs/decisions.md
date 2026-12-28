@@ -198,7 +198,9 @@ to the first member. See [scoped retries](architecture/scheduled-work.md).
 
 On an active publication, a client can check several previously selected
 single-part wrappers on the same TCP connection before reading replies.
-Keep exact custody and canonical progress separate. See the
+Read the terminal export cursor and selected ranks together for a ready
+history upload. Keep the live authority checks around the read and each
+network admission. Keep exact custody and canonical progress separate. See the
 [mailbox exchange contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
 On receive, carry a verified retained miss only with the exact body claim

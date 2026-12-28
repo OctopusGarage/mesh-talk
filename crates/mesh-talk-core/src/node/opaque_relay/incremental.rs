@@ -3405,10 +3405,12 @@ impl Node {
                 let owner = self.sync_store(&p.recipient);
                 let store = owner.lock().expect("projection");
                 let mut e = state(p).lease.0.lock().expect("upload entry");
-                let generation = self.privacy.generation.load(Ordering::Acquire);
-                let (step, advanced) = {
-                    let view = e.view.as_ref().expect("upload view");
-                    let before = view.preparation_progress();
+                let view = e.view.as_ref().expect("upload view");
+                let before @ (_, _, export_ready) = view.preparation_progress();
+                // Ready pages check the actual SQL export cursor with the
+                // ranks below. No preparation or progress renewal is due.
+                if !export_ready {
+                    let generation = self.privacy.generation.load(Ordering::Acquire);
                     let step = store.prepare_history_upload_step(
                         view,
                         crate::eventlog::sync::network::PreparationBudget::default(),
@@ -3417,13 +3419,12 @@ impl Node {
                         || step.edges != 0
                         || step.bytes != 0
                         || view.preparation_progress() != before;
-                    (step, advanced)
-                };
-                e.note_progress(advanced, generation, std::time::Instant::now());
-                #[cfg(test)]
-                HISTORY_METADATA_ROWS.with(|rows| rows.set(rows.get() + step.rows));
-                if !step.ready {
-                    return Ok(());
+                    e.note_progress(advanced, generation, std::time::Instant::now());
+                    #[cfg(test)]
+                    HISTORY_METADATA_ROWS.with(|rows| rows.set(rows.get() + step.rows));
+                    if !step.ready {
+                        return Ok(());
+                    }
                 }
                 let generation = e.view.as_ref().expect("upload view").history_generation();
                 let previous = state(p).dispatched.filter(|prefix| {

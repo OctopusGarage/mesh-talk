@@ -257,6 +257,8 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
             .unwrap();
         assert!(step.ready);
         assert_eq!((step.rows, step.edges, step.bytes), (0, 0, 0));
+        let reads = READ_GUARDS.get();
+        let checks = super::VIEW_CHECKS.get();
         let page = store
             .history_upload_id_page(
                 &upload,
@@ -267,6 +269,12 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
                 },
             )
             .unwrap();
+        assert_eq!(super::VIEW_CHECKS.get() - checks, 2);
+        assert_eq!(
+            READ_GUARDS.get() - reads,
+            3,
+            "one read for the live cursor and ranks between the two authority checks"
+        );
         actual.extend(page.ids);
         rank = page.next_rank;
         assert_eq!(
@@ -349,6 +357,33 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
         0,
         "direct terminal preparation must preserve cached read plans too"
     );
+    // The in-memory flag cannot vouch for incomplete or missing SQL work.
+    let key = upload.ready_selection_id().unwrap();
+    let first_page = || {
+        store.history_upload_id_page(
+            &upload,
+            -1,
+            IdPageBudget {
+                ids: 16,
+                examined: 64,
+            },
+        )
+    };
+    for sql in [
+        "UPDATE participant_work.participant_sync_export_work SET rank=-1 WHERE view=?1",
+        "DELETE FROM participant_work.participant_sync_export_work WHERE view=?1",
+    ] {
+        database
+            .selection_work_transaction(|c| {
+                assert_eq!(c.execute(sql, [key.as_slice()])?, 1);
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            first_page().is_err(),
+            "a damaged export must not publish IDs"
+        );
+    }
     // Ready is a work fact, never permission to bypass current authority.
     node.privacy.generation.fetch_add(1, Ordering::SeqCst);
     assert!(matches!(

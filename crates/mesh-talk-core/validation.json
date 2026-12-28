@@ -2573,7 +2573,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Terminal direct export and incremental upload preparation retain current selection and network authority checks while unchanged rank/parent/closure cursors perform no SQL mutations or write commits; partial query cursors remain connection-owned and rebuildable, while authoritative mailbox/receipt progress and failure rollback retain their durability.",
+            "name": "Terminal direct export and incremental upload preparation retain current selection and network authority checks while unchanged rank/parent/closure cursors perform no SQL mutations or write commits. Ready history pages check the terminal export cursor and ranks under one read between two live authority checks. Missing or incomplete export work cannot publish IDs. Partial query cursors remain connection-owned and rebuildable, while authoritative mailbox/receipt progress and failure rollback retain their durability.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           }
         ]
@@ -4995,7 +4995,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Terminal direct export and incremental upload preparation retain current selection and network authority checks while unchanged rank/parent/closure cursors perform no SQL mutations or write commits; partial query cursors remain connection-owned and rebuildable, while authoritative mailbox/receipt progress and failure rollback retain their durability.",
+            "name": "Terminal direct export and incremental upload preparation retain current selection and network authority checks while unchanged rank/parent/closure cursors perform no SQL mutations or write commits. Ready history pages check the terminal export cursor and ranks under one read between two live authority checks. Missing or incomplete export work cannot publish IDs. Partial query cursors remain connection-owned and rebuildable, while authoritative mailbox/receipt progress and failure rollback retain their durability.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

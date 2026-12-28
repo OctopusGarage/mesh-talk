@@ -3838,6 +3838,9 @@ zero commits/body reads and rejection after authority changes. A no-op SQL UPDAT
 is insufficient when installing its guard invalidates unrelated read plans.
 Count connection acquisitions even when all SQL lookups hit revision caches.
 The same regression requires 32 reads for 32 ready history validations.
+For a ready page, check the live SQL export cursor alongside its selected
+ranks. Require three reads including both authority checks. Regress a
+rewound or deleted cursor even when the in-memory ready flag is set.
 Release preparation and file locks before taking the log and database guards.
 Repeat validation after each network wait, including successful custody probes.
 

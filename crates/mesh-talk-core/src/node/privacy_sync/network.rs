@@ -10,6 +10,7 @@ use crate::eventlog::{
         AuthorityRead, ExportCursor, HaveCursor, HistorySyncBinding, NetworkView,
     },
     repository::order::OrderGeneration,
+    repository::selection::UploadRankSource,
     sync::{
         FileConsentStatus,
         network::{
@@ -479,7 +480,7 @@ impl GuardedSyncStore<'_> {
                 preparation.selection()?,
                 &view.repository,
                 after.unwrap_or(-1),
-                i64::MAX as u64,
+                UploadRankSource::Inventory,
                 budget,
                 |_| {},
             )?;
@@ -1036,9 +1037,11 @@ impl GuardedSyncStore<'_> {
                     preparation.selection()?,
                     &upload.view.repository,
                     after_rank,
-                    preparation
-                        .history_generation()
-                        .map_or(0, |generation| generation.count),
+                    UploadRankSource::History {
+                        upper: preparation
+                            .history_generation()
+                            .map_or(0, |generation| generation.count),
+                    },
                     budget,
                     |rank| ranks.push(rank),
                 )?
