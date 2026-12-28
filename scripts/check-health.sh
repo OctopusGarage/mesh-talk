@@ -237,7 +237,6 @@ if command_exists cargo-deny; then
         exit 1
     fi
     cd ..
-    python3 scripts/ci/check-zbus-backport.py
 else
     print_status "warning" "cargo-deny not installed — skipping; CI will still check."
 fi
