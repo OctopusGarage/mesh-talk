@@ -416,20 +416,40 @@ impl BrowserAccess {
         // A verified historical identity does not require a currently
         // dialable address. Discovery by itself still creates no offline row.
         let historical = self.node.historical_dm_peers();
-        let candidates: Vec<_> = historical
-            .iter()
-            .filter_map(Announce::account_id)
-            .filter(|id| id != &own && !excluded.contains(id))
-            .collect();
-        if !candidates.is_empty() {
-            let mut previous = self.node.contact_history_account_ids(&candidates)?;
-            previous.extend(self.node.recovery_contacts.iter().cloned());
+        if !historical.is_empty() {
+            // Only a device in this snapshot can supply an offline proof.
+            // Classify each remaining account once, keeping every device
+            // available for live proof validation and fallback below.
+            let restored: std::collections::HashSet<_> = self
+                .node
+                .recovery_contacts
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut candidates: Vec<_> = historical
+                .iter()
+                .filter_map(Announce::account_id)
+                .filter(|id| {
+                    id != &own
+                        && after.is_none_or(|cursor| id.as_str() > cursor)
+                        && !excluded.contains(id)
+                        && !restored.contains(id.as_str())
+                })
+                .collect();
+            candidates.sort_unstable();
+            candidates.dedup();
+            let previous = if candidates.is_empty() {
+                Default::default()
+            } else {
+                self.node.accounts_with_ever_history(&candidates)?
+            };
             let mut offline: Vec<_> = historical
                 .into_iter()
                 .filter_map(|proof| {
                     let account = proof.account_id()?;
-                    (account != own && previous.contains(&account))
-                        .then(|| (now, proof.public(), Some(account)))
+                    (account != own
+                        && (restored.contains(account.as_str()) || previous.contains(&account)))
+                    .then(|| (now, proof.public(), Some(account)))
                 })
                 .collect();
             // Prefer live devices above, then keep the fallback stable.

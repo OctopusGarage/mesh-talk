@@ -3289,6 +3289,10 @@ full and partial batches and checks that a prior miss changes after a write. Com
 settled across wall-clock rollback and restart; `expiry_remains_consumed_after_clock_rollback_and_restart`
 qualifies its durable marker independently of the original deadline. A failed index or clock
 read must preserve presentation rather than authorizing expiry.
+When paging an authenticated device directory, deduplicate only the keys
+for account history. Preserve per-device alternatives until a live proof
+passes. Use the signed cursor before deriving keys and again before emitting
+a row. Cover both with `signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`.
 
 ## R09: Bound input and resource use
 

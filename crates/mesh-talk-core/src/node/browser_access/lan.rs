@@ -441,8 +441,11 @@ mod tests {
             .unwrap();
         desktop.grant_phone(&phone.public()).unwrap();
         let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        use crate::node::queries::take_contact_history_keys;
+
         let history = Account::generate();
-        for account in [&history, &history, &Account::generate()] {
+        let unknown = Account::generate();
+        for account in [&history, &history, &unknown] {
             let proof = Announce::new_with_account(
                 &DeviceIdentity::generate(),
                 account,
@@ -477,18 +480,57 @@ mod tests {
                 .contacts(&phone.public(), nonce, sig, &Default::default())
                 .await
         };
+        // Two proofs for the account with call history still require only
+        // one canonical probe. Only the unknown peer needs legacy probes.
+        let ids = [history.account_id(), unknown.account_id()];
+        take_contact_history_keys();
+        assert_eq!(
+            desktop.accounts_with_ever_history(&ids).unwrap(),
+            std::collections::HashSet::from([history.account_id()])
+        );
+        let expected = take_contact_history_keys();
+        assert!(expected > ids.len());
         let page = read(&access).await.unwrap();
+        assert_eq!(take_contact_history_keys(), expected);
         let rows = page["records"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["online"], false);
+
+        // A signed cursor past both accounts must do no history work.
+        let after = ids.iter().max().unwrap().as_str();
+        let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+        let sig = phone.sign(
+            &[
+                b"mesh-talk-browser-contacts-v1".as_slice(),
+                &desktop.identity.public().ed25519_pub,
+                &nonce,
+                after.as_bytes(),
+            ]
+            .concat(),
+        );
+        let page = access
+            .contacts_page(
+                &phone.public(),
+                nonce,
+                sig,
+                &Default::default(),
+                Some(after),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page["records"], serde_json::json!([]));
+        assert_eq!(take_contact_history_keys(), 0);
+
         let hidden = history.account_id();
         access.exclusions = Some(Arc::new(move |_| Ok([hidden.clone()].into())));
         assert_eq!(
             read(&access).await.unwrap()["records"],
             serde_json::json!([])
         );
+        assert_eq!(take_contact_history_keys(), expected - 1);
         access.exclusions = Some(Arc::new(|_| Err("unavailable".into())));
         assert!(read(&access).await.is_err());
+        assert_eq!(take_contact_history_keys(), 0);
     }
 
     #[tokio::test]

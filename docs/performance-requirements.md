@@ -1003,6 +1003,14 @@ A known and a deleted peer leave 65 of 195 legacy keys. An offline contact
 with only cleared legacy history must still be found. Never reuse exclusions
 for another read or bypass absent-contact reclamation checks.
 
+A phone directory page classifies only distinct accounts that can still
+supply an offline row. Skip the signed cursor prefix, host exclusions and
+restored contacts before deriving transcript keys. A call record also
+avoids legacy key expansion. Preserve all fallback device proofs. Exercise
+`signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`
+with two devices for one account, a discovery-only peer and a cursor past
+both accounts. The last case must issue zero transcript key lookups.
+
 Roster-triggered desktop history reconciliation runs while the document is visible
 and focused. Preserve queued conversations across blur and recheck focus between
 native reads. Limit each turn to eight conversations and each lookup to the

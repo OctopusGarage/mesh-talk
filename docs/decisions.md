@@ -492,6 +492,11 @@ Desktop roster classification excludes already established history and
 deleted accounts before deriving legacy device pairs. Those exclusions
 belong to this observation only. Keep unknown offline peers eligible.
 
+A signed phone directory page already has its candidate devices. Query
+history only for their distinct accounts beyond the cursor, excluding
+hidden and restored accounts. Preserve every eligible device proof for
+fallback and recheck the current grant and identity before disclosure.
+
 For hidden-contact snapshots, overlay the authenticated personal account index
 on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
