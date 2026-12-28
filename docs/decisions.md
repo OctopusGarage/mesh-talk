@@ -655,8 +655,9 @@ work. Normal admission resumes as soon as the mailbox has history.
 
 ## Keep mailbox request preparation expiry local
 
-A background mailbox drain can spend its remaining idle allowance selecting
-controls or checking local state before a first or retry body GET. Defer that
+A background mailbox drain can spend its remaining idle allowance acquiring
+a lease, loading or saving a checkpoint, selecting controls or checking
+local state before a first or retry body GET. Defer that
 work locally without cooling the relay. Recheck the deadline before resuming
 a suspended drain. Charge a late scheduler yield locally only if it began
 with time remaining. Preserve the deadline for a sent query and the fairness

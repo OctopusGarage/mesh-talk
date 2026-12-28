@@ -3508,6 +3508,10 @@ Negotiation, retries and empty pages do not renew it. Both mailbox forms
 share a cap of three allowances, at most sixty seconds. Expiry during progress
 drops the stream without penalizing relay health. Foreground pulls and
 sibling-only history cannot renew the idle allowance.
+After successful negotiation, share the remaining deadline across lease
+admission, plan retirement and checkpoint loading. Check it before starting
+the read and before advancing to the first delta. Apply the same local
+expiry rule to a retry checkpoint save before selecting controls.
 Before a first or retry body GET, check the live idle deadline across
 local preparation, including the source binding read. If that work consumes
 the allowance, defer locally without counting a GET or advancing that ID.
@@ -3692,7 +3696,8 @@ evicts its prepared view. It shares the existing 64-prefix limit with history
 publication. Park a resumable plan under its local selection ID in the
 existing bounded plan cache. Ordinary checkouts for the same recipient and
 conversation cannot consume that plan. Cancellation before checkout returns
-the unused prefix on eviction. Resumption requires the same ready selection, source stamp and
+the unused prefix on eviction. File dispatch resumption requires the same
+ready selection, source stamp and
 authenticated relay binding, with both relay progress counters at or above
 their saved floors. Replacement, rollback or a changed source restarts the scan. The target still requires an authenticated custody check. A missing or unreadable hint follows
 the existing authenticated send path.

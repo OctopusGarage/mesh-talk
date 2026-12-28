@@ -2940,7 +2940,7 @@ async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
     assert!(node.log.lock().unwrap().has(&direct.id).unwrap());
 }
 
-async fn assert_expired_get(
+async fn assert_expired_preparation(
     node: &Node,
     relay: &DeviceIdentity,
     office: &IndexedPostOffice,
@@ -2948,10 +2948,10 @@ async fn assert_expired_get(
     expected: DrainPhase,
 ) {
     let before = office.state.body_read_counts();
-    // Exhaust the idle budget after local checks, before the first body GET.
+    // Exhaust the idle budget during local work, before a body GET.
     let (mut channel, task) = connect(node, relay, office.clone()).await;
     let budget = DrainBudget::new(std::time::Duration::from_secs(5));
-    incremental::EXPIRE_BODY_PREPARATION.with(|flag| flag.set(true));
+    incremental::EXPIRE_PREPARATION.set(Some(expected));
     let result = node
         .opaque_mailbox_round_confirmed_observing(
             &mut channel,
@@ -3120,7 +3120,12 @@ async fn retained_prefix_exchange(retained: u64, tail: Tail) {
         assert_eq!(office.state.body_read_counts(), before);
         drop(owner);
     }
-    assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
+    if retained == 32 {
+        for phase in [DrainPhase::Lease, DrainPhase::Receipt] {
+            assert_expired_preparation(&node, &relay, &office, &remote.public(), phase).await;
+        }
+    }
+    assert_expired_preparation(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
     assert!(!node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
     incremental::SCALAR_RETAINED_READS.set(0);
@@ -3203,7 +3208,7 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
     assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
     node.set_post_office_permissions(false, false);
     node.set_post_office_permissions(false, true);
-    assert_expired_get(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
+    assert_expired_preparation(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
     drain().await;
     assert!(
         office.state.body_read_counts().0 > first,

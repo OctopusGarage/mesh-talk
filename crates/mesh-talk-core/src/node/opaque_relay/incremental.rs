@@ -307,9 +307,19 @@ thread_local! {
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_PROBE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(super) static EXPIRE_BODY_PREPARATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static EXPIRE_PREPARATION: std::cell::Cell<Option<DrainPhase>> = const { std::cell::Cell::new(None) };
     pub(super) static SCALAR_RETAINED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+async fn expire_preparation_for_test(phase: DrainPhase) {
+    if EXPIRE_PREPARATION.get() == Some(phase) {
+        EXPIRE_PREPARATION.set(None);
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+        tokio::time::resume();
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1959,11 +1969,12 @@ impl Node {
         observe: RoundObservation<'_>,
     ) -> Result<(), session::SessionError> {
         let retry = matches!(entry, ReceiveEntry::Retry);
-        let deadline = observe.start_preparation(if retry {
+        let phase = if retry {
             DrainPhase::Retry
         } else {
             DrainPhase::Entry
-        });
+        };
+        let deadline = observe.start_preparation(phase);
         #[cfg(test)]
         RECEIVE_ENTRY_CALLS.with(|calls| calls.set(calls.get() + 1));
         if !self.incremental_receive_allowed(p) {
@@ -2083,11 +2094,7 @@ impl Node {
                     None => self.mailbox_local_binding()?,
                 };
                 #[cfg(test)]
-                if EXPIRE_BODY_PREPARATION.with(|flag| flag.replace(false)) {
-                    tokio::time::pause();
-                    tokio::time::advance(std::time::Duration::from_secs(6)).await;
-                    tokio::time::resume();
-                }
+                expire_preparation_for_test(phase).await;
                 observe.check_preparation(deadline)?;
                 state_mut(p).repair_source = Some(source);
                 self.observe_mailbox_work(
@@ -2861,6 +2868,9 @@ impl Node {
                 p.incremental = Mode::Legacy;
                 return Ok(None);
             }
+            // Negotiation has finished. Admission, plan retirement and the
+            // checkpoint read are synchronous and share the original deadline.
+            let deadline = observe.start_preparation(DrainPhase::Lease);
             let key = cache_key(p)?;
             let generation = self.privacy.generation.load(Ordering::Acquire);
             let scope = if p.conversation.is_none() {
@@ -2868,15 +2878,17 @@ impl Node {
             } else {
                 UploadScope::History
             };
-            observe.phase(DrainPhase::Lease);
             let (lease, retired) = {
                 self.opaque_upload_cache
                     .lock()
                     .expect("upload cache")
                     .acquire(&key, scope, generation, std::time::Instant::now())?
             };
-            observe.phase(DrainPhase::Receipt);
             self.retire_mailbox_upload_entry(retired);
+            #[cfg(test)]
+            expire_preparation_for_test(DrainPhase::Lease).await;
+            observe.check_preparation(deadline)?;
+            observe.phase(DrainPhase::Receipt);
             let (hot, repair_reset_epoch) = {
                 let mut entry = lease.0.lock().expect("upload entry");
                 entry.history_publication = p.intent == MailboxIntent::HistoryPublication;
@@ -2916,6 +2928,9 @@ impl Node {
                 old_lease
             };
             drop(old_lease);
+            #[cfg(test)]
+            expire_preparation_for_test(DrainPhase::Receipt).await;
+            observe.check_preparation(deadline)?;
             let saved = Some(receipt.clone());
             p.incremental = Mode::Active(Box::new(State {
                 key,
@@ -3161,7 +3176,9 @@ impl Node {
                         .as_mut()
                         .expect("active retry queue")
                         .pop_front();
+                    let deadline = observe.start_preparation(DrainPhase::Receipt);
                     self.save_mailbox_receipt(p)?;
+                    observe.check_preparation(deadline)?;
                 }
             }
         } else {
