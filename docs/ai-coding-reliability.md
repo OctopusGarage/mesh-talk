@@ -361,6 +361,9 @@ SessionReady test retains the real network boundary and its original deadline.
 Metadata installation must release the channel book before waiting for a busy
 history log, then reacquire both in commit order and read the current snapshot.
 Otherwise control replay can block a transport worker on the channel book.
+When several wake sources consume one snapshot, classify the changes before
+advancing it. Exercise both wake orders with unrelated and relevant inputs,
+including a shared change during cooldown. See `direct_control_routes_`.
 Top-level channel plaintext, join-history and metadata discovery share the
 serial repair owner. A notification received during remote work retains one
 local turn and one dirty follow-up; the remote future remains polled while the

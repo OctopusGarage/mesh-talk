@@ -880,7 +880,11 @@ impl ChannelControlInputs {
             self.changed_groups.insert(*channel.as_bytes());
             return Some(false);
         }
-        if changed && counter == reason::REPLAY_ROSTER_INPUT {
+        // Maintenance and availability can win select before the roster
+        // receiver. All three consume the same route snapshot. Scope a direct
+        // change by that snapshot, regardless of which receiver woke us.
+        let direct_only = !force && !global && !direct_changes.is_empty();
+        if changed && (counter == reason::REPLAY_ROSTER_INPUT || direct_only) {
             if !global && let Some(groups) = node.direct_control_groups(&direct_changes) {
                 if groups.is_empty() {
                     return Some(false);
@@ -8425,6 +8429,62 @@ mod fanout_tests {
             Some(false)
         );
         assert!(inputs.roster_wake.pending);
+    }
+
+    #[tokio::test]
+    async fn direct_control_routes_keep_scope_when_maintenance_observes_the_change_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let member = DeviceIdentity::generate();
+        let group = node
+            .create_channel("member", vec![member.public()])
+            .await
+            .unwrap();
+        node.create_channel("other", vec![DeviceIdentity::generate().public()])
+            .await
+            .unwrap();
+        let mut inputs = ChannelControlInputs::new(&node);
+        let publish = |inputs: &mut ChannelControlInputs, proof: &Announce| {
+            node.roster.lock().unwrap().update(
+                proof,
+                "127.0.0.2".parse().unwrap(),
+                &node.user_id(),
+            );
+            // Force the maintenance branch without changing the roster
+            // snapshot it observes or depending on randomized select order.
+            inputs.roster.mark_unchanged();
+            node.storage.database().maintenance_waker().notify();
+        };
+        let stranger = DeviceIdentity::generate();
+        publish(&mut inputs, &Announce::new(&stranger, "stranger", 9));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(inputs.changed_groups.is_empty());
+        assert!(inputs.roster_wake.next.is_none());
+
+        publish(&mut inputs, &Announce::new(&member, "member", 9));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(inputs.changed_groups, BTreeSet::from([*group.as_bytes()]));
+        assert!(inputs.roster_wake.next.is_some());
+
+        // A shared destination must still wake the entire replay immediately.
+        let relay = DeviceIdentity::generate();
+        publish(&mut inputs, &Announce::new_post_office(&relay, "relay", 9));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(true)
+        );
     }
 
     #[tokio::test]

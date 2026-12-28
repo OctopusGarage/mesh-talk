@@ -92,6 +92,8 @@ nor authority comes from these hints. Explicit confirmation and account
 fanout are independent. Exercise `control_retry_targets_`.
 
 For a roster-only change, compare ordinary device routes by both public keys.
+Classify the observed change even if a maintenance or availability notification
+arrives first. All three subscribers advance the same route snapshot.
 Match additions, changes, removals and renewed leases against the current
 control recipients, including invitees and retained departure targets.
 Skip an unrelated device without spending retry credit. Keep the existing

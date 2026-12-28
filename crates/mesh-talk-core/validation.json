@@ -2356,6 +2356,7 @@
             "adding_a_channel_member_lets_them_receive_new_messages",
             "node::channels::fanout_tests::accept_owner_",
             "node::channels::fanout_tests::roster_churn_retains_one_wake_during_unfinished_control_repair",
+            "node::channels::fanout_tests::direct_control_routes_",
             "node::channels::fanout_tests::two_full_accept_owners_settle_signed_controls_without_replay_feedback",
             "node::work_observation::tests::distribution_origins_record_actual_first_poll_not_construction_and_keep_variants",
             "channel_departure_retry_preserves_original_event_after_owner_reconnects",

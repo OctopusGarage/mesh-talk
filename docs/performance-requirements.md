@@ -2661,8 +2661,9 @@ Compare only changed routes against the in-memory book, with at most 32
 groups per lock and 4096 group and member entries per wake. Fall back to
 paged recovery on contention or overflow. An unrelated device must cause
 zero control dispatches on an available book within budget.
-`direct_control_routes_ignore_strangers_and_select_exact_recipients`
-checks route scope and credit. The failed-control loopback test checks that
+`direct_control_routes_ignore_strangers_and_select_exact_recipients` and
+`direct_control_routes_keep_scope_when_maintenance_observes_the_change_first`
+check route scope and credit under both wake orders. The failed-control loopback test checks that
 one member's return leaves the healthy group at its startup count.
 
 Destination recovery separates positive remote storage evidence from signed
