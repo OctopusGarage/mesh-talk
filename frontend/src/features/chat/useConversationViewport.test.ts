@@ -889,6 +889,41 @@ it("does not restore a stale anchor on an insertion while a user scroll event is
   expect(scroller.scrollTop).toBe(100);
 });
 
+it("anchors the first visible row mounted after a user scroll", async () => {
+  await render("account:alice");
+  const scroller = container.firstElementChild as HTMLElement;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1500 },
+    clientHeight: { value: 300 },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  await nextAnimationFrame();
+  await act(async () => {
+    viewport.stopRestoring();
+    scroller.scrollTop = 100;
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+  });
+
+  // The virtualizer fills an empty window without another scroll event.
+  const row = document.createElement("div");
+  row.dataset.messageId = "target";
+  let rowTop = 80;
+  row.getBoundingClientRect = () =>
+    ({
+      top: rowTop - scroller.scrollTop,
+      bottom: rowTop + 100 - scroller.scrollTop,
+    }) as DOMRect;
+  await act(async () => scroller.append(row));
+  await nextAnimationFrame();
+  expect(row.getBoundingClientRect().top).toBe(-20);
+
+  rowTop += 60;
+  await act(async () => viewport.onScrollingChange(false));
+  expect(row.getBoundingClientRect().top).toBe(-20);
+});
+
 it("keeps the reading position when a wheel step and a row correction move in opposite directions", async () => {
   await render("account:alice");
   const scroller = container.firstElementChild as HTMLElement;
