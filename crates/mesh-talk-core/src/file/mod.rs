@@ -32,7 +32,16 @@ pub(crate) fn next_receive_window(
     ceiling: usize,
     elapsed: std::time::Duration,
 ) -> usize {
-    let target = std::time::Duration::from_secs(1);
+    receive_window_for(current, ceiling, elapsed, std::time::Duration::from_secs(1))
+}
+
+/// Bound each change to a factor of two, including after a cold start.
+pub(crate) fn receive_window_for(
+    current: usize,
+    ceiling: usize,
+    elapsed: std::time::Duration,
+    target: std::time::Duration,
+) -> usize {
     let predicted = current as u128 * target.as_micros() / elapsed.as_micros().max(1);
     predicted.clamp(
         (current / 2).max(1) as u128,

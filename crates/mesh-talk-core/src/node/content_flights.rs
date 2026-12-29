@@ -26,7 +26,10 @@ const MAX_PLAYBACK: usize = 16;
 /// The node holds only a weak reference. No pathname or unverified bytes are
 /// accepted from a renderer, and closing the last reader releases the handle.
 #[derive(Default)]
-pub struct VideoExport(std::sync::OnceLock<VerifiedExport>);
+pub struct VideoExport {
+    verified: std::sync::OnceLock<VerifiedExport>,
+    last_range: Mutex<Option<tokio::time::Instant>>,
+}
 
 struct VerifiedExport {
     file: Mutex<std::fs::File>,
@@ -35,8 +38,23 @@ struct VerifiedExport {
 }
 
 impl VideoExport {
+    // The reader lifetime bounds this hint. Only actual demand refreshes it,
+    // and a paused reader loses priority without a timer or background task.
+    pub(super) fn note_range(&self, now: tokio::time::Instant) {
+        *self.last_range.lock().expect("video range") = Some(now);
+    }
+
+    pub(super) fn recently_read(&self, now: tokio::time::Instant) -> bool {
+        self.last_range
+            .lock()
+            .expect("video range")
+            .is_some_and(|last| {
+                now.saturating_duration_since(last) < std::time::Duration::from_secs(6)
+            })
+    }
+
     pub(super) fn publish(&self, file: std::fs::File, binding: [u8; 32], hashes: Vec<[u8; 32]>) {
-        let _ = self.0.set(VerifiedExport {
+        let _ = self.verified.set(VerifiedExport {
             file: Mutex::new(file),
             binding,
             hashes,
@@ -44,7 +62,7 @@ impl VideoExport {
     }
 
     pub(super) fn ready(&self) -> bool {
-        self.0.get().is_some()
+        self.verified.get().is_some()
     }
 
     pub(super) fn read(
@@ -54,7 +72,7 @@ impl VideoExport {
         bytes: std::ops::Range<u64>,
     ) -> Option<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
-        let export = self.0.get()?;
+        let export = self.verified.get()?;
         if export.binding != binding || bytes.start >= bytes.end || bytes.end > size {
             return None;
         }
@@ -184,6 +202,20 @@ impl Drop for Flight<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_recent_video_demand_limits_background_downloads() {
+        use tokio::time::{Duration, Instant};
+        let reader = VideoExport::default();
+        assert!(!reader.recently_read(Instant::now()));
+        let start = Instant::now();
+        reader.note_range(start);
+        assert!(reader.recently_read(start + Duration::from_millis(5999)));
+        assert!(!reader.recently_read(start + Duration::from_secs(6)));
+        reader.note_range(start + Duration::from_secs(7));
+        assert!(reader.recently_read(start + Duration::from_secs(8)));
+    }
+
     #[tokio::test]
     async fn playback_is_source_scoped_bounded_and_cancel_safe() {
         let jobs = Downloads::default();

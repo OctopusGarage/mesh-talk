@@ -929,6 +929,12 @@ most likely to reach the recipient. In the delivery worker,
 checks both early cancellation and the upper limit on retaining a stalled
 transfer. Preserve the outer deadline and prohibit new work after success.
 
+Budget the first batch on every turn against competing interactive deadlines.
+An adaptive window cannot undo a burst already queued on a shared link.
+The signed attachment puller checks recent demand at window boundaries.
+`encrypted_signed_pull_commits_a_window_in_one_transaction` checks progress
+under playback demand and recovery of bulk throughput when the reader closes.
+
 When prioritizing an item outside a page, advance the resume cursor only
 through the contiguous prefix. The mailbox regression
 `cancelled_early_target_keeps_the_first_ordinary_history_row_pending`

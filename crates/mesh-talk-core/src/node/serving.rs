@@ -2727,11 +2727,13 @@ impl Node {
         };
         let (sources, round) = lane;
         let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
-        let mut window = if sources == 1 {
+        let initial = if sources == 1 {
             max_window
         } else {
             SIGNED_PULL_MULTI_SOURCE_WINDOW
         };
+        let mut window = initial;
+        let mut interactive = false;
         let Some(manifest) = self
             .active_attachment_manifest(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
@@ -2748,6 +2750,16 @@ impl Node {
                 break;
             };
             let started = tokio::time::Instant::now();
+            // A cold 32-chunk burst can queue over four seconds of data at
+            // 3 Mbit/s, starving a concurrent seek before it can authenticate.
+            let playing = self
+                .signed_downloads
+                .export(file)
+                .is_some_and(|reader| reader.recently_read(started));
+            if playing != interactive {
+                window = if playing { initial.min(2) } else { initial };
+                interactive = playing;
+            }
             if !self
                 .try_pull_signed_file_chunk(
                     channel,
@@ -2762,10 +2774,16 @@ impl Node {
                 break;
             }
             advanced = true;
-            window = crate::file::next_receive_window(
+            let target = if playing {
+                Duration::from_millis(200)
+            } else {
+                Duration::from_secs(1)
+            };
+            window = crate::file::receive_window_for(
                 window as usize,
                 max_window as usize,
                 started.elapsed(),
+                target,
             ) as u32;
         }
         Ok(advanced)
@@ -5499,7 +5517,7 @@ mod file_recovery_tests {
         let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
         let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
         b.set_attachment_global_auto(true).unwrap();
-        let path = source.path().join("source.bin");
+        let path = source.path().join("source.mp4");
         let payload = vec![0x53; 70 * CHUNK_SIZE];
         std::fs::write(&path, &payload).unwrap();
         let (id, file) = a
@@ -5574,6 +5592,27 @@ mod file_recovery_tests {
         );
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 9);
         assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
+        // A live player must not sit behind another cold 32-chunk burst.
+        // Even a fast link can grow only through 2, 4, 8 and 16 this turn.
+        let reader = b.watch_video_export(file).unwrap();
+        assert_eq!(
+            b.video_range(file, offer.id, 0, 8).await.unwrap(),
+            [0x53; 8]
+        );
+        assert!(
+            b.pull_signed_file_turn(
+                &mut channel,
+                &store,
+                file,
+                Some(author),
+                (1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap()
+        );
+        let done = b.file_progress(file).unwrap().unwrap().done;
+        assert!((13..=39).contains(&done), "active video reached {done}");
+        drop(reader);
         assert!(
             b.pull_signed_file_turn(
                 &mut channel,

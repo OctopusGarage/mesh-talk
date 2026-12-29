@@ -228,6 +228,9 @@ impl Node {
         if id != offer {
             return Err(unavailable());
         }
+        if let Some(reader) = self.signed_downloads.export(file) {
+            reader.note_range(tokio::time::Instant::now());
+        }
         let author = Author::from_ed25519(peer.ed25519_pub);
         let stride = crate::file::CHUNK_SIZE as u64;
         let mut output = Vec::with_capacity(len as usize);

@@ -2951,6 +2951,9 @@ An active attachment reader can follow a verified export through chunk
 reclamation. Keep a handle to the same file and verify each requested chunk
 against the export stream. A path remembered by the UI conveys no read access.
 No preview can establish custody, completion or a verified export.
+Use recent authorized video reads to size same-file background pulls. Limit
+each cold start while preserving forward progress and the existing read
+deadlines. Reader release or inactivity restores bulk download behavior.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

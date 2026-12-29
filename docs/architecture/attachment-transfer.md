@@ -238,6 +238,13 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   initializer yields to a waiter. A missing chunk excludes that replica until
   verified progress on another provider. A broken connection retires the
   provider for this range. Sequential reads keep the successful connection.
+  An authorized range read on an incomplete attachment also signals demand
+  to background signed pulls for that file. At each window boundary, check
+  the live reader's last read time. For six seconds after demand, start each
+  turn or transition into playback with up to two chunks and adapt toward
+  200 ms of verified receive work. Resume bulk sizing on expiry or reader
+  release. This hint grants no access, holds no transfer permit and cannot
+  cancel a request already sent.
   For a signed file with a live video reader, the normal export pass hashes
   each plaintext chunk. After verification and publication of the staged
   object, that reader can continue through the same handle when transient

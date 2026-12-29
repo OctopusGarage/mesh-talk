@@ -615,7 +615,16 @@ subsequent chunks per data sync and index commit. Verify a failed batch
 leaves the prior committed prefix readable and retries without duplicating bytes.
 A signed-chunk availability window covers up to 32 indices. Within a bounded
 four-window turn, reuse the connection and adjust multi-source window sizes
-from observed receive and checkpoint time. A retained count may advance the
+from observed receive and checkpoint time. Budget the first window of every
+turn as well as subsequent windows. A 32-chunk burst can occupy a 3 Mbit/s
+link for over four seconds, exceeding a concurrent playback request's
+two-second deadline. For [active video reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
+keep one monotonic timestamp per live reader slot (at most 16 per node).
+Check on demand without an idle timer. Verify bounded growth, durable
+progress and return to bulk sizing with
+`encrypted_signed_pull_commits_a_window_in_one_transaction` and
+`only_recent_video_demand_limits_background_downloads`.
+A retained count may advance the
 cursor only when the original author's contiguous prefix is still qualified.
 Otherwise use the existing bounded reconciliation.
 For ordinary encrypted attachments, admit contiguous original-author records
@@ -691,6 +700,9 @@ At 3 Mbit/s, interrupt the sender until the buffer runs out, restore playback
 and seek forward, back, then near the end. Observe playback at each target
 without another click, reader replacement or retry prompt. Check that the
 first jump plays before the transfer finishes and verify the exported file.
+Record seek-to-playing time and completed chunk count together. Repeat with
+a burst of superseded seeks and with a shallow sender queue. Compare the
+same clip and network settings, including queue depth and delay.
 
 For one playing Linux seek outside the buffer, allow at most twelve additional
 range requests across all parser workers, including up to two without observed
