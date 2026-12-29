@@ -1718,6 +1718,10 @@ initiating task and preserve an explicit unknown bucket. Never infer ownership
 from the most expensive call sites. Exercise nested scopes and untracked
 spawns in `node::runtime_work::blocking_result_tests` and check independent
 wait and work totals in `storage::work_summary::tests`.
+When different storage modules share a basename, test their rendered
+labels at the same line number. Use only fixed aliases and exercise the
+unknown-directory fallback in
+`probe_intents_reconcile_and_colliding_sites_use_only_static_labels`.
 
 Idempotent retirement requires an unchanged-value predicate at the SQL owner.
 Setting an indexed status to its current value can dirty pages, even if a later

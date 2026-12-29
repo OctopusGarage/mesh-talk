@@ -64,6 +64,9 @@ impl fmt::Display for Site {
             (Some("indexed.rs"), Some("file_consent_store")) => "file_consent_indexed.rs",
             (Some("preparation.rs"), Some("selection")) => "selection_preparation.rs",
             (Some("preparation.rs"), Some("presentation")) => "presentation_preparation.rs",
+            (Some("metadata.rs"), Some("repository")) => "event_metadata.rs",
+            (Some("metadata.rs"), Some("selection")) => "selection_metadata.rs",
+            (Some("metadata.rs"), Some("transcript_repository")) => "transcript_metadata.rs",
             (file, _) => file.unwrap_or(""),
         };
         if file.len() <= 64
@@ -2303,6 +2306,10 @@ mod tests {
             "/private/selection/preparation.rs",
             r"C:\private\presentation\preparation.rs",
             "/private/unlisted/preparation.rs",
+            "/private/repository/metadata.rs",
+            r"C:\private\selection\metadata.rs",
+            "/private/transcript_repository/metadata.rs",
+            r"C:\private\unlisted\metadata.rs",
             "/private/unlisted/indexed.rs",
             "/private/privacy_sync/network.rs",
             r"C:\private\other\network.rs",
@@ -2328,6 +2335,10 @@ mod tests {
             "selection_preparation.rs",
             "presentation_preparation.rs",
             "preparation.rs",
+            "event_metadata.rs",
+            "selection_metadata.rs",
+            "transcript_metadata.rs",
+            "metadata.rs",
         ] {
             assert!(
                 labels

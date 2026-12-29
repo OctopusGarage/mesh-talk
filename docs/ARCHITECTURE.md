@@ -3432,6 +3432,9 @@ bounded source labels and existing counters. No conversation, message
 or device identifiers are collected.
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.
+Event repository, selection and transcript metadata use `event_metadata.rs`,
+`selection_metadata.rs` and `transcript_metadata.rs` respectively. Earlier
+`metadata.rs` totals can span multiple owners at the same line number.
 Participant authority reads propagate the static caller through the shared
 revision lookup to distinguish history stamp requests and view validation.
 The participant adapter uses the fixed alias `participant_network.rs`.

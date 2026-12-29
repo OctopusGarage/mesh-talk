@@ -2701,6 +2701,10 @@ targets so routine failures can be diagnosed without collecting raw dependency
 messages or network addresses. See the [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 and [SDK integration example](architecture/sdk-business-boundary.md#receiving-sdk-diagnostics).
 
+Desktop database summaries distinguish colliding source locations with
+fixed labels at formatting time. Keep task attribution independent and
+keep filesystem paths out of every ranking and detail page.
+
 ## Choose communication APIs by audience and completion evidence
 
 Account, group and certified sibling scopes determine who can participate.
