@@ -2417,6 +2417,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "discovery::",
+            "runtime_manual_endpoint_probe_uses_the_same_query_protocol",
+            "startup_network_options_precede_discovery_and_delivery_launch",
             "node::runtime::privacy_tests::certified_discovery_requires_a_fresh_reply_despite_cached_peer",
             "node::runtime::privacy_tests::explicit_certified_discovery_retires_ambient_producers_before_first_poll",
             "node::participant_runtime::ambient_retirement_tests::",
@@ -2434,6 +2436,10 @@
         "summary": "Authenticate bounded signed discovery proofs while preserving current presence, account and transport authority.",
         "guide": "docs/network-design-reference.md#person-presence-contract",
         "invariants": [
+          {
+            "name": "Automatic roster admission and signed announcements are independent. Invisible mode overrides public sends, explicit addresses retain scope checks and directories require both directions.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
           {
             "name": "Linux, macOS and Windows link and address notifications invalidate the authoritative interface snapshot. Subscription failure retains the two-second polling fallback, Linux and macOS receive overflow reconciles immediately, and the 30-second repair preserves multicast membership and missed-signal recovery. Windows callbacks coalesce into one pending wake and retire with the discovery task. Known-endpoint keepalives park without a destination and wake on roster observation; active leases retain their cadence.",
             "reference": "docs/network/routed-network-discovery.md#network-changes-and-recovery"

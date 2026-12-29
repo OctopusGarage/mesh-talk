@@ -120,6 +120,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 post_office_receive_enabled: relay_settings.post_office_receive_enabled,
                 physical_lan_only: relay_settings.physical_lan_only,
             })
+            .with_discovery_preferences(relay_settings.discovery_preferences())
             .with_assistance(relay_settings.assistance)
             .with_optional_features(relay_settings.optional_features.policy())
             .with_peer_mailbox(relay_settings.peer_mailbox.clone())

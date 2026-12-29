@@ -6,7 +6,7 @@ Check discovery, visibility and connectivity when someone is missing from the si
 
 1. Confirm both people are signed in and running Mesh-Talk.
 2. Confirm the computers share a reachable network. Guest Wi-Fi, client isolation and separate VLANs can prevent peer communication.
-3. Open **More → Settings → Discovery & connections**. Check **Device discovery scope** and whether **Invisible mode** is enabled.
+3. Open **More → Settings → Discovery & connections**. Enable **Automatically discover devices** on your computer. Ask the other person to enable **Announce this device** and check that **Invisible mode** is off on their computer. Check **Device discovery scope** on both computers.
 4. Open **More → Connection** for the connection diagnostics. Inspect local interfaces and known peers, and rescan if needed.
 5. If needed, open **Add device address…** in Discovery & connections and enter the other device's reachable address.
 

@@ -865,6 +865,7 @@ impl NodeRuntime {
             config,
             events,
             network,
+            discovery,
             network_cost,
             features,
             assistance,
@@ -878,6 +879,7 @@ impl NodeRuntime {
             config,
             events,
             network,
+            discovery,
             network_cost,
             features,
             assistance,
@@ -896,6 +898,7 @@ impl NodeRuntime {
         config: RuntimeConfig<'_>,
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
+        discovery: crate::discovery::visibility::DiscoveryPreferences,
         network_cost: super::NetworkCost,
         features: Option<[(super::OptionalFeature, bool); 5]>,
         assistance: super::NetworkAssistance,
@@ -1099,9 +1102,13 @@ impl NodeRuntime {
         }
         let names = Arc::new(Mutex::new(names));
         // Load policy and verified account proofs before discovery or accept/drain tasks.
-        let visibility = Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(
-            false,
-        ));
+        let visibility = Arc::new(
+            crate::discovery::visibility::DiscoveryVisibility::configured(
+                false,
+                discovery,
+                crate::discovery::scope::inventory,
+            ),
+        );
         {
             let node = node.clone();
             let directory = dir.clone();

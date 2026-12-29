@@ -293,20 +293,53 @@ async fn runtime_manual_endpoint_probe_uses_the_same_query_protocol() {
     let reserve = crate::transport::net::discovery_socket(0).unwrap();
     let a_port = reserve.local_addr().unwrap().port();
     drop(reserve);
-    let a = NodeRuntime::start(
-        root.path(),
-        "alice",
-        "Alice",
-        "pw",
-        a_port,
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
+    use crate::discovery::visibility::DiscoveryPreferences;
+    let preferences = DiscoveryPreferences {
+        discover_peers: false,
+        announce_device: false,
+    };
+    // A device can answer an explicit query without discovering the caller.
+    b.handle()
+        .set_discovery_policy_if(
+            false,
+            Some(DiscoveryPreferences {
+                discover_peers: false,
+                announce_device: true,
+            }),
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    let a = NodeRuntime::start_owned(
+        crate::node::RuntimeStartup::bounded(RuntimeConfig {
+            base_dir: root.path(),
+            account_id: "alice",
+            display_name: "Alice",
+            password: "pw",
+            discovery_port: a_port,
+            post_office_enabled: true,
+            candidate_source: None,
+        })
+        .with_discovery_preferences(preferences),
+        |_| Ok(()),
+        |launch| launch("Alice"),
     )
     .await
     .unwrap();
+    let visibility = &a.participant.visibility;
+    assert!(!visibility.routed_allowed().await);
+    assert!(!visibility.is_public().await);
+    let node = a.handle();
+    node.set_bridge_discovery_enabled(true);
+    assert!(!node.bridge_directory_allowed());
+    assert!(
+        node.set_discovery_policy_if(false, Some(DiscoveryPreferences::default()), |_| {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        })
+        .await
+        .is_err()
+    );
+    assert_eq!(visibility.preferences(), preferences);
     a.probe_endpoint(std::net::SocketAddr::from(([127, 0, 0, 1], b_port)))
         .await
         .unwrap();
@@ -321,6 +354,26 @@ async fn runtime_manual_endpoint_probe_uses_the_same_query_protocol() {
     })
     .await
     .expect("manual candidate discovered peer");
+    for (discover_peers, announce_device) in [(true, false), (false, true), (true, true)] {
+        let next = DiscoveryPreferences {
+            discover_peers,
+            announce_device,
+        };
+        node.set_discovery_policy_if(false, Some(next), |commit| commit())
+            .await
+            .unwrap();
+        assert_eq!(
+            node.bridge_directory_allowed(),
+            discover_peers && announce_device
+        );
+        node.set_invisible(true).await.unwrap();
+        assert!(!node.bridge_directory_allowed());
+        assert!(!visibility.routed_allowed().await && !visibility.is_public().await);
+        node.set_invisible(false).await.unwrap();
+        assert_eq!(visibility.is_public().await, announce_device);
+        assert_eq!(visibility.routed_allowed().await, discover_peers);
+    }
+    drop(node);
     a.stop().await;
     b.stop().await;
 }

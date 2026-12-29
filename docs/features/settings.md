@@ -177,7 +177,8 @@ Custom themes, stickers, avatars and their validated assets use versioned privat
 account documents. Contact remarks, pins and private contact/group photos share
 account scope; they do not change a contact's public signed nickname.
 
-Message alert sounds, per-conversation send timers, local history retention,
+Automatic discovery and announcements, message alert sounds, per-conversation
+send timers, local history retention,
 download destinations, autostart, close-to-tray,
 stay-signed-in, update channel, OS authorization, local-agent grants, screenshot
 shortcuts and device sync selection remain local. [Chat layout](../help/topics/appearance.md#adjust-chat-layout)
@@ -512,6 +513,17 @@ offices retains send/receive, discovery and preferred-relay choices. Dependent
 controls are disabled with the reason shown; re-enabling the parent restores the
 saved choices rather than resetting them.
 
+- **Automatically discover devices** and **Announce this device** default to on
+  for each profile on this device, including upgrades. Changes take effect live.
+  Automatic discovery listens for local announcements and queries routed
+  candidates when permitted. Announcing sends signed presence, including subnet
+  sweeps and replies to discovery requests. Neither switch changes the other.
+  With only discovery enabled, routed queries still reveal the source IP.
+  With only announcements enabled, peers can find this device even though it
+  ignores automatic results. With both off, you can still query a specific
+  address where scope and Invisible mode allow it. Previously seen devices
+  can remain visible until their routes expire. Post-office directories require
+  both switches because registration and introductions share one exchange.
 - **Device discovery scope** offers **Local network only** and **Local and routed
   networks**. Local-only discovery uses recognized physical Ethernet/Wi-Fi
   interfaces and suppresses routed public discovery and post-office directories.

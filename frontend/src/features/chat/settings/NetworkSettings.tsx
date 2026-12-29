@@ -441,6 +441,8 @@ export function NetworkSettings({
     saving: c.saving,
     relayEnabled: s?.post_office_enabled ?? false,
     physicalOnly: s?.physical_lan_only ?? false,
+    discoverPeers: s?.discover_peers ?? true,
+    announceDevice: s?.announce_device ?? true,
     invisible,
     send: s?.post_office_send_enabled ?? false,
     receive: s?.post_office_receive_enabled ?? false,
@@ -461,6 +463,39 @@ export function NetworkSettings({
         <>
           {s && (
             <SettingsSection title={t("settings.sections.deviceDiscovery")}>
+              <SettingsRow
+                id="setting-discover-peers"
+                icon={icon}
+                title={t("settings.discoverPeers")}
+                desc={t("settings.discoverPeersDesc")}
+                control={
+                  <Switch
+                    id="setting-discover-peers"
+                    checked={s.discover_peers}
+                    disabled={c.saving}
+                    onCheckedChange={(on) =>
+                      void c.update({ discover_peers: on }, "connection")
+                    }
+                  />
+                }
+              />
+              <SettingsRow
+                id="setting-announce-device"
+                icon={icon}
+                title={t("settings.announceDevice")}
+                desc={t("settings.announceDeviceDesc")}
+                reason={<InactiveHelp reason={availability.privacyReason} />}
+                control={
+                  <Switch
+                    id="setting-announce-device"
+                    checked={s.announce_device}
+                    disabled={c.saving || availability.privacyReason !== null}
+                    onCheckedChange={(on) =>
+                      void c.update({ announce_device: on }, "connection")
+                    }
+                  />
+                }
+              />
               <SettingsRow
                 id="setting-discovery-scope"
                 icon={icon}

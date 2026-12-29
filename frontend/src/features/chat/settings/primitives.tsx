@@ -112,6 +112,7 @@ export function InactiveHelp({ reason }: { reason: InactiveReason | null }) {
     saving: "settings.saving",
     relayOff: "settings.relayDisabledReason",
     physicalOnly: "settings.physicalOnlyReason",
+    discoveryPaused: "settings.discoveryPausedReason",
     invisible: "settings.invisibleReason",
     privacyUnknown: "settings.privacyUnknownReason",
   }[reason];

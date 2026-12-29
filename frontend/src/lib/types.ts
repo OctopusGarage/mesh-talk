@@ -562,6 +562,8 @@ export interface AppSettings extends Partial<ChatLayout> {
   post_office_send_enabled: boolean;
   post_office_receive_enabled: boolean;
   physical_lan_only: boolean;
+  discover_peers: boolean;
+  announce_device: boolean;
   discovery_port?: number | null;
   /** Share public presence through an opt-in post-office bridge. */
   bridge_discovery_enabled: boolean;

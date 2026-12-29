@@ -23,17 +23,33 @@ const MAX_PENDING: usize = 256;
 /// never refresh online presence through the routed query path.
 #[derive(Default)]
 pub struct QueryTracker {
-    pending: HashMap<(IpAddr, Nonce), Instant>,
+    pending: HashMap<(IpAddr, Nonce), PendingQuery>,
+}
+
+struct PendingQuery {
+    sent: Instant,
+    explicit: bool,
 }
 
 impl QueryTracker {
     pub fn record(&mut self, ip: IpAddr, nonce: Nonce, now: Instant) -> bool {
+        self.record_probe(ip, nonce, now, false)
+    }
+
+    /// The origin is local admission metadata, never taken from the wire.
+    pub fn record_probe(&mut self, ip: IpAddr, nonce: Nonce, now: Instant, explicit: bool) -> bool {
         self.pending
-            .retain(|_, sent| now.saturating_duration_since(*sent) <= QUERY_LIFETIME);
+            .retain(|_, query| now.saturating_duration_since(query.sent) <= QUERY_LIFETIME);
         if !self.pending.contains_key(&(ip, nonce)) && self.pending.len() >= MAX_PENDING {
             return false;
         }
-        self.pending.insert((ip, nonce), now);
+        self.pending.insert(
+            (ip, nonce),
+            PendingQuery {
+                sent: now,
+                explicit,
+            },
+        );
         true
     }
 
@@ -48,12 +64,24 @@ impl QueryTracker {
         bytes: &[u8],
         now: Instant,
     ) -> Option<(Announce, Duration)> {
+        self.accept_probe(ip, bytes, now, true)
+    }
+
+    /// When automatic discovery is paused, only explicitly requested replies
+    /// may update the roster. Both kinds share the same expiry and capacity.
+    pub fn accept_probe(
+        &mut self,
+        ip: IpAddr,
+        bytes: &[u8],
+        now: Instant,
+        automatic: bool,
+    ) -> Option<(Announce, Duration)> {
         // Read only the bounded nonce field before the full authenticated decode.
         let nonce: Nonce = bytes.get(5..21)?.try_into().ok()?;
         let key = (ip, nonce);
-        let sent = *self.pending.get(&key)?;
-        let latency = now.saturating_duration_since(sent);
-        if latency > QUERY_LIFETIME {
+        let query = self.pending.get(&key)?;
+        let latency = now.saturating_duration_since(query.sent);
+        if latency > QUERY_LIFETIME || (!automatic && !query.explicit) {
             self.pending.remove(&key);
             return None;
         }
@@ -180,6 +208,25 @@ mod tests {
         let mut tampered = reply;
         *tampered.last_mut().unwrap() ^= 1;
         assert!(decode_response(&tampered, nonce).is_none());
+    }
+
+    #[test]
+    fn pausing_discovery_rejects_automatic_replies_but_keeps_explicit_queries() {
+        let peer = DeviceIdentity::generate();
+        let announce = Announce::new(&peer, "Peer", 50001);
+        let ip = "127.0.0.1".parse().unwrap();
+        let now = Instant::now();
+        let mut tracker = QueryTracker::default();
+        for explicit in [false, true] {
+            let nonce = [u8::from(explicit); 16];
+            assert!(tracker.record_probe(ip, nonce, now, explicit));
+            let bytes = encode_response(nonce, &announce, &peer).unwrap();
+            assert_eq!(
+                tracker.accept_probe(ip, &bytes, now, false).is_some(),
+                explicit
+            );
+            assert!(tracker.accept(ip, &bytes, now).is_none());
+        }
     }
 
     #[test]

@@ -352,3 +352,92 @@ async fn physical_scope_suppresses_startup_and_manual_announces_to_off_lan_targe
     );
     task.abort();
 }
+
+#[tokio::test]
+async fn discovery_directions_gate_lan_roster_and_signed_replies_independently() {
+    use crate::discovery::visibility::DiscoveryPreferences;
+    let me = Arc::new(DeviceIdentity::generate());
+    let listener = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let target = listener.local_addr().unwrap();
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let visibility = Arc::new(DiscoveryVisibility::default());
+    let roster = Arc::new(Mutex::new(Roster::default()));
+    let routed = Arc::new(RoutedDiscovery::new({
+        let me = me.clone();
+        Arc::new(move |nonce, announce| query::encode_response(nonce, announce, &me))
+    }));
+    routed.enable_trace();
+    let task = tokio::spawn(run_listen_with_routed(
+        listener.clone(),
+        roster.clone(),
+        me.user_id(),
+        shared_announce(&Announce::new(&me, "Local", 1)),
+        peer.local_addr().unwrap().port(),
+        visibility.clone(),
+        Some(routed.clone()),
+    ));
+    for (discover_peers, announce_device) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let preferences = DiscoveryPreferences {
+            discover_peers,
+            announce_device,
+        };
+        visibility
+            .set_policy_if(false, Some(preferences), |commit| commit())
+            .await
+            .unwrap();
+        assert_eq!(visibility.routed_allowed().await, discover_peers);
+        assert_eq!(
+            visibility
+                .with_routed_send(async { Ok(()) })
+                .await
+                .unwrap()
+                .is_some(),
+            discover_peers
+        );
+        assert_eq!(
+            visibility
+                .send_announce(&listener, b"periodic", peer.local_addr().unwrap())
+                .await
+                .unwrap(),
+            announce_device
+        );
+        let device = DeviceIdentity::generate();
+        let watermark = routed.trace_watermark();
+        peer.send_to(&encode(&Announce::new(&device, "Peer", 2)), target)
+            .await
+            .unwrap();
+        // The next datagram is a processing barrier for the previous one.
+        peer.send_to(b"marker", target).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while routed.trace_watermark() < watermark + 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("listener processed LAN presence");
+        assert_eq!(
+            roster.lock().unwrap().get(&device.user_id()).is_some(),
+            discover_peers
+        );
+        let mut buf = [0; 2048];
+        if announce_device {
+            let n = tokio::time::timeout(Duration::from_secs(2), peer.recv(&mut buf))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&buf[..n], b"periodic");
+            if discover_peers {
+                let n = tokio::time::timeout(Duration::from_secs(2), peer.recv(&mut buf))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(decode(&buf[..n]).unwrap().public(), me.public());
+            }
+        }
+        assert!(peer.try_recv(&mut buf).is_err());
+    }
+    task.abort();
+    let _ = task.await;
+}

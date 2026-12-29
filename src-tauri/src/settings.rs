@@ -268,6 +268,11 @@ pub struct AppSettings {
     pub post_office_receive_enabled: bool,
     #[serde(default)]
     pub physical_lan_only: bool,
+    /// Device-local for this profile. Never copied by the account journal.
+    #[serde(default = "default_true")]
+    pub discover_peers: bool,
+    #[serde(default = "default_true")]
+    pub announce_device: bool,
     /// Installation-local override, applied at the next runtime startup.
     #[serde(default)]
     pub discovery_port: Option<std::num::NonZeroU16>,
@@ -383,6 +388,8 @@ impl Default for AppSettings {
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
             physical_lan_only: false,
+            discover_peers: true,
+            announce_device: true,
             discovery_port: None,
             bridge_discovery_enabled: false,
             origin_sharing_enabled: false,
@@ -490,6 +497,8 @@ struct AccountSettings {
     post_office_send_enabled: bool,
     post_office_receive_enabled: bool,
     physical_lan_only: bool,
+    discover_peers: bool,
+    announce_device: bool,
     bridge_discovery_enabled: bool,
     origin_sharing_enabled: bool,
     bridge_hub_id: String,
@@ -556,6 +565,8 @@ impl From<&AppSettings> for AccountSettings {
             post_office_send_enabled: value.post_office_send_enabled,
             post_office_receive_enabled: value.post_office_receive_enabled,
             physical_lan_only: value.physical_lan_only,
+            discover_peers: value.discover_peers,
+            announce_device: value.announce_device,
             bridge_discovery_enabled: value.bridge_discovery_enabled,
             origin_sharing_enabled: value.origin_sharing_enabled,
             bridge_hub_id: value.bridge_hub_id.clone(),
@@ -617,6 +628,8 @@ impl AccountSettings {
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
             physical_lan_only: self.physical_lan_only,
+            discover_peers: self.discover_peers,
+            announce_device: self.announce_device,
             discovery_port: global.discovery_port,
             bridge_discovery_enabled: self.bridge_discovery_enabled,
             origin_sharing_enabled: self.origin_sharing_enabled,
@@ -664,6 +677,15 @@ fn draft_uses_redo(key: &str) -> bool {
 }
 
 impl AppSettings {
+    pub(crate) fn discovery_preferences(
+        &self,
+    ) -> mesh_talk_core::discovery::visibility::DiscoveryPreferences {
+        mesh_talk_core::discovery::visibility::DiscoveryPreferences {
+            discover_peers: self.discover_peers,
+            announce_device: self.announce_device,
+        }
+    }
+
     pub fn with_privacy_level(mut self, level: PrivacyLevel) -> Self {
         self.privacy_level = level;
         match level {
@@ -1339,15 +1361,19 @@ async fn apply_relay_settings(
         settings.install_local_policy(&node);
         Ok(())
     })?;
-    node.set_physical_lan_only_if(settings.physical_lan_only, |commit| {
-        admission.authorize_io(runtime, &mut || {
-            state
-                .commit_current(owner, revision, || Ok(commit()))
-                .map_err(|error| {
-                    std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string())
-                })?
-        })
-    })
+    node.set_discovery_policy_if(
+        settings.physical_lan_only,
+        Some(settings.discovery_preferences()),
+        |commit| {
+            admission.authorize_io(runtime, &mut || {
+                state
+                    .commit_current(owner, revision, || Ok(commit()))
+                    .map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string())
+                    })?
+            })
+        },
+    )
     .await
     .map_err(|error| CommandError::Authorization(error.to_string()))?;
     node.set_origin_sharing_enabled_if(settings.origin_sharing_enabled, |commit| {
@@ -3580,6 +3606,9 @@ mod tests {
         assert!(s.post_office_send_enabled);
         assert!(s.post_office_receive_enabled);
         assert!(!s.physical_lan_only);
+        assert!(s.discover_peers && s.announce_device);
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.discover_peers && legacy.announce_device);
         assert!(!s.bridge_discovery_enabled, "bridge discovery defaults off");
         assert_eq!(s.remote_access_schedule, RemoteAccessSchedule::default());
         assert!(!s.remote_access_wake_enabled);
@@ -3669,6 +3698,28 @@ mod tests {
             serde_json::to_value(state.get()).unwrap()["origin_sharing_enabled"],
             serde_json::json!(true)
         );
+    }
+
+    #[test]
+    fn discovery_preferences_survive_profile_reload_without_syncing_to_other_devices() {
+        let root = tempfile::tempdir().unwrap();
+        let path = config_store::account_path(root.path(), "alice", SETTINGS_FILE).unwrap();
+        for (discover_peers, announce_device) in [(true, false), (false, true), (false, false)] {
+            let local = AppSettings {
+                discover_peers,
+                announce_device,
+                ..Default::default()
+            };
+            assert!(shared::changed(&AppSettings::default(), &local).is_empty());
+            config_store::write_account(&path, &AccountSettings::from(&local)).unwrap();
+            let saved: AccountSettings = config_store::read_account(&path).unwrap();
+            assert_eq!(
+                saved
+                    .with_global(&GlobalSettings::from(&local))
+                    .discovery_preferences(),
+                local.discovery_preferences()
+            );
+        }
     }
 
     #[test]

@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep public discovery directions local to each device
+
+A user may want to find nearby devices without advertising a work computer.
+Keep [automatic discovery and announcements](features/settings.md#network-preferences-and-effective-behavior)
+independent of synced scope and the stronger Invisible mode. The directory
+exchange requires both directions. Explicit addresses retain their own local
+query intent and share the existing bounded tracker.
+
 ## Separate draft feedback from merge evidence
 
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps

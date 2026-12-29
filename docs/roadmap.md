@@ -23,7 +23,8 @@ all transfer paths can charge the same device budget, including retries and
 concurrent file transfers. Evaluate power and background restrictions for
 each supported platform.
 
-Evaluate separate controls for finding peers and announcing this device.
+The desktop now separates automatic discovery from announcing this device.
+Verify both directions across physical and routed networks after sleep and resume.
 A strict LAN-only or offline mode needs enforcement across manual addresses,
 existing connections, routed networks, post offices and call transports.
 Test those paths on multiple interfaces before promising isolation.

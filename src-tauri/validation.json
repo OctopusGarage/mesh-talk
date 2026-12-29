@@ -1388,6 +1388,10 @@
         "guide": "docs/features/settings.md",
         "invariants": [
           {
+            "name": "Discovery directions default on for older profiles, remain device-local and apply before network startup and on authorized live changes.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
+          {
             "name": "Send duration and the selected built-in or imported message sound stay local to this account. A longer retention window preserves the previously hidden boundary across restart.",
             "reference": "docs/features/settings.md#retention-and-backup"
           },

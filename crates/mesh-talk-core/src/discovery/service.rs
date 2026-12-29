@@ -214,13 +214,15 @@ impl RoutedDiscovery {
 
     /// One bounded query to an explicitly supplied candidate endpoint.
     pub async fn probe(&self, socket: &UdpSocket, target: SocketAddr) -> std::io::Result<bool> {
-        self.probe_if(socket, target, |commit| commit()).await
+        self.probe_if(socket, target, false, |commit| commit())
+            .await
     }
 
     pub(crate) async fn probe_if(
         &self,
         socket: &UdpSocket,
         target: SocketAddr,
+        explicit: bool,
         mut authorize: impl FnMut(&mut dyn FnMut() -> std::io::Result<()>) -> std::io::Result<()> + Send,
     ) -> std::io::Result<bool> {
         let nonce = uuid::Uuid::new_v4().into_bytes();
@@ -232,7 +234,7 @@ impl RoutedDiscovery {
                     .pending
                     .lock()
                     .expect("query lock not poisoned")
-                    .record(target.ip(), nonce, Instant::now())
+                    .record_probe(target.ip(), nonce, Instant::now(), explicit)
                 {
                     return Ok(());
                 }
@@ -435,6 +437,9 @@ async fn run_listen_with_routed(
                     if let Some(nonce) = query::decode_query(&buf[..n]) {
                         #[cfg(test)]
                         routed.witness("query_decoded", source, Some(nonce), || "ok".into());
+                        if !visibility.is_public().await {
+                            continue;
+                        }
                         let allowed = routed
                             .replies
                             .lock()
@@ -470,65 +475,81 @@ async fn run_listen_with_routed(
                         continue;
                     }
                     if n >= 4 && &buf[..4] == b"MTDR" {
-                        let answer = routed
-                            .pending
-                            .lock()
-                            .expect("query lock not poisoned")
-                            .accept_with_latency(source.ip(), &buf[..n], Instant::now());
-                        #[cfg(test)]
-                        routed.witness(
-                            "response_accepted",
-                            source,
-                            buf[..n].get(5..21).and_then(|bytes| bytes.try_into().ok()),
-                            || answer.is_some().to_string(),
-                        );
-                        if let Some((announce, rtt)) = answer {
-                            let outcome = roster
-                                .lock()
-                                .expect("roster mutex not poisoned")
-                                .update_routed_with_latency(
-                                    &announce,
-                                    source.ip(),
-                                    &self_user_id,
-                                    rtt,
+                        let outcome = visibility
+                            .receive(|automatic| {
+                                let answer = routed
+                                    .pending
+                                    .lock()
+                                    .expect("query lock not poisoned")
+                                    .accept_probe(
+                                        source.ip(),
+                                        &buf[..n],
+                                        Instant::now(),
+                                        automatic,
+                                    );
+                                #[cfg(test)]
+                                routed.witness(
+                                    "response_accepted",
+                                    source,
+                                    buf[..n].get(5..21).and_then(|bytes| bytes.try_into().ok()),
+                                    || answer.is_some().to_string(),
                                 );
-                            #[cfg(test)]
-                            {
-                                let nonce =
-                                    buf[..n].get(5..21).and_then(|bytes| bytes.try_into().ok());
-                                routed.witness("roster_updated", source, nonce, || {
-                                    format!("{outcome:?}")
-                                });
-                                if outcome.accepted() {
-                                    routed.witness("roster_identity", source, nonce, || {
-                                        format!(
-                                            "{} {}",
-                                            announce.public().user_id(),
-                                            announce.account_id().as_deref().unwrap_or("")
-                                        )
+                                let (announce, rtt) = answer?;
+                                let outcome = roster
+                                    .lock()
+                                    .expect("roster mutex not poisoned")
+                                    .update_routed_with_latency(
+                                        &announce,
+                                        source.ip(),
+                                        &self_user_id,
+                                        rtt,
+                                    );
+                                #[cfg(test)]
+                                {
+                                    let nonce =
+                                        buf[..n].get(5..21).and_then(|bytes| bytes.try_into().ok());
+                                    routed.witness("roster_updated", source, nonce, || {
+                                        format!("{outcome:?}")
                                     });
+                                    if outcome.accepted() {
+                                        routed.witness("roster_identity", source, nonce, || {
+                                            format!(
+                                                "{} {}",
+                                                announce.public().user_id(),
+                                                announce.account_id().as_deref().unwrap_or("")
+                                            )
+                                        });
+                                    }
                                 }
-                            }
-                            if outcome == UpdateOutcome::New {
-                                let bytes = current_announce(&self_announce);
-                                let _ = visibility.send_announce(&socket, &bytes, source).await;
-                            }
+                                Some(outcome)
+                            })
+                            .await;
+                        if outcome == Some(UpdateOutcome::New) {
+                            let bytes = current_announce(&self_announce);
+                            let _ = visibility.send_announce(&socket, &bytes, source).await;
                         }
                         continue;
                     }
                 }
-                // Reuse a short-lived interface snapshot, not one OS inventory per peer.
-                if scope_refreshed.elapsed() >= Duration::from_secs(2) {
-                    physical_scope = visibility.discovery_scope();
-                    scope_refreshed = Instant::now();
-                }
-                let outcome = handle_datagram_with_scope(
-                    &roster,
-                    &buf[..n],
-                    source,
-                    &self_user_id,
-                    crate::discovery::scope::permits(&physical_scope, source),
-                );
+                let outcome = visibility
+                    .receive(|automatic| {
+                        if !automatic {
+                            return UpdateOutcome::Rejected;
+                        }
+                        // Reuse a short-lived interface snapshot, not one OS inventory per peer.
+                        if scope_refreshed.elapsed() >= Duration::from_secs(2) {
+                            physical_scope = visibility.discovery_scope();
+                            scope_refreshed = Instant::now();
+                        }
+                        handle_datagram_with_scope(
+                            &roster,
+                            &buf[..n],
+                            source,
+                            &self_user_id,
+                            crate::discovery::scope::permits(&physical_scope, source),
+                        )
+                    })
+                    .await;
                 if outcome == UpdateOutcome::New {
                     // First sight → unicast our (current) announce back to the peer's
                     // discovery port so the link is recorded symmetrically.

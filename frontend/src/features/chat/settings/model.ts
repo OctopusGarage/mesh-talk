@@ -97,6 +97,8 @@ export const SETTINGS_CONTROLS: Record<
   connection: {
     "invisible-switch": "privacy.title",
     "contacts-only-switch": "privacy.contactsOnly",
+    "setting-discover-peers": "settings.discoverPeers",
+    "setting-announce-device": "settings.announceDevice",
     "setting-discovery-scope": "settings.discoveryScope",
     "setting-discovery-port": "settings.discoveryPort",
     "setting-bridge-discovery": "settings.bridgeDiscovery",
@@ -188,6 +190,7 @@ export type InactiveReason =
   | "saving"
   | "relayOff"
   | "physicalOnly"
+  | "discoveryPaused"
   | "invisible"
   | "privacyUnknown";
 
@@ -203,6 +206,8 @@ export function networkControlState(input: {
   saving: boolean;
   relayEnabled: boolean;
   physicalOnly: boolean;
+  discoverPeers: boolean;
+  announceDevice: boolean;
   invisible: boolean | null;
   send: boolean;
   receive: boolean;
@@ -214,16 +219,19 @@ export function networkControlState(input: {
       : null;
   const relayReason: InactiveReason | null =
     base ?? (!input.relayEnabled ? "relayOff" : null);
+  const privacyReason: InactiveReason | null =
+    input.invisible === null
+      ? "privacyUnknown"
+      : input.invisible
+        ? "invisible"
+        : null;
   const directoryReason: InactiveReason | null =
     relayReason ??
-    (input.physicalOnly
-      ? "physicalOnly"
-      : input.invisible === null
-        ? "privacyUnknown"
-        : input.invisible
-          ? "invisible"
-          : null);
+    (input.physicalOnly ? "physicalOnly" : null) ??
+    privacyReason ??
+    (!input.discoverPeers || !input.announceDevice ? "discoveryPaused" : null);
   return {
+    privacyReason,
     relay: { disabled: relayReason !== null, reason: relayReason },
     directory: { disabled: directoryReason !== null, reason: directoryReason },
     partialReceive: input.relayEnabled && !input.send && input.receive,

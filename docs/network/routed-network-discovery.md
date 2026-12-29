@@ -12,7 +12,14 @@ own equal-relay enrollment/deployment.
 
 ## Boundaries
 
-The desktop automatically reads both optional local-client inventories:
+When automatic discovery, visibility and scope permit routed queries, the
+desktop reads both optional local-client inventories. Turning off announcements
+suppresses signed replies and reciprocal announcements. The fixed-size query
+still exposes a source IP. A manual address can be queried even with automatic
+discovery off, subject to the same visibility and scope limits. The existing
+bounded tracker marks those nonces locally so a delayed automatic reply cannot
+become a manual result. No wire field or additional query budget is needed.
+
 
 | Provider  | Inventory                                                                 | Candidate addresses                                                                                                                        |
 | --------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
