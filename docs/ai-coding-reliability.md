@@ -4357,6 +4357,11 @@ past the guard or across an await. The post-office
 `network_validation_reads_arrival_once_without_weakening_current_checks`
 regression counts actual SQL executions for absent and populated mailboxes and
 checks current source failure/recovery and changed-arrival invalidation.
+For retained bodies, count header statement executions inside the guard.
+The repository owns the open cursor, byte admission and integrity checks.
+Test the first oversized event, a partial page and retirement on the next
+read. Exercise `network_cursor_binding_and_budget_preflight_precede_body_fetch`
+and `byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail`.
 When a manifest alias qualifies a file, select the canonical body by file
 order. Gate projection on the declared and stored byte lengths. A malformed
 body must surface as corruption even when a later alias is valid. Test SQL

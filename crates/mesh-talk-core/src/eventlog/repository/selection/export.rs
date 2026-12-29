@@ -331,12 +331,19 @@ mod tests {
             "exact upload queries must inline the live selection check"
         );
         assert_eq!(membership_runs() - before_membership, 3);
+        let header_runs = || crate::eventlog::repository::tests::body_header_runs(&repo);
+        let before_headers = header_runs();
         for _ in 0..8 {
             assert_eq!(ids().unwrap().0, vec![root.id]);
             assert!(contains().unwrap());
             assert_eq!(body().unwrap().unwrap().id, root.id);
             assert_eq!(page().unwrap().0[0].id, root.id);
         }
+        assert_eq!(
+            header_runs() - before_headers,
+            16,
+            "one header per point or ranked body"
+        );
         // Scratch can change independently of the committed MAIN source.
         db.selection_work_transaction(|c| {
             c.execute(

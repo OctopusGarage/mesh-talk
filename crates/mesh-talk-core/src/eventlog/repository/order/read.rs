@@ -277,11 +277,7 @@ impl EventRepository {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             let cost = if bodies {
-                header
-                    .stored_bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                    .ok_or(LogError::RepositoryCounterExhausted)?
+                header.body_allocation()?
             } else {
                 std::mem::size_of::<EventHeader>()
             };

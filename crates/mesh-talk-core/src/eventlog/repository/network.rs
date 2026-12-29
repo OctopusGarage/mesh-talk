@@ -308,26 +308,64 @@ impl EventRepository {
             .map(|row| Ok((read_metadata(row)?, row.get(9)?)))
             .transpose()
     }
-    pub(super) fn network_header_on(
+    pub(super) fn empty_export_page<C>() -> ExportPage<C> {
+        ExportPage {
+            events: Vec::new(),
+            next: None,
+            examined: 0,
+            encoded_bytes: 0,
+            allocated_bytes: 0,
+        }
+    }
+
+    /// Charge the row that will supply the body. The caller owns selection
+    /// and advances its cursor only if the event fits. A failed read aborts
+    /// the whole page. A full nonempty page keeps the next event pending.
+    pub(super) fn push_export_event_on<C>(
         &self,
         c: &Connection,
-        id: &EventId,
-    ) -> Result<EventHeader, LogError> {
+        view: &NetworkView,
+        id: EventId,
+        budget: ExportPageBudget,
+        page: &mut ExportPage<C>,
+    ) -> Result<bool, LogError> {
         #[cfg(test)]
         self.network_header_fetches
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut stmt = c.prepare_cached(&format!(
-            "SELECT {HEADER_COLUMNS},length(body) FROM retained_events WHERE domain=?1 AND id=?2"
-        ))?;
-        let mut rows = stmt.query(params![self.domain.0.as_slice(), id.as_bytes().as_slice()])?;
-        let row = rows
-            .next()?
-            .ok_or_else(|| corrupt("network selected header disappeared"))?;
-        let header = read_header(row)?;
-        if size(row, 12)? != size(row, 11)? {
-            return Err(corrupt("stored event length disagrees with body"));
-        }
-        Ok(header)
+        let read = self.get_checked_on(c, &id, Some(view), |header| {
+            let allocation = header.body_allocation()?;
+            let encoded = page
+                .encoded_bytes
+                .checked_add(header.encoded_bytes)
+                .ok_or(LogError::RepositoryCounterExhausted)?;
+            let allocated = page
+                .allocated_bytes
+                .checked_add(allocation)
+                .ok_or(LogError::RepositoryCounterExhausted)?;
+            if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
+                return Err(LogError::PageBudgetTooSmall {
+                    required: if encoded > budget.encoded_bytes {
+                        header.encoded_bytes
+                    } else {
+                        allocation
+                    },
+                });
+            }
+            page.encoded_bytes = encoded;
+            page.allocated_bytes = allocated;
+            Ok(())
+        });
+        let event = match read {
+            Ok(Some(event)) => event,
+            Ok(None) => return Err(corrupt("selected export body disappeared")),
+            Err(LogError::PageBudgetTooSmall { .. }) if !page.events.is_empty() => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        page.events.reserve_exact(1);
+        page.events.push(event);
+        Ok(true)
     }
     /// Current cache only, never a synchronous O(N) fingerprint computation.
     fn cached_fingerprint_on(
@@ -476,13 +514,7 @@ impl EventRepository {
             after: last,
             id,
         };
-        let mut page = ExportPage {
-            events: Vec::new(),
-            next: None,
-            examined: 0,
-            encoded_bytes: 0,
-            allocated_bytes: 0,
-        };
+        let mut page = Self::empty_export_page();
         let mut stmt = c.prepare_cached(SELECT_COMMIT_IDS)?;
         let mut rows = stmt.query(params![
             self.domain.0.as_slice(),
@@ -506,44 +538,9 @@ impl EventRepository {
                 Some(selection) => c.prepare_cached("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows WHERE view=?1 AND id=?2 AND outgoing=1)")?.query_row(params![selection.as_slice(), id.as_bytes().as_slice()], |r| r.get::<_, bool>(0))?,
                 None => true,
             };
-            if allowed {
-                let header = self.network_header_on(c, &id)?;
-                if header.conversation != view.binding.conversation {
-                    return Err(corrupt("network header conversation differs"));
-                }
-                let allocation = header
-                    .stored_bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                let encoded = page
-                    .encoded_bytes
-                    .checked_add(header.encoded_bytes)
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                let allocated = page
-                    .allocated_bytes
-                    .checked_add(allocation)
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
-                    if page.events.is_empty() {
-                        return Err(LogError::PageBudgetTooSmall {
-                            required: if encoded > budget.encoded_bytes {
-                                header.encoded_bytes
-                            } else {
-                                allocation
-                            },
-                        });
-                    }
-                    page.next = Some(cursor);
-                    return Ok(page);
-                }
-                let event = self
-                    .get_on(c, &id)?
-                    .ok_or_else(|| corrupt("network selected body disappeared"))?;
-                page.events.reserve_exact(1);
-                page.events.push(event);
-                page.encoded_bytes = encoded;
-                page.allocated_bytes = allocated;
+            if allowed && !self.push_export_event_on(c, view, id, budget, &mut page)? {
+                page.next = Some(cursor);
+                return Ok(page);
             }
             page.examined += 1;
             cursor.after = ordinal;

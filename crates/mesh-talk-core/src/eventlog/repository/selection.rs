@@ -730,48 +730,24 @@ impl EventRepository {
             }
             let mut stmt = c.prepare_cached("SELECT id,rank,outgoing FROM participant_work.participant_sync_rows WHERE view=?1 AND rank>?2 AND rank<?3 ORDER BY rank LIMIT ?4")?;
             let mut rows = stmt.query(params![selection.id.as_slice(),after_rank,upper,crate::eventlog::sync::network::scan_limit(budget.examined)?])?;
-            let mut events = Vec::new();
-            let mut examined = 0;
+            // Rank progress includes filtered rows and is independent of the byte budget.
+            let mut page = Self::empty_export_page::<()>();
             let mut cursor = after_rank;
-            let mut encoded_bytes = 0usize;
-            let mut allocated_bytes = 0usize;
             while let Some(row) = rows.next()? {
-                if examined == budget.examined || events.len() == budget.events {
-                    return Ok((events, cursor, false));
+                if page.examined == budget.examined || page.events.len() == budget.events {
+                    return Ok((page.events, cursor, false));
                 }
                 let id = EventId::new(blob(row, 0)?);
                 let rank = nonnegative(row.get(1)?)?;
-                if row.get::<_, bool>(2)? {
-                    let header = self.network_header_on(c, &id)?;
-                    if header.conversation != view.binding.conversation {
-                        return Err(corrupt("selected upload conversation differs"));
-                    }
-                    let allocation = header.stored_bytes.checked_mul(3)
-                        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Event>()))
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    let encoded = encoded_bytes.checked_add(header.encoded_bytes)
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    let allocated = allocated_bytes.checked_add(allocation)
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
-                        if events.is_empty() {
-                            return Err(LogError::PageBudgetTooSmall { required:
-                                if encoded > budget.encoded_bytes { header.encoded_bytes } else { allocation }
-                            });
-                        }
-                        return Ok((events, cursor, false));
-                    }
-                    let event = self.get_checked_on(c, &id, Some(view), |_| Ok(()))?
-                        .ok_or_else(|| corrupt("selected upload body disappeared"))?;
-                    events.reserve_exact(1);
-                    events.push(event);
-                    encoded_bytes = encoded;
-                    allocated_bytes = allocated;
+                if row.get::<_, bool>(2)?
+                    && !self.push_export_event_on(c, view, id, budget, &mut page)?
+                {
+                    return Ok((page.events, cursor, false));
                 }
-                examined += 1;
+                page.examined += 1;
                 cursor = rank;
             }
-            Ok((events, upper - 1, true))
+            Ok((page.events, upper - 1, true))
         })
     }
 }

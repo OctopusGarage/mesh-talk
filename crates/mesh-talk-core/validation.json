@@ -544,6 +544,9 @@
       "id": "core-event-repository-replay",
       "paths": [
         "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/pages.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/order/read.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/network/tests.rs",
         "crates/mesh-talk-core/src/eventlog/repository.rs",
         "crates/mesh-talk-core/src/eventlog/repository/receiving.rs"
       ],
@@ -551,7 +554,14 @@
         {
           "package": "mesh-talk-core",
           "filters": [
-            "replay_across_reopen_preserves_exactly_one_copy_per_event"
+            "replay_across_reopen_preserves_exactly_one_copy_per_event",
+            "bounded_selected_body_and_kind_count_admit_before_blob_fetch",
+            "byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail",
+            "false_small_body_metadata_is_rejected_before_blob_fetch",
+            "oversized_metadata_arithmetic_errors_before_selecting_body",
+            "causal_body_pages_preflight_bytes_and_bind_read_kind",
+            "network_cursor_binding_and_budget_preflight_precede_body_fetch",
+            "upload_pages_share_committed_facts_but_recheck_selection_and_capabilities"
           ]
         }
       ]

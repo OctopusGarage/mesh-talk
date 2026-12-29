@@ -554,18 +554,19 @@ impl EventRepository {
             return Err(LogError::InvalidPageBudget);
         }
         self.database.read(|c| {
-            let Some(header) = self.header_on(c, id)? else {
-                return Ok(None);
-            };
-            let required = header
-                .stored_bytes
-                .checked_mul(3)
-                .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            if required > bytes {
-                return Err(LogError::PageBudgetTooSmall { required });
-            }
-            self.get_on(c, id)
+            self.get_with_header_on(
+                c,
+                id,
+                |row| {
+                    let header = self.visible_header_on(c, row)?;
+                    let required = header.body_allocation()?;
+                    if required > bytes {
+                        return Err(LogError::PageBudgetTooSmall { required });
+                    }
+                    Ok(header)
+                },
+                |_| Ok(()),
+            )
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
@@ -661,17 +662,33 @@ impl EventRepository {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             check(&header)?;
-            #[cfg(test)]
-            self.body_fetches
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let bytes: Vec<u8> = c
-                .prepare_cached("SELECT body FROM retained_events WHERE domain=?1 AND id=?2")?
+            (header, self.copy_body_on(c, id)?)
+        };
+        self.decode_body_on(c, id, header, bytes).map(Some)
+    }
+
+    // The caller still holds the row whose scope, stored length and budget
+    // it checked. Never take this shortcut with a header from a previous read.
+    fn copy_body_on(&self, c: &Connection, id: &EventId) -> Result<Vec<u8>, LogError> {
+        #[cfg(test)]
+        self.body_fetches
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(
+            c.prepare_cached("SELECT body FROM retained_events WHERE domain=?1 AND id=?2")?
                 .query_row(
                     params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
                     |row| row.get(0),
-                )?;
-            (header, bytes)
-        };
+                )?,
+        )
+    }
+
+    fn decode_body_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        header: EventHeader,
+        bytes: Vec<u8>,
+    ) -> Result<Event, LogError> {
         let packed = header.stored_bytes != bytes.len();
         let mut disk_header = header;
         if packed {
@@ -700,7 +717,7 @@ impl EventRepository {
         {
             return Err(corrupt("event body and indexed metadata disagree"));
         }
-        Ok(Some(event))
+        Ok(event)
     }
     /// Called only after current source/header, canonical form and content hash
     /// checks. A hit proves the same signature, never permission to read an ID.
@@ -757,6 +774,13 @@ impl EventRepository {
     }
 }
 impl EventHeader {
+    fn body_allocation(&self) -> Result<usize, LogError> {
+        self.stored_bytes
+            .checked_mul(3)
+            .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
+            .ok_or(LogError::RepositoryCounterExhausted)
+    }
+
     pub(crate) fn of(event: &Event, stored_bytes: usize) -> Self {
         Self {
             id: event.id,

@@ -807,6 +807,14 @@ live selection and outgoing checks under the same guard. Never carry a
 scratch result across a new request, even with unchanged MAIN. See the
 [performance requirements](performance-requirements.md) for regression tests.
 
+## Admit a retained body under its header cursor
+
+Use the repository's live header row for allocation checks and the body
+copy. Direct and ranked exports share the byte limits and leave an oversized
+next row pending. A clock-ordered body page can reuse its own selected
+headers through that cursor only. Keep the existing source, selection,
+visibility and content checks. No header survives the read as authority.
+
 ## Separate contact work from inventory pagination
 
 Account maintenance owns two independent [contact scans](performance-requirements.md#account-contact-reconciliation).

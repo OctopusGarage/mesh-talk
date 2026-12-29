@@ -233,6 +233,7 @@ fn commit_export_is_topological_even_when_canonical_root_priority_disagrees() {
 }
 #[test]
 fn network_cursor_binding_and_budget_preflight_precede_body_fetch() {
+    use crate::eventlog::repository::tests::body_header_runs;
     let (_dir, repository) = repo();
     let signer = DeviceIdentity::generate();
     let first = event(&signer, 1, vec![], 1, EventKind::Message);
@@ -280,17 +281,49 @@ fn network_cursor_binding_and_budget_preflight_precede_body_fetch() {
     let mut budget = export_budget();
     budget.events = 1;
     budget.examined = 8;
+    let before = body_header_runs(&repository);
     let page = repository
         .export_page(&view, &HashSet::new(), None, budget)
         .unwrap();
     assert_eq!(page.events, [first]);
     assert!(page.next.is_some());
     assert_eq!(
+        body_header_runs(&repository) - before,
+        1,
+        "one header per exported event"
+    );
+    assert_eq!(
         repository
             .body_fetches
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
+    // When row two cannot fit, leave it unread and resume at exactly that row.
+    for limit in [
+        ExportPageBudget {
+            events: 2,
+            encoded_bytes: page.encoded_bytes,
+            ..budget
+        },
+        ExportPageBudget {
+            events: 2,
+            allocated_bytes: page.allocated_bytes,
+            ..budget
+        },
+    ] {
+        let before = repository.body_read_counts();
+        let prefix = repository
+            .export_page(&view, &HashSet::new(), None, limit)
+            .unwrap();
+        assert_eq!(prefix.events, page.events);
+        assert_eq!(prefix.examined, 1);
+        assert_eq!(repository.body_read_counts().0 - before.0, 1);
+        let tail = repository
+            .export_page(&view, &HashSet::new(), Some(&prefix.next.unwrap()), budget)
+            .unwrap();
+        assert_eq!(tail.events.as_slice(), std::slice::from_ref(&second));
+        assert!(tail.next.is_none());
+    }
 }
 #[test]
 fn physical_profile_leaf_removal_invalidates_open_network_view() {

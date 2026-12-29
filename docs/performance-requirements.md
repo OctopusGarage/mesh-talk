@@ -236,6 +236,18 @@ Never reuse this result for an unrelated event or an ordinary lookup.
 Exercise `upload_body_revalidates_its_exact_scope_under_the_header_cursor`.
 Exercise `upload_pages_share_committed_facts_but_recheck_selection_and_capabilities`.
 
+For a bounded event read, require one live scope query even when the body
+fits. A clock-ordered page of eight events needs zero extra point header
+queries and two visibility checks, at page binding and inside its first
+admitted row. Check the stored length and budget before each body copy.
+Both network export orders allow one header lookup per candidate requiring
+byte admission. A full page must leave the next body unread. Exercise
+`bounded_selected_body_and_kind_count_admit_before_blob_fetch`,
+`byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail` and
+`network_cursor_binding_and_budget_preflight_precede_body_fetch`.
+These are SQL execution counts within existing connection guards.
+No new startup work, idle wake or retained state is needed.
+
 When a safe append invalidates both the view check and the published
 order, use the current conversation metadata read during capability
 validation under the same committed source and guard. Across 16 checks

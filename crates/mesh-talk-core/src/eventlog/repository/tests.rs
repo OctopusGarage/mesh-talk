@@ -147,6 +147,13 @@ fn count_and_last_id_matches_clock_order_without_body_reads() {
     assert_eq!(repository.body_read_counts(), before);
 }
 
+pub(super) fn body_header_runs(repo: &EventRepository) -> i32 {
+    repo.database.read(|c| {
+        Ok(c.prepare_cached(&format!("SELECT {HEADER_COLUMNS},length(body) FROM retained_events WHERE domain=?1 AND id=?2"))?
+            .get_status(rusqlite::StatementStatus::Run))
+    }).unwrap()
+}
+
 #[test]
 fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() {
     use rusqlite::StatementStatus;
@@ -567,15 +574,38 @@ fn bounded_selected_body_and_kind_count_admit_before_blob_fetch() {
     );
     let header = repository.header(&message.id).unwrap().unwrap();
     let required = header.stored_bytes * 3 + std::mem::size_of::<Event>();
+    let scopes = repository.scope_query_count();
     assert!(
         matches!(repository.get_bounded(&message.id,required-1),Err(LogError::PageBudgetTooSmall{required:bytes}) if bytes==required)
     );
+    assert_eq!(repository.scope_query_count() - scopes, 1);
     assert_eq!(repository.body_read_counts(), before);
+    let scopes = repository.scope_query_count();
     assert_eq!(
         repository.get_bounded(&message.id, required).unwrap(),
-        Some(message)
+        Some(message.clone())
+    );
+    assert_eq!(
+        repository.scope_query_count() - scopes,
+        1,
+        "one live scope check per bounded body"
     );
     assert_eq!(repository.body_read_counts().1, before.1 + 1);
+    let admitted = repository.body_read_counts();
+    assert_eq!(
+        repository
+            .get_bounded(&EventId::new([0; 32]), required)
+            .unwrap(),
+        None
+    );
+    repository
+        .begin_retirement(&message.conversation_id)
+        .unwrap();
+    assert!(matches!(
+        repository.get_bounded(&message.id, required),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(repository.body_read_counts(), admitted);
 }
 #[test]
 fn retains_exact_event_across_reopen_without_cross_domain_leak() {
@@ -1399,6 +1429,30 @@ fn byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail() {
         .ids_page(&conv, None, PageBudget { rows: 3, bytes: 96 })
         .unwrap();
     assert_eq!(id_page.items.capacity() * 32, id_page.charged_bytes);
+
+    let before = body_header_runs(&repository);
+    let scopes = repository.scope_query_count();
+    let full = repository
+        .events_page(&conv, None, PageBudget::default())
+        .unwrap();
+    assert_eq!(full.items, events);
+    assert_eq!(
+        body_header_runs(&repository) - before,
+        0,
+        "the open page already selected each header"
+    );
+    assert_eq!(
+        repository.scope_query_count() - scopes,
+        2,
+        "page binding and first live row"
+    );
+    let reads = repository.body_read_counts();
+    repository.begin_retirement(&conv).unwrap();
+    assert!(matches!(
+        repository.events_page(&conv, None, PageBudget::default()),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(repository.body_read_counts(), reads);
 }
 
 #[test]
@@ -1698,6 +1752,12 @@ fn false_small_body_metadata_is_rejected_before_blob_fetch() {
         Ok(())
     })
     .unwrap();
+    let before = repository.body_read_counts();
+    assert!(matches!(
+        repository.get_bounded(&root.id, usize::MAX),
+        Err(LogError::CorruptFile(_))
+    ));
+    assert_eq!(repository.body_read_counts(), before);
     assert!(
         repository
             .events_page(
