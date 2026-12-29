@@ -145,7 +145,9 @@ The [live mailbox handoff](../network/post-office-federation.md#directed-live-ha
 uses the relay storage owner's post-commit notifications. A bounded
 broadcast carries exact IDs alongside the existing change watch. The
 federation loop consumes local appends only. Account writers consume
-local appends and single-hop arrivals for their own activated scopes.
+committed local, live and reconciled arrivals for their own activated
+scopes. An inbound probe may continue along a bounded authenticated
+path within its handler. Storing the event never starts another probe.
 Dropping the owner retires hints and outlet registrations. Lag falls
 back to the existing change watch and inventory repair.
 

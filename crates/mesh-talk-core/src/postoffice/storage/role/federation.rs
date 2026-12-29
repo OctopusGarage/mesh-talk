@@ -22,6 +22,9 @@ impl IndexedRelayState {
         };
         // Count only after final session authority and commit/rollback finish.
         self.observe_ingest(&result);
+        if matches!(result, Ok(AppendOutcome::Appended)) {
+            self.notify_committed_mail(event, false);
+        }
         result
     }
     pub(crate) fn correct_known_origins_at(

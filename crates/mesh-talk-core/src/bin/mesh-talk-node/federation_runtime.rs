@@ -1,4 +1,7 @@
 //! Bounded relay reconciliation driven by explicit public trust pins.
+#[path = "federation_runtime/live.rs"]
+mod live;
+
 use super::federation_config::FederationSeed;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use mesh_talk_core::discovery::Roster;
@@ -386,8 +389,7 @@ async fn run_federation_loop_inner(
     let mut mail = store.subscribe_changes();
     let mut arrivals = store.subscribe_arrivals();
     let mut live = FuturesUnordered::new();
-    let mut learned = HashMap::new();
-    let mut unavailable = HashMap::new();
+    let mut dispatch = live::Dispatch::default();
     let mut presence = directory.subscribe_changes();
     let mut presence_baseline = *presence.borrow();
     let mut mail_dirty = false;
@@ -536,6 +538,22 @@ async fn run_federation_loop_inner(
                 }
             });
         }
+        while let Some(job) = dispatch.next(&edges, |scope| store.has_live_outlet(scope), now) {
+            let endpoint = endpoint.clone();
+            let identity = identity.clone();
+            live.push(async move {
+                let result = tokio::time::timeout(
+                    Duration::from_millis(1200),
+                    endpoint.offer_live_mail(job.addr, &identity, &job.peer, job.arrival),
+                )
+                .await;
+                (
+                    job,
+                    matches!(result, Ok(Ok(true))),
+                    !matches!(result, Ok(Ok(_))),
+                )
+            });
+        }
         let next_retry = edges
             .values()
             .filter(|edge| edge.pending && !edge.active && edge.ready_at() > now)
@@ -552,56 +570,13 @@ async fn run_federation_loop_inner(
             tokio::time::Instant::now() + next.saturating_duration_since(Instant::now())
         });
         tokio::select! {
-            result = arrivals.recv(), if live.is_empty() => {
-                let Ok(arrival) = result else { continue };
-                if !arrival.local || store.has_live_outlet(&arrival.mailbox) {
-                    continue;
+            result = arrivals.recv(), if dispatch.has_room() => {
+                if let Ok(arrival) = result {
+                    dispatch.enqueue(arrival);
                 }
-                // A single paced handoff can run even while a history lease is
-                // blocked. Respect address failures independently of local SQL
-                // retries. Never forward a neighbour's handoff to a third office.
-                let now = Instant::now();
-                learned.retain(|_, (_, until)| *until > now);
-                unavailable.retain(|key, until| *until > now && edges.contains_key(key));
-                let previous = learned.get(&arrival.mailbox).map(|(key,_)| *key);
-                let mut candidates = edges.iter()
-                    .filter(|(key, edge)| !unavailable.contains_key(*key)
-                        && edge.last_success.is_some_and(|last| now.duration_since(last) < Duration::from_secs(120))
-                        && edge.routes.values().any(|route| route.retry_at <= now))
-                    .map(|(key, edge)| (*key, edge))
-                    .collect::<Vec<_>>();
-                candidates.sort_unstable_by_key(|(key, edge)| (
-                    Some(*key) != previous,
-                    std::cmp::Reverse(edge.last_success),
-                    *key,
-                ));
-                let offers = candidates.into_iter().take(2)
-                    .map(|(key, edge)| (key, edge.next_route(now), edge.peer.clone()))
-                    .collect::<Vec<_>>();
-                let endpoint = endpoint.clone();
-                let identity = identity.clone();
-                live.push(async move {
-                    let mut failed = Vec::new();
-                    for (key, addr, peer) in offers {
-                        match tokio::time::timeout(Duration::from_millis(1200),
-                            endpoint.offer_live_mail(addr, &identity, &peer, arrival)).await {
-                            Ok(Ok(true)) => return (arrival.mailbox, Some(key), failed),
-                            Ok(Ok(false)) => {}
-                            _ => failed.push(key),
-                        }
-                    }
-                    (arrival.mailbox, None, failed)
-                });
             }
-            Some((mailbox, accepted, failed)) = live.next(), if !live.is_empty() => {
-                for key in failed {
-                    unavailable.insert(key, Instant::now() + Duration::from_secs(30));
-                }
-                learned.remove(&mailbox);
-                if let Some(key) = accepted {
-                    if learned.len() >= 256 { learned.clear(); }
-                    learned.insert(mailbox, (key, Instant::now() + Duration::from_secs(120)));
-                }
+            Some((job, accepted, failed)) = live.next(), if !live.is_empty() => {
+                dispatch.finish(job, accepted, failed, Instant::now());
             }
             result = exchanges.next(), if !exchanges.is_empty() => {
                 let Some((key, addr, result, connection, started)) = result else { return Ok(()); };

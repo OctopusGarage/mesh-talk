@@ -2437,7 +2437,11 @@ on each demand and retain the normal committed-source discovery recovery.
 For expedited mail, keep live eligibility independent of historical page
 progress. The upstream writer can acknowledge one verified item ahead of
 a blocked scan only under its current scope. Never jump over earlier rows
-or suppress their export to another upstream. Exercise
+or suppress their export to another upstream. If inventory commits an
+item before live handoff, wake the same eligible exporter on that commit.
+A duplicate must never be the only source of a wake. Verify downstream
+acceptance at each hop before returning success. Exercise
+`live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`,
 `live_handoff_requires_current_outlet_and_preserves_history_and_origin`
 and the [handoff contract](network/post-office-federation.md#directed-live-handoff).
 

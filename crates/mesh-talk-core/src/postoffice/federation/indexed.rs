@@ -161,6 +161,7 @@ pub struct IndexedRelayEndpoint {
     trust: Option<IndexedRelayTrust>,
     budget: RemoteHaveBudget,
     live_permits: Arc<tokio::sync::Semaphore>,
+    live_routes: Arc<Mutex<live::path::Routes>>,
     watch_permits: Arc<tokio::sync::Semaphore>,
     call_routes: Arc<Mutex<CallRoutes>>,
     call_forwards: Arc<tokio::sync::Semaphore>,
@@ -208,6 +209,7 @@ impl IndexedRelayEndpoint {
             trust,
             budget: RemoteHaveBudget::default(),
             live_permits: Arc::new(tokio::sync::Semaphore::new(2)),
+            live_routes: Default::default(),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             call_routes: Default::default(),
             call_forwards: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -279,6 +281,10 @@ impl IndexedRelayEndpoint {
     fn note_call_route(&self, office: &PublicIdentity, addr: SocketAddr) {
         let now = Instant::now();
         let key = (office.ed25519_pub, office.x25519_pub);
+        self.live_routes
+            .lock()
+            .expect("live routes")
+            .verified(key, addr);
         let mut routes = self.call_routes.lock().expect("call route lock");
         if routes.len() >= 256 {
             routes.retain(|_, (_, until)| *until > now);
@@ -736,7 +742,7 @@ impl IndexedRelayEndpoint {
             if first == live::REQUEST {
                 return tokio::time::timeout_at(
                     deadline.min(tokio::time::Instant::now() + Duration::from_secs(3)),
-                    self.serve_live_mail(&mut channel),
+                    self.serve_live_mail(&mut channel, origin_signer),
                 )
                 .await
                 .map_err(|_| "live federation deadline exceeded")?;

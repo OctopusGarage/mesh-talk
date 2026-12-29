@@ -17,6 +17,7 @@ interface DesktopProof {
 
 type Endpoint = Office | undefined;
 type Hint =
+  | "push"
   | "inbox"
   | "changed"
   | "changed/1"
@@ -348,7 +349,7 @@ export function officeListener(
             fail,
             supersede,
             (mailbox) => {
-              if (current()) changed(link.office, "inbox", mailbox);
+              if (current()) changed(link.office, "push", mailbox);
             },
           );
           if (!current()) return;
@@ -597,4 +598,50 @@ export function longPollListener(changed: () => void) {
       });
   }
   return { start, reset };
+}
+
+// One ordinary drain and one reserved live drain. A committed envelope can
+// overtake a slow history read for a different chat, never its own writer.
+export function inboxQueue<T>(
+  owner: (item: T) => string,
+  read: (key: string, item: T) => Promise<void>,
+) {
+  const pending = new Map<string, T>();
+  const urgent = new Set<string>();
+  const active = new Set<string>();
+  function drain() {
+    while (active.size < 2) {
+      let selected: string | undefined;
+      const keys = active.size ? urgent : pending.keys();
+      for (const key of keys) {
+        const item = pending.get(key);
+        if (item && !active.has(owner(item))) {
+          selected = key;
+          break;
+        }
+      }
+      if (selected === undefined) return;
+      const item = pending.get(selected)!;
+      const id = owner(item);
+      pending.delete(selected);
+      urgent.delete(selected);
+      active.add(id);
+      void read(selected, item).finally(() => {
+        active.delete(id);
+        drain();
+      });
+    }
+  }
+  return {
+    get: (key: string) => pending.get(key),
+    set(key: string, value: T, live = false) {
+      pending.set(key, value);
+      if (live) urgent.add(key);
+      drain();
+    },
+    clear() {
+      pending.clear();
+      urgent.clear();
+    },
+  };
 }

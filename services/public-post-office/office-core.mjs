@@ -1428,6 +1428,42 @@ export function accountClass(Base, checks) {
       });
       if (member && !forwarded && answer[0] === 202)
         return routeTransit(this.config,network,action,b);
+      if (wire && answer[0] === 201) {
+        // A signed account subscription opts into live ciphertext. One query
+        // for the actual predecessor, since other mailboxes share the counter.
+        // Send from this partition right after its transaction, before waiting
+        // for another partition or the transit notification worker. The route
+        // class is server-derived, contains no principal and grants no access.
+        const ingress = delivery ? "direct" : forwarded ? "transit" :
+          this.writer(b) === "AccountBridge" ? "bridge" : "local";
+        let frame;
+        for (const socket of this.ctx.getWebSockets("push-inbox")) {
+          const tags = this.ctx.getTags(socket);
+          const device = tags.find(tag => tag.startsWith("device/"))?.slice(7);
+          if (!device || device === b.device || socket.readyState !== 1 ||
+              this.writer({device, mailbox: b.mailbox}) !== "AccountPhone") continue;
+          try {
+            const { id, cursor, expires } = answer[1];
+            if (wire.byteLength > 16 * 1024 || expires <= Date.now()) {
+              this.sendSocket(socket, "inbox/" + b.mailbox);
+              continue;
+            }
+            if (!frame) {
+              const after = sql.exec(
+                "SELECT cursor FROM mail WHERE mailbox=? AND cursor<? ORDER BY cursor DESC LIMIT 1",
+                b.mailbox, cursor,
+              ).toArray()[0]?.cursor ?? 0;
+              frame = JSON.stringify({ push: {
+                mailbox: b.mailbox, after, cursor, expires, id, ingress, event: hex(wire),
+              } });
+            }
+            this.sendSocket(socket, frame);
+          } catch {
+            // Reconnect reconciles the durable mailbox after a failed write.
+            socket.close(1011, "Resume inbox");
+          }
+        }
+      }
       // Only addressed, certified deposits can cross partitions. A retry
       // reuses both event IDs and the earliest expiry. Do not echo the copy.
       if (!delivery && wire && b.to && answer[0] < 300) {
@@ -1487,37 +1523,6 @@ export function accountClass(Base, checks) {
         if (!data || typeof data !== "object") return [400, {}];
         return mobile(this.ctx, this.config, b, data,
           () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin);
-      }
-      if (wire && answer[0] === 201) {
-        // A signed account subscription opts into live ciphertext. One query
-        // for the actual predecessor, since other mailboxes share the counter.
-        let frame;
-        for (const socket of this.ctx.getWebSockets("push-inbox")) {
-          const tags = this.ctx.getTags(socket);
-          const device = tags.find(tag => tag.startsWith("device/"))?.slice(7);
-          if (!device || device === b.device || socket.readyState !== 1 ||
-              this.writer({device, mailbox: b.mailbox}) !== "AccountPhone") continue;
-          try {
-            const { id, cursor, expires } = answer[1];
-            if (wire.byteLength > 16 * 1024 || expires <= Date.now()) {
-              this.sendSocket(socket, "inbox/" + b.mailbox);
-              continue;
-            }
-            if (!frame) {
-              const after = sql.exec(
-                "SELECT cursor FROM mail WHERE mailbox=? AND cursor<? ORDER BY cursor DESC LIMIT 1",
-                b.mailbox, cursor,
-              ).toArray()[0]?.cursor ?? 0;
-              frame = JSON.stringify({ push: {
-                mailbox: b.mailbox, after, cursor, expires, id, event: hex(wire),
-              } });
-            }
-            this.sendSocket(socket, frame);
-          } catch {
-            // Reconnect reconciles the durable mailbox after a failed write.
-            socket.close(1011, "Resume inbox");
-          }
-        }
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {

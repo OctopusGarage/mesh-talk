@@ -1,5 +1,6 @@
-//! Optional single-hop delivery to an authenticated neighbour with a live outlet.
-//! It is independent of the inventory lease and never initiates another hop.
+//! Validate a bounded path to an active outlet before sending any envelope.
+//! History reconciliation remains independent of the live transfer.
+pub(super) mod path;
 use super::*;
 use crate::postoffice::{live::Arrival, opaque::RelayMailbox};
 
@@ -23,37 +24,43 @@ impl IndexedRelayEndpoint {
         expected: &PublicIdentity,
         arrival: Arrival,
     ) -> Result<bool, IndexedRelayError> {
-        if !arrival.local
-            || !eligible(&arrival.mailbox)
-            || !(matches!(&self.trust, Some(IndexedRelayTrust::Network(_)))
-                || matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&expected.user_id())))
-        {
+        if !arrival.local || !eligible(&arrival.mailbox) {
             return Ok(false);
         }
-        let mut channel = connect_outbound(addr, identity, expected, self.network()).await?;
-        // Negotiate before disclosing even the locator to an older server.
-        channel.send(REQUEST).await?;
-        if channel.recv().await? != SCOPE {
+        let Some(mut link) = self
+            .probe(
+                identity,
+                addr,
+                expected,
+                &arrival.mailbox,
+                &[identity.public().ed25519_pub],
+                7,
+            )
+            .await?
+        else {
             return Ok(false);
-        }
-        channel.send(arrival.mailbox.as_bytes()).await?;
-        if channel.recv().await? != READY {
-            return Ok(false);
-        }
+        };
         let Some(item) = self.office.live_mail(&arrival)? else {
             return Ok(false);
         };
         let origin = super::super::super::indexed::custody_origin(item.expires_ms, unix_now())?;
         let mut frame = origin.to_be_bytes().to_vec();
         frame.extend_from_slice(&item.wire);
-        channel.send(&frame).await?;
-        let reply = channel.recv().await?;
-        Ok(reply.strip_prefix(ACCEPTED) == Some(arrival.id.as_bytes().as_slice()))
+        let result = link.channel.send(&frame).await;
+        let accepted = match result {
+            Ok(()) => link.channel.recv().await.map(|reply| {
+                reply.strip_prefix(ACCEPTED) == Some(arrival.id.as_bytes().as_slice())
+            }),
+            Err(err) => Err(err),
+        };
+        self.finish_link(arrival.mailbox, &link, matches!(accepted, Ok(true)));
+        Ok(accepted?)
     }
 
     pub(super) async fn serve_live_mail<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
+        identity: Option<&DeviceIdentity>,
     ) -> Result<(), IndexedRelayError> {
         let Ok(_permit) = self.live_permits.try_acquire() else {
             channel.send(MISS).await?;
@@ -68,11 +75,22 @@ impl IndexedRelayEndpoint {
                 .try_into()
                 .map_err(|_| "invalid live mailbox")?,
         );
-        if !eligible(&scope) || !self.office.has_live_outlet(&scope) {
+        if !eligible(&scope) {
             channel.send(MISS).await?;
             return Ok(());
         }
-        channel.send(READY).await?;
+        let mut onward = if self.office.has_live_outlet(&scope) {
+            channel.send(READY).await?;
+            None
+        } else if let Some(identity) = identity {
+            let Some(link) = self.onward(channel, identity, scope).await? else {
+                return Ok(());
+            };
+            Some(link)
+        } else {
+            channel.send(MISS).await?;
+            return Ok(());
+        };
         let frame = channel.recv().await?;
         let Some((time, wire)) = frame.split_at_checked(8) else {
             return Err("missing live origin".into());
@@ -84,7 +102,9 @@ impl IndexedRelayEndpoint {
             .reject_trailing_bytes()
             .deserialize(wire)
             .map_err(|_| "invalid live envelope")?;
-        if event.conversation_id != scope || !self.office.has_live_outlet(&scope) {
+        if event.conversation_id != scope
+            || (onward.is_none() && !self.office.has_live_outlet(&scope))
+        {
             return Err("live mailbox no longer eligible".into());
         }
         self.office.state.record(&event, unix_now(), Some(origin))?;
@@ -94,6 +114,28 @@ impl IndexedRelayEndpoint {
             .durable_have_at(&scope, &event.id, unix_now())?
         {
             return Err("live mailbox unavailable".into());
+        }
+        if let Some(link) = onward.as_mut() {
+            // A local copy can be older than the offer. Re-read its original
+            // expiry before forwarding. This relay never creates another origin.
+            let Some((_, expires)) = self.office.browser_mail_receipt(&scope, &event.id)? else {
+                return Err("live row expired".into());
+            };
+            let origin = origin.min(super::super::super::indexed::custody_origin(
+                expires,
+                unix_now(),
+            )?);
+            let mut next = origin.to_be_bytes().to_vec();
+            next.extend_from_slice(wire);
+            let accepted = link.channel.send(&next).await.is_ok()
+                && link.channel.recv().await.is_ok_and(|ack| {
+                    ack.strip_prefix(ACCEPTED) == Some(event.id.as_bytes().as_slice())
+                });
+            self.finish_link(scope, link, accepted);
+            if !accepted {
+                channel.send(MISS).await?;
+                return Ok(());
+            }
         }
         let mut reply = ACCEPTED.to_vec();
         reply.extend_from_slice(event.id.as_bytes());

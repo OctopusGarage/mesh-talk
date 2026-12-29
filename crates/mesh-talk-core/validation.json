@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["crates/mesh-talk-core/src/postoffice/live.rs", "crates/mesh-talk-core/src/postoffice/federation/indexed/live.rs", "crates/mesh-talk-core/src/postoffice/indexed.rs", "crates/mesh-talk-core/src/postoffice/storage/role.rs", "crates/mesh-talk-core/src/postoffice/storage/role/delta.rs", "pwa/src/contact-notes.ts", "scripts/validation/pwa-availability.mjs", "crates/mesh-talk-protocol/src/mailbox/browser/", "pwa/src/availability.ts", "scripts/validation/pwa-bridge-fixture.mjs", "scripts/validation/pwa-mobile.mjs", "crates/mesh-talk-protocol/src/mailbox/browser.rs", "pwa/src/enroll.ts", "pwa/src/recipient.ts", "pwa/src/message-storage.ts", "pwa/src/app.ts", "pwa/src/outbox.ts", "pwa/src/directory.ts", "services/public-post-office/", "docs/network/post-office-federation.md", "docs/architecture/shared-client-office-architecture.md", "packages/web-protocol/", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "pwa/src/wire.js", "pwa/src/connection.ts", "pwa/src/envelope.js", "pwa/src/office.ts", "pwa/src/live-call.ts", "pwa/src/voice-session.ts", "scripts/validation/pwa-live-call.mjs", "scripts/validation/pwa-nat.mjs", "frontend/e2e/helpers/turn-network.ts", "pwa/src/receipt.ts", "pwa/src/message.ts", "pwa/src/ratchet.ts", "pwa/src/envelope.d.ts", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-office-upstream.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs", "crates/mesh-talk-core/src/node/public_mailbox.rs", "crates/mesh-talk-core/src/postoffice/mailbox_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream/", "crates/mesh-talk-core/src/postoffice/office_ingress.rs", "crates/mesh-talk-core/src/postoffice/public_custody.rs", "crates/mesh-talk-core/src/postoffice/public_custody/", "crates/mesh-talk-core/src/postoffice/browser_mail_page.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot/"],
+      "paths": ["crates/mesh-talk-core/src/postoffice/live.rs", "crates/mesh-talk-core/src/postoffice/federation/indexed/live.rs", "crates/mesh-talk-core/src/postoffice/federation/indexed/live/", "crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs", "crates/mesh-talk-core/src/postoffice/storage/role/federation.rs", "crates/mesh-talk-core/src/postoffice/indexed.rs", "crates/mesh-talk-core/src/postoffice/storage/role.rs", "crates/mesh-talk-core/src/postoffice/storage/role/delta.rs", "pwa/src/contact-notes.ts", "scripts/validation/pwa-availability.mjs", "crates/mesh-talk-protocol/src/mailbox/browser/", "pwa/src/availability.ts", "scripts/validation/pwa-bridge-fixture.mjs", "scripts/validation/pwa-mobile.mjs", "crates/mesh-talk-protocol/src/mailbox/browser.rs", "pwa/src/enroll.ts", "pwa/src/recipient.ts", "pwa/src/message-storage.ts", "pwa/src/app.ts", "pwa/src/outbox.ts", "pwa/src/directory.ts", "services/public-post-office/", "docs/network/post-office-federation.md", "docs/architecture/shared-client-office-architecture.md", "packages/web-protocol/", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "pwa/src/wire.js", "pwa/src/connection.ts", "pwa/src/envelope.js", "pwa/src/office.ts", "pwa/src/live-call.ts", "pwa/src/voice-session.ts", "scripts/validation/pwa-live-call.mjs", "scripts/validation/pwa-nat.mjs", "frontend/e2e/helpers/turn-network.ts", "pwa/src/receipt.ts", "pwa/src/message.ts", "pwa/src/ratchet.ts", "pwa/src/envelope.d.ts", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-office-upstream.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs", "crates/mesh-talk-core/src/node/public_mailbox.rs", "crates/mesh-talk-core/src/postoffice/mailbox_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream/", "crates/mesh-talk-core/src/postoffice/office_ingress.rs", "crates/mesh-talk-core/src/postoffice/public_custody.rs", "crates/mesh-talk-core/src/postoffice/public_custody/", "crates/mesh-talk-core/src/postoffice/browser_mail_page.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot/"],
       "rust": [{"package":"mesh-talk-core","filters":["postoffice::federation::indexed::live::", "postoffice::public_custody::","node::public_mailbox::"]}, {"package":"mesh-talk-protocol","filters":["mailbox::browser::"]}],
       "node": ["services/public-post-office/custody.test.mjs", "tools/help/discovery.test.mjs"],
       "consumers": ["browser-device-enrollment"],
@@ -2706,6 +2706,7 @@
       "paths": [
         "crates/mesh-talk-core/src/postoffice/",
         "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
+        "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime/",
         "crates/mesh-talk-core/src/bin/mesh-talk-node.rs",
         "crates/mesh-talk-core/src/bin/mesh-talk-node/relay_runtime.rs",
         "crates/mesh-talk-core/src/bin/mesh-talk-node/service_output.rs",
@@ -4713,6 +4714,9 @@
       "id": "core-federation-reconciliation",
       "paths": [
         "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
+        "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime/",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/live.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/live/",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs",
         "crates/mesh-talk-core/src/node/session.rs",
         "crates/mesh-talk-core/src/node/session/paged_tests.rs",
@@ -4735,6 +4739,7 @@
             "budgeted_round_saturation_cancellation_and_healthy_retry_release_reservations",
             "paged_file_burst_fills_four_bounded_frames_across_tiny_scan_pages",
             "indexed_relay_and_legacy_real_tcp_converge_both_directions_with_budget",
+            "postoffice::federation::indexed::live::",
             "trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise",
             "sql_and_legacy_federation_preserve_wire_compatibility_both_directions"
           ]
@@ -4744,6 +4749,10 @@
         "summary": "Reconcile indexed relay mailboxes with bounded inventory and ordered frame bursts.",
         "guide": "docs/network/post-office-federation.md",
         "invariants": [
+          {
+            "name": "Live dispatch authenticates each link before disclosure and requires the exact downstream acceptance. Run the federation_runtime:: binary tests for cold discovery, occupied neighbours and a stalled inventory. A missed hint must preserve the repair cursor.",
+            "reference": "docs/network/post-office-federation.md#directed-live-handoff"
+          },
           {
             "name": "Scheduled V6 rounds finish slow batches between mailboxes. Acknowledged short batches retain their actual count and pace remaining work without advancing the cursor over it.",
             "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"

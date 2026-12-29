@@ -1904,6 +1904,7 @@ test("custody survives process replacement, retries and account revocation", asy
         const frame = (await pushed)[0].data;
         const {push} = JSON.parse(frame);
         assert.equal(push.event, wire);
+        assert.equal(push.ingress, "local");
         assert.equal(push.mailbox, secondBox);
         const lifetime = new AbortController();
         const notices = [];
@@ -4744,4 +4745,34 @@ test("federated custody survives restart and fences prior policy and membership"
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("foreground live mail overtakes a stalled scan without overlapping one chat", async () => {
+  const { inboxQueue } = await import("../../pwa/src/office.ts");
+  const observed = [];
+  const blocked = [];
+  const reader = inboxQueue(item => item.chat, (key,item) => {
+    observed.push([key,item.chat]);
+    return new Promise(resolve => blocked.push(resolve));
+  });
+  reader.set("history", {chat:"a"});
+  reader.set("queued", {chat:"b"});
+  reader.set("duplicate", {chat:"a"}, true);
+  reader.set("live", {chat:"c"}, true);
+  reader.set("third", {chat:"d"}, true);
+  assert.deepEqual(observed, [["history","a"],["live","c"]]);
+  blocked[1]();
+  await Promise.resolve();
+  assert.deepEqual(observed.at(-1), ["third","d"]);
+  blocked[0]();
+  await Promise.resolve();
+  assert.deepEqual(observed.at(-1), ["duplicate","a"]);
+  reader.clear();
+  blocked[2]();
+  blocked[3]();
+  await Promise.resolve();
+  assert.equal(observed.length, 4);
+  reader.set("new", {chat:"b"});
+  assert.deepEqual(observed.at(-1), ["new","b"]);
+  blocked[4]();
 });

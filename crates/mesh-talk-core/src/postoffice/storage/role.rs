@@ -360,21 +360,11 @@ impl IndexedRelayState {
             self.record_on(c, cutoff, event, now, origin)
         });
         self.observe_ingest(&result);
-        let id = event.conversation_id;
         if matches!(result, Ok(AppendOutcome::Appended))
-            && super::super::opaque::RelayMailbox::is_federated_id(&id)
-            && super::super::opaque::RelayMailbox::short_expiry(&id).is_none()
+            && self.notify_committed_mail(event, origin.is_none())
+            && origin.is_none()
         {
-            // Only direct deposits and single-hop handoffs enter this queue.
-            // Inventory imports, upstream echoes and duplicates do not circulate.
-            let _ = self.live.arrivals.send(crate::postoffice::live::Arrival {
-                mailbox: id,
-                id: event.id,
-                local: origin.is_none(),
-            });
-            if origin.is_some() {
-                return result;
-            }
+            let id = event.conversation_id;
             let mut order = self
                 .federation_order
                 .lock()
@@ -384,6 +374,24 @@ impl IndexedRelayState {
         }
         result
     }
+    // A history import can beat the directed offer to the same durable ID.
+    // Wake an existing outlet but never re-originate a neighbour's message.
+    fn notify_committed_mail(&self, event: &Event, local: bool) -> bool {
+        use crate::postoffice::opaque::RelayMailbox;
+        let mailbox = event.conversation_id;
+        if !RelayMailbox::is_federated_id(&mailbox)
+            || RelayMailbox::short_expiry(&mailbox).is_some()
+        {
+            return false;
+        }
+        let _ = self.live.arrivals.send(crate::postoffice::live::Arrival {
+            mailbox,
+            id: event.id,
+            local,
+        });
+        true
+    }
+
     pub(crate) fn record_upstream(
         &self,
         upstream: &crate::postoffice::office_ingress::OfficeIngress,

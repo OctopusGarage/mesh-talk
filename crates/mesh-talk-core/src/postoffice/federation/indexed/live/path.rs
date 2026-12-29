@@ -1,0 +1,398 @@
+//! Demand-scoped next-hop selection. Only verified office identities are
+//! eligible. Never send a device directory or an address to another office.
+use super::*;
+
+pub(super) const VIA: &[u8] = b"MTFL2Q";
+const PATH: &[u8] = b"MTFL2R";
+const LIMIT: usize = 6;
+const WINDOW: Duration = Duration::from_secs(120);
+type Hop = [u8; 32];
+
+#[derive(Clone)]
+struct Neighbour {
+    addr: SocketAddr,
+    verified: Instant,
+    retry: Instant,
+}
+#[derive(Default)]
+pub(in crate::postoffice::federation::indexed) struct Routes {
+    peers: HashMap<PeerKey, Neighbour>,
+    learned: HashMap<ConversationId, (PeerKey, Instant)>,
+}
+
+impl Routes {
+    pub(in crate::postoffice::federation::indexed) fn verified(
+        &mut self,
+        key: PeerKey,
+        addr: SocketAddr,
+    ) {
+        let now = Instant::now();
+        self.peers
+            .retain(|_, p| now.saturating_duration_since(p.verified) < WINDOW);
+        if let Some(peer) = self.peers.get_mut(&key) {
+            if peer.addr != addr {
+                peer.retry = now;
+            }
+            peer.addr = addr;
+            peer.verified = now;
+        } else if self.peers.len() < 256 {
+            self.peers.insert(
+                key,
+                Neighbour {
+                    addr,
+                    verified: now,
+                    retry: now,
+                },
+            );
+        }
+    }
+
+    fn choose(&self, scope: &ConversationId, visited: &[Hop]) -> Vec<(PeerKey, SocketAddr)> {
+        let now = Instant::now();
+        let best = self
+            .learned
+            .get(scope)
+            .filter(|(_, until)| *until > now)
+            .map(|(key, _)| *key);
+        let mut eligible = self
+            .peers
+            .iter()
+            .filter(|((ed, _), p)| {
+                !visited.contains(ed)
+                    && p.retry <= now
+                    && now.saturating_duration_since(p.verified) < WINDOW
+            })
+            .collect::<Vec<_>>();
+        eligible.sort_unstable_by_key(|(key, p)| {
+            (Some(**key) != best, std::cmp::Reverse(p.verified), **key)
+        });
+        eligible
+            .into_iter()
+            .take(2)
+            .map(|(k, p)| (*k, p.addr))
+            .collect()
+    }
+
+    fn finish(
+        &mut self,
+        scope: ConversationId,
+        key: PeerKey,
+        addr: SocketAddr,
+        success: bool,
+        failed: bool,
+    ) {
+        let now = Instant::now();
+        let Some(p) = self.peers.get_mut(&key).filter(|p| p.addr == addr) else {
+            return;
+        };
+        if success {
+            if self.learned.len() >= 256 {
+                self.learned.retain(|_, (_, until)| *until > now);
+            }
+            if self.learned.len() < 256 || self.learned.contains_key(&scope) {
+                self.learned.insert(scope, (key, now + WINDOW));
+            }
+            p.retry = now;
+        } else {
+            if failed {
+                p.retry = now + Duration::from_secs(5);
+            }
+            if self.learned.get(&scope).is_some_and(|(k, _)| *k == key) {
+                self.learned.remove(&scope);
+            }
+        }
+    }
+}
+
+fn decode(bytes: &[u8]) -> Result<Vec<Hop>, IndexedRelayError> {
+    if bytes.is_empty() || bytes.len() > LIMIT * 32 || !bytes.len().is_multiple_of(32) {
+        return Err("invalid live path length".into());
+    }
+    let mut path = Vec::with_capacity(bytes.len() / 32);
+    for &key in bytes.as_chunks::<32>().0 {
+        if path.contains(&key) {
+            return Err("repeated live hop".into());
+        }
+        path.push(key);
+    }
+    Ok(path)
+}
+
+pub(super) struct Link {
+    pub channel: SecureChannel<TcpStream>,
+    pub path: Vec<Hop>,
+    key: PeerKey,
+    addr: SocketAddr,
+}
+
+impl IndexedRelayEndpoint {
+    pub(super) async fn probe(
+        &self,
+        identity: &DeviceIdentity,
+        addr: SocketAddr,
+        peer: &PublicIdentity,
+        scope: &ConversationId,
+        visited: &[Hop],
+        credits: u8,
+    ) -> Result<Option<Link>, IndexedRelayError> {
+        if visited.is_empty()
+            || visited.len() >= LIMIT
+            || visited.contains(&peer.ed25519_pub)
+            || visited.last() != Some(&identity.public().ed25519_pub)
+            || !(matches!(&self.trust, Some(IndexedRelayTrust::Network(_)))
+                || matches!(&self.trust,Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&peer.user_id())))
+        {
+            return Ok(None);
+        }
+        let mut channel = connect_outbound(addr, identity, peer, self.network()).await?;
+        channel.send(REQUEST).await?;
+        if channel.recv().await? != SCOPE {
+            return Ok(None);
+        }
+        channel.send(scope.as_bytes()).await?;
+        let mut path = visited.to_vec();
+        path.push(peer.ed25519_pub);
+        let answer = channel.recv().await?;
+        if answer == VIA && credits > 0 && path.len() < LIMIT {
+            // Only a new server without a local outlet asks for the prefix.
+            // Legacy callers stop on the unrecognised response.
+            let mut request = vec![credits];
+            request.extend_from_slice(visited.as_flattened());
+            channel.send(&request).await?;
+            let answer = channel.recv().await?;
+            let Some(route) = answer.strip_prefix(PATH) else {
+                return Ok(None);
+            };
+            let complete = decode(route)?;
+            if !complete.starts_with(&path) || complete.len() <= path.len() {
+                return Err("invalid live suffix".into());
+            }
+            path = complete;
+        } else if answer != READY {
+            return Ok(None);
+        }
+        Ok(Some(Link {
+            channel,
+            path,
+            key: (peer.ed25519_pub, peer.x25519_pub),
+            addr,
+        }))
+    }
+
+    pub(super) async fn onward<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut SecureChannel<IO>,
+        identity: &DeviceIdentity,
+        scope: ConversationId,
+    ) -> Result<Option<Link>, IndexedRelayError> {
+        channel.send(VIA).await?;
+        let request = channel.recv().await?;
+        let Some((&credits, prefix)) = request.split_first() else {
+            return Err("missing path budget".into());
+        };
+        let mut path = decode(prefix)?;
+        let me = identity.public().ed25519_pub;
+        if path.last() != Some(&channel.peer_identity().ed25519_pub)
+            || path.contains(&me)
+            || path.len() + 1 >= LIMIT
+            || !(1..=7).contains(&credits)
+        {
+            return Err("invalid live prefix or budget".into());
+        }
+        path.push(me);
+        let candidates = self
+            .live_routes
+            .lock()
+            .expect("live routes")
+            .choose(&scope, &path);
+        let mut remaining = credits;
+        for (key, addr) in candidates {
+            if remaining == 0 {
+                break;
+            }
+            // Reserve one terminal attempt for an alternate. Nested attempts
+            // consume the delegated budget even when the peer goes silent.
+            let delegated = remaining.saturating_sub(2);
+            remaining -= 1 + delegated;
+            let peer = PublicIdentity {
+                ed25519_pub: key.0,
+                x25519_pub: key.1,
+            };
+            let result = tokio::time::timeout(
+                Duration::from_millis(650),
+                self.probe(identity, addr, &peer, &scope, &path, delegated),
+            )
+            .await;
+            let failed = !matches!(result, Ok(Ok(_)));
+            if let Ok(Ok(Some(link))) = result {
+                let mut reply = PATH.to_vec();
+                reply.extend_from_slice(link.path.as_flattened());
+                channel.send(&reply).await?;
+                return Ok(Some(link));
+            }
+            self.live_routes
+                .lock()
+                .expect("live routes")
+                .finish(scope, key, addr, false, failed);
+        }
+        channel.send(MISS).await?;
+        Ok(None)
+    }
+
+    pub(super) fn finish_link(&self, scope: ConversationId, link: &Link, success: bool) {
+        self.live_routes
+            .lock()
+            .expect("live routes")
+            .finish(scope, link.key, link.addr, success, !success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::postoffice::federation::indexed::tests::{office, opaque_event};
+    use tokio::net::TcpListener;
+
+    fn pins(ids: &[&DeviceIdentity]) -> Option<IndexedRelayTrust> {
+        Some(IndexedRelayTrust::Pinned(Arc::new(
+            ids.iter().map(|p| p.user_id()).collect(),
+        )))
+    }
+    #[test]
+    fn repeated_truncated_and_overlong_paths_are_rejected() {
+        for bytes in [vec![], vec![2; 31], vec![3; 33], vec![9; 64], vec![1; 224]] {
+            assert!(decode(&bytes).is_err());
+        }
+        let valid: Vec<_> = (0..6).map(|i| [i; 32]).collect();
+        assert_eq!(decode(valid.as_flattened()).unwrap(), valid);
+    }
+    #[tokio::test]
+    async fn live_chain_requires_terminal_outlet_deduplicates_and_preserves_age() {
+        let (_da, a) = office(DeviceIdentity::generate());
+        let (_db, b) = office(DeviceIdentity::generate());
+        let (_dc, c) = office(DeviceIdentity::generate());
+        let alice = DeviceIdentity::generate();
+        let bridge = DeviceIdentity::generate();
+        let exit = DeviceIdentity::generate();
+        let alternate = DeviceIdentity::generate();
+        let (_dd, d) = office(DeviceIdentity::generate());
+        let alternate_public = alternate.public();
+        let alt = IndexedRelayEndpoint::new(d.clone(), None, pins(&[&bridge]));
+        let exit_public = exit.public();
+        let bridge_public = bridge.public();
+        let origin = IndexedRelayEndpoint::new(a.clone(), None, pins(&[&bridge]));
+        let mid = IndexedRelayEndpoint::new(b.clone(), None, pins(&[&alice, &exit, &alternate]));
+        let end = IndexedRelayEndpoint::new(c.clone(), None, pins(&[&bridge]));
+        let event = opaque_event(2, &DeviceIdentity::generate(), &DeviceIdentity::generate());
+        let mut received = c.subscribe_arrivals();
+        let mut local = a.subscribe_arrivals();
+        let now = unix_now();
+        a.state.record(&event, now - 20, None).unwrap();
+        let arrival = local.try_recv().unwrap();
+        let (lx, ly) = (
+            TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        );
+        let addr = lx.local_addr().unwrap();
+        mid.note_call_route(&exit_public, ly.local_addr().unwrap());
+        // A reverse edge is not a valid onward route, even if fresher.
+        mid.note_call_route(&alice.public(), addr);
+        end.note_call_route(&bridge_public, addr);
+        let serve =
+            |endpoint: IndexedRelayEndpoint, listener: TcpListener, identity: DeviceIdentity| {
+                tokio::spawn(async move {
+                    loop {
+                        let channel =
+                            SecureChannel::accept(listener.accept().await.unwrap().0, &identity)
+                                .await
+                                .unwrap();
+                        let _ = endpoint
+                            .serve_connection_checked(channel, Some(&identity))
+                            .await;
+                    }
+                })
+            };
+        let learned = mid.clone();
+        let s1 = serve(mid, lx, bridge);
+        let s2 = serve(end, ly, exit);
+        let send = || {
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                origin.offer_live_mail(addr, &alice, &bridge_public, arrival),
+            )
+        };
+        assert!(!send().await.unwrap().unwrap());
+        assert!(b.live_mail(&arrival).unwrap().is_none());
+        let outlet = c.live_outlet();
+        outlet.replace(std::iter::once(*event.conversation_id.as_bytes()));
+        for _ in 0..2 {
+            assert!(send().await.unwrap().unwrap());
+        }
+        let hint = received.try_recv().unwrap();
+        assert!(!hint.local && received.try_recv().is_err());
+        let item = a.live_mail(&arrival).unwrap().unwrap();
+        for store in [&b, &c] {
+            let copy = store.live_mail(&arrival).unwrap().unwrap();
+            assert_eq!(copy.wire, item.wire);
+            assert_eq!(copy.expires_ms, item.expires_ms);
+            assert_eq!(
+                store
+                    .browser_mail_page(&arrival.mailbox, 0)
+                    .unwrap()
+                    .items
+                    .len(),
+                1
+            );
+        }
+        // The alternate can be negotiated, then lose its outlet between
+        // READY and the frame. The intermediate copy must not count as success.
+        let lz = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        learned.note_call_route(&alternate_public, lz.local_addr().unwrap());
+        let s3 = serve(alt, lz, alternate);
+        let other = d.live_outlet();
+        other.replace(std::iter::once(*event.conversation_id.as_bytes()));
+        outlet.clear();
+        let mut link = tokio::time::timeout(
+            Duration::from_secs(3),
+            origin.probe(
+                &alice,
+                addr,
+                &bridge_public,
+                &arrival.mailbox,
+                &[alice.public().ed25519_pub],
+                7,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            link.path,
+            [
+                alice.public().ed25519_pub,
+                bridge_public.ed25519_pub,
+                alternate_public.ed25519_pub
+            ]
+        );
+        other.clear();
+        let mut frame = (now - 20).to_be_bytes().to_vec();
+        frame.extend_from_slice(&item.wire);
+        link.channel.send(&frame).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), link.channel.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+            MISS
+        );
+        assert!(d.live_mail(&arrival).unwrap().is_none());
+        assert!(!send().await.unwrap().unwrap());
+        s3.abort();
+        let _ = s3.await;
+        s1.abort();
+        s2.abort();
+        let _ = s1.await;
+        let _ = s2.await;
+    }
+}

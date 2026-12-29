@@ -18,9 +18,9 @@ long-term records.
 Prefer direct local reachability and a certified gateway for the user's
 own traffic. An ordinary desktop may volunteer custody for others only
 under separate explicit service and forwarding grants. An account device
-does not inherit those grants. Use [one live handoff](network/post-office-federation.md#directed-live-handoff)
-to an authenticated neighbour with an active authorized outlet for the
-opaque mailbox. Preserve existing reconciliation, expiry and signed
+does not inherit those grants. Use a [bounded live path](network/post-office-federation.md#directed-live-handoff)
+through authenticated neighbours to a currently authorized outlet for the
+opaque mailbox. The path conveys no device reachability or new grants. Preserve existing reconciliation, expiry and signed
 recipient evidence. A foreground device may explicitly subscribe to
 contiguous encrypted mail on an authenticated public socket.
 

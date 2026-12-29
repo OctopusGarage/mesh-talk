@@ -460,23 +460,21 @@ state separate. A nearby office is useful only for the destination it can
 reach. Presence neither authenticates a new next hop nor authorizes mail.
 Never publish LAN addresses or a global account-to-mailbox map.
 
-The current implementation has two different views of a route.
+Each participant has its own view of a route.
 
 | Observer | Evidence available locally | Limit |
 | --- | --- | --- |
 | Sending device | The [roster](../../crates/mesh-talk-core/src/discovery/roster.rs) retains independent endpoint sources and deadlines. [Relay selection](../../crates/mesh-talk-core/src/node/postbox.rs) can use an introducing office, its reported distance, recent cost, retry state and user preference. | These observations say nothing about another device's current path. |
-| Forwarding office | The [federation scheduler](../../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs) can use an active local export or a recent successful neighbour for one opaque mailbox. | A bidirectional mailbox can carry replies in either direction. An accepted transfer cannot identify the destination device, prove it is online or establish the shortest path. |
+| Forwarding office | The [federation scheduler](../../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs) can use an active local export or probe a bounded path through authenticated neighbours for one opaque mailbox. | A bidirectional mailbox can carry replies in either direction. An accepted transfer cannot identify the destination device, prove it is online or establish the shortest path. |
 | Public office | A currently authenticated subscription identifies an eligible receiving session for a mailbox. | A successful socket write establishes neither a durable receipt nor a route back through a particular LAN office. |
 
-Directed forwarding beyond one neighbour remains open. It would need
-destination-scoped, expiring reachability evidence that each hop can
-verify and withdraw without disclosing the contact list. Forwarders
-would have to bound the path, reject loops, recheck grants at handoff
-and try another eligible path on failure. Test a cold route, two devices
-on separate networks, a failed preferred outlet and a cyclic topology.
-Distinguish live acceptance at each hop from later inventory recovery
-and verify the final recipient copy independently. A successful repair
-alone cannot certify the live path.
+The [live handoff](#directed-live-handoff) validates a path to an active
+exporter. A destination device may have several routes and an authorized
+exporter may serve either direction of a conversation. Per-device path
+selection needs separate expiring, withdrawable destination evidence.
+Test a cold route, a failed preferred outlet, a cyclic topology and devices
+on different networks. Verify each live handoff independently of inventory
+repair and the final recipient copy.
 
 A certified sibling is a candidate to carry the account's own traffic.
 The phone already evaluates the paired gateway and other authorized
@@ -498,23 +496,49 @@ publishes a volatile locator and event ID after commit. A connected
 account or transit writer advertises its armed scopes locally only after
 inventory and export activation. Disconnection clears this hint. An
 available local outlet takes precedence. Otherwise the scheduler considers
-up to two recent, healthy authenticated neighbours, preferring the last
-successful handoff for the exact locator. A transport failure cools the
+up to two recently observed or successful neighbours. Prefer a free
+neighbour and the last successful handoff for the exact locator. Recent
+discovery permits a handshake before inventory succeeds. It grants no
+access to a locator. Two outbound slots serve distinct neighbours and
+mailboxes. Recheck local availability before a retry. A transport failure cools the
 candidate for 30 seconds. An inventory cursor retry does not block this
 operation. A cold cache cannot determine a global shortest path.
 
 On a fresh authenticated Noise channel require the existing mutual
 membership proof or peer pin. Negotiate `MTFL1Q` and `MTFL1S` before
 sending the 32-byte scope. A peer with an active outlet answers `MTFL1R`.
-A miss returns `MTFL1N`. Send the earliest eight-byte big-endian origin in
-seconds and one signed opaque envelope. Check the scope and current
-outlet again before normal storage admission. Acknowledge eligible custody
-with `MTFL1A` and the exact ID. Stop on acceptance. A lost acknowledgement
-can leave an authorized duplicate. This single hop never creates a second
-federation handoff. Outside the live path, authorized inventory repair
-still covers older peers, intermediate offices, queue pressure, unknown
-routes and short-lived attachments. A peer can learn that another member
-offers a route for a locator, without learning the account or outlet.
+A miss returns `MTFL1N`. With no local outlet, a capable office can
+instead send `MTFL2Q` to request a path prefix. A legacy caller closes
+on an unexpected answer. A legacy responder can still terminate a path.
+
+The caller returns one byte of remaining probe credit (1 to 7) followed
+by the ordered 32-byte office signing keys up to itself. Authenticate the
+last key on this connection, exclude self and repeated keys and limit the
+complete path to six offices. Each intermediary tries at most two recent
+authenticated neighbours. Reserve a second attempt when possible and
+charge delegated credits even if a peer stalls. A successful probe returns
+`MTFL2R` and the complete path. Check the exact prefix including the
+queried neighbour. Only the adjacent peer is authenticated by this link.
+The suffix is a routing hint and cannot authorize a new peer. Federation
+members on the path see office identifiers and the opaque mailbox. They
+do not receive a device directory or LAN endpoints.
+
+Only after the probe succeeds, send the earliest eight-byte big-endian
+origin in seconds and one signed opaque envelope. Verify the scope and
+use ordinary storage admission at each hop. Preserve the earliest known
+origin when forwarding. Recheck the terminal outlet. Return `MTFL1A`
+and the exact ID only after downstream acceptance. A missed reply can
+leave an authorized duplicate. History arrivals wake eligible local
+exporters without starting another live search. Authorized inventory
+repair still covers old peers, congestion, misses and short-lived attachments.
+
+The public office may push contiguous ciphertext on an authenticated
+subscription immediately after commit. Its optional `ingress` field
+classifies the local write as `local`, `bridge`, `direct` or `transit`.
+This only describes the final write. The PWA verifies the envelope and
+checkpoint as usual and can run an urgent inbox read alongside a slow
+unrelated history read. One conversation has one background reader.
+A missing frame or a gap still uses cursor recovery.
 
 Only the existing upstream writer can publish to the public service.
 It rechecks its own permission, activation floor, exclusions, expiry and

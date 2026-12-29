@@ -45,6 +45,7 @@ import {
   leaseDelay,
   OnlineObservations,
   presencePermissions,
+  inboxQueue,
   officeListener,
   longPollListener,
 } from "./office.js";
@@ -3944,12 +3945,12 @@ function invalidate(office: Endpoint) {
 // Keep only recently opened, independently authorized mailbox scopes in RAM.
 type MailEntry = { peer: Contact; offices: Set<string> };
 const subscriptions = new Map<string, MailEntry>();
-const otherMail = new Map<
-  string,
-  { office: Office; mailbox: string; entry: MailEntry; tail?: number }
->();
-let otherReading = false,
-  activeMailbox: string | undefined,
+type PendingMail = { office: Office; mailbox: string; entry: MailEntry; tail?: number };
+const otherMail = inboxQueue<PendingMail>(
+  (item) => chatKey(item.entry.peer),
+  readOther,
+);
+let activeMailbox: string | undefined,
   subscriptionOwner: string | undefined;
 let inboxGeneration = 0;
 let inboxLookup: ReturnType<typeof inboxIndex> | undefined;
@@ -3999,7 +4000,7 @@ function resetInboxIndex(retain = false) {
   inboxLookup = undefined;
   indexedMail.clear();
 }
-async function accountHint(office: Office, mailbox: string, tail?: number) {
+async function accountHint(office: Office, mailbox: string, tail?: number, live = false) {
   const binding = linked;
   if (
     !binding ||
@@ -4029,90 +4030,80 @@ async function accountHint(office: Office, mailbox: string, tail?: number) {
   // A live wake has no cursor and must win over any catch-up hint.
   const queued = otherMail.get(key);
   if (!queued || !tail || (queued.tail && tail > queued.tail))
-    otherMail.set(key, { office, mailbox, entry, tail });
-  void drainOthers();
+    otherMail.set(key, { office, mailbox, entry, tail }, live);
 }
-async function drainOthers() {
-  if (otherReading) return;
-  otherReading = true;
+async function readOther(
+  key: string,
+  { office, mailbox, entry, tail }: PendingMail,
+) {
+  const peer = entry.peer;
+  const guard = () => {
+    if (
+      document.hidden ||
+      !navigator.onLine ||
+      $("privacy-gate").open ||
+      screen === "link" ||
+      (subscriptions.get(mailbox) !== entry &&
+        indexedMail.get(mailbox) !== entry) ||
+      !entry.offices.has(office.key) ||
+      (screen === "chat" &&
+        recipient &&
+        chatKey(recipient) === chatKey(peer))
+    )
+      throw new DOMException("Inactive", "AbortError");
+  };
   try {
-    while (otherMail.size) {
-      const [key, { office, mailbox, entry, tail }] = required(
-        otherMail.entries().next().value,
-      );
-      otherMail.delete(key);
-      const peer = entry.peer;
-      const guard = () => {
-        if (
-          document.hidden ||
-          !navigator.onLine ||
-          $("privacy-gate").open ||
-          screen === "link" ||
-          (subscriptions.get(mailbox) !== entry &&
-            indexedMail.get(mailbox) !== entry) ||
-          !entry.offices.has(office.key) ||
-          (screen === "chat" &&
-            recipient &&
-            chatKey(recipient) === chatKey(peer))
-        )
-          throw new DOMException("Inactive", "AbortError");
-      };
-      try {
-        guard();
-        await loadRecents();
-        guard();
-        const rows = await replies(
-          peer,
-          true,
-          { ...office, presence: false },
-          false,
-          false,
-          undefined,
-          guard,
-          true,
-          tail,
-        );
-        guard();
-        if (rows.more) otherMail.set(key, { office, mailbox, entry });
-        const last = rows.at(-1);
-        if (!last) continue;
-        const prior = recents.get(chatKey(peer));
-        const incoming = rows.filter((row) => !row.own).map((row) => row.id);
-        const unread = incoming.filter(
-          (id) => prior?.unread?.includes(id) || !prior?.incoming?.includes(id),
-        );
-        project(
-          {
-            ...prior,
-            id: last.id,
-            clock: last.clock,
-            text: last.text.slice(0, 120),
-            own: !!last.own,
-            incoming,
-            unread,
-          },
-          peer,
-        );
-        if (screen === "choose") {
-          for (const row of contactList.querySelectorAll<HTMLElement>(
-            ":scope > *",
-          )) {
-            const contact = contactPeers.get(row);
-            if (contact && chatKey(contact) === chatKey(peer))
-              updatePreview(row, peer);
-          }
-          if (recipient && chatKey(recipient) === chatKey(peer))
-            updatePreview($("recent"), peer);
-          orderContacts();
-          tools.filter();
-        }
-      } catch (error) {
-        if (!(error instanceof Error && error.name === "AbortError"))
-          listener.retryRead(office, mailbox);
+    guard();
+    await loadRecents();
+    guard();
+    const rows = await replies(
+      peer,
+      true,
+      { ...office, presence: false },
+      false,
+      false,
+      undefined,
+      guard,
+      true,
+      tail,
+    );
+    guard();
+    if (rows.more && !otherMail.get(key)) otherMail.set(key, { office, mailbox, entry });
+    const last = rows.at(-1);
+    if (!last) return;
+    const prior = recents.get(chatKey(peer));
+    const incoming = rows.filter((row) => !row.own).map((row) => row.id);
+    const unread = incoming.filter(
+      (id) => prior?.unread?.includes(id) || !prior?.incoming?.includes(id),
+    );
+    project(
+      {
+        ...prior,
+        id: last.id,
+        clock: last.clock,
+        text: last.text.slice(0, 120),
+        own: !!last.own,
+        incoming,
+        unread,
+      },
+      peer,
+    );
+    if (screen === "choose") {
+      for (const row of contactList.querySelectorAll<HTMLElement>(
+        ":scope > *",
+      )) {
+        const contact = contactPeers.get(row);
+        if (contact && chatKey(contact) === chatKey(peer))
+          updatePreview(row, peer);
       }
+      if (recipient && chatKey(recipient) === chatKey(peer))
+        updatePreview($("recent"), peer);
+      orderContacts();
+      tools.filter();
     }
-  } finally {
-    otherReading = false;
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError"))
+      listener.retryRead(office, mailbox);
   }
 }
 const listener = officeListener(
@@ -4138,10 +4129,10 @@ const listener = officeListener(
     ) {
       if (
         office &&
-        (event === "inbox" ||
+        (event === "push" || event === "inbox" ||
           (event === "retry" && !subscriptions.has(mailbox)))
       ) {
-        void accountHint(office, mailbox, tail).catch(() =>
+        void accountHint(office, mailbox, tail, event === "push").catch(() =>
           listener.retryRead(office, mailbox),
         );
         return;
@@ -4153,7 +4144,6 @@ const listener = officeListener(
         entry?.offices.has(office.key)
       ) {
         otherMail.set(office.key + mailbox, { office, mailbox, entry });
-        void drainOthers();
       }
       return;
     }

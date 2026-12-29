@@ -1679,10 +1679,20 @@ retry. This measures scheduling fairness independently of network latency.
 [Directed handoff](network/post-office-federation.md#directed-live-handoff)
 uses one volatile ring of 64 committed IDs, at most eight pending IDs per
 admitted route, 256 learned next hops with a two-minute lifetime and no
-periodic discovery work. Bound the separate handoff to one outbound job
-with two sequential 1.2-second attempts and two inbound handlers with a
-three-second handshake budget. Regular inventory retains its eight slots.
-Check `live_mail_overtakes_a_frozen_inventory_on_the_same_peer`,
+periodic discovery work. Keep at most 64 pending or active local hints
+across two outbound slots. Limit each mailbox and neighbour to one slot.
+Try at most two neighbours sequentially for 1.2 seconds each. Keep two
+inbound handlers with a three-second handshake budget. Each inbound path probe considers at most
+two of 256 authenticated neighbours seen within 120 seconds. Cap a path
+at six offices and delegate at most seven further attempts per initial
+probe, each with a 650 ms child deadline. A failed child transport cools
+for five seconds. Never refresh a route on an idle timer. Regular inventory
+retains its eight slots. On a foreground phone allow one extra reader for
+a live hint while another conversation is busy. Serialize each chat.
+Check `cold_discovery_can_offer_before_first_inventory_and_retry_another_peer_once`,
+`occupied_peer_and_mailbox_do_not_block_a_second_direction`,
+`live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`,
+`live_mail_overtakes_a_frozen_inventory_on_the_same_peer`,
 `live_handoff_requires_current_outlet_and_preserves_history_and_origin`
 and the Worker custody test for contiguous delivery without a read, gaps
 and legacy notifications. These tests do not measure device wake time or
