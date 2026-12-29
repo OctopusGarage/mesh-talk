@@ -286,12 +286,13 @@ query order cannot change the decision. No answers survive the step.
 
 ## Separate private manifest recovery from chunk repair
 
-A private manifest shares its DM history with unrelated messages. Retain the
-current authorization and parent selection when local evidence changes. Reuse
-only explicitly acknowledged ranks from that file dispatch for other selected
-rows on the same relay. Keep interrupted acknowledgements with the exclusive
-upload owner until the entire selection finishes. The resumed suffix alone
-cannot describe a completed dispatch. Chunk repair still covers every
+A private manifest can depend on earlier messages and recall rules. Stop the
+authorized causal order at the selected manifest before sending any probes
+for later rows. A single bounded DM owner shares acknowledged ranks across
+requests on the same relay. Changing targets discards unfinished progress.
+Only an exact confirmed target under the current stamp can finish a retry.
+Use a separate local key so older builds cannot mistake a prefix for full
+history. Chunk repair still covers every
 requested chunk. A private dispatch must abort on the first authorization
 failure, including during identity selection. Only a fresh turn can retry.
 A negative custody reply requires live consent and a fresh selected body.

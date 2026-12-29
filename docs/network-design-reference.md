@@ -4123,8 +4123,15 @@ it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded
 publication-hint class and cannot evict receive checkpoints. The owning durable
 file-demand settlement still controls whether this work can be scheduled.
-In the private manifest phase only, a changed local history stamp still
-requires current DM selection and parent checks. Filter previously acknowledged
+In the private manifest phase, limit the authorized topological order to
+the requested outgoing manifest, inclusive. Check selection before dispatch
+when the first page ends before that target. Preserve earlier authorized
+parents and recall rules. An absent target or incomplete required upload
+cannot establish completion. The DM shares one bounded local publication
+hint under a separate prefix key. Changing targets drops the interrupted
+cursor. A matching completion must contain the exact target pair.
+A changed local history stamp still requires current DM selection and
+parent checks. Filter previously acknowledged
 non-target ranks using the completed file dispatch's sparse runs only with a
 known local stamp, matching relay incarnation, nonregressing floors and the
 same logical order job. Always process a selected target on that page.

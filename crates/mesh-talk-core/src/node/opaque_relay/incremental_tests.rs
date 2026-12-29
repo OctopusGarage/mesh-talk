@@ -1256,6 +1256,8 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
 
 #[tokio::test]
 async fn file_dispatch_sends_only_the_requested_manifest_identity() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+
     let directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
     let account = Account::generate();
@@ -1279,6 +1281,19 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
     let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
     let mut files = Vec::new();
     for name in ["current", "other", "tail"] {
+        if name == "tail" {
+            // Put the last manifest beyond the first upload page. The
+            // first two repairs must not publish these later messages.
+            for index in 0..incremental::WRAPPER_PAGE_IDS {
+                node.enqueue_to_account(
+                    &account.account_id(),
+                    format!("later {index}").as_bytes(),
+                    None,
+                )
+                .await
+                .unwrap();
+            }
+        }
         let path = directory.path().join(name);
         std::fs::write(&path, name).unwrap();
         let (card, file) = node
@@ -1305,7 +1320,6 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
     // nor admission of the selected identity may treat failure as "absent".
     // A fresh round below must still send this exact identity.
     for reject_at in [1, 2] {
-        use crate::eventlog::sync::network::NetworkSyncStore;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let checks = AtomicUsize::new(0);
         let mut attempt = OpaqueMailboxProgress::new_file_dispatch(
@@ -1397,6 +1411,8 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         DeviceIdentity::generate(),
     )
     .unwrap();
+    // Request the last manifest so both causal predecessors are required.
+    let (file, manifest, _) = files[2];
     // Interrupt the DM page after acknowledging a neighbor. Its rank must
     // survive the reconnect as well as the later eviction of the hot view.
     let open = || {
@@ -1421,17 +1437,13 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         if interrupted
             .uploaded()
             .iter()
-            .any(|&(id, _)| files[1..].iter().any(|&(_, neighbor, _)| id == neighbor))
+            .any(|&(id, _)| files[..2].iter().any(|&(_, neighbor, _)| id == neighbor))
         {
             break;
         }
     }
     let mut first: HashMap<_, _> = interrupted.uploaded().iter().copied().collect();
-    let (prefix, suffix) = if first.contains_key(&files[1].1) {
-        (files[1].1, files[2].1)
-    } else {
-        (files[2].1, files[1].1)
-    };
+    let (prefix, suffix) = (files[0].1, files[1].1);
     assert!(first.contains_key(&prefix));
     assert!(!first.contains_key(&suffix));
     drop(interrupted);
@@ -1475,13 +1487,83 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
                     .any(|&(_, id, held)| id == first[&manifest] && held)
             );
         } else {
-            // Same relay key, new storage incarnation. Repair all manifests.
+            // Same relay key, new storage incarnation. Recover both predecessors.
             for &(_, id, _) in &files {
                 assert_eq!(selected.get(&id), Some(&first[&id]));
                 assert!(
                     probes
                         .iter()
                         .any(|&(_, outer, held)| outer == first[&id] && !held)
+                );
+            }
+        }
+    }
+
+    // Change stores again. A repair of an older manifest must stop at its
+    // own rank. The same DM can later request the next file without another
+    // append, and a finished prefix must never qualify that new target.
+    let empty_dir = tempfile::tempdir().unwrap();
+    let empty = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(empty_dir.path()).unwrap(),
+        &empty_dir.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    for (turn, target) in [0, 1, 1, 2].into_iter().enumerate() {
+        if turn == 2 {
+            node.opaque_upload_cache.lock().unwrap().clear();
+        }
+        let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
+        let scope = mailbox.id();
+        let mut progress = OpaqueMailboxProgress::new_file_dispatch(
+            &relay.public(),
+            &remote.public(),
+            dm,
+            mailbox,
+            Some((files[target].0, files[target].1)),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (client, accepted) =
+            tokio::join!(tokio::net::TcpStream::connect(address), listener.accept());
+        let client = client.unwrap();
+        let (socket, _) = accepted.unwrap();
+        client.set_nodelay(true).unwrap();
+        socket.set_nodelay(true).unwrap();
+        let (mut channel, server) =
+            record_relay_session(&node, empty.clone(), &relay, client, socket).await;
+        while !node
+            .advance_opaque_mailbox(&mut channel, &mut progress)
+            .await
+            .unwrap()
+        {}
+        drop(channel);
+        let (_, probes) = server.await.unwrap();
+        if target < 2 {
+            assert_eq!(progress.uploaded().len(), usize::from(turn != 2));
+        } else {
+            assert!(progress.uploaded().len() > incremental::WRAPPER_PAGE_IDS);
+        }
+        for (index, &(_, id, _)) in files.iter().enumerate() {
+            let outer = first[&id];
+            assert_eq!(
+                empty.durable_have(&scope, &outer).unwrap(),
+                index <= target,
+                "unexpected DM coverage on turn {turn} at rank {index}"
+            );
+            let replies: Vec<_> = probes
+                .iter()
+                .filter_map(|&(_, key, held)| (key == outer).then_some(held))
+                .collect();
+            if index == target && turn != 2 {
+                // A known wrapper may first miss. The upload must always
+                // obtain its own durable positive acknowledgement.
+                assert!(matches!(replies.as_slice(), [true] | [false, true]));
+            } else {
+                assert!(
+                    replies.is_empty(),
+                    "unexpected DM probes on turn {turn} at rank {index}"
                 );
             }
         }
@@ -2172,8 +2254,23 @@ async fn connect_recording_relay(
     crate::transport::SecureChannel<tokio::io::DuplexStream>,
     tokio::task::JoinHandle<(usize, Vec<(ConversationId, EventId, bool)>)>,
 ) {
-    let keys = relay.secret_bytes();
     let (client, server) = tokio::io::duplex(256 * 1024);
+    record_relay_session(node, office, relay, client, server).await
+}
+
+async fn record_relay_session<
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+>(
+    node: &Node,
+    office: IndexedPostOffice,
+    relay: &DeviceIdentity,
+    client: IO,
+    server: IO,
+) -> (
+    crate::transport::SecureChannel<IO>,
+    tokio::task::JoinHandle<(usize, Vec<(ConversationId, EventId, bool)>)>,
+) {
+    let keys = relay.secret_bytes();
     let task = tokio::spawn(async move {
         let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
         let mut channel = crate::transport::SecureChannel::accept(server, &identity)

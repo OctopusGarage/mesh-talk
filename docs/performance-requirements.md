@@ -4032,7 +4032,12 @@ The exclusive owner can retain up to 64 pending ranges, using the existing
 bounded dispatch progress. After resumption, completion and cache eviction,
 a fresh authority observation on the same relay must cause zero probes for
 acknowledged neighbors from either stream and still check the requested
-manifest. Replacing the store under the same key must recover all three.
+manifest. Replacing the store under the same key must recover both
+predecessors when requesting the third manifest. On an empty store,
+request the first, second, second again after eviction, then the third.
+Require zero probes or uploads for later rows, zero replay for the completed
+retry and durable confirmation of each new target. Keep one bounded hint
+per existing DM and relay scope. Add no timers or startup work.
 Exercise this in
 `file_dispatch_sends_only_the_requested_manifest_identity`.
 When an old store's completion survives a replacement, check the interrupted

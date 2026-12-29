@@ -520,7 +520,12 @@ struct UnselectedTarget {
     stamp: HistorySyncStamp,
     inner: EventId,
 }
-type FileDispatchRemote = (RemoteBinding, (i64, i64));
+#[derive(Clone)]
+struct FileDispatchRemote {
+    binding: RemoteBinding,
+    floor: (i64, i64),
+    manifest: Option<EventId>,
+}
 
 // Connection-local page state disappears on cancellation. Keep only the
 // acknowledged ranks on the exclusive publication owner. This
@@ -1182,6 +1187,12 @@ struct PriorDispatch {
 }
 
 impl CompletedUpload {
+    // A private DM dispatch can stop at a prefix. Only an actual receipt
+    // for the requested row can settle another dispatch under this stamp.
+    fn covers_manifest(&self, manifest: Option<EventId>) -> bool {
+        manifest.is_none_or(|id| self.targets.iter().any(|&(inner, _)| inner == id))
+    }
+
     fn accepts(&self, remote: &RemoteBinding, (upper, revision): (i64, i64)) -> bool {
         self.remote == *remote && self.upper <= upper && self.revision <= revision
     }
@@ -1407,7 +1418,11 @@ fn cache_key(p: &OpaqueMailboxProgress) -> Result<Vec<u8>, session::SessionError
         p.conversation,
     ))
     .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
-    if p.intent == MailboxIntent::FileDispatch {
+    if p.private_manifest_target().is_some() {
+        // One bounded owner per DM. Older binaries must never interpret its
+        // prefix as completion of the entire file-dispatch history.
+        key.extend_from_slice(b"\0file-prefix-v1");
+    } else if p.intent == MailboxIntent::FileDispatch {
         key.extend_from_slice(b"\0file-dispatch-v1");
     }
     if p.intent != MailboxIntent::Duplex {
@@ -3219,9 +3234,19 @@ impl Node {
             let mut keep_prefix = false;
             if p.intent == MailboxIntent::FileDispatch {
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
-                let previous = entry.file_dispatch_remote.replace((remote.clone(), floor));
-                let changed = previous.as_ref().is_some_and(|(prior, (upper, revision))| {
-                    (prior != &remote && !own_creation) || floor.0 < *upper || floor.1 < *revision
+                let manifest = p.private_manifest_target();
+                let previous = entry.file_dispatch_remote.replace(FileDispatchRemote {
+                    binding: remote.clone(),
+                    floor,
+                    manifest,
+                });
+                let retarget = previous
+                    .as_ref()
+                    .is_some_and(|prior| prior.manifest != manifest);
+                let changed = previous.as_ref().is_some_and(|prior| {
+                    (prior.binding != remote && !own_creation)
+                        || floor.0 < prior.floor.0
+                        || floor.1 < prior.floor.1
                 });
                 invalidate |= changed;
                 // Until a replacement finishes, the saved receipt can still name
@@ -3229,11 +3254,14 @@ impl Node {
                 // the first delta. The view and order are checked again at use.
                 keep_prefix = state(p).remote.is_none()
                     && previous.is_some()
+                    && !retarget
                     && !reset
                     && !changed
                     && !entry.complete
                     && (entry.has_history_cursor() || entry.displaced_prefix.is_some());
-                if invalidate && !keep_prefix {
+                // A different target can reuse certified ranks, never another
+                // request's interrupted cursor or its in-memory completion.
+                if retarget || (invalidate && !keep_prefix) {
                     entry.rank = -1;
                     entry.displaced_prefix = None;
                     entry.pending_dispatch = None;
@@ -3476,6 +3504,7 @@ impl Node {
                     .as_ref()
                     .is_some_and(|completed| {
                         completed.local == local && completed.accepts(remote, (upper, revision))
+                            && completed.covers_manifest(p.private_manifest_target())
                     })
                 // Only a replacement needs a fresh authority check. Keeping
                 // the existing receipt never certifies a new source or target.
@@ -3581,7 +3610,7 @@ impl Node {
             let result = self
                 .dispatch_known_history_row(channel, p, inner, outer, shape, current)
                 .await?;
-            self.finish_history_row(p, inner, result);
+            self.finish_history_row(p, inner, result)?;
             self.finish_history_page_if_empty(p);
             return Ok(());
         }
@@ -3610,22 +3639,16 @@ impl Node {
                 {
                     Some(reason::COMPLETION_REMOTE_CHANGED)
                 }
+                (Some(completed), Some(_))
+                    if !completed.covers_manifest(p.private_manifest_target()) =>
+                {
+                    Some(reason::COMPLETION_MISSING)
+                }
                 (Some(_), Some(_)) => None,
             };
             if let Some(reason) = completion_miss {
                 self.observe_completion_work(p, reason);
-            }
-            if stamp.as_ref().is_some_and(|stamp| {
-                state(p)
-                    .receipt
-                    .completed
-                    .as_ref()
-                    .is_some_and(|completed| {
-                        &completed.local == stamp
-                            && (p.intent == MailboxIntent::HistoryPublication
-                                || state(p).remote.as_ref() == Some(&completed.remote))
-                    })
-            }) {
+            } else {
                 state_mut(p).history_skipped = p.intent == MailboxIntent::HistoryPublication;
                 self.observe_completion_work(p, reason::VIEW_SKIP);
                 state_mut(p).history_checked = true;
@@ -3712,10 +3735,14 @@ impl Node {
                     None,
                 );
                 if !reused {
-                    e.pending_dispatch = None;
                     e.view = Some(store.open_history_upload(&conv)?);
+                }
+                if !reused || p.private_manifest_target().is_some() {
+                    // A resumed order may still end at the old target. Replay
+                    // the fresh selection with certified sparse ranks only.
                     e.rank = -1;
                     e.last = None;
+                    e.pending_dispatch = None;
                 }
                 e.complete = false;
                 e.stamp = stamp;
@@ -3823,6 +3850,29 @@ impl Node {
                 )?;
                 #[cfg(test)]
                 HISTORY_METADATA_ROWS.with(|rows| rows.set(rows.get() + page.ids.len()));
+                if let Some(target) = p.private_manifest_target() {
+                    // Logical order is topological. Keep authorized predecessors
+                    // (including recall rules) but no successor can be a parent.
+                    // Do this before applying the interrupted-page cursor.
+                    if let Some(index) = page.ids.iter().position(|id| *id == target) {
+                        page.next_rank = page.ranks[index];
+                        page.ids.truncate(index + 1);
+                        page.ranks.truncate(index + 1);
+                        page.complete = true;
+                    } else if page.complete
+                        || (start < 0
+                            && !store.history_upload_contains(
+                                e.view.as_ref().expect("upload view"),
+                                target,
+                            )?)
+                    {
+                        // A new target can be outside a previously prepared cut.
+                        // Never publish an unrelated history or certify absence.
+                        e.view = None;
+                        e.pending_dispatch = None;
+                        return Err(LogError::StaleCursor.into());
+                    }
+                }
                 // Publication can outlive its stream. The last accepted row and
                 // the rank page belong to the same validated, exclusively leased
                 // view. Resume after that row when cancellation split this page.
@@ -3969,7 +4019,7 @@ impl Node {
                     self.dispatch_history_row(channel, p, inner, known, current)
                         .await?
                 };
-                self.finish_history_row(p, inner, outer);
+                self.finish_history_row(p, inner, outer)?;
             }
         }
         self.finish_history_page_if_empty(p);
@@ -4075,7 +4125,10 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         inner: EventId,
         outer: Option<EventId>,
-    ) {
+    ) -> Result<(), session::SessionError> {
+        if outer.is_none() && p.private_manifest_target().is_some() {
+            return Err(session::SessionError::NoProgress);
+        }
         let rank = state_mut(p).pending_ranks.pop_front();
         if let Some(outer) = outer {
             if let Some(rank) = rank
@@ -4089,6 +4142,7 @@ impl Node {
             state_mut(p).dense_page = None;
         }
         state_mut(p).history_ids.pop_front();
+        Ok(())
     }
 
     // Limit the outstanding requests to less than 1 KiB of ordinary HAVE
@@ -4164,7 +4218,7 @@ impl Node {
             }
         }
         for &(inner, outer) in &probes[..prefix] {
-            self.finish_history_row(p, inner, Some(outer));
+            self.finish_history_row(p, inner, Some(outer))?;
         }
         Ok(true)
     }
@@ -4857,6 +4911,10 @@ mod upload_admission_tests {
             Activity::FileChunkProbe
         ));
         assert_eq!(file.private_manifest_target(), None);
+        let prefix_key = cache_key(&private(conversation)).unwrap();
+        assert_ne!(prefix_key, file_key);
+        assert!(prefix_key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX));
+        assert!(prefix_key.len() <= MAX_UNSELECTED_SCOPE_BYTES);
         assert_eq!(private(chunks).private_manifest_target(), None);
         assert_eq!(
             private(conversation).private_manifest_target(),
