@@ -1,7 +1,11 @@
 import type { Announcement } from "./recipient.js";
+import { ConnectionProblem } from "./http.js";
 // The browser-facing portion of the shared JS request adapter.
 export const pushInbox: string;
+export class OfficeUnavailable extends ConnectionProblem {}
+export function officeRetryDelay(office: Office | undefined): number;
 export interface Office {
+  probe?: true;
   pushMail?: boolean;
   key: string;
   url: string;

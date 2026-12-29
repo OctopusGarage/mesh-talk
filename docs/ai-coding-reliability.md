@@ -3076,6 +3076,13 @@ in [desktop settings](../src-tauri/src/settings.rs).
 | A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
 | A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
 
+Measure remote work for the complete authenticated read, including admission,
+indexes, quota counters and cleanup. An empty page can still cause persistent
+writes. Test cold replacement between challenge and use, replay, rate
+exhaustion, and a working identity endpoint with unavailable storage. The
+[office regressions](../services/public-post-office/custody.test.mjs) cover
+idle signed reads and a second approved office during a storage outage.
+
 The standalone phone PWA has no native profile IPC. Its local encrypted
 IndexedDB records belong to that installation. Compare a draft revision
 inside the same transaction that consumes it. A stale window must never

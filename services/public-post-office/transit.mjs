@@ -56,21 +56,23 @@ export function expireTransit(sql, now) {
 // Device rows from v1 remain explicit choices. A return to inheritance keeps
 // a revision fence so an old signed edit cannot become current again.
 const overrides = "SELECT device FROM transit_policy WHERE network IS NOT 'inherit'";
-function setDefault(sql, network, writer) {
+function setDefault(sql, network, writer, challenges) {
   const revision = sql.exec(`SELECT MAX(n) + 1 AS n FROM (
     SELECT 0 n UNION ALL SELECT revision FROM transit_default
     UNION ALL SELECT revision FROM transit_policy)`).one().n;
   sql.exec("INSERT OR REPLACE INTO transit_default VALUES(1,?,?,?)",network,revision,writer);
   sql.exec(`DELETE FROM transit_routes WHERE device NOT IN (${overrides})`);
   // A request authorized before the change must never publish under wider consent.
-  sql.exec(`DELETE FROM challenge WHERE device NOT IN (${overrides})
-    AND device NOT IN (SELECT device FROM account_bridges)`);
+  const independent = new Set(sql.exec(
+    `${overrides} UNION SELECT device FROM account_bridges`
+  ).toArray().map(row => row.device));
+  challenges.invalidate(entry => !independent.has(entry.device));
 }
 
 // Retain the revision fence across withdrawal and subsequent re-admission.
-export function withdrawTransit(sql, device = null) {
+export function withdrawTransit(sql, challenges, device = null) {
   if (sql.exec("SELECT 1 FROM transit_default WHERE network IS NOT NULL AND (? IS NULL OR writer=?)",device,device).toArray().length)
-    setDefault(sql,null,null);
+    setDefault(sql, null, null, challenges);
   sql.exec("UPDATE transit_policy SET network=NULL,revision=revision+1 WHERE network IS NOT NULL AND network!='inherit' AND (? IS NULL OR device=?)",device,device);
   sql.exec("DELETE FROM transit_routes WHERE ? IS NULL OR device=?",device,device);
 }
@@ -86,7 +88,7 @@ export function transitState(sql, device, network) {
     enabled: followsAccount ? accountEnabled : choice.network === network};
 }
 
-export function policy(sql, b, item, network) {
+export function policy(sql, b, item, network, challenges) {
   const state = transitState(sql,b.device,network);
   const scope = item.transit === 1 ? "device" : item.scope;
   if (item.enabled === undefined && item.transit === 1) return [200,state];
@@ -96,7 +98,7 @@ export function policy(sql, b, item, network) {
       (item.transit === 2 && item.accountRevision !== state.accountRevision)) return [409,{}];
   if (scope === "account") {
     if (item.enabled !== state.accountEnabled)
-      setDefault(sql,item.enabled ? network : null,b.device);
+      setDefault(sql, item.enabled ? network : null, b.device, challenges);
   } else {
     const follow = scope === "follow";
     if (follow && item.enabled !== state.accountEnabled) return [409,{}];
@@ -104,7 +106,7 @@ export function policy(sql, b, item, network) {
     if (sql.exec("SELECT COUNT(*) AS n FROM transit_policy WHERE device!=?",b.device).one().n >= 256)
       return [507,{}];
     const revision = Math.max(state.revision,state.accountRevision) + 1;
-    sql.exec("DELETE FROM challenge WHERE device=?",b.device);
+    challenges.invalidate(entry => entry.device === b.device);
     // Preserve only the current generation when the effective audience did
     // not change. Never relabel an older generation or a private deposit.
     if (item.enabled && state.enabled)

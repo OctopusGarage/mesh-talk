@@ -42,6 +42,7 @@ import {
   checkOffice,
   mailRequest,
   mailProof,
+  officeRetryDelay,
   leaseDelay,
   OnlineObservations,
   presencePermissions,
@@ -1857,7 +1858,7 @@ function scheduleLease() {
   const tick = async () => {
     if (!ready()) return;
     const started = performance.now();
-    const nodes = directoryNodes();
+    const nodes = directoryNodes().filter(o => !officeRetryDelay(o));
     if (nodes.length) {
       const grants = permissions;
       await renewPhone(
@@ -4898,6 +4899,15 @@ async function send(text?: string, automatic = false) {
       await flushDraft();
       const owner = editor;
       const submit = writes.then(async () => {
+        // A known outage must not pin a new message to the failed office.
+        // Keep the local commit independent of any network preflight.
+        const via = officeRoute;
+        if (via && officeRetryDelay(via) && !(await hasOfficeWork(target, via)) &&
+            target === recipient && via === officeRoute && active()) {
+          const next = listener.rank(backups).find(o =>
+            o.key !== via.key && !officeRetryDelay(o) && listener.ready(o));
+          if (next) await useBackup(next);
+        }
         // A failed flush can leave an older revision of this same edit.
         // queueText compares that revision inside its enqueue transaction.
         const clear = owner?.text === text;
@@ -5084,7 +5094,7 @@ async function useBackup(next = backupOffice) {
   return next;
 }
 // A gateway outage can change a read path or an unsubmitted intent.
-// A denial, quota, invalid proof or ambiguous submission cannot.
+// A denial, mailbox capacity rejection, invalid proof or ambiguous submission cannot.
 function routeUnavailable(error: unknown) {
   return temporaryDeliveryFailure(error) ||
     [408, 502, 503, 504].includes(Number(httpStatus(error)));
@@ -5092,7 +5102,7 @@ function routeUnavailable(error: unknown) {
 async function readBackup(target: Contact, via: Endpoint, epoch: number, failure: unknown) {
   const guard = inboxGuard(target, via, epoch);
   // Bound foreground work even when every approved endpoint is down.
-  const candidates = listener.rank(backups).filter(o => o.key !== via?.key);
+  const candidates = listener.rank(backups).filter(o => o.key !== via?.key && !officeRetryDelay(o));
   for (const candidate of candidates.slice(0, 2)) {
     guard();
     let rows: View;
@@ -5134,10 +5144,22 @@ async function failover(error: unknown) {
     return;
   for (const candidate of listener.rank(backups)) {
     if (!current()) return;
-    if (candidate.key === officeRoute?.key) continue;
+    if (candidate.key === officeRoute?.key || officeRetryDelay(candidate)) continue;
     if (backups.length > 1) {
       try {
-        await checkOffice({ ...candidate, signal: AbortSignal.timeout(3000) });
+        // Identity alone can succeed even when storage is unavailable. A
+        // signed page checks this grant without moving any office's cursor.
+        const binding = required(linked);
+        const device = { ...(await loadDevice()), certificate: binding.certificate };
+        const box = await federatedMailbox(device, target);
+        await mailRequest({
+          ...candidate,
+          probe: true,
+          signal: AbortSignal.timeout(3000),
+          beforeRequest() {
+            if (!current() || binding !== linked) throw new DOMException("Inactive", "AbortError");
+          },
+        }, device, hex(binding.certificate.account_ed25519_pub), hex(box.id), "read", 0);
       } catch (problem) {
         if (routeUnavailable(problem)) continue;
         throw problem;

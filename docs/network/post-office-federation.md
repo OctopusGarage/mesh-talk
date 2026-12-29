@@ -1533,7 +1533,32 @@ the proof slot without refunding an attempt. A different scope cannot spend
 the proof. The native process also bounds aggregate state across accounts
 at 256 live proofs and 4,096 rate entries. Expired entries are reclaimed on
 demand without a background sweep. Native counters are process-local while
-Worker counters live in the account object.
+Worker counters live in the account object's SQLite store. The Worker and
+self-hosted JS service keep the outstanding nonces only in the active writer.
+Recheck the current grant and consume a matching nonce synchronously in the
+custody turn. Revocation or a change to the effective forwarding audience
+invalidates the affected proofs. An interrupted exchange can require a fresh
+challenge after eviction. A missing proof never permits a commit. On a cold
+writer a recently active device with no new proof can receive a retryable
+503 for that interruption, including on socket setup.
+
+A signed identity response establishes the office key. Confirm mailbox
+availability with an authorized operation. When the Worker detects provider
+storage exhaustion it returns HTTP 503 with `Mesh-Talk-Unavailable: storage-quota`
+and a `Retry-After` delay in seconds, capped at five minutes or the next UTC
+day boundary, whichever comes first. Only approved origins can read the hint.
+The browser and native mailbox clients defer network attempts for that pinned
+endpoint. Reuse the existing retry and reconnect owners. A successful CORS
+preflight may be reused for ten minutes. Each POST still checks the origin.
+
+Choose alternatives only from the user's approved routes. An unassigned phone
+send can follow an available standby. A pinned submission, an ambiguous reply,
+an access denial or a full mailbox does not grant permission to move a saved
+message. Preserve per-office progress and pending receipts. Two Workers under
+one provider account can share the same quota failure. Independent offices
+need their own identities, grants and storage. See
+[offline transfer](#transfer-a-public-account-offline) for an identity move.
+
 A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page

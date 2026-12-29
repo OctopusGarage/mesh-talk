@@ -21,7 +21,7 @@ import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
-import { mailRequest, officeCandidateLimit } from "./office.js";
+import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
 import {
   GatewayError,
   accountChat,
@@ -535,6 +535,7 @@ async function depositHistory(
 
 export function temporaryDeliveryFailure(error: unknown) {
   return (
+    error instanceof OfficeUnavailable ||
     (error instanceof ConnectionProblem && !error.status) ||
     (error instanceof GatewayError && [502, 503, 504].includes(error.status))
   );

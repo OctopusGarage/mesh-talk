@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate office identity from mailbox availability
+
+Keep the attempt budget across JS office restarts and spend one-use proofs
+in the active account writer. This bounds idle storage writes and requires
+fresh proof after a lost exchange. A storage outage pauses only the affected
+pinned endpoint. Select another approved route without transferring a
+pending receipt or inferring authorization from a working identity endpoint.
+See [phone notifications and office admission](network/post-office-federation.md#foreground-phone-notifications).
+
 ## Separate live handoff from authorized repair
 
 Prefer direct local reachability and a certified gateway for the user's

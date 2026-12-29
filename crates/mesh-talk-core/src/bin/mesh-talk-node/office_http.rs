@@ -1821,6 +1821,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_storage_pause_skips_identity_io_only_for_the_affected_client() {
+        use mesh_talk_core::{lan_https, postoffice::mailbox_http::MailboxHttp};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let (tls, ca) = lan_https::identity(&root.path().join("cert"), "localhost").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!(
+            "https://localhost:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let endpoint = Router::new()
+            .route(
+                "/v1/identity",
+                post(move || async move {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    Json(json!({}))
+                }),
+            )
+            .route(
+                "/v1/challenge",
+                post(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [
+                            ("Mesh-Talk-Unavailable", "storage-quota"),
+                            ("Retry-After", "999"),
+                        ],
+                    )
+                }),
+            )
+            .route(
+                "/v1/read",
+                post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+            );
+        let (halt, stopped) = tokio::sync::oneshot::channel::<()>();
+        let service = tokio::spawn(lan_https::serve(listener, tls, endpoint, stopped));
+        let client = MailboxHttp::new(&origin, [1; 32], Some(&ca)).unwrap();
+        let other = MailboxHttp::new(&origin, [2; 32], Some(&ca)).unwrap();
+        let body = json!({});
+        assert!(client.post("read", &body).await.is_err());
+        client.post("identity", &body).await.unwrap();
+        assert!(client.post("challenge", &body).await.is_err());
+        for _ in 0..10 {
+            assert_eq!(
+                client.post("identity", &body).await.unwrap_err().kind(),
+                std::io::ErrorKind::ConnectionRefused
+            );
+        }
+        other.post("identity", &body).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(300)).await;
+        tokio::time::resume();
+        client.post("identity", &body).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 3);
+        halt.send(()).unwrap();
+        service.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn public_device_mailbox_uses_only_device_grants_and_replays_after_failed_commit() {
         use mesh_talk_core::{
             eventlog::EventKind,

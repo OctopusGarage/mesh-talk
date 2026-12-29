@@ -1,5 +1,5 @@
-import { attachOfficeSession, mailRequest, pushInbox } from "./office-request.js";
-export { checkOffice, mailProof, mailRequest } from "./office-request.js";
+import { attachOfficeSession, mailRequest, officeRetryDelay, pushInbox } from "./office-request.js";
+export { checkOffice, mailProof, mailRequest, officeRetryDelay, OfficeUnavailable } from "./office-request.js";
 
 import type { Office, SigningDevice, Subscription } from "./office-request.js";
 
@@ -240,10 +240,14 @@ export function officeListener(
     function fail() {
       if (!current()) return;
       stop(link);
+      // Do not park a scarce socket slot while an approved standby can take it.
+      const pause = officeRetryDelay(link.office);
+      const waitingForSlot = pause && [...standby.values()].some(r => !officeRetryDelay(r.office));
       link.timer = setTimeout(
         () => rotate(true),
-        Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
-          Math.random() * 500,
+        waitingForSlot ? 0 :
+          (pause || Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++))) +
+            Math.random() * 500,
       );
       publish(link);
     }
@@ -255,6 +259,7 @@ export function officeListener(
       publish(link);
     }
     async function listen() {
+      if (officeRetryDelay(link.office)) return fail();
       const proof = await link.proof(controller.signal, (enabled) => {
         if (current()) link.live = enabled;
       });
@@ -485,6 +490,7 @@ export function officeListener(
     return !!routeFor(office)?.ready;
   }
   function cost(office: Endpoint) {
+    if (officeRetryDelay(office)) return Infinity;
     const link = routeFor(office);
     if (!link?.ready) return link?.failures ? 10000 : 5000;
     return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);

@@ -1594,6 +1594,25 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+Charge an authenticated empty read for its single durable challenge attempt
+on the JS office. Keep at most 128 unspent proofs per active account and
+256 device counters in SQLite. Reuse an existing device row across UTC
+minutes and reclaim stale rows on admission of a new device. Expire proofs
+on demand. The steady-state read itself must write zero rows when there is
+no expiry or alert to clear. The `idle signed reads` regression in
+[office custody](../services/public-post-office/custody.test.mjs) measures
+20 logical changes for 20 empty reads. In an isolated Workers runtime the
+same run on a fresh scoped bridge measured 21 writes including the initial
+device index entry. Production billing, fan-out and reconnect traffic need
+separate observation.
+
+On a [storage outage](network/post-office-federation.md#foreground-phone-notifications),
+reuse the existing listener or delivery deadline. Retain at most sixteen
+pause entries per browser runtime and one deadline per native pinned client.
+Issue no identity probes to that endpoint while paused. Release a failed
+socket slot to a waiting alternative. No startup data, durable retry record
+or dedicated poll is required.
+
 [Network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
 resolves one account default and at most 256 device overrides in the
 existing account partition. Change the inherited generation on a signed

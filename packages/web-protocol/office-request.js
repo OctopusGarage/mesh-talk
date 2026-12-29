@@ -12,6 +12,36 @@ import { fingerprint, hex, unhex, utf8, verify } from "./wire.js";
 // One foreground socket per selected office. Only an idle, exact-scope
 // session may take a request. A lost reply never triggers an implicit resend.
 const sessions = new Map();
+// A verified identity can still front an unavailable mailbox. Keep this hint
+// local to one pinned endpoint and one page lifetime, without a retry timer.
+const unavailable = new Map();
+const endpoint = (office) => office.key + "/" + new URL(office.url).origin;
+export class OfficeUnavailable extends ConnectionProblem {
+  constructor(origin) {
+    super(origin, 503);
+  }
+}
+export function officeRetryDelay(office) {
+  if (!unavailable.size || !office?.url) return 0;
+  const id = endpoint(office);
+  const deadline = unavailable.get(id);
+  if (deadline === undefined) return 0;
+  const remaining = deadline - Date.now();
+  if (remaining > 0 && remaining <= 300_000) return remaining;
+  unavailable.delete(id);
+  return 0;
+}
+function recordUnavailable(office, response) {
+  if (response.status !== 503 ||
+      response.headers.get("Mesh-Talk-Unavailable") !== "storage-quota") return;
+  const seconds = response.headers.get("Retry-After");
+  if (!/^[1-9]\d{0,2}$/.test(seconds ?? "")) return;
+  const id = endpoint(office);
+  unavailable.delete(id);
+  if (unavailable.size >= 16) unavailable.delete(unavailable.keys().next().value);
+  unavailable.set(id, Date.now() + Math.min(300, Number(seconds)) * 1000);
+  throw new OfficeUnavailable(new URL(office.url).origin);
+}
 export const pushInbox = '{"subscribe":true,"inbox":1,"push":1}';
 const phoneMetadata = (action) => action === "directory" || action === "presence";
 export function attachOfficeSession(
@@ -184,6 +214,7 @@ async function request(office, action, body, phoneSocket = false) {
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
   office.beforeRequest?.();
+  if (officeRetryDelay(office)) throw new OfficeUnavailable(url.origin);
   const exchange =
     phoneSocket || action === "read" || action === "deposit" || action === "presence-bridge"
       ? sessions.get(office.key)?.send(office, action, body)
@@ -208,6 +239,7 @@ async function request(office, action, body, phoneSocket = false) {
       },
       body: JSON.stringify(body),
     }));
+  if (!exchange) recordUnavailable(office, response);
   if (action === "identity") return identityReply(response);
   if (!response.ok)
     throw Object.assign(
@@ -363,7 +395,7 @@ export async function mailRequest(
   action,
   value,
 ) {
-  if (action === "read" && device.certificate && !office.accountOnly &&
+  if (action === "read" && device.certificate && !office.probe && !office.accountOnly &&
       !office.availabilityOnly && !office.notesOnly && !office.transitOnly) {
     const session = sessions.get(office.key);
     if (session?.pushed.size) {

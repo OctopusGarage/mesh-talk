@@ -11,8 +11,11 @@ use crate::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
 use futures_util::StreamExt;
-use std::sync::Arc;
-use tokio::{net::TcpStream, time::timeout};
+use std::sync::{Arc, Mutex};
+use tokio::{
+    net::TcpStream,
+    time::{Instant, timeout},
+};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
@@ -91,6 +94,9 @@ pub struct MailboxHttp {
     client: reqwest::Client,
     socket_tls: Connector,
     proxy: Option<std::net::SocketAddrV4>,
+    // Only this pinned client's existing retry owners observe the pause.
+    // No sleeping task, shared global state or lock across network I/O.
+    unavailable_until: Mutex<Option<Instant>>,
 }
 
 // Only the configured office authority is visible before the TLS handshake.
@@ -178,7 +184,38 @@ impl MailboxHttp {
             url,
             key,
             client: client.build().map_err(io::Error::other)?,
+            unavailable_until: Mutex::new(None),
         })
+    }
+
+    fn check_available(&self) -> io::Result<()> {
+        if self
+            .unavailable_until
+            .lock()
+            .expect("office retry")
+            .is_some_and(|at| Instant::now() < at)
+        {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        Ok(())
+    }
+
+    fn observe_unavailable(&self, status: u16, headers: &reqwest::header::HeaderMap) {
+        if status == 503
+            && headers
+                .get("mesh-talk-unavailable")
+                .is_some_and(|v| v == "storage-quota")
+            && let Some(seconds) = headers
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .filter(|s| {
+                    s.len() <= 3 && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit())
+                })
+                .and_then(|s| s.parse::<u64>().ok())
+        {
+            let until = Instant::now() + Duration::from_secs(seconds.min(300));
+            *self.unavailable_until.lock().expect("office retry") = Some(until);
+        }
     }
 
     pub async fn bridge_socket(&self, body: &Value) -> io::Result<Socket> {
@@ -186,6 +223,7 @@ impl MailboxHttp {
     }
 
     async fn upgrade(&self, path: &str, body: &Value) -> io::Result<Socket> {
+        self.check_available()?;
         let mut url = self.url.join(path).map_err(io::Error::other)?;
         url.set_scheme("wss")
             .map_err(|_| invalid("invalid office socket origin"))?;
@@ -214,10 +252,14 @@ impl MailboxHttp {
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
         .map_err(|error| match error {
-            tokio_tungstenite::tungstenite::Error::Http(response)
-                if response.status().as_u16() == 403 =>
-            {
-                io::Error::from(io::ErrorKind::PermissionDenied)
+            tokio_tungstenite::tungstenite::Error::Http(response) => {
+                let status = response.status().as_u16();
+                self.observe_unavailable(status, response.headers());
+                if status == 403 {
+                    io::ErrorKind::PermissionDenied.into()
+                } else {
+                    io::ErrorKind::ConnectionRefused.into()
+                }
             }
             _ => io::Error::from(io::ErrorKind::ConnectionRefused),
         })?;
@@ -233,6 +275,7 @@ impl MailboxHttp {
     }
 
     pub async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
+        self.check_available()?;
         let target = self
             .url
             .join(&format!("/v1/{action}"))
@@ -245,6 +288,7 @@ impl MailboxHttp {
             .send()
             .await
             .map_err(io::Error::other)?;
+        self.observe_unavailable(response.status().as_u16(), response.headers());
         reply_status(response.status().as_u16())?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {

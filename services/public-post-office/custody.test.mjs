@@ -173,6 +173,164 @@ test("native office proxy rebuilds HTTP framing and preserves browser origin che
     assert.equal(received[2].headers[key], value);
 });
 
+test("idle signed reads charge one durable attempt and no nonce rows", async (t) => {
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  const open = () => new Account({ storage, getWebSockets: () => [] }, {});
+  let box = open();
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cd".repeat(28);
+  const scope = { account, device, mailbox };
+  assert.equal((await box.handle("grant", { ...scope, role: "bridge" }))[0], 200);
+  const signed = async () => {
+    const [status, { nonce }] = await box.handle("challenge", scope);
+    assert.equal(status, 200);
+    const request = checks.officeRequestText("read", account, device, mailbox, nonce, "page-v1:0");
+    const signature = await crypto.subtle.sign("Ed25519", signing.privateKey, text(request));
+    return { ...scope, nonce, after: 0, signature: hex(new Uint8Array(signature)) };
+  };
+  const changes = () => storage.sql.exec("SELECT total_changes() AS n").one().n;
+  const start = changes();
+  for (let i = 0; i < 20; i++) {
+    const proof = await signed();
+    assert.deepEqual(await box.handle("read", proof), [200, { items: [], more: false }]);
+    assert.equal((await box.handle("read", proof))[0], 403);
+  }
+  assert.equal(changes() - start, 20);
+  const interrupted = await signed();
+  box = open();
+  // A lost proof never grants access or permanently disables an authorized bridge.
+  assert.equal((await box.handle("read", interrupted))[0], 503);
+  for (let i = 21; i < 60; i++)
+    assert.equal((await box.handle("read", await signed()))[0], 200);
+  box = open();
+  assert.equal((await box.handle("challenge", scope))[0], 429);
+  now += checks.challengeWindowMs;
+  const before = changes();
+  const expired = await signed();
+  assert.equal(changes() - before, 1);
+  now += checks.challengeLifetimeMs(0, 0);
+  assert.equal((await box.handle("read", expired))[0], 403);
+  const race = await signed();
+  const results = await Promise.all([box.handle("read", race), box.handle("read", race)]);
+  assert.deepEqual(results.map(([status]) => status).sort(), [200, 403]);
+});
+
+test("storage exhaustion pauses one pinned office and the phone reads its approved standby", async (t) => {
+  const { officeListener, mailRequest, officeRetryDelay, OfficeUnavailable } =
+    await import("../../pwa/src/office.ts");
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  let now = Date.UTC(2026, 11, 29, 23, 59, 50);
+  t.mock.method(Date, "now", () => now);
+  const origin = "https://example.org";
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cb".repeat(28);
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  let failure = Error("Exceeded allowed rows read or written in Durable Objects free tier.");
+  const hosts = new Map();
+  const requests = [];
+  async function provision(url) {
+    const issuer = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", issuer.publicKey)));
+    const storage = openOfficeStorage(":memory:");
+    t.after(() => storage.close());
+    const env = {
+      ACCOUNT_KEYS: account, PWA_ORIGIN: origin,
+      NODE_SIGNING_PKCS8: hex(new Uint8Array(await crypto.subtle.exportKey("pkcs8", issuer.privateKey))),
+      MAIL: { getByName(id) {
+        assert.equal(id, account);
+        if (url === primary.url && failure) throw failure;
+        return box;
+      } },
+    };
+    const box = new Account({ storage, getWebSockets: () => [] }, env);
+    await box.handle("grant", { account, device, mailbox, role: "bridge" });
+    hosts.set(url, env);
+    return { url, key };
+  }
+  const primary = await provision("https://first.test");
+  const backup = await provision("https://second.test");
+  const fetchOffice = (url, init, source = origin) => {
+    const request = new Request(url, { ...init, headers: { ...init.headers, Origin: source } });
+    return office.fetch(request, hosts.get(new URL(url).origin), checks);
+  };
+  const probe = { method: "POST", body: JSON.stringify({ account, device, mailbox }) };
+  const path = primary.url + "/v1/challenge";
+  const preflight = await fetchOffice(path, { method: "OPTIONS" });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Max-Age"), "600");
+  assert.equal((await fetchOffice(path, probe, "https://other.test")).status, 403);
+  assert.equal((await fetchOffice(path, { ...probe, body: JSON.stringify({ account: "11".repeat(32) }) })).status, 403);
+  const exhausted = await fetchOffice(path, probe);
+  assert.equal(exhausted.status, 503);
+  assert.equal(exhausted.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.match(exhausted.headers.get("Access-Control-Expose-Headers"), /Retry-After, Mesh-Talk-Unavailable/);
+  assert.equal(exhausted.headers.get("Retry-After"), "10");
+  assert.equal(exhausted.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await exhausted.json(), {});
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push(url.origin + url.pathname);
+    return fetchOffice(url, init);
+  });
+  const read = route => mailRequest(route, { signing }, account, mailbox, "read", 0);
+  const approved = [primary, backup];
+  await assert.rejects(read(primary), OfficeUnavailable);
+  assert.equal(officeRetryDelay(primary), 10_000);
+  assert.equal(officeRetryDelay({ ...primary, key: backup.key }), 0);
+  assert.equal(officeRetryDelay({ ...primary, url: backup.url }), 0);
+  for (let i = 0; i < 10; i++) await assert.rejects(read(primary), OfficeUnavailable);
+  assert.deepEqual(requests, [primary.url + "/v1/identity", path]);
+  assert.equal(pool.rank(approved)[0], backup);
+  assert.deepEqual(await read(pool.rank(approved)[0]), { items: [], more: false });
+  now += 10_000;
+  failure = null;
+  assert.equal(pool.rank(approved)[0], primary);
+  assert.deepEqual(await read(primary), { items: [], more: false });
+  failure = Error("unrelated failure");
+  await assert.rejects(fetchOffice(path, probe), /unrelated failure/);
+});
+
+test("capacity rejections cost attempts and stale rate slots are reclaimed on demand", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  const box = new Account({ storage, getWebSockets: () => [] }, {});
+  const { sql } = storage, now = Date.now(), window = Math.floor(now / checks.challengeWindowMs);
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const pending = box.challenges;
+  for (let i = 0; i < 16; i++) assert.ok(pending.issue(scope, now));
+  for (let i = 16; i < 60; i++) assert.equal(pending.issue(scope, now), undefined);
+  pending.invalidate();
+  assert.equal(pending.issue(scope, now), undefined);
+  for (let i = 1; i < 256; i++)
+    sql.exec("INSERT INTO rate VALUES(?,?,1)", i.toString(16).padStart(64, "0"), window);
+  const next = { ...scope, device: "ef".repeat(32) };
+  assert.equal(pending.issue(next, now), undefined);
+  const later = now + checks.challengeWindowMs;
+  const nonce = pending.issue(next, later);
+  assert.ok(nonce);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM rate").one().n, 1);
+  assert.equal(pending.consume({ ...scope, nonce }, later), 403);
+  assert.equal(pending.consume({ ...next, nonce }, later), 200);
+  // An outstanding legacy SQL challenge must not revive after a rollback.
+  sql.exec("INSERT INTO challenge VALUES(?,?,?)", next.mailbox + "/" + nonce, next.device, later + 1000);
+  new AccountChallenges(sql, checks);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n, 0);
+});
+
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
   const { checkOffice } = await import("../../packages/web-protocol/office-request.js");
   const issuer = await crypto.subtle.generateKey("Ed25519", true, [

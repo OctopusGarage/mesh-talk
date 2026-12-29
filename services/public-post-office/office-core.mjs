@@ -1,3 +1,4 @@
+import { AccountChallenges } from "./challenges.mjs";
 import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
   transitState, transitCapacity, transitNetwork, transitRoutes, transitRows, withdrawTransit } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
@@ -26,6 +27,23 @@ const response = (body, status = 200, headers = {}) =>
     status,
     headers: { ...headers, "Cache-Control": "no-store" },
   });
+// Provider storage exhaustion affects every mailbox on this deployment.
+// Do not confuse a rejected account, a full mailbox, or a programming error
+// with that condition. Only expose a bounded retry hint to admitted callers.
+function storageExhausted(error) {
+  return typeof error?.message === "string" &&
+    error.message.includes("Exceeded allowed rows read or written in Durable Objects free tier");
+}
+function unavailable(cors = {}) {
+  const day = 86_400_000;
+  const seconds = Math.min(300, Math.ceil((day - Date.now() % day) / 1000));
+  return response({}, 503, {
+    ...cors,
+    "Access-Control-Expose-Headers": "Retry-After, Mesh-Talk-Unavailable",
+    "Mesh-Talk-Unavailable": "storage-quota",
+    "Retry-After": String(seconds),
+  });
+}
 async function readBody(request) {
   if (Number(request.headers.get("Content-Length")) > limit)
     throw Error("Body too large");
@@ -47,10 +65,6 @@ async function readBody(request) {
 }
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-// The Durable Object or SQLite file already scopes the account. Include
-// the exact mailbox in the local key and match the device in the same
-// DELETE. Unscoped pre-upgrade nonces expire without being accepted.
-const challengeKey = (mailbox, nonce) => mailbox + "/" + nonce;
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
 const actions = [
   "mobile",
@@ -110,7 +124,12 @@ export const office = {
         !admittedPartition(env,proof.account)
       )
         return response({}, 403);
-      return env.MAIL.getByName(proof.account).fetch(request);
+      try {
+        return await env.MAIL.getByName(proof.account).fetch(request);
+      } catch (error) {
+        if (storageExhausted(error)) return unavailable();
+        throw error;
+      }
     }
     const action = pathname.slice(4);
     if (
@@ -125,7 +144,12 @@ export const office = {
       Vary: "Origin",
     };
     if (request.method === "OPTIONS")
-      return new Response(null, { status: 204, headers: cors });
+      return new Response(null, {
+        status: 204,
+        // Cache only the browser preflight. The current origin allowlist and
+        // device grants are still enforced on every operation.
+        headers: { ...cors, "Access-Control-Max-Age": "600" },
+      });
     if (request.method !== "POST") return response({}, 405, cors);
     const admin = ["grant", "revoke", "disable"].includes(action);
     if (
@@ -162,8 +186,14 @@ export const office = {
       !admittedPartition(env,body.account)
     )
       return response({}, 403, cors);
-    const box = env.MAIL.getByName(body.account);
-    const [status, value] = await box.handle(action, body, false, origin);
+    let result;
+    try {
+      result = await env.MAIL.getByName(body.account).handle(action, body, false, origin);
+    } catch (error) {
+      if (storageExhausted(error)) return unavailable(cors);
+      throw error;
+    }
+    const [status, value] = result;
     await signReply(checks, env, action, body, status, value);
     return Response.json(value, {
       status,
@@ -282,6 +312,7 @@ export function accountClass(Base, checks) {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
       );
+      this.challenges = new AccountChallenges(this.sql, checks);
     }
     #snapshotBusy = false;
     #requireMigrationAccount(account, maintenance) {
@@ -332,13 +363,10 @@ export function accountClass(Base, checks) {
       const desktop = pathname === "/v1/device-events";
       const phone = desktop || pathname === "/v1/events";
       const b = subscription(request);
-      if (
-        !b ||
-        (desktop && (request.headers.has("Origin") || !validId(b.device) || !(await certified(b)))) ||
-        (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
-          (phone ? 202 : 200)
-      )
+      if (!b || (desktop && (request.headers.has("Origin") || !validId(b.device) || !(await certified(b)))))
         return response({}, 403);
+      const [status] = await this.handle(phone ? "events" : "presence-bridge", b);
+      if (status !== (phone ? 202 : 200)) return response({}, status === 503 ? 503 : 403);
       if (inboxPacket(b.packet) &&
           (pathname !== "/v1/events" || !(await certified(b)) || this.writer(b) !== "AccountPhone"))
         return response({}, 403);
@@ -354,10 +382,11 @@ export function accountClass(Base, checks) {
               extra.account !== b.account ||
               extra.packet !== b.packet ||
               (desktop && !(await certified(extra))) ||
-              tags.includes("mail/" + extra.mailbox) ||
-              (await this.handle("events", extra))[0] !== 202
+              tags.includes("mail/" + extra.mailbox)
             )
               return response({}, 403);
+            const [next] = await this.handle("events", extra);
+            if (next !== 202) return response({}, next === 503 ? 503 : 403);
             tags.push(
               "mail/" + extra.mailbox,
               "slot/" + (b.also.indexOf(extra) + 1) + "/" + extra.mailbox,
@@ -484,7 +513,8 @@ export function accountClass(Base, checks) {
         await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
-      } catch {
+      } catch (error) {
+        if (storageExhausted(error)) return socket.close(1013, "Try again later");
         socket.close(1008, "Invalid request");
       } finally {
         this.busy.delete(socket);
@@ -777,7 +807,7 @@ export function accountClass(Base, checks) {
         this.ctx.storage.transactionSync(() => {
           this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
           clear(sql);
-          withdrawTransit(sql);
+          withdrawTransit(sql, this.challenges);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
@@ -786,7 +816,7 @@ export function accountClass(Base, checks) {
           sql.exec("DELETE FROM account_bridges");
           sql.exec("DELETE FROM bridges");
           sql.exec("DELETE FROM grants");
-          sql.exec("DELETE FROM challenge");
+          this.challenges.invalidate();
           sql.exec("DELETE FROM rate");
           sql.exec("DELETE FROM settings");
           sql.exec("INSERT INTO settings VALUES(1)");
@@ -811,8 +841,8 @@ export function accountClass(Base, checks) {
         } else {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
-            withdrawTransit(sql);
-            sql.exec("DELETE FROM challenge");
+            withdrawTransit(sql, this.challenges);
+            this.challenges.invalidate();
             this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
             pruneAlerts(sql);
           });
@@ -836,7 +866,8 @@ export function accountClass(Base, checks) {
         )
           return [429, {}];
         this.ctx.storage.transactionSync(() => {
-          withdrawTransit(sql,b.device);
+          withdrawTransit(sql, this.challenges, b.device);
+          this.challenges.invalidate(entry => entry.device === b.device);
           sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
           sql.exec("DELETE FROM alerts WHERE device=?", b.device);
           sql.exec("DELETE FROM ceremony WHERE device=?", b.device);
@@ -854,10 +885,11 @@ export function accountClass(Base, checks) {
           ) {
             sql.exec("DELETE FROM paired_access");
             sql.exec("DELETE FROM account_access");
-            withdrawTransit(sql);
+            withdrawTransit(sql, this.challenges);
+            this.challenges.invalidate();
           } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
           clear(sql, b.device);
-          withdrawTransit(sql,b.device);
+          withdrawTransit(sql, this.challenges, b.device);
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
           pruneAlerts(sql);
           this.leases.clear();
@@ -866,7 +898,7 @@ export function accountClass(Base, checks) {
           sql.exec("DELETE FROM account_bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
-          sql.exec("DELETE FROM challenge WHERE device=?", b.device);
+          this.challenges.invalidate(entry => entry.device === b.device);
           sql.exec("DELETE FROM rate WHERE device=?", b.device);
         });
         for (const socket of this.ctx.getWebSockets("phone"))
@@ -912,6 +944,8 @@ export function accountClass(Base, checks) {
             sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", ...args);
             sql.exec("DELETE FROM ceremony WHERE device=? AND mailbox=?", ...args);
             pruneAlerts(sql);
+            this.challenges.invalidate(entry => entry.mailbox === b.mailbox &&
+              (dropped || entry.device === b.device));
             return dropped;
           });
           this.retirePhones(removed ? { mailbox: b.mailbox } : b);
@@ -954,39 +988,8 @@ export function accountClass(Base, checks) {
       let registration;
       if (action === "challenge") {
         const writer = this.writer(b);
-        const window = Math.floor(now / checks.challengeWindowMs);
-        sql.exec("DELETE FROM rate WHERE window<>?", window);
-        const previous = sql
-          .exec("SELECT attempts FROM rate WHERE device=?", b.device)
-          .toArray()[0]?.attempts;
-        const attempts = checks.challengeAttempt(
-          previous == null ? sql.exec("SELECT COUNT(*) AS n FROM rate").one().n : 0,
-          previous ?? 0,
-        );
-        if (attempts == null) return [429, {}];
-        sql.exec(
-          "INSERT INTO rate(device,window,attempts) VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET attempts=excluded.attempts,window=excluded.window",
-          b.device,
-          window,
-          attempts,
-        );
-        sql.exec("DELETE FROM challenge WHERE expires<=?", now);
-        const { total, scoped } = sql
-          .exec(
-            "SELECT COUNT(*) AS total, COUNT(CASE WHEN device=? AND instr(nonce,?)=1 THEN 1 END) AS scoped FROM challenge",
-            b.device,
-            challengeKey(b.mailbox, ""),
-          )
-          .one();
-        const lifetime = checks.challengeLifetimeMs(total, scoped);
-        if (lifetime == null) return [429, {}];
-        const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
-        sql.exec(
-          "INSERT INTO challenge VALUES(?,?,?)",
-          challengeKey(b.mailbox, nonce),
-          b.device,
-          now + lifetime,
-        );
+        const nonce = this.challenges.issue(b, now);
+        if (!nonce) return [429, {}];
         return [
           200,
           {
@@ -1150,18 +1153,11 @@ export function accountClass(Base, checks) {
       let notifyDirectory;
       let publishAnnouncement = false;
       const answer = this.ctx.storage.transactionSync(() => {
-        if (
-          !allowed() ||
-          (!delivery && !forwarded && !sql
-            .exec(
-              "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
-              challengeKey(b.mailbox, b.nonce),
-              b.device,
-              Date.now(),
-            )
-            .toArray().length)
-        )
-          return [403, {}];
+        if (!allowed()) return [403, {}];
+        if (!delivery && !forwarded) {
+          const status = this.challenges.consume(b, Date.now());
+          if (status !== 200) return [status, {}];
+        }
         if (((action === "deposit" && b.expires !== undefined) ||
              (action === "read" && b.lifetime === 1)) && checks.publicPhoneWriter(this.writer(b)))
           return [403,{}];
@@ -1223,7 +1219,7 @@ export function accountClass(Base, checks) {
             const item = directoryItem;
             if (item?.transit === 1 || item?.transit === 2) {
               if (!eligible || explicit() || writer !== "AccountPhone" || !noteGrant) return [403,{}];
-              const result = policy(sql,b,item,network.id);
+              const result = policy(sql, b, item, network.id, this.challenges);
               if (result[0] === 200 && item.enabled === false) wake();
               return result;
             }
