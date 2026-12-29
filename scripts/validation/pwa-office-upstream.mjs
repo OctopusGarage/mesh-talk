@@ -422,6 +422,7 @@ fixture: try {
     route = mailbox,
     author = { device, signing },
     sealed,
+    onReceipt,
   ) {
     const wire = sealed ?? (await fixtureEnvelope(route, author));
     const scope = {
@@ -455,7 +456,9 @@ fixture: try {
         ),
       ),
     });
-    assert.ok([200, 201].includes(operation.status), await operation.text());
+    const value = await operation.text();
+    assert.ok([200, 201].includes(operation.status), value);
+    if (onReceipt) onReceipt(JSON.parse(value));
     return hex(wire.subarray(0, 32));
   }
   async function fixtureEnvelope(route, author) {
@@ -828,10 +831,13 @@ fixture: try {
             network,
             revision: 0,
             enabled: false,
+            accountEnabled: false,
+            accountRevision: 0,
+            followsAccount: true,
             connected: true,
           });
           await choose({ network: account, revision: 0, enabled: true }, 403);
-          const consent = { network, revision: 0, enabled: true };
+          const consent = { network, transit:2,scope:"account",accountRevision:0,revision: 0, enabled: true };
           assert.equal((await choose(consent)).revision, 1);
           await choose(consent, 409);
           const sendState = await startRatchet(
@@ -851,11 +857,13 @@ fixture: try {
             sender.account,
             "Federated receipt fixture",
           );
+          let expires;
           const inbound = await deposit(
             call,
             separate,
             author,
             await wrapMail(out, sent.event),
+            receipt => {expires=receipt.expires;},
           );
           for (const post of [localPost, secondPost]) {
             await awaitValue(
@@ -870,6 +878,11 @@ fixture: try {
             );
             assert.deepEqual(ids, [inbound]);
             assert(!ids.includes(old));
+            // A duplicate is a read of existing custody. Crossing from HTTPS
+            // to v3 can drop the subsecond fraction, never start a new month.
+            const [{event}] = (await read(post,0,separate,phone)).items;
+            await deposit(post,separate,phone,bytes(event,event.length/2),
+              receipt=>assert.equal(receipt.expires,Math.floor(expires/1000)*1000));
           }
           const [first] = (await read(localPost, 0, separate, phone)).items;
           const inner = await openMail(
@@ -896,6 +909,7 @@ fixture: try {
             separate,
             phone,
             await wrapMail(incoming, proof.event),
+            receipt=>assert.equal(receipt.expires,Math.floor(expires/1000)*1000),
           );
           const returned = await awaitValue(
             async () =>
@@ -904,6 +918,8 @@ fixture: try {
               ),
             "Return custody through a different LAN office",
           );
+          await deposit(call,separate,author,bytes(returned.event,returned.event.length/2),
+            receipt=>assert.equal(receipt.expires,Math.floor(expires/1000)*1000));
           const confirmed = await openReceipt(
             author,
             receiver,

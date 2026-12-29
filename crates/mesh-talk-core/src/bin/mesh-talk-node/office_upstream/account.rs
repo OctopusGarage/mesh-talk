@@ -438,7 +438,7 @@ impl AccountUpstream {
                 &self.control,
                 "presence-bridge",
                 &payload,
-                ("packet", json!(DISCOVER)),
+                json!({"packet":DISCOVER}),
                 &mut without_direct_socket,
                 || self.check_account(),
             ) => reply?,

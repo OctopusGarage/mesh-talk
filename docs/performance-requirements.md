@@ -1457,6 +1457,15 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+[Network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
+resolves one account default and at most 256 device overrides in the
+existing account partition. Change the inherited generation on a signed
+edit or withdrawal. Never fan out one write per installation on a read.
+Keep the existing eight-envelope, 64 KiB wire page and verify at most
+eight additional custody signatures per bridge page. Reuse the existing
+expiry alarm, native mailbox retirement and change notifications. No
+additional startup fetch or recurring settings work is required.
+
 [Independent directory queries](network/post-office-federation.md#public-discovery-through-a-lan-office)
 reuse the foreground renewal and inventory socket. With publication enabled,
 use the native directory change watch, reconnect and a coalescing change

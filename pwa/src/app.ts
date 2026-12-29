@@ -224,6 +224,8 @@ function $(
     | "close"
     | "sync-access"
     | "transit-change"
+    | "transit-account"
+    | "transit-follow"
     | "setup-offices"
     | "refresh-offices"
     | "verify-all"
@@ -5172,48 +5174,82 @@ let transitVisit = 0;
 $("transit").ontoggle = () => {
   const visit = ++transitVisit;
   const binding = linked, office = transitOffice(), section = $("transit");
-  const button = $("transit-change"), status = $("transit-status");
-  button.hidden = true;
-  button.onclick = null;
+  const deviceButton = $("transit-change"), accountButton = $("transit-account");
+  const followButton = $("transit-follow"), status = $("transit-status");
+  const hideActions = () => {
+    for (const button of [deviceButton, accountButton, followButton]) {
+      button.hidden = true;
+      button.onclick = null;
+    }
+  };
+  hideActions();
   if (!section.open || !office || !binding) return;
   $("transit-host").textContent = new URL(office.url).hostname;
   const current = () => visit === transitVisit && linked === binding && section.open &&
     dialog.open && !$("privacy-gate").open && !$("connections").hidden &&
     transitOffice()?.key === office.key;
-  async function refresh(change?: {network: string; revision: number; enabled: boolean}) {
+  type Change = {
+    network: string; revision: number; enabled: boolean;
+    scope: "device" | "account" | "follow"; accountRevision?: number;
+  };
+  async function refresh(change?: Change) {
     if (!current() || !office) return;
-    button.hidden = true;
-    status.textContent = t("Checking…", "正在确认…");
+    hideActions();
+    status.textContent = change ? t("Saving…", "正在保存…") : t("Checking…", "正在确认…");
     try {
       const device = await loadDevice();
       const {certificate} = required(await savedBinding());
-      const result = await mailRequest({
+      const request = (edit?: Change) => mailRequest({
         ...office, transitOnly:true, signal: AbortSignal.timeout(12000),
         beforeRequest() {
           if (!current()) throw new DOMException("Inactive","AbortError");
         },
       }, {...device,certificate},hex(certificate.account_ed25519_pub),
-        "4d544633" + "ff".repeat(28),"directory",JSON.stringify({transit:1,...change}));
+        "4d544633" + "ff".repeat(28),"directory",
+        JSON.stringify({transit:edit?.accountRevision === undefined ? 1 : 2,...edit}));
+      if (change) await request(change);
+      const result = await request();
       if (!current()) return;
-      const {network,revision,enabled} = result;
+      const {network,revision,enabled,accountEnabled,accountRevision,followsAccount} = result;
+      const shared = typeof accountEnabled === "boolean" && typeof accountRevision === "number" &&
+        Number.isSafeInteger(accountRevision) && accountRevision >= 0 && typeof followsAccount === "boolean";
       if (!network || !/^4d544e31[a-f0-9]{56}$/.test(network) ||
           !Number.isSafeInteger(revision) || revision < 0 || typeof enabled !== "boolean" ||
-          (change && (network !== change.network || enabled !== change.enabled)))
+          (followsAccount && enabled !== accountEnabled) ||
+          (change && (network !== change.network ||
+            change.enabled !== (change.scope === "account" ? accountEnabled : enabled) ||
+            (change.accountRevision !== undefined && (!shared ||
+              (change.scope !== "account" && followsAccount !== (change.scope === "follow")))))))
         throw Error("Invalid transit policy");
-      status.textContent = !enabled
-        ? t("Off for this device", "本机未开启")
-        : result.connected === false
-          ? t("On. Waiting for a forwarding office to connect.", "本机已开启，正在等待转运邮局连接")
-          : t("On for this device", "本机已开启");
-      button.textContent = enabled ? t("Turn off forwarding", "关闭自动转运") : t("Enable forwarding", "开启自动转运");
-      button.onclick = () => void refresh({network,revision,enabled:!enabled});
+      const deviceState = followsAccount
+        ? t("This device follows the account", "本机跟随账号")
+        : enabled ? t("On for this device", "本机已单独开启") : t("Off for this device", "本机已单独关闭");
+      const accountState = accountEnabled ? t("Account default on", "账号默认开启") : t("Account default off", "账号默认关闭");
+      status.textContent = [
+        shared ? accountState : "",
+        deviceState,
+        enabled && result.connected === false ? t("Waiting for an office", "等待转运邮局连接") : "",
+      ].filter(Boolean).join(" · ");
+      const edit = (scope: Change["scope"], value: boolean) =>
+        void refresh({network,revision,enabled:value,scope,accountRevision: shared ? accountRevision : undefined});
+      if (shared) {
+        accountButton.textContent = accountEnabled ? t("Turn off for the account", "关闭账号默认转运") : t("Turn on for the account", "开启账号默认转运");
+        accountButton.onclick = () => edit("account", !accountEnabled);
+        accountButton.hidden = false;
+        if (!followsAccount) {
+          followButton.onclick = () => edit("follow", accountEnabled);
+          followButton.hidden = false;
+        }
+      }
+      deviceButton.textContent = enabled ? t("Turn off on this device", "仅关闭本机") : t("Turn on on this device", "仅开启本机");
+      deviceButton.onclick = () => edit("device", !enabled);
     } catch {
       if (!current()) return;
       status.textContent = t("Could not confirm the current setting.", "暂时无法确认当前设置");
-      button.textContent = t("Check again", "重新确认");
-      button.onclick = () => void refresh();
+      deviceButton.textContent = t("Check again", "重新确认");
+      deviceButton.onclick = () => void refresh();
     }
-    button.hidden = false;
+    deviceButton.hidden = false;
   }
   void refresh();
 };

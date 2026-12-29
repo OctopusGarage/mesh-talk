@@ -997,12 +997,24 @@ network connector rejects account inventories and device denials. It has no
 local account grant, private directory, presence or revocation authority.
 
 On a certified PWA device, open **Connection settings → Automatic forwarding**.
-The setting is off until the device signs a change for this network and the
-current policy revision. The account partition persists this device's choice.
-Other installations and explicit mailbox grants keep their own scope. The
-settings panel reads on expansion and rechecks a change with a signed request.
-A connected subscriber is evidence of a current inventory connection only.
-Clients without the capability continue to use existing routes.
+The default starts off. A certified device with current account access can
+sign an account default at this office for the named network. Existing and
+future certified devices inherit it unless they have an explicit choice.
+Earlier device settings remain explicit, including off. Use **Use account
+default** to resume inheritance. A scoped grant or bridge cannot set the
+default. Independent office authorities keep independent choices.
+
+The account partition resolves the effective scope at admission. Opening
+the panel and confirming a change each read it with a fresh device proof.
+No local preference cache or background poll participates. The signed
+directory packet uses `transit: 1` for reads and legacy device edits.
+Version 2 binds the network, desired boolean, scope (`account`, `device` or
+`follow`) and both account and device revisions. A stale change returns 409.
+An account change invalidates inherited routes and outstanding device proofs.
+Resuming inheritance with the same audience preserves only the current
+eligible generation. Revoking the default's signer suspends that default.
+Withdrawing account access closes all routes. A connected subscriber
+confirms a current inventory connection only.
 
 The public office retains a single copy of the envelope. A fresh certified
 deposit commits its eligibility and a coalesced notification ticket in the
@@ -1026,9 +1038,30 @@ poll is needed. Test with `PWA_TEST_UPSTREAM_DISCOVER=1 PWA_TEST_TRANSIT=1
 node scripts/validation/pwa-office-upstream.mjs` and the public custody suite.
 Keep the original v1 snapshot format. Network consent and projections are
 local to the authority and require a new opt-in after a v1 migration. This
-adapter does not yet carry a common original-age proof between HTTPS and
-native stores, synchronize the choice across devices, or replace the legacy
-account bridges.
+does not replace the legacy account bridges.
+
+#### Retain the earliest custody deadline
+
+Upgrade the public service before its connectors. Existing callers can
+keep the original read and deposit formats. An upgraded connector signs
+`page-v2:<cursor>` with `lifetime: 1` on reads. Each returned row includes the
+office's existing custody signature over principal, mailbox, event ID,
+cursor and absolute Unix milliseconds of expiry. Check the pinned signature,
+expiry and envelope before advancing the matching ingress checkpoint. A
+missing proof or unsupported server stops this exchange. Do not retry as
+an unqualified read. An upgraded bridge signs
+`until-v1:<expires>:<wire SHA-256>` on deposits and supplies `expires` in
+milliseconds. Verify that the returned receipt does not extend it.
+
+The receiver applies the earlier of its own limit and the signed deadline.
+A live duplicate keeps its cursor and can only shorten retention. The public
+limit remains seven days per event. Native v3 retains one origin per mailbox.
+Round down to seconds and subtract the existing native horizon to encode
+that deadline. An earlier origin shortens the whole mailbox, including later
+arrivals in that generation. A round trip drops at most the original
+subsecond fraction when no shorter local limit applies. Expired requests
+cannot start a fresh lease. This does not rewrite pre-upgrade copies or
+recall data already exported to a disconnected office.
 
 ### Discover account mailboxes from a native office
 
@@ -1819,8 +1852,8 @@ The profile stores opaque mail by
 account and mailbox in the relay's encrypted database. Identical mailbox and
 event IDs in another account have independent custody and cursor order.
 Each account admits at most 256 retained envelopes and 4 MiB of ciphertext.
-New envelopes receive seven-day retention. A duplicate preserves the original
-deadline and cursor. The existing relay maintenance owner wakes on new
+New envelopes receive up to seven days of retention. A duplicate preserves
+its cursor and cannot extend the [custody deadline](#retain-the-earliest-custody-deadline). The existing relay maintenance owner wakes on new
 custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)

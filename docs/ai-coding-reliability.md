@@ -2888,6 +2888,11 @@ including a second account with a working directory but no bridge, then
 verify both transfer directions and isolation after admission. Keep a
 recipient receipt as the only delivery evidence. See the
 [upstream fixture](../scripts/validation/pwa-office-upstream.mjs).
+For cross-protocol custody, compare the original signed expiry on both
+sides of a round trip. Reject a missing or changed deadline before advancing
+the local cursor. Exercise stale changes from a second installation and
+prove that changing a default cannot expose older deposits in the
+[custody suite](../services/public-post-office/custody.test.mjs).
 On a client, scope fallback to a verified target and a transient outage.
 The [phone fixture](../scripts/e2e-pwa-enrollment.mjs) must reject altered
 identity, denial and missing recipients even if earlier rows remain visible.

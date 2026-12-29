@@ -4394,6 +4394,11 @@ test("federated custody survives restart and fences prior policy and membership"
       bytes(phone.device, 32),
     ),
   );
+  const sibling = await generate();
+  sibling.certificate = await root.sign(
+    join(text("mesh-talk-device-cert-v1"),bytes(account,32),bytes(sibling.device,32)),
+  );
+  phone.certificate = certificate;
   const source = await officeModules();
   const bindings = {
     PWA_ORIGIN: "https://phone.test",
@@ -4434,20 +4439,21 @@ test("federated custody survives restart and fences prior policy and membership"
     return value;
   };
   const context = (sender, box) =>
-    sender === phone
-      ? { account, device: phone.device, certificate, mailbox: box }
+    sender.certificate
+      ? { account, device: sender.device, certificate: sender.certificate, mailbox: box }
       : { account: scope, device: sender.device, mailbox: box };
-  const request = async (sender, action, value, expected = 200) => {
+  const request = async (sender, action, value, expected = 200, age = {}) => {
     const b = context(sender, action === "presence-bridge" ? control : mailbox);
     const { nonce } = await post("challenge", b);
-    const payload =
+    let payload =
       action === "read"
-        ? "page-v1:0"
+        ? age.lifetime ? "page-v2:0" : "page-v1:0"
         : hex(
             await digest(
               action === "deposit" ? value : text(JSON.stringify(value)),
             ),
           );
+    if (age.expires) payload = "until-v1:" + age.expires + ":" + payload;
     const signature = await sender.sign(
       text(
         await officeRequestText(
@@ -4464,6 +4470,7 @@ test("federated custody survives restart and fences prior policy and membership"
       action,
       {
         ...b,
+        ...age,
         nonce,
         signature,
         ...(action === "read"
@@ -4531,6 +4538,18 @@ test("federated custody survives restart and fences prior policy and membership"
       (await request(phone, "deposit", current)).expires,
       accepted.expires,
     );
+    assert.equal(page.items[0].expires,undefined);
+    const [proof] = (await request(other,"read",null,200,{lifetime:1})).items;
+    assert.equal(proof.expires,accepted.expires);
+    assert.match(proof.signature,/^[0-9a-f]{128}$/);
+    const end = Date.now()+120_000;
+    const reverse = await envelope();
+    await request(phone,"deposit",reverse,403,{expires:end});
+    await request(other,"deposit",reverse,410,{expires:Date.now()-1});
+    const receipt = await request(other,"deposit",reverse,201,{expires:end});
+    assert.equal(receipt.expires,end);
+    assert.deepEqual(await request(other,"deposit",reverse,200,{expires:end+1}),receipt);
+    assert.equal((await request(other,"deposit",reverse,200,{expires:end-1})).expires,end-1);
     await consent(false, 1);
     await request(other, "read", null, 403);
     await consent(true, 2);
@@ -4538,7 +4557,60 @@ test("federated custody survives restart and fences prior policy and membership"
     const next = await request(other, "read");
     assert.equal(next.items.length, 1);
     assert.notEqual(next.items[0].id, accepted.id);
+    const state = sender => request(sender,"directory",{transit:1});
+    const change = (sender,scopeName,enabled,prior,status=200) =>
+      request(sender,"directory",{transit:2,scope:scopeName,network:scope,enabled,
+        accountRevision:prior.accountRevision,revision:prior.revision},status);
+    const first = await state(phone);
+    assert.equal(first.followsAccount,false);
+    const before = await state(sibling);
+    assert.equal(before.enabled,false);
+    const oldSibling = await envelope();
+    await request(sibling,"deposit",oldSibling,201);
+    const stale = context(sibling,mailbox);
+    const {nonce} = await post("challenge",stale);
+    const pending = await envelope();
+    const payload = await officeRequestText("deposit",account,sibling.device,mailbox,nonce,hex(await digest(pending)));
+    const signature = await sibling.sign(text(payload));
+    const on = await change(phone,"account",true,first);
+    await post("deposit",{...stale,nonce,signature,event:hex(pending)},403);
+    assert.equal(on.accountEnabled,true);
+    await change(sibling,"account",false,before,409);
+    await worker.dispose();
+    worker = start(other);
+    const inherited = await state(sibling);
+    assert.equal(inherited.followsAccount,true);
+    assert.equal(inherited.enabled,true);
+    assert.equal(inherited.accountRevision,on.accountRevision);
+    await request(sibling,"deposit",oldSibling);
+    const shared = await request(sibling,"deposit",await envelope(),201);
+    assert.deepEqual((await request(other,"read")).items.map(x=>x.id),[next.items[0].id,shared.id]);
+    const off = await change(sibling,"device",false,inherited);
+    assert.equal(off.followsAccount,false);
+    assert.equal(off.accountEnabled,true);
+    const stopped = await change(phone,"account",false,on);
+    assert.equal(stopped.enabled,true);
+    await change(phone,"account",true,stopped);
+    assert.equal((await state(sibling)).enabled,false);
+    await change(sibling,"follow",true,off,409);
+    const live = await change(sibling,"follow",true,await state(sibling));
+    assert.equal(live.followsAccount,true);
+    await request(sibling,"deposit",await envelope(),201);
+    const rows = (await request(other,"read")).items;
+    assert.equal(rows.length,2);
+    assert(!rows.some(row=>row.id===shared.id));
+    await change(phone,"follow",true,await state(phone));
+    assert.equal((await request(other,"read")).items.length,2);
+    const stop = await change(sibling,"account",false,await state(sibling));
+    assert.deepEqual((await inventory(other)).mailboxes,[]);
+    await change(phone,"account",true,await state(phone));
+    assert.equal((await state(sibling)).enabled,true);
+    assert.deepEqual((await inventory(other)).mailboxes,[]);
+    assert(!stop.enabled);
+    await request(sibling,"deposit",await envelope(),201);
+    assert.equal((await request(other,"read")).items.length,1);
     await post("revoke", { account, device: phone.device });
+    assert.equal((await state(sibling)).enabled,false);
     assert.deepEqual((await inventory(other)).mailboxes, []);
     await request(other, "read", null, 403);
   } finally {

@@ -19,6 +19,7 @@ export function admittedPartition(env, id) {
 export function setupTransit(sql) {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS transit_policy(device TEXT PRIMARY KEY,network TEXT,revision INTEGER);
+    CREATE TABLE IF NOT EXISTS transit_default(id INTEGER PRIMARY KEY CHECK(id=1),network TEXT,revision INTEGER,writer TEXT);
     CREATE TABLE IF NOT EXISTS transit_routes(device TEXT,mailbox TEXT,expires INTEGER,
       PRIMARY KEY(device,mailbox));
     CREATE TABLE IF NOT EXISTS transit_mail(cursor INTEGER PRIMARY KEY,device TEXT,revision INTEGER);
@@ -31,25 +32,68 @@ export function expireTransit(sql, now) {
   sql.exec("DELETE FROM transit_mail WHERE NOT EXISTS (SELECT 1 FROM mail WHERE mail.cursor=transit_mail.cursor)");
 }
 
+// Device rows from v1 remain explicit choices. A return to inheritance keeps
+// a revision fence so an old signed edit cannot become current again.
+const overrides = "SELECT device FROM transit_policy WHERE network IS NOT 'inherit'";
+function setDefault(sql, network, writer) {
+  const revision = sql.exec(`SELECT MAX(n) + 1 AS n FROM (
+    SELECT 0 n UNION ALL SELECT revision FROM transit_default
+    UNION ALL SELECT revision FROM transit_policy)`).one().n;
+  sql.exec("INSERT OR REPLACE INTO transit_default VALUES(1,?,?,?)",network,revision,writer);
+  sql.exec(`DELETE FROM transit_routes WHERE device NOT IN (${overrides})`);
+  // A request authorized before the change must never publish under wider consent.
+  sql.exec(`DELETE FROM challenge WHERE device NOT IN (${overrides})
+    AND device NOT IN (SELECT device FROM account_bridges)`);
+}
+
 // Retain the revision fence across withdrawal and subsequent re-admission.
 export function withdrawTransit(sql, device = null) {
-  sql.exec("UPDATE transit_policy SET network=NULL,revision=revision+1 WHERE network IS NOT NULL AND (? IS NULL OR device=?)",device,device);
+  if (sql.exec("SELECT 1 FROM transit_default WHERE network IS NOT NULL AND (? IS NULL OR writer=?)",device,device).toArray().length)
+    setDefault(sql,null,null);
+  sql.exec("UPDATE transit_policy SET network=NULL,revision=revision+1 WHERE network IS NOT NULL AND network!='inherit' AND (? IS NULL OR device=?)",device,device);
   sql.exec("DELETE FROM transit_routes WHERE ? IS NULL OR device=?",device,device);
 }
 
+export function transitState(sql, device, network) {
+  const choice = sql.exec("SELECT network,revision FROM transit_policy WHERE device=?",device).toArray()[0];
+  const account = sql.exec("SELECT network,revision FROM transit_default").toArray()[0];
+  const followsAccount = !choice || choice.network === "inherit";
+  const accountRevision = account?.revision ?? 0;
+  const accountEnabled = account?.network === network;
+  return {network,accountRevision,accountEnabled,followsAccount,
+    revision: Math.max(choice?.revision ?? 0, followsAccount ? accountRevision : 0),
+    enabled: followsAccount ? accountEnabled : choice.network === network};
+}
+
 export function policy(sql, b, item, network) {
-  const prior = sql.exec("SELECT network,revision FROM transit_policy WHERE device=?",b.device).toArray()[0];
-  const state = {network, revision: prior?.revision ?? 0, enabled: prior?.network === network};
-  if (item.enabled === undefined) return [200,state];
-  if (typeof item.enabled !== "boolean" || item.network !== network) return [403,{}];
-  if (item.revision !== state.revision) return [409,{}];
-  if (item.enabled === state.enabled) return [200,state];
-  if (!prior && sql.exec("SELECT COUNT(*) AS n FROM transit_policy").one().n >= 256) return [507,{}];
-  sql.exec("DELETE FROM transit_routes WHERE device=?",b.device);
-  sql.exec("DELETE FROM challenge WHERE device=?",b.device);
-  sql.exec("INSERT OR REPLACE INTO transit_policy VALUES(?,?,?)",
-    b.device,item.enabled ? network : null,state.revision+1);
-  return [200,{...state,revision:state.revision+1,enabled:item.enabled}];
+  const state = transitState(sql,b.device,network);
+  const scope = item.transit === 1 ? "device" : item.scope;
+  if (item.enabled === undefined && item.transit === 1) return [200,state];
+  if (!["device","account","follow"].includes(scope) ||
+      typeof item.enabled !== "boolean" || item.network !== network) return [403,{}];
+  if (item.revision !== state.revision ||
+      (item.transit === 2 && item.accountRevision !== state.accountRevision)) return [409,{}];
+  if (scope === "account") {
+    if (item.enabled !== state.accountEnabled)
+      setDefault(sql,item.enabled ? network : null,b.device);
+  } else {
+    const follow = scope === "follow";
+    if (follow && item.enabled !== state.accountEnabled) return [409,{}];
+    if (follow === state.followsAccount && item.enabled === state.enabled) return [200,state];
+    if (sql.exec("SELECT COUNT(*) AS n FROM transit_policy WHERE device!=?",b.device).one().n >= 256)
+      return [507,{}];
+    const revision = Math.max(state.revision,state.accountRevision) + 1;
+    sql.exec("DELETE FROM challenge WHERE device=?",b.device);
+    // Preserve only the current generation when the effective audience did
+    // not change. Never relabel an older generation or a private deposit.
+    if (item.enabled && state.enabled)
+      sql.exec("UPDATE transit_mail SET revision=? WHERE device=? AND revision=?",revision,b.device,state.revision);
+    else
+      sql.exec("DELETE FROM transit_routes WHERE device=?",b.device);
+    sql.exec("INSERT OR REPLACE INTO transit_policy VALUES(?,?,?)",
+      b.device,follow ? "inherit" : item.enabled ? network : null,revision);
+  }
+  return [200,transitState(sql,b.device,network)];
 }
 
 // Reserve bounded shares of the 256-entry native inventory. Never accept
@@ -65,8 +109,8 @@ export function transitCapacity(sql,b,network) {
 // Capture eligibility only at the first custody commit. Reuse of a historic
 // event, a newer permission or a different device cannot promote old rows.
 export function publishTransit(sql, b, network, expires, cursor) {
-  const consent = sql.exec("SELECT revision FROM transit_policy WHERE device=? AND network=?",b.device,network.id).toArray()[0];
-  if (!consent) return false;
+  const consent = transitState(sql,b.device,network.id);
+  if (!consent.enabled) return false;
   const prior = sql.exec("SELECT expires FROM transit_routes WHERE device=? AND mailbox=?",b.device,b.mailbox).toArray()[0];
   if (!cursor && prior && prior.expires > expires - 3600000) return false;
   if (!cursor && !prior && !transitCapacity(sql,b,network)) return false;
@@ -75,8 +119,10 @@ export function publishTransit(sql, b, network, expires, cursor) {
   return !!cursor || !prior || prior.expires <= Date.now();
 }
 
-const active = ` FROM transit_routes r JOIN transit_policy p USING(device)
-  WHERE p.network=? AND r.expires>? AND EXISTS(SELECT 1 FROM account_access)
+const follows = "(p.device IS NULL OR p.network='inherit')";
+const active = ` FROM transit_routes r LEFT JOIN transit_policy p USING(device)
+  LEFT JOIN transit_default a ON a.id=1
+  WHERE (CASE WHEN ${follows} THEN a.network ELSE p.network END)=? AND r.expires>? AND EXISTS(SELECT 1 FROM account_access)
   AND NOT EXISTS(SELECT 1 FROM revoked WHERE device=r.device)
   AND NOT EXISTS(SELECT 1 FROM account_bridges WHERE device=r.device)
   AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.device=r.device AND g.mailbox=r.mailbox)
@@ -90,14 +136,11 @@ export function transitRoutes(sql,network,mailbox) {
 }
 
 export function transitRows(sql,network,b,limit) {
-  return sql.exec(`SELECT m.cursor,m.id,m.wire FROM mail m
-    JOIN transit_mail t ON t.cursor=m.cursor JOIN transit_policy p ON p.device=t.device AND p.revision=t.revision
-    JOIN transit_routes r ON r.device=p.device AND r.mailbox=m.mailbox
-    WHERE m.mailbox=? AND m.cursor>? AND p.network=? AND r.expires>?
-    AND NOT EXISTS(SELECT 1 FROM revoked WHERE device=p.device)
-    AND NOT EXISTS(SELECT 1 FROM account_bridges WHERE device=p.device)
-    AND NOT EXISTS(SELECT 1 FROM grants g WHERE g.device=p.device AND g.mailbox=m.mailbox)
-    AND NOT EXISTS(SELECT 1 FROM bridges g WHERE g.device=p.device AND g.mailbox=m.mailbox)
+  return sql.exec(`SELECT m.cursor,m.id,m.wire,m.expires FROM mail m
+    JOIN transit_mail t ON t.cursor=m.cursor
+    WHERE m.mailbox=? AND m.cursor>? AND EXISTS(SELECT 1 ${active}
+      AND r.device=t.device AND r.mailbox=m.mailbox
+      AND t.revision=CASE WHEN ${follows} THEN MAX(IFNULL(p.revision,0),a.revision) ELSE p.revision END)
     ORDER BY m.cursor LIMIT ?`,b.mailbox,b.after,network,Date.now(),limit);
 }
 

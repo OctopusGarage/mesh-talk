@@ -50,6 +50,8 @@ pub struct MailItem {
     pub id: String,
     pub cursor: i64,
     pub event: String,
+    pub expires: Option<i64>,
+    pub signature: Option<String>,
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -382,7 +384,7 @@ impl MailPage {
         self,
         mailbox: &[u8; 32],
         mut cursor: i64,
-        mut commit: impl FnMut(&Event, i64, i64) -> io::Result<bool>,
+        mut commit: impl FnMut(&Event, i64, &MailItem) -> io::Result<bool>,
     ) -> io::Result<i64> {
         if !(0..=MAX_CURSOR).contains(&cursor) {
             return Err(invalid("invalid mailbox cursor"));
@@ -392,7 +394,8 @@ impl MailPage {
             if item.cursor <= cursor || item.cursor > MAX_CURSOR || item.event.len() > 131_038 {
                 return Err(invalid("invalid upstream mailbox item"));
             }
-            let wire = hex::decode(item.event).map_err(|_| invalid("invalid upstream envelope"))?;
+            let wire =
+                hex::decode(&item.event).map_err(|_| invalid("invalid upstream envelope"))?;
             let size = wire.len() as u32;
             if !browser_mail_page_allows(index as u32, bytes, size)
                 || wire.get(..32) != Some(fixed_hex::<32>(&item.id)?.as_slice())
@@ -406,7 +409,7 @@ impl MailPage {
                 .deserialize(&wire)
                 .map_err(|_| invalid("invalid upstream event"))?;
 
-            if !commit(&event, cursor, item.cursor)? {
+            if !commit(&event, cursor, &item)? {
                 break;
             }
             cursor = item.cursor;
@@ -590,13 +593,13 @@ impl<'a> DeviceMailbox<'a> {
         let cursor = page.visit(
             self.mailbox.id().as_bytes(),
             after,
-            |outer, previous, next| {
+            |outer, previous, item| {
                 (self.authorize)()?;
                 let inner = self
                     .mailbox
                     .open(outer)
                     .map_err(|_| invalid("invalid device envelope"))?;
-                commit(inner, previous, next)?;
+                commit(inner, previous, item.cursor)?;
                 Ok(true)
             },
         )?;

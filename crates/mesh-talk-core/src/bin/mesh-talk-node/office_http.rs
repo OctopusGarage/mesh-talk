@@ -926,6 +926,24 @@ async fn handle(
     } else {
         0
     };
+    let with_expiry = body.get("lifetime").is_some();
+    if with_expiry && (action != "read" || body["lifetime"] != 1 || !office.bridge_allowed(&scope))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let deadline = if action == "deposit" && body.get("expires").is_some() {
+        if !office.bridge_allowed(&scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Some(
+            body["expires"]
+                .as_i64()
+                .filter(|v| (1..=9_007_199_254_740_991).contains(v))
+                .ok_or(StatusCode::BAD_REQUEST)?,
+        )
+    } else {
+        None
+    };
     let payload = if matches!(
         action.as_str(),
         "presence" | "presence-bridge" | "directory" | "events" | "live" | "mobile"
@@ -935,10 +953,18 @@ async fn handle(
         if body.get("batch").is_some() || after > 9_007_199_254_740_991 {
             return Err(StatusCode::BAD_REQUEST);
         }
-        format!("page-v1:{after}")
+        if with_expiry {
+            format!("page-v2:{after}")
+        } else {
+            format!("page-v1:{after}")
+        }
     } else {
         wire.as_ref()
             .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)))
+    };
+    let payload = match deadline {
+        Some(end) => format!("until-v1:{end}:{payload}"),
+        None => payload,
     };
     let nonce = field(&body, "nonce")?;
     let sig = decode::<64>(field(&body, "signature")?)?;
@@ -1128,9 +1154,11 @@ async fn handle(
         loop {
             let source = office.clone();
             let query = scope.clone();
-            let page = tokio::task::spawn_blocking(move || source.exchange(query, None, after))
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+            let page = tokio::task::spawn_blocking(move || {
+                source.exchange(query, None, after, false, None)
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
             if office.accounts.revoked(&scope) {
                 return Err(StatusCode::FORBIDDEN);
             }
@@ -1148,7 +1176,7 @@ async fn handle(
             changes.borrow_and_update();
         }
     }
-    tokio::task::spawn_blocking(move || office.exchange(scope, wire, after))
+    tokio::task::spawn_blocking(move || office.exchange(scope, wire, after, with_expiry, deadline))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
@@ -1613,6 +1641,8 @@ impl Office {
         scope: &Scope,
         wire: Option<Vec<u8>>,
         after: i64,
+        with_expiry: bool,
+        deadline: Option<i64>,
     ) -> Result<Json<Value>, StatusCode> {
         let account = decode::<32>(&scope.account)?;
         let mailbox = decode::<32>(&scope.mailbox)?;
@@ -1631,7 +1661,7 @@ impl Office {
         };
         if let Some(wire) = wire {
             let (cursor, expires, change) = custody
-                .deposit(&account, &mailbox, &wire, access)
+                .deposit_until(&account, &mailbox, &wire, access, deadline)
                 .map_err(public_rejection)?;
             if let Some(change) = change {
                 let (kind, account_route) = match change {
@@ -1645,7 +1675,7 @@ impl Office {
         let page = custody
             .read_page(&account, &mailbox, after, access, &decode(&scope.device)?)
             .map_err(public_rejection)?;
-        Ok(mail_page_response(page))
+        Ok(self.mail_page_response(scope, page, with_expiry))
     }
 
     fn receipt(&self, scope: &Scope, id: &str, cursor: i64, expires: u64) -> Json<Value> {
@@ -1667,6 +1697,8 @@ impl Office {
         scope: Scope,
         wire: Option<Vec<u8>>,
         after: i64,
+        with_expiry: bool,
+        deadline: Option<i64>,
     ) -> Result<Json<Value>, StatusCode> {
         // The lock order is denial writer, current grants, then storage. A
         // bridge may have lost authority after a certified phone signed.
@@ -1675,7 +1707,7 @@ impl Office {
             return Err(StatusCode::FORBIDDEN);
         }
         if let Some(custody) = &self.public_custody {
-            return self.public_exchange(custody, &scope, wire, after);
+            return self.public_exchange(custody, &scope, wire, after, with_expiry, deadline);
         }
         let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
         let mut store = self.store.clone();
@@ -1690,7 +1722,13 @@ impl Office {
                 return Err(StatusCode::FORBIDDEN);
             }
             let event_id = event.id;
-            store.ingest(event).map_err(custody_rejection)?;
+            if let Some(end) = deadline {
+                store
+                    .ingest_bridge(&event, end as u64)
+                    .map_err(custody_rejection)?;
+            } else {
+                store.ingest(event).map_err(custody_rejection)?;
+            }
             let (cursor, expires) = store
                 .browser_mail_receipt(&conversation, &event_id)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -1700,24 +1738,32 @@ impl Office {
             let page = store
                 .browser_mail_page(&conversation, after)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            Ok(mail_page_response(page))
+            Ok(self.mail_page_response(&scope, page, with_expiry))
         }
     }
-}
 
-fn mail_page_response(page: BrowserMailPage) -> Json<Value> {
-    let items = page
-        .items
-        .into_iter()
-        .map(|item| {
-            json!({
-                "id": hex::encode(item.id),
-                "cursor": item.cursor,
-                "event": hex::encode(item.wire),
+    fn mail_page_response(
+        &self,
+        scope: &Scope,
+        page: BrowserMailPage,
+        with_expiry: bool,
+    ) -> Json<Value> {
+        let items = page
+            .items
+            .into_iter()
+            .map(|item| {
+                let id = hex::encode(item.id);
+                let mut row = if with_expiry {
+                    self.receipt(scope, &id, item.cursor, item.expires_ms).0
+                } else {
+                    json!({"id": id,"cursor": item.cursor})
+                };
+                row["event"] = json!(hex::encode(item.wire));
+                row
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({ "items": items, "more": page.more }))
+            .collect::<Vec<_>>();
+        Json(json!({ "items": items, "more": page.more }))
+    }
 }
 
 fn public_rejection(error: LogError) -> StatusCode {

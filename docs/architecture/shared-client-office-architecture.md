@@ -178,10 +178,12 @@ the operations exercised by its endpoints.
 ## Proposed authorization for federated delivery
 
 **Implemented boundary.** [Trusted network forwarding](../network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
-supports a device-signed opt-in at the admitting public office, scoped
-inventory, member replacement and reverse custody. Each installation still
-chooses its own scope. Account-wide policy replication, original-age transfer
-across transports and retirement of the compatibility path remain open.
+supports a signed account default at the admitting public office, explicit
+device exceptions, scoped inventory, member replacement and reverse custody.
+The account partition is the authority for devices using that network.
+Upgraded HTTPS and native connectors carry the [earliest custody deadline](../network/post-office-federation.md#retain-the-earliest-custody-deadline).
+Legacy grants remain independent. There is no implicit replication of
+consent to another trust authority.
 
 **Target.** Approve a device once and choose a delivery
 scope once per account. Any reachable, admitted office can take a sealed
@@ -214,7 +216,7 @@ mail transfer. Keep this compatibility path available during migration.
 | Install and unlock | The installation protects its keys locally. HTTPS, LAN trust roots, allowed web origins and passkeys have separate checks. | None of these creates an account device or federation member. Development and release origins keep separate keys. |
 | Enroll or withdraw a device | The account owner certifies each device and records signed grants and withdrawals in the replicated private directory. | A phone keeps its own keys. A grant to send cannot certify devices, issue network memberships or control a desktop. |
 | Use an office | The operator admits the account under quota. A certified, current device proves its identity and operation scope to the selected office. | An office may deny local service. Account membership and an active network connection confer no general administration rights. |
-| Choose delivery scope | The account's signed policy names local only, specific identities, or an approved federation and its authority. Replicate this choice privately to enrolled devices. | An explicit device or conversation restriction can narrow it. Preserve physical-LAN-only and restricted mailbox policies. |
+| Choose delivery scope | An enrolled device signs the account default for an admitted network. Devices resolve the current choice at the authorizing office. | Independent device settings survive changes to the default. Preserve physical-LAN-only and restricted mailbox policies. |
 | Forward an envelope | Each office authenticates its neighbor and checks current membership, network, allowed direction, scope, expiry and quota. | Only approved opaque mail and its delivery receipts participate. A neighbor receives no account credential, private directory, subscription, raw address book or account inventory. |
 | Find people | The publisher's visibility policy controls public announcements. Private presence requires an audience grant. | Online never authorizes a read or retargets an encrypted conversation. A withheld observation leaves status unknown. |
 | Sync private data | The signed account directory and feature grants authorize each writer, reader and withdrawal. | Remarks, avatars, sent history and settings keep their existing encryption, writer and conflict rules. Public contact names never replace private remarks. |

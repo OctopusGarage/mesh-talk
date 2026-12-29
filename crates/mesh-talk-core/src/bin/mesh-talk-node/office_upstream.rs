@@ -324,13 +324,15 @@ impl Remote {
         mailbox: &str,
         action: &'static str,
         payload: &str,
-        (field, value): (&str, Value),
+        fields: Value,
         active: &mut Option<MailSocket>,
         authorize: impl Fn() -> io::Result<()> + Sync,
     ) -> io::Result<Value> {
         authorize()?;
         let mut body = self.proof(mailbox, action, payload).await?;
-        body[field] = value.clone();
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
         authorize()?;
         let result = match active {
             Some(socket) => socket.request(action, &body, None).await,
@@ -350,7 +352,9 @@ impl Remote {
                 // exact ID over HTTPS with a fresh proof.
                 authorize()?;
                 body = self.proof(mailbox, action, payload).await?;
-                body[field] = value;
+                body.as_object_mut()
+                    .unwrap()
+                    .extend(fields.as_object().unwrap().clone());
             }
             Err(error) => {
                 if error.kind() == io::ErrorKind::InvalidData {
@@ -513,8 +517,8 @@ impl OfficeUpstream {
                 .signed_request(
                     &self.mailbox,
                     "read",
-                    &format!("page-v1:{cursor}"),
-                    ("after", json!(cursor)),
+                    &format!("page-v2:{cursor}"),
+                    json!({"after":cursor, "lifetime":1}),
                     socket,
                     || self.check_mail_authority(),
                 )
@@ -523,13 +527,15 @@ impl OfficeUpstream {
     }
 
     fn import(&self, cursor: i64, page: MailPage, stop: watch::Receiver<bool>) -> io::Result<i64> {
-        page.visit(&self.mailbox_id, cursor, |event, previous, next| {
+        page.visit(&self.mailbox_id, cursor, |event, previous, item| {
             if *stop.borrow() {
                 return Ok(false);
             }
+            let proof = json!({"id":item.id,"cursor":item.cursor,"expires":item.expires,"signature":item.signature});
+            let expires = self.remote.http.verify_receipt(&self.remote.account,&self.mailbox,event.id.as_bytes(),&proof)?;
             self.with_mail_authority(|| {
                 self.store
-                    .import_office_mail(&self.progress, event, previous, next)
+                    .import_office_mail(&self.progress, event, previous, item.cursor, expires as u64)
                     .map_err(io::Error::other)
             })?;
             Ok(true)
@@ -574,6 +580,7 @@ impl OfficeUpstream {
         &self,
         id: &[u8; 32],
         wire: &[u8],
+        expires_ms: u64,
         socket: &mut Option<MailSocket>,
     ) -> io::Result<()> {
         let receipt = self
@@ -581,15 +588,22 @@ impl OfficeUpstream {
             .signed_request(
                 &self.mailbox,
                 "deposit",
-                &hex::encode(Sha256::digest(wire)),
-                ("event", json!(hex::encode(wire))),
+                &format!(
+                    "until-v1:{expires_ms}:{}",
+                    hex::encode(Sha256::digest(wire))
+                ),
+                json!({"event":hex::encode(wire),"expires":expires_ms}),
                 socket,
                 || self.check_mail_authority(),
             )
             .await?;
-        self.remote
-            .http
-            .verify_receipt(&self.remote.account, &self.mailbox, id, &receipt)?;
+        let end =
+            self.remote
+                .http
+                .verify_receipt(&self.remote.account, &self.mailbox, id, &receipt)?;
+        if end as u64 > expires_ms {
+            return Err(invalid("upstream extended custody"));
+        }
         Ok(())
     }
 
@@ -626,7 +640,7 @@ impl OfficeUpstream {
                 tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
-                    result = self.deposit(&item.id, &item.wire, socket) => result?,
+                    result = self.deposit(&item.id, &item.wire, item.expires_ms, socket) => result?,
                 }
             }
             let upstream = Arc::clone(self);
@@ -867,11 +881,19 @@ mod tests {
         };
         let first = packet(1);
         let second = packet(2);
+        let office = DeviceIdentity::generate();
+        let key = office.public().ed25519_pub;
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            * 1000
+            + 86_400_123;
         fs::write(
             &settings,
             json!({
                 "url": "https://office.example/",
-                "key": hex::encode([11; 32]),
+                "key": hex::encode(key),
                 "account": hex::encode([12; 32]),
                 "mailbox": hex::encode(first.conversation_id.as_bytes()),
                 "publish": true,
@@ -897,14 +919,43 @@ mod tests {
             };
             upstream
         };
-        let make_item = |cursor, event: &Event| MailItem {
-            cursor,
-            id: event.id.to_hex(),
-            event: hex::encode(bincode::serialize(event).unwrap()),
+        let make_item = |cursor: i64, event: &Event| {
+            let id = event.id.to_hex();
+            let proof = mesh_talk_protocol::mailbox::browser::custody_text(
+                &hex::encode([12; 32]),
+                &hex::encode(event.conversation_id.as_bytes()),
+                &id,
+                &cursor.to_string(),
+                &expires.to_string(),
+            );
+            MailItem {
+                cursor,
+                id,
+                expires: Some(expires as i64),
+                signature: Some(hex::encode(office.sign(proof.as_bytes()))),
+                event: hex::encode(bincode::serialize(event).unwrap()),
+            }
         };
         let (_stop, rx) = watch::channel(false);
         let upstream = open();
         assert_eq!(upstream.progress.cursor().unwrap(), 0);
+        for expiry in [None, Some(expires as i64 + 1)] {
+            let mut forged = make_item(1, &first);
+            forged.expires = expiry;
+            assert!(
+                upstream
+                    .import(
+                        0,
+                        MailPage {
+                            items: vec![forged],
+                            more: false
+                        },
+                        rx.clone()
+                    )
+                    .is_err()
+            );
+            assert_eq!(upstream.progress.cursor().unwrap(), 0);
+        }
         let mut malformed = make_item(2, &second);
         malformed.id = "00".repeat(32);
         let first_page = MailPage {
@@ -930,7 +981,7 @@ mod tests {
         );
         let registry = upstream
             .store
-            .office_ingress([11; 32], [12; 32], account::CONTROL)
+            .office_ingress(key, [12; 32], account::CONTROL)
             .unwrap();
         registry
             .reconcile_inventory(&[*first.conversation_id.as_bytes()])
@@ -1002,5 +1053,25 @@ mod tests {
             .unwrap();
         assert_eq!(retained.items.len(), 2);
         assert_eq!(retained.items[1].id, *second.id.as_bytes());
+        assert!(
+            retained
+                .items
+                .iter()
+                .all(|item| item.expires_ms == expires / 1000 * 1000)
+        );
+        let earlier = expires - 60_000;
+        upstream.store.ingest_bridge(&second, earlier).unwrap();
+        upstream.store.ingest_bridge(&second, expires).unwrap();
+        assert!(upstream.store.ingest_bridge(&second, 1).is_err());
+        let page = upstream
+            .store
+            .browser_mail_page(&first.conversation_id, 0)
+            .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(
+            page.items
+                .iter()
+                .all(|item| item.expires_ms == earlier / 1000 * 1000)
+        );
     }
 }

@@ -841,12 +841,15 @@
         <details id="transit" hidden>
           <summary data-zh="自动转运">Automatic forwarding</summary>
           <p id="transit-host" dir="auto"></p>
-          <p data-zh="允许这个网络现有和以后加入的受信邮局转运本机新投递的加密信件和回执。邮局能看到信箱标识、时间和大小。关闭后保留原有邮局授权。">
+          <p data-zh="当前和以后加入这个网络的受信邮局可以转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。账号默认设置适用于现有和新加入的认证设备，单独设置的设备除外。关闭后保留原有邮局授权。">
             Current and future trusted offices in this network can forward new encrypted mail
-            and receipts from this device. They can see mailbox IDs, times and sizes.
+            and receipts. They can see mailbox IDs, times and sizes. The account default
+            applies to current and new certified devices unless set separately.
             Turning this off keeps existing office permissions.
           </p>
           <p id="transit-status" role="status"></p>
+          <button type="button" id="transit-account" hidden></button>
+          <button type="button" id="transit-follow" data-zh="本机跟随账号" hidden>Use account default</button>
           <button type="button" id="transit-change" hidden></button>
         </details>
         <button

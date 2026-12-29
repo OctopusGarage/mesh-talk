@@ -3,6 +3,18 @@ pub use super::storage::role::network::{
     IndexedRelayExportCursor, IndexedRelayHaveCursor, IndexedRelayView,
 };
 use super::storage::role::{IndexedRelayState, RelayAdmission};
+
+/// Native v3 carries whole-second mailbox origins. Round down once and use
+/// the earliest admitted origin, including corrections on signed duplicates.
+pub(super) fn custody_origin(expires_ms: u64, now: u64) -> Result<u64, LogError> {
+    let deadline = expires_ms / 1000;
+    if deadline <= now {
+        return Err(LogError::RelayMailboxUnavailable);
+    }
+    Ok(deadline
+        .saturating_sub(super::MAX_RELAY_AGE.as_secs())
+        .min(now))
+}
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId, LogError,
@@ -135,9 +147,17 @@ impl IndexedPostOffice {
         event: &Event,
         previous: i64,
         cursor: i64,
+        expires_ms: u64,
     ) -> Result<(), LogError> {
         self.state
-            .record_upstream(upstream, event, previous, cursor)
+            .record_upstream(upstream, event, previous, cursor, expires_ms)
+    }
+
+    /// Accept a bridge's signed deposit under the same retention rule as an upstream read.
+    pub fn ingest_bridge(&self, event: &Event, expires_ms: u64) -> Result<AppendOutcome, LogError> {
+        let now = super::network::unix_now();
+        self.state
+            .record(event, now, Some(custody_origin(expires_ms, now)?))
     }
 
     /// Process-local hint for outbound preparation waiters. Every exchange

@@ -19,7 +19,10 @@ long-term records.
 uses a distinct operator-pinned inventory. Only new eligible commits enter
 the projection under a device's signed policy revision. Keep original custody
 in the account partition. A relay key cannot enumerate private account data
-or change a grant. Legacy account connectors remain independently scoped.
+or change a grant. Share one signed default per account at that authority
+and preserve explicit device choices. Carry the [earliest expiry](network/post-office-federation.md#retain-the-earliest-custody-deadline)
+across upgraded connectors using the existing receipt and v3 retention
+origin. Legacy account connectors remain independently scoped.
 
 ## Consume group metadata in the current recovery turn
 

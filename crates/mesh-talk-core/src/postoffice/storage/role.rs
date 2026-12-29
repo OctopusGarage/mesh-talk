@@ -379,6 +379,7 @@ impl IndexedRelayState {
         event: &Event,
         previous: i64,
         cursor: i64,
+        expires_ms: u64,
     ) -> Result<(), LogError> {
         if !upstream.matches(&self.profile, event.conversation_id.as_bytes()) {
             return Err(LogError::StaleCursor);
@@ -388,7 +389,8 @@ impl IndexedRelayState {
             // The policy owner may commit housekeeping on a stale cursor.
             // Check it before accepting mail under the same write transaction.
             upstream.validate_import_on(c, previous, cursor)?;
-            let outcome = self.record_on(c, cutoff, event, now, None)?;
+            let origin = super::super::indexed::custody_origin(expires_ms, now)?;
+            let outcome = self.record_on(c, cutoff, event, now, Some(origin))?;
             if self
                 .eligible_on(c, &event.conversation_id, cutoff)?
                 .is_none()

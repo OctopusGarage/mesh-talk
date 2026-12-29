@@ -50,9 +50,13 @@ impl IndexedRelayState {
         let now = crate::postoffice::network::unix_now();
         self.session_transaction(now, None, |connection, cutoff| {
             let mut page = BrowserMailPage::default();
-            if self.eligible_on(connection, scope, cutoff)?.is_none() {
+            let Some(mailbox) = self.eligible_on(connection, scope, cutoff)? else {
                 return Ok(page);
-            }
+            };
+            let expires_ms = mailbox
+                .first_seen
+                .saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs())
+                .saturating_mul(1000);
             let mut statement = connection.prepare_cached(
                 "SELECT commit_ordinal,id FROM retained_events INDEXED BY retained_events_commit
                  WHERE domain=?1 AND conversation=?2 AND commit_ordinal>=?3
@@ -76,7 +80,7 @@ impl IndexedRelayState {
                 let next = ordinal
                     .checked_add(1)
                     .ok_or(LogError::RepositoryCounterExhausted)?;
-                if !page.append(*id.as_bytes(), next, wire) {
+                if !page.append(*id.as_bytes(), next, wire, expires_ms) {
                     break;
                 }
             }

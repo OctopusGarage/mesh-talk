@@ -95,6 +95,17 @@ impl PublicCustody {
         wire: &[u8],
         access: Access,
     ) -> Result<(i64, u64, Option<DepositChange>), LogError> {
+        self.deposit_until(account, mailbox, wire, access, None)
+    }
+
+    pub fn deposit_until(
+        &self,
+        account: &[u8; 32],
+        mailbox: &[u8; 32],
+        wire: &[u8],
+        access: Access,
+        deadline: Option<i64>,
+    ) -> Result<(i64, u64, Option<DepositChange>), LogError> {
         if !verify_envelope(wire, mailbox) {
             return Err(LogError::AdmissionRejected(
                 "invalid public custody envelope".into(),
@@ -104,6 +115,9 @@ impl PublicCustody {
         let (cursor, expires, appended, route, queued) =
             self.profile.database().transaction(|db| {
                 let now = sql_timestamp(super::plain_custody::unix_ms())?;
+                if deadline.is_some_and(|end| end <= now) {
+                    return Err(LogError::RelayMailboxUnavailable);
+                }
                 let route = routes::authorize(db, account, mailbox, access, now)?;
                 let existing = db
                     .prepare_cached(
@@ -127,7 +141,14 @@ impl PublicCustody {
                 if let Some((cursor, expires)) =
                     existing.filter(|_| decide(None, None) == PublicDeposit::Reuse)
                 {
-                    return Ok((cursor, expires, false, route, false));
+                    let end = expires.min(deadline.unwrap_or(expires));
+                    if end < expires {
+                        db.execute(
+                            "UPDATE public_custody_mail SET expires=?3 WHERE account=?1 AND id=?2",
+                            params![account.as_slice(), id, end],
+                        )?;
+                    }
+                    return Ok((cursor, end, false, route, false));
                 }
                 let (rows, bytes): (u32, u32) = db
                     .prepare_cached(
@@ -161,7 +182,8 @@ impl PublicCustody {
                     .ok_or(LogError::RepositoryCounterExhausted)?;
                 let expires = now
                     .checked_add(RETENTION_MS)
-                    .ok_or(LogError::ClockExhausted)?;
+                    .ok_or(LogError::ClockExhausted)?
+                    .min(deadline.unwrap_or(i64::MAX));
                 db.prepare_cached(
                     "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
                  VALUES(?1,?2,?3,?4,?5,?6)",
@@ -216,7 +238,7 @@ impl PublicCustody {
                 routes::authorize(db, account, mailbox, access, now)?;
             }
             let mut statement = db.prepare_cached(
-                "SELECT id,cursor,wire FROM public_custody_mail
+                "SELECT id,cursor,wire,expires FROM public_custody_mail
                  WHERE account=?1 AND mailbox=?2 AND cursor>?3 AND expires>?4
                  ORDER BY cursor LIMIT ?5",
             )?;
@@ -232,7 +254,7 @@ impl PublicCustody {
                 let id = row.get(0)?;
                 let cursor = row.get(1)?;
                 let wire: Vec<u8> = row.get(2)?;
-                if !page.append(id, cursor, wire) {
+                if !page.append(id, cursor, wire, row.get(3)?) {
                     break;
                 }
             }

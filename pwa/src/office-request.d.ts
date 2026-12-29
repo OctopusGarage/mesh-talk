@@ -108,7 +108,7 @@ export function mailRequest(
   mailbox: string,
   action: "directory",
   packet: string,
-): Promise<{ revision: number; data?: string; network?: string; enabled?: boolean; connected?: boolean }>;
+): Promise<{ revision: number; data?: string; network?: string; enabled?: boolean; connected?: boolean; accountEnabled?: boolean; accountRevision?: number; followsAccount?: boolean }>;
 export interface CustodyReceipt {
   id: string;
   cursor: number;
