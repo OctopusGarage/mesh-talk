@@ -3857,7 +3857,11 @@ async fn control_history_budget_waits_before_reconnecting_for_the_unfinished_pag
 async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs() {
     use crate::node::session::{SessionError, durable_have_response_for_test};
 
-    let (_directory, node, remote, conversation, _) = cold_history(0);
+    let (_directory, mut node, remote, conversation, _) = cold_history(0);
+    std::sync::Arc::get_mut(&mut node)
+        .unwrap()
+        .order_work_observation =
+        Some(crate::node::work_observation::OrderWorkObserver::for_test());
     let peer = remote.public();
     let event = Event::new(
         &node.identity,
@@ -3951,6 +3955,17 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
             tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         }
     }
+    // Each office saw a revoked probe followed by a retry and two
+    // confirmed parts. Sharing the same federated wrappers is not a resend.
+    assert_eq!(
+        node.order_work_observation
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .replay_counts(),
+        (6, 2, 4, 0)
+    );
 }
 
 #[tokio::test(start_paused = true)]

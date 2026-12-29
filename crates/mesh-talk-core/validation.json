@@ -5062,7 +5062,7 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
-            "name": "Completed history publication skips only acknowledged ranks within the qualified order and relay floors. At most 64 runs survive gaps. Newly eligible rows and explicit custody requests retain their checks.",
+            "name": "Opt-in group replay tracing distinguishes repeated probe admissions from repeated confirmed part uploads under the same relay, mailbox and wrapper. Completed history publication skips only acknowledged ranks within the qualified order and relay floors. At most 64 runs survive gaps. Newly eligible rows and explicit custody requests retain their checks.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

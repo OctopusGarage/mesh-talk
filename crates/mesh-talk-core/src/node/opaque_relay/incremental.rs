@@ -1,7 +1,7 @@
 //! Bounded mailbox replication. Cursors record transport progress, never delivery.
 use super::*;
 use crate::eventlog::Author;
-use crate::node::work_observation::{RetainedOrigin, reason};
+use crate::node::work_observation::{CustodyWork, RetainedOrigin, reason};
 
 mod checkpoints;
 mod confirmation;
@@ -1859,6 +1859,7 @@ impl Node {
             return Err(session::SessionError::NoProgress);
         }
         if history {
+            self.observe_replay_ack(p, outer);
             self.validate_mailbox_history(p)?;
         }
         if !self.upload_permitted(p, current) {
@@ -4076,20 +4077,39 @@ impl Node {
     ) -> Result<(), session::SessionError> {
         self.validate_history_probe(p, current)?;
         use crate::storage::work_summary::{Activity, activity};
-        activity(match p.intent {
+        let kind = match p.intent {
             MailboxIntent::Duplex => Activity::DuplexProbe,
             MailboxIntent::HistoryPublication => {
                 Activity::publication_probe(p.control_history.is_some())
             }
             MailboxIntent::FileDispatch => p.file_probe_activity(),
-        });
-        self.observe_history_custody_probe(
-            p.relay.ed25519_pub,
-            p.mailbox.id(),
-            part,
-            p.intent == MailboxIntent::FileDispatch,
-        );
+        };
+        let work = if matches!(kind, Activity::ReplayProbe) {
+            CustodyWork::ReplayProbe
+        } else if p.intent == MailboxIntent::FileDispatch {
+            CustodyWork::FileProbe
+        } else {
+            CustodyWork::Probe
+        };
+        activity(kind);
+        self.observe_history_custody(p.relay.ed25519_pub, p.mailbox.id(), part, work);
         Ok(())
+    }
+
+    fn observe_replay_ack(&self, p: &OpaqueMailboxProgress, part: EventId) {
+        use crate::storage::work_summary::Activity;
+        if self.order_work_observation.is_some()
+            && p.intent == MailboxIntent::HistoryPublication
+            && p.control_history.is_some()
+            && matches!(Activity::publication_probe(true), Activity::ReplayProbe)
+        {
+            self.observe_history_custody(
+                p.relay.ed25519_pub,
+                p.mailbox.id(),
+                part,
+                CustodyWork::ReplayAck,
+            );
+        }
     }
 
     async fn dispatch_history_row<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
@@ -4256,6 +4276,7 @@ impl Node {
             if !mailbox::upload(channel, parts[index].take().expect("selected segment")).await? {
                 return Err(session::SessionError::NoProgress);
             }
+            self.observe_replay_ack(p, id);
             state_mut(p).wrote = true;
         }
         self.validate_history_probe(p, current)

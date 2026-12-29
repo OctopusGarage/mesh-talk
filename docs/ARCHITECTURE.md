@@ -3190,6 +3190,16 @@ one of 1,024 runtime slots. All three contribute to slot selection.
 Collisions and contention can hide repeats. The cumulative count includes
 legitimate retries. No tuple is written to the log or to persistent storage.
 
+In `receive_work`, compare cumulative `replay_probes` with
+`replay_repeat_probes`, and `replay_acked_parts` with
+`replay_repeat_acked_parts`. Use the same group recovery classification as
+`probe_replay`. Count a probe at admission and an uploaded part when its
+follow-up durable HAVE succeeds, before later local checks. A cold upload
+can have no preliminary probe. Both classifications use the same 1,024
+slots with independent flags for probes and confirmed uploads. A matching
+relay, mailbox and wrapper can recur after a gap or relay reset. Neither
+count establishes duplicate durable writes or recipient delivery.
+
 The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
 and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;

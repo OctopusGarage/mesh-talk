@@ -169,6 +169,15 @@ and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
 checks, consent misses and independent visibility and disk traces before
 attributing a spike. A guard may execute several statements.
 
+For suspected group history replay, isolate a diagnostic run with
+`MESH_TALK_TRACE_WORK=1`. Compare the deltas of `replay_repeat_probes`
+and `replay_probes` separately from `replay_repeat_acked_parts` and
+`replay_acked_parts` in successive `receive_work` records from the same
+node lifetime. Check for interrupted turns, relay resets and lost observations.
+The [bounded trace](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+can miss repeats. Do not infer repeated uploads from negative replies, or
+count the two parts of a segmented message as two messages.
+
 For inbound work, compare the [frame and callback counters](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 by tag over the same complete windows. Report dispatches separately from
 database callbacks. One frame can cause zero or many callbacks and straddle

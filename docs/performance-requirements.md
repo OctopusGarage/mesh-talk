@@ -3066,6 +3066,14 @@ limits until the first remote page. Add no persistent records or idle work.
 Exercise source and epoch rollback, session and scope mismatch in
 `publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
 
+For optional history tracing, reuse the existing 1,024 custody slots and
+nonblocking observer. Allow three flags per slot and four cumulative
+counters. Add no persistence, wake or query. Check collisions and disabled
+observation in `held_log_keeps_captured_work_counts_and_disabled_owner_emits_nothing`.
+In `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`,
+require six probe admissions, two repeat probes after revocation, four
+confirmed uploads across two relays and zero repeated confirmed uploads.
+
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one
 append. The new message must arrive with zero probes for the 37 older messages.
