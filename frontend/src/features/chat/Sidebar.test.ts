@@ -8,6 +8,11 @@ import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { usePrivacy } from "@/store/privacy";
 import { useSettings } from "@/store/settings";
 import { useGroupVoice } from "@/store/groupVoice";
+import {
+  FollowUpContext,
+  markerKey,
+  type FollowUpSession,
+} from "./useFollowUps";
 
 const presenceState = vi.hoisted(() => ({
   map: {} as import("@/lib/types").PresenceMap,
@@ -145,6 +150,7 @@ vi.mock("./CreateChannelDialog", () => ({
   TemporaryLauncher: () => null,
 }));
 vi.mock("./SearchDialog", () => ({ SearchDialog: () => null }));
+vi.mock("./FollowUpList", () => ({ FollowUpList: () => null }));
 vi.mock("./FilesTray", () => ({ FilesTray: () => null }));
 vi.mock("./LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));
 vi.mock("./DiagnosticsDialog", () => ({ DiagnosticsDialog: () => null }));
@@ -198,6 +204,64 @@ beforeEach(async () => {
   policyState.contacts = {};
   policyState.loaded = true;
   await i18n.changeLanguage("en");
+});
+
+it("shows only a flag for pending follow-ups and returns to chats when the last one clears", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (items: FollowUpSession["items"], failed = false) =>
+    act(async () =>
+      root.render(
+        createElement(
+          FollowUpContext.Provider,
+          {
+            value: {
+              items,
+              failed,
+              keys: new Set(items?.map(markerKey)),
+              busy: false,
+              retry: vi.fn(),
+              change: vi.fn(),
+            },
+          },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="follow-ups-toggle"]');
+  const chats = () =>
+    host.querySelector<HTMLElement>('[data-testid="conversation-nav"]')!;
+  const marked: FollowUpSession["items"] = [
+    { kind: "account", target: "alice", message_id: "first" },
+  ];
+  try {
+    await render(null);
+    expect(toggle()).toBeNull();
+    await render([]);
+    expect(toggle()).toBeNull();
+    await render(marked);
+    expect(toggle()!.textContent).toBe("");
+    expect(toggle()!.querySelector("svg")).not.toBeNull();
+    expect(toggle()!.getAttribute("aria-label")).toBe("Follow-ups");
+    await act(async () => toggle()!.click());
+    expect(chats().hidden).toBe(true);
+    await render([]);
+    expect(toggle()).toBeNull();
+    expect(chats().hidden).toBe(false);
+    await render(marked);
+    expect(toggle()!.getAttribute("aria-pressed")).toBe("false");
+    expect(chats().hidden).toBe(false);
+    await render(null, true);
+    await act(async () => toggle()!.click());
+    await render(null);
+    expect(chats().hidden).toBe(true);
+    await render([]);
+    expect(chats().hidden).toBe(false);
+    expect(toggle()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it("folds eligible offline contacts and tracks presence, unread and session changes", async () => {

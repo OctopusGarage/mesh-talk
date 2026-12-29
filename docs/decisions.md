@@ -2606,6 +2606,8 @@ See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-ex
 ordered list of exact references in the local desktop profile. Reading or
 replying leaves the marker in place until explicit completion. A marker grants
 no access, creates no independent copy and never extends retention.
+Use an icon-only flag beside search. A confirmed empty list frees the full
+row for search. A failed read keeps the flag available for retry.
 
 ## Keep recoverable desktop business state in its native profile
 

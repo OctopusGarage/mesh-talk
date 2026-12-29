@@ -430,6 +430,11 @@ export function Sidebar({
   const [followUpScope, showFollowUps] = useState<string>();
   const followUpButton = useRef<HTMLButtonElement>(null);
   const reviewing = !!followUps && followUpScope === sessionScope;
+  // A failed read still needs a way to retry. Only a confirmed empty list
+  // ends the visit so Undo can restore the flag without reopening the list.
+  if (reviewing && followUps.items?.length === 0) showFollowUps(undefined);
+  const showFollowUpFlag =
+    reviewing || followUps?.failed || !!followUps?.items?.length;
   const sources = useMemo(
     () =>
       new Map(
@@ -621,7 +626,7 @@ export function Sidebar({
         </div>
         <div className="flex items-center gap-1">
           <SearchDialog />
-          {followUps && (
+          {showFollowUpFlag && (
             <button
               type="button"
               aria-pressed={reviewing}
@@ -630,7 +635,7 @@ export function Sidebar({
               title={t("followUps.title")}
               aria-label={t("followUps.title")}
               className={cn(
-                "flex h-8 max-w-[50%] shrink-0 items-center gap-1 rounded-md px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring",
+                "flex size-8 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 reviewing
                   ? "bg-signal/10 font-medium text-signal"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -639,13 +644,7 @@ export function Sidebar({
                 showFollowUps(reviewing ? undefined : sessionScope)
               }
             >
-              <Flag
-                className={cn("size-3.5 shrink-0", reviewing && "fill-current")}
-              />
-              <span className="truncate">{t("followUps.title")}</span>
-              {!!followUps.items?.length && (
-                <span className="tabular-nums">{followUps.items.length}</span>
-              )}
+              <Flag className={cn("size-4", reviewing && "fill-current")} />
             </button>
           )}
         </div>

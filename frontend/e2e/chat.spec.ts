@@ -591,10 +591,13 @@ test.describe("Mesh-Talk UI flow", () => {
     const flag = message.getByTestId("message-flag");
     const toggle = page.getByTestId("follow-ups-toggle");
     const composer = page.getByTestId("composer-input");
+    await expect(toggle).toHaveCount(0);
     await composer.fill("unfinished thought");
     await message.hover();
     await flag.click();
     await expect(flag).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAccessibleName("Follow-ups");
+    await expect(toggle).toHaveText("");
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("unfinished thought");
     await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
@@ -616,11 +619,16 @@ test.describe("Mesh-Talk UI flow", () => {
     );
     await page.getByTestId("follow-up-done").click();
     await expect(item).toHaveCount(0);
+    await expect(toggle).toHaveCount(0);
+    await expect(page.getByTestId("conversation-nav")).toBeVisible();
     await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
     await expect(item).toContainText("hey, welcome to the mesh");
     await message.click({ button: "right" });
     await page.getByTestId("msg-flag").click();
     await expect(item).toHaveCount(0);
+    await expect(toggle).toHaveCount(0);
     await expect(message).toBeVisible();
   });
 

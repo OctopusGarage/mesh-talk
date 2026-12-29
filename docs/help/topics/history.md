@@ -45,16 +45,18 @@ visible, eligible text. Uncheck attachments or unavailable messages to continue.
 ## Flag a message for follow-up
 
 On desktop, hover over a message and select the flag, or choose **Flag for
-follow-up** from its menu. The filled flag and the count beside **Follow-ups**
-indicate that the marker was saved. You can flag messages in direct and group
-conversations. Temporary chats, hidden or protected content and messages still
-being sent are excluded.
+follow-up** from its menu. The flag fills in when the marker is saved.
+You can flag messages in direct and group conversations. Temporary chats,
+hidden or protected content and messages still being sent are excluded.
 
-Open **Follow-ups** beside search. Select an entry to see the original in
-context. Use **Jump to latest messages** to resume the live conversation.
+Select the flag beside search to open **Follow-ups**. Choose an entry to
+see the original in context. Use **Jump to latest messages** to resume the
+live conversation.
 Opening a message or replying keeps the flag. Select its filled flag or the
 circle in the list to mark it done. **Undo** is available briefly while
 the original is accessible. Choose **Back** to return to your conversation list.
+When you finish the last item, the conversation list returns automatically
+and the flag beside search disappears.
 
 Only you can see the list on this device. It holds up to 1,024 markers,
 newest first. A flag saves the location alone. If you cannot access the
