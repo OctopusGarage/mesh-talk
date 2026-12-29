@@ -3750,6 +3750,118 @@ async fn settled_history_publication_does_not_refill_replaced_relay_without_a_ta
 }
 
 #[tokio::test]
+async fn control_history_reuses_the_local_selection_across_mailboxes() {
+    use crate::{eventlog::sync::network::NetworkSyncStore, node::channels::ControlReplayTargets};
+    let (_dir, node, remote, _, _) = cold_history(0);
+    node.cached_peer_snapshot_async().await.unwrap();
+    let peer = remote.public();
+    let conversation = node
+        .create_channel("Control history", vec![peer.clone()])
+        .await
+        .unwrap();
+    node.await_channel_metadata(conversation).await.unwrap();
+    let message = node
+        .enqueue_channel_message_reply_expiring_if(conversation, b"hello", None, None, |commit| {
+            commit()
+        })
+        .unwrap();
+    node.await_channel_metadata(conversation).await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    let database = node.storage.database();
+    database.read(|c| {
+        c.execute_batch("CREATE TEMP TABLE control_preparations(view BLOB);
+            CREATE TEMP TRIGGER observe_control_row AFTER INSERT ON participant_work.participant_sync_rows
+            BEGIN INSERT INTO control_preparations VALUES(NEW.view); END;")?;
+        Ok(())
+    }).unwrap();
+    let preparations = || {
+        database
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT count(*) FROM control_preparations", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .unwrap()
+    };
+    let mut first = None;
+    let mut expected = message;
+    for turn in 0..4 {
+        let mailbox = if turn == 1 {
+            RelayMailbox::federated(&node.identity, &peer).unwrap()
+        } else {
+            RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap()
+        };
+        if turn == 3 {
+            expected = node
+                .enqueue_channel_message_reply_expiring_if(
+                    conversation,
+                    b"new",
+                    None,
+                    None,
+                    |commit| commit(),
+                )
+                .unwrap();
+            node.await_channel_metadata(conversation).await.unwrap();
+        }
+        let scope = mailbox.id();
+        let replay = ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await
+            .unwrap();
+        drop(channel);
+        task.await.unwrap();
+        if turn == 2 {
+            assert!(
+                result.selected.is_empty(),
+                "the donor must retain its receipt"
+            );
+            assert_eq!(Some(preparations()), first);
+            continue;
+        }
+        let outer = result
+            .selected
+            .iter()
+            .find(|(id, _)| *id == expected)
+            .unwrap()
+            .1;
+        assert!(NetworkSyncStore::durable_have(&office, &scope, &outer).unwrap());
+        if turn == 3 {
+            assert!(!result.selected.iter().any(|(id, _)| *id == message));
+            continue;
+        }
+        let count = preparations();
+        assert!(count > 0);
+        assert_eq!(
+            count,
+            *first.get_or_insert(count),
+            "second mailbox rebuilt the local selection"
+        );
+    }
+}
+
+#[tokio::test]
 async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
     use crate::{discovery::Announce, eventlog::sync::network::NetworkSyncStore};
     let directory = tempfile::tempdir().unwrap();

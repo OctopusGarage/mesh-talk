@@ -312,7 +312,10 @@ See the [dispatch limits](performance-requirements.md).
 A recipient and conversation can have multiple relay attempts in flight.
 Keep the exact selection of a displaced, unfinished upload in the
 existing bounded plan cache. A competing relay can use an ordinary plan
-without taking the selection needed by the interrupted cursor. Retain no
+without taking the selection needed by the interrupted cursor. Once a
+publication is complete and idle, a cold control replay may move its
+ready local selection through the same cache. Leave dispatch evidence
+with the mailbox that earned it. Retain no
 new durable state. See the [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
 ## Repair cached file segments in one pass
@@ -1130,7 +1133,8 @@ account evidence. No alias result survives the lookup. See the
 
 Keep the first eight offer identities for each of at most 16 authors under
 the file book's existing revision checks. Only a short first page proves
-completeness. Read one bounded manifest snapshot under the owner check and
+completeness. Qualify the optional exact event and read the bounded
+canonical manifest in one statement under the owner check. Then
 release the connection before scalar decoding and integrity checks.
 
 Read the discovery cursor and its bounded offer page on one connection

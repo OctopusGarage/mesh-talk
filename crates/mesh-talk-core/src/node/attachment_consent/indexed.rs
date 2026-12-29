@@ -402,6 +402,16 @@ impl IndexedAttachmentConsent {
             Ok(c.query_row("SELECT accepted,sequence FROM attachment_offer_decisions WHERE account=?1 AND event=?2",params![owner.namespace(),event.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
         })
     }
+    // Fixed typed keys keep STAT4 from recompiling the same lookup for
+    // every offer. Bind the current account and file again on every call.
+    const FILE_DECISION_SQL: &str = "
+        SELECT accepted,sequence FROM attachment_offer_decisions
+        WHERE account=CAST(?1 AS TEXT) AND sequence=(
+            SELECT MAX(d.sequence) FROM file_book_offers o
+            JOIN attachment_offer_decisions d ON d.account=CAST(?1 AS TEXT) AND d.event=o.event
+            WHERE o.account=CAST(?2 AS BLOB) AND o.file=CAST(?3 AS BLOB)
+        )";
+
     /// MAX is a scalar aggregate over exact indexed joins; it never constructs
     /// an alias list or a sort proportional to retained file history.
     fn file_decision_on(
@@ -410,14 +420,7 @@ impl IndexedAttachmentConsent {
         file: ConversationId,
     ) -> Result<Option<(bool, u64)>, LogError> {
         let decision: Option<(bool, i64)> = c
-            .prepare_cached(
-                "SELECT accepted,sequence FROM attachment_offer_decisions
-             WHERE account=?1 AND sequence=(
-                 SELECT MAX(d.sequence) FROM file_book_offers o
-                 JOIN attachment_offer_decisions d ON d.account=?1 AND d.event=o.event
-                 WHERE o.account=?2 AND o.file=?3
-             )",
-            )?
+            .prepare_cached(Self::FILE_DECISION_SQL)?
             .query_row(
                 params![
                     owner.namespace(),
@@ -728,6 +731,44 @@ pub(super) mod tests {
             Err(LogError::StaleCursor)
         ));
     }
+    #[test]
+    fn file_decision_reuses_the_plan_across_missing_offers() {
+        use rusqlite::StatementStatus;
+        let root = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof =
+            crate::discovery::Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let policy = node.attachment_consent.lock().unwrap();
+        let db = node.storage.database();
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+        for key in 1..=8 {
+            assert_eq!(
+                policy
+                    .file_decision(ConversationId::new([key; 32]))
+                    .unwrap(),
+                None
+            );
+        }
+        db.read(|c| {
+            let query = c.prepare_cached(IndexedAttachmentConsent::FILE_DECISION_SQL)?;
+            assert_eq!(query.get_status(StatementStatus::Run), 8);
+            assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+            assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn indexed_attachment_policy_failed_write_keeps_decision_and_generation() {
         let root = tempfile::tempdir().unwrap();

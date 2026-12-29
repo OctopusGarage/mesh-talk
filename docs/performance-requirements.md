@@ -3678,6 +3678,13 @@ retirement checks. A candidate without a cache stamp cannot satisfy an exact
 stamp lookup. Exercise both sides of the handoff in
 `range_partial_preparation_survives_reconnection`.
 
+When a second control mailbox for the same recipient and conversation
+can use the first mailbox's completed selection, require zero additional
+selection row inserts. Confirm both deliveries independently in
+`control_history_reuses_the_local_selection_across_mailboxes`. Keep
+the four upload slots and existing prepared view limits. Measure actual
+replay traffic and physical reads separately from these fixture counts.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a
@@ -3750,12 +3757,20 @@ Single manifest reads copy at most one bounded body and its digests inside
 the guard. Verify and decode the owned bytes after release. Keep page reads
 bounded to one raw body at a time. Exercise
 `manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
-An exact incoming offer costs one file-book guard for its event match and
-canonical snapshot. Read no body for a mismatched event. Check the current
+After the active owner check, use one indexed statement for the exact event,
+canonical snapshot and bounded body. Return no body on an event mismatch
+or an invalid size. In the 64-file fixture, a hit and miss together must
+take fewer than 400 SQLite VM steps. Check the current
 account, deletion, aliases and binding corruption with
 `exact_offer_manifest_checks_one_owner_before_reading_the_body`,
 `display_aliases_keep_the_established_file_transfer_binding` and
 `account_adoption_fences_old_book_without_importing_former_account_offers`.
+
+Changing file keys must not recompile either the manifest lookup or the
+explicit decision query. Check SQLite's reprepare counter on the bundled
+library with \`file_decision_reuses_the_plan_across_missing_offers\` and
+verify live policy changes in \`consent_publication_reads_current_policy_once_per_offer\`.
+Cache only the query plan. Preserve the current decision and repair deadline.
 
 A receive turn reads download and local preparation demand under one
 account guard. Empty or expired withdrawal queues require no per-office

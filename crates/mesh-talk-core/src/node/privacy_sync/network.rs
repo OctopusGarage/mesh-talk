@@ -67,6 +67,14 @@ pub(in crate::node) struct HistoryUpload {
 }
 
 impl HistoryUpload {
+    // An append may advance a mailbox cursor without replacing the
+    // selection's original metadata stamp. Keep that view with its owner.
+    pub(in crate::node) fn can_offer_history(&self, stamp: &HistorySyncStamp) -> bool {
+        self.cache_eligible
+            && self.view.metadata_stamp.as_ref() == Some(stamp)
+            && self.ready_selection_id().is_some()
+    }
+
     /// Only the same live SQL selection can reuse a retired rank cursor.
     pub(in crate::node) fn ready_selection_id(&self) -> Option<[u8; 16]> {
         let preparation = self.view.preparation.try_lock().ok()?;
@@ -1163,6 +1171,18 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
     ) -> Result<HistoryUpload, LogError> {
         self.open_history_upload_for(conversation, None)
+    }
+
+    pub(in crate::node) fn needs_history_selection(&self, conversation: ConversationId) -> bool {
+        !self.denied
+            && self.pending_channels.is_empty()
+            && !self.node.runtime_work.is_closed()
+            && !self
+                .node
+                .prepared_sync_views
+                .lock()
+                .expect("prepared sync cache lock")
+                .contains_scope(&self.prepared_scope(conversation, Purpose::History))
     }
 
     pub(in crate::node) fn open_history_upload_for(

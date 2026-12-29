@@ -949,6 +949,40 @@ impl UploadCache {
             }
         }
     }
+    // A second control destination needs its own dispatch, but it can check
+    // out the exact same local selection. Never wait for another lease or
+    // transfer its cursor, remote floors, acknowledgements or custody proof.
+    fn take_idle_publication(
+        &self,
+        peer: &PublicIdentity,
+        stamp: &HistorySyncStamp,
+    ) -> Option<HistoryUpload> {
+        self.entries.values().find_map(|owner| {
+            let mut entry = owner.try_lock().ok()?;
+            if entry.active_leases != 0
+                || !entry.history_publication
+                || !entry.complete
+                || entry.displaced_prefix.is_some()
+                || entry.stamp.as_ref() != Some(stamp)
+                || &entry.receipt.as_ref()?.completed.as_ref()?.local != stamp
+            {
+                return None;
+            }
+            let view = entry.view.as_ref()?;
+            if view.recipient() != peer || !view.can_offer_history(stamp) {
+                return None;
+            }
+            // The receipt keeps the donor's acknowledged ranks. Retire the
+            // runtime cursor with the view, just as on a normal eviction.
+            entry.rank = -1;
+            entry.last = None;
+            entry.pending_dispatch = None;
+            entry.complete = false;
+            entry.stamp = None;
+            entry.view.take()
+        })
+    }
+
     // Return the removed owner to the caller: its SQL retirement must run only
     // after the global cache guard is released.
     fn acquire(
@@ -3759,6 +3793,26 @@ impl Node {
                     active.sparse = active.receipt.sparse.clone();
                 }
             }
+            if p.intent == MailboxIntent::HistoryPublication
+                && matches!(observe, RoundObservation::ControlReplay(_))
+                && let Some(current) = stamp.as_ref()
+                && {
+                    let entry = state(p).lease.0.lock().expect("upload entry");
+                    entry.view.is_none() && entry.displaced_prefix.is_none()
+                }
+                && store.needs_history_selection(conv)
+            {
+                // Release both the cache and entry guards before validation,
+                // SQL retirement or checkout through the normal history owner.
+                let candidate = self
+                    .opaque_upload_cache
+                    .try_lock()
+                    .ok()
+                    .and_then(|cache| cache.take_idle_publication(&p.recipient, current));
+                if let Some(upload) = candidate {
+                    store.retain_history_upload_for(upload, None)?;
+                }
+            }
             let mut e = state(p).lease.0.lock().expect("upload entry");
             let had_cursor = e.has_history_cursor() || e.displaced_prefix.is_some();
             if e.view.is_none() || e.stamp.is_none() || stamp.is_none() {
@@ -4711,11 +4765,33 @@ mod upload_admission_tests {
             assert!(entry.receipt.as_ref() == Some(&receipt));
             entry.history_publication = true;
             entry.view = Some(view);
-            entry.stamp = Some(stamp);
+            entry.stamp = Some(stamp.clone());
             entry.last = Some(last);
             entry.rank = 42;
+            entry.complete = true;
+        }
+        assert!(
+            cache
+                .take_idle_publication(&peer.public(), &stamp)
+                .is_none(),
+            "a completed lease is still in use until the owner releases it"
+        );
+        {
+            let mut entry = lease.0.lock().unwrap();
+            assert_eq!(entry.rank, 42);
+            assert_eq!(
+                entry.view.as_ref().unwrap().ready_selection_id(),
+                Some(selection)
+            );
+            entry.complete = false;
         }
         drop(lease);
+        assert!(
+            cache
+                .take_idle_publication(&peer.public(), &stamp)
+                .is_none(),
+            "unfinished prefixes stay with their owner"
+        );
         let (lease, _) = cache
             .acquire(&[2, 0], UploadScope::History, 1, now + UNFINISHED_IDLE)
             .unwrap();

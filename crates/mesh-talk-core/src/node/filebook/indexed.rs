@@ -651,12 +651,7 @@ impl IndexedFileBook {
     ) -> Result<Option<AnyManifest>, LogError> {
         let snapshot = self.profile.database().read(|c| {
             self.check(c)?;
-            if let Some(event) = event
-                && self.manifest_ordinal_on(c, file, event)?.is_none()
-            {
-                return Ok(None);
-            }
-            manifest_snapshot_on(c, &self.account, file)
+            manifest_snapshot_on(c, &self.account, file, event)
         })?;
         snapshot.map(ManifestSnapshot::validate).transpose()
     }
@@ -682,7 +677,7 @@ impl IndexedFileBook {
             let mut manifests = Vec::new();
             for file in files {
                 // Validate one body at a time to keep the page memory bound.
-                if let Some(snapshot) = manifest_snapshot_on(c, &self.account, file)? {
+                if let Some(snapshot) = manifest_snapshot_on(c, &self.account, file, None)? {
                     manifests.push(snapshot.validate()?);
                 }
             }
@@ -704,7 +699,26 @@ impl IndexedFileBook {
 const MANIFEST_ORDINAL_SQL: &str = "
     SELECT ordinal FROM file_book_offers INDEXED BY file_book_event_offers
     WHERE account=?1 AND event=?2 AND file=?3 ORDER BY ordinal LIMIT 1";
-const MANIFEST_BODY_SQL: &str = "SELECT plaintext FROM transcript_bodies WHERE ordinal=?1";
+// The event qualifies the file, but the earliest retained offer owns its display
+// metadata. Keep a bad length visible as NULL so corruption cannot look like a
+// missing offer or cause SQLite to return the oversized body.
+// Cast parameter values, leaving the indexed columns bare, so STAT4
+// does not recompile this fixed plan as file and event keys change.
+const MANIFEST_BODY_SQL: &str = "
+    SELECT r.body_bytes,r.plaintext_sha256,f.digest,
+           CASE WHEN r.body_bytes BETWEEN 1 AND ?3
+                     AND typeof(b.plaintext)='blob' AND length(b.plaintext)=r.body_bytes
+                THEN b.plaintext END
+    FROM file_book_offers o INDEXED BY file_book_file_offers
+    JOIN transcript_rows r ON r.ordinal=o.ordinal
+    JOIN transcript_bodies b ON b.ordinal=o.ordinal
+    JOIN file_book_bindings f ON f.account=o.account AND f.file=o.file
+    WHERE o.account=CAST(?1 AS BLOB) AND o.file=CAST(?2 AS BLOB)
+      AND (CAST(?4 AS BLOB) IS NULL OR EXISTS (
+          SELECT 1 FROM file_book_offers exact INDEXED BY file_book_event_offers
+          WHERE exact.account=CAST(?1 AS BLOB) AND exact.event=CAST(?4 AS BLOB) AND exact.file=CAST(?2 AS BLOB)
+      ))
+    ORDER BY o.ordinal LIMIT 1";
 
 #[cfg(test)]
 thread_local! {
@@ -737,34 +751,35 @@ fn manifest_snapshot_on(
     c: &Connection,
     account: &[u8; 32],
     file: ConversationId,
+    event: Option<EventId>,
 ) -> Result<Option<ManifestSnapshot>, LogError> {
-    let mut statement=c.prepare_cached("SELECT o.ordinal,r.body_bytes,length(b.plaintext),r.plaintext_sha256,f.digest FROM file_book_offers o JOIN transcript_rows r ON r.ordinal=o.ordinal JOIN transcript_bodies b ON b.ordinal=o.ordinal JOIN file_book_bindings f ON f.account=o.account AND f.file=o.file WHERE o.account=?1 AND o.file=?2 ORDER BY o.ordinal LIMIT 1")?;
-    let mut rows = statement.query(params![account.as_slice(), file.as_bytes().as_slice()])?;
+    let mut statement = c.prepare_cached(MANIFEST_BODY_SQL)?;
+    let mut rows = statement.query(params![
+        account.as_slice(),
+        file.as_bytes().as_slice(),
+        MAX_BODY as i64,
+        event.as_ref().map(|id| id.as_bytes().as_slice()),
+    ])?;
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    let ordinal: i64 = row.get(0)?;
-    let declared: i64 = row.get(1)?;
-    let physical: i64 = row.get(2)?;
-    let source_digest: [u8; 32] = blob(row, 3)?;
-    let expected_binding: [u8; 32] = blob(row, 4)?;
-    if declared <= 0
-        || declared != physical
-        || usize::try_from(declared)
-            .ok()
-            .is_none_or(|bytes| bytes > MAX_BODY)
+    let declared: i64 = row.get(0)?;
+    let rusqlite::types::ValueRef::Blob(body) = row.get_ref(3)? else {
+        return Err(invalid("invalid file manifest allocation charge"));
+    };
+    if body.is_empty()
+        || body.len() > MAX_BODY
+        || usize::try_from(declared).ok() != Some(body.len())
     {
         return Err(invalid("invalid file manifest allocation charge"));
     }
-    drop(rows);
+    let source_digest = blob(row, 1)?;
+    let expected_binding = blob(row, 2)?;
     #[cfg(test)]
     MANIFEST_BODY_READS.set(MANIFEST_BODY_READS.get() + 1);
-    let body: Vec<u8> = c
-        .prepare_cached(MANIFEST_BODY_SQL)?
-        .query_row([ordinal], |r| r.get(0))?;
     Ok(Some(ManifestSnapshot {
         file,
-        body,
+        body: body.to_vec(),
         source_digest,
         expected_binding,
     }))
@@ -779,7 +794,7 @@ impl IndexedFileBook {
     ) -> Result<Option<CustodySource>, LogError> {
         let (snapshot, retained) = self.profile.database().read(|c| {
             self.check(c)?;
-            let snapshot = manifest_snapshot_on(c, &self.account, file)?;
+            let snapshot = manifest_snapshot_on(c, &self.account, file, None)?;
             let retained = if snapshot
                 .as_ref()
                 .is_some_and(|s| attempt.get() == Some(&s.proof()))
@@ -1227,8 +1242,26 @@ mod tests {
         );
         assert_eq!(OWNER_CHECKS.get() - before, 1);
         assert_eq!(db.successful_write_commits(), commits);
+        assert_eq!(
+            f.book
+                .manifest_for_offer(file, Some(entry.event_id))
+                .unwrap()
+                .as_ref(),
+            Some(manifest)
+        );
+        assert!(
+            f.book
+                .manifest_for_offer(file, Some(unknown))
+                .unwrap()
+                .is_none()
+        );
         db.read(|c| {
-            for sql in [CARD_CUSTODY_SQL, DISPATCH_STATE_SQL, MANIFEST_ORDINAL_SQL] {
+            for sql in [
+                CARD_CUSTODY_SQL,
+                DISPATCH_STATE_SQL,
+                MANIFEST_ORDINAL_SQL,
+                MANIFEST_BODY_SQL,
+            ] {
                 let query = c.prepare_cached(sql)?;
                 assert_eq!(query.get_status(StatementStatus::Run), 2, "{sql}");
                 // An account-wide index walk can still report zero full scans.
@@ -1994,6 +2027,11 @@ mod tests {
             Fixture::install(c, &other, &second)
         })
         .unwrap();
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
         let file = manifest.file_conv();
         let lookup = |id| f.book.manifest_for_offer(file, Some(id));
         let before = READ_GUARDS.get();
@@ -2009,6 +2047,23 @@ mod tests {
             ),
             (1, 1, 1)
         );
+        db.read(|c| {
+            use rusqlite::StatementStatus;
+            let gate = c.prepare_cached(MANIFEST_ORDINAL_SQL)?;
+            let query = c.prepare_cached(MANIFEST_BODY_SQL)?;
+            assert_eq!(
+                (
+                    gate.get_status(StatementStatus::Run),
+                    query.get_status(StatementStatus::Run)
+                ),
+                (0, 2)
+            );
+            assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+            assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
+            assert_eq!(query.get_status(StatementStatus::Sort), 0);
+            Ok(())
+        })
+        .unwrap();
         db.transaction(|c| {
             c.execute(
                 "UPDATE file_book_bindings SET digest=zeroblob(32) WHERE file=?1",
@@ -2035,6 +2090,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        let bodies = MANIFEST_BODY_READS.get();
         for n in [1, 2, 1, 2] {
             let file = ConversationId::new([n; 32]);
             assert_eq!(f.book.manifest(file).unwrap().unwrap().file_conv(), file);
@@ -2045,9 +2101,10 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(MANIFEST_BODY_READS.get() - bodies, 4);
         db.read(|c| {
             let body = c.prepare_cached(MANIFEST_BODY_SQL)?;
-            assert_eq!(body.get_status(StatementStatus::Run), 4);
+            assert_eq!(body.get_status(StatementStatus::Run), 5);
             assert_eq!(body.get_status(StatementStatus::RePrepare), 0);
             assert_eq!(body.get_status(StatementStatus::FullscanStep), 0);
             Ok(())
@@ -2104,9 +2161,29 @@ mod tests {
         f.book.profile.database().transaction(|c| { c.execute("UPDATE transcript_bodies SET plaintext=zeroblob(?1) WHERE ordinal=(SELECT min(ordinal) FROM transcript_rows WHERE kind=3)",[MAX_BODY as i64+1])?; Ok(()) }).unwrap();
         let reopened = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert_eq!(reopened.files_page(None, 128, 64).unwrap().len(), 2);
+        let bodies = MANIFEST_BODY_READS.get();
+        let file = ConversationId::new([1; 32]);
+        reopened
+            .profile
+            .database()
+            .read(|c| {
+                let rejected = c.prepare_cached(MANIFEST_BODY_SQL)?.query_row(
+                    params![
+                        reopened.account.as_slice(),
+                        file.as_bytes().as_slice(),
+                        MAX_BODY as i64,
+                        rusqlite::types::Null
+                    ],
+                    |row| Ok(matches!(row.get_ref(3)?, rusqlite::types::ValueRef::Null)),
+                )?;
+                assert!(rejected, "SQLite must withhold the oversized body");
+                Ok(())
+            })
+            .unwrap();
         assert!(
-            matches!(reopened.manifest(ConversationId::new([1;32])),Err(LogError::CorruptFile(error)) if error.contains("allocation charge"))
+            matches!(reopened.manifest(file), Err(LogError::CorruptFile(error)) if error.contains("allocation charge"))
         );
+        assert_eq!(MANIFEST_BODY_READS.get(), bodies);
         assert!(
             reopened
                 .manifest(ConversationId::new([140; 32]))

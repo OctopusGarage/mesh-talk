@@ -4059,6 +4059,14 @@ arrives during the turn. Group mailbox candidates need an exact historical
 device proof before canonical membership is checked, and each identity is
 qualified once per selection turn.
 
+On a control replay with no view or displaced prefix, the upload owner
+may relinquish a completed, unleased publication for the same recipient
+and current history stamp. Only the ready local selection passes through
+the existing history cache. Release the entry and cache locks before
+revalidating it. Each mailbox still negotiates its own delta, uses its
+own confirmed ranks and performs its own required custody checks.
+A busy owner or a missing stamp leaves normal preparation in charge.
+
 Completed upload qualifications are kept in the existing bounded signed
 checkpoint store independently of those four heavyweight views. Rotating through
 more relay/mailbox scopes therefore does not restart unchanged history traversal

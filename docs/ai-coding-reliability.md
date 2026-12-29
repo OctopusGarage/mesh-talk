@@ -4353,6 +4353,11 @@ past the guard or across an await. The post-office
 `network_validation_reads_arrival_once_without_weakening_current_checks`
 regression counts actual SQL executions for absent and populated mailboxes and
 checks current source failure/recovery and changed-arrival invalidation.
+When a manifest alias qualifies a file, select the canonical body by file
+order. Gate projection on the declared and stored byte lengths. A malformed
+body must surface as corruption even when a later alias is valid. Test SQL
+execution counts as well as guard entries in
+`exact_offer_manifest_checks_one_owner_before_reading_the_body`.
 For file consent, the publication owner reads the signed body and action marker
 together under one database guard. Only a matching marker makes a sequence
 authoritative. A missing sequence under that marker must fail closed. Keep
