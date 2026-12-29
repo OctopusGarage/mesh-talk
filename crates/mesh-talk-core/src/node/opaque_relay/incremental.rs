@@ -664,7 +664,7 @@ struct Lease(UploadEntryOwner);
 // Keep admission owned until cancellation cleanup finishes, independent of the
 // caller progress's drop order. Only ready views borrowed for exact targets retire;
 // partial preparation and preexisting uploads retain their normal protection.
-struct TransientReadyView {
+pub(super) struct TransientReadyView {
     lease: Lease,
     retire: bool,
 }
@@ -1860,7 +1860,7 @@ impl Node {
             return Err(session::SessionError::NoProgress);
         }
         if history {
-            self.observe_replay_ack(p, outer);
+            self.observe_publication_ack(p, outer);
             self.validate_mailbox_history(p)?;
         }
         if !self.upload_permitted(p, current) {
@@ -3050,7 +3050,12 @@ impl Node {
                 prior_dispatch,
                 retained_origin,
                 warm,
-            } = self.load_mailbox_receipt_with_runtime(&key, p.mailbox.id(), hot.clone())?;
+            } = self.load_mailbox_receipt_with_runtime(
+                &key,
+                p.mailbox.id(),
+                p.intent,
+                hot.clone(),
+            )?;
             #[cfg(test)]
             self.trace_account_client(&p.recipient, || "mailbox_receipt_before_warm".into());
             let old_lease = {
@@ -4053,7 +4058,7 @@ impl Node {
         let mut prefix = probes.len();
         for (index, &present) in held[..probes.len()].iter().enumerate() {
             if !present {
-                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+                self.observe_publication_miss(p, probes[index].1);
                 state_mut(p).history_ids[index].1 = None;
                 prefix = prefix.min(index);
             }
@@ -4095,6 +4100,8 @@ impl Node {
         };
         let work = if matches!(kind, Activity::ReplayProbe) {
             CustodyWork::ReplayProbe
+        } else if matches!(kind, Activity::BudgetedAccountProbe) {
+            CustodyWork::AccountProbe
         } else if p.intent == MailboxIntent::FileDispatch {
             CustodyWork::FileProbe
         } else {
@@ -4105,18 +4112,38 @@ impl Node {
         Ok(())
     }
 
-    fn observe_replay_ack(&self, p: &OpaqueMailboxProgress, part: EventId) {
+    fn observe_publication_ack(&self, p: &OpaqueMailboxProgress, part: EventId) {
         use crate::storage::work_summary::Activity;
+        if self.order_work_observation.is_none()
+            || p.intent != MailboxIntent::HistoryPublication
+            || p.control_history.is_none()
+        {
+            return;
+        }
+        let work = match Activity::publication_probe(true) {
+            Activity::ReplayProbe => CustodyWork::ReplayAck,
+            Activity::BudgetedAccountProbe => CustodyWork::AccountAck,
+            _ => return,
+        };
+        self.observe_history_custody(p.relay.ed25519_pub, p.mailbox.id(), part, work);
+    }
+
+    fn observe_publication_miss(&self, p: &OpaqueMailboxProgress, part: EventId) {
+        use crate::storage::work_summary::Activity;
+        self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
         if self.order_work_observation.is_some()
             && p.intent == MailboxIntent::HistoryPublication
             && p.control_history.is_some()
-            && matches!(Activity::publication_probe(true), Activity::ReplayProbe)
+            && matches!(
+                Activity::publication_probe(true),
+                Activity::BudgetedAccountProbe
+            )
         {
             self.observe_history_custody(
                 p.relay.ed25519_pub,
                 p.mailbox.id(),
                 part,
-                CustodyWork::ReplayAck,
+                CustodyWork::AccountMiss,
             );
         }
     }
@@ -4185,7 +4212,7 @@ impl Node {
         let held = session::request_durable_have(channel, mailbox, outer).await?;
         self.validate_history_probe(p, current)?;
         if !held {
-            self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+            self.observe_publication_miss(p, outer);
         }
         Ok(held)
     }
@@ -4250,7 +4277,7 @@ impl Node {
                 continue;
             }
             if count_probes {
-                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+                self.observe_publication_miss(p, id);
             }
             if parts[index].is_none() {
                 // Cached shape only. Read the selected body on the first
@@ -4272,7 +4299,7 @@ impl Node {
             if !mailbox::upload(channel, parts[index].take().expect("selected segment")).await? {
                 return Err(session::SessionError::NoProgress);
             }
-            self.observe_replay_ack(p, id);
+            self.observe_publication_ack(p, id);
             state_mut(p).wrote = true;
         }
         self.validate_history_probe(p, current)

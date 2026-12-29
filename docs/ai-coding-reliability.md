@@ -1312,6 +1312,12 @@ installing a refreshed public lease. The sibling availability tests pair
 `continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease`
 to cover recovery and steady-state work on the same address.
 
+Trace every notification consumed by the same worker. One transition sent
+through both a watch and a Notify can schedule two turns even when each
+channel coalesces its own events. Record demand before the wake. Test both
+startup and a second recovery without a timer, then issue an independent
+request in `private_evidence_wakes_account_maintenance_once_and_preserves_independent_pulls`.
+
 When discovery precedes a usable route, exercise the delivery worker after
 consuming the directory edge. Require an authenticated receipt on the later
 direct path without another presence transition. Scope storage hints to the
@@ -1719,6 +1725,18 @@ already obtained that answer. Keep dispatch progress scoped to the ordered
 source and authenticated mailbox. Test both the complete caller and an append
 after cache eviction by counting actual relay requests. See the
 [mailbox regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_tests.rs).
+
+When an exact lookup can lead to repair, count preparation across the whole
+request. Compare a hit and a miss in the bounded membership memo against the
+same missing remote part. Keep the view lease through the repair, recheck
+authority at consumption and cancel during the final acknowledgement in
+`cancelled_ready_history_confirmation_releases_unrelated_scope_capacity`.
+
+Reject stale completion separately from any independently verifiable progress.
+Before replacing a checkpoint or warming a default, interrupt recovery between
+the load and the first network response. Verify that a retry can still qualify
+the old ranks against current inputs. See
+`sparse_history_publication_reuses_only_acknowledged_selections`.
 
 ### Unfinished pages and fairness across turns
 

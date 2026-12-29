@@ -178,6 +178,11 @@ The [bounded trace](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exp
 can miss repeats. Do not infer repeated uploads from negative replies, or
 count the two parts of a segmented message as two messages.
 
+For budgeted account fanout, compare the corresponding `account_`
+counters, `account_misses_after_ack` and `shared_recovery_probes` with
+page advancement, resets and office restarts. A shared observation can
+span two sampling windows. Do not assume that a miss identifies a retry.
+
 For inbound work, compare the [frame and callback counters](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 by tag over the same complete windows. Report dispatches separately from
 database callbacks. One frame can cause zero or many callbacks and straddle

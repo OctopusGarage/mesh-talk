@@ -54,20 +54,7 @@ impl Node {
         if held && !self.segmented_history(inner)? {
             return Ok(outer);
         }
-        let transient = state(p).history_done
-            && state(p)
-                .lease
-                .0
-                .lock()
-                .expect("upload entry")
-                .view
-                .is_none();
-        let mut cleanup = TransientReadyView {
-            lease: state(p).lease.retain(),
-            retire: false,
-        };
-        self.prepare_opaque_confirmation(p, current).await?;
-        cleanup.retire = transient;
+        let _repair_view = self.prepare_opaque_confirmation(p, current).await?;
         self.validate_opaque_confirmation_source(p, source)?;
         let outer = self
             .upload_history_event(channel, p, inner, current)
@@ -82,29 +69,34 @@ impl Node {
 
     /// Recreate the existing selected export for a target absent from the
     /// completed proof's bounded qualified membership memo.
-    pub(in crate::node) async fn prepare_opaque_confirmation<F: Fn() -> bool + Sync>(
+    /// A completed scope can borrow a view just for this request. Retire
+    /// that view only after lookup and any repair, including cancellation.
+    async fn prepare_opaque_confirmation<F: Fn() -> bool + Sync>(
         &self,
         p: &mut OpaqueMailboxProgress,
         current: &F,
-    ) -> Result<(), session::SessionError> {
+    ) -> Result<Option<TransientReadyView>, session::SessionError> {
         if !matches!(p.incremental, Mode::Active(_)) {
-            return Ok(());
+            return Ok(None);
         }
         let generation = self
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
         let Some(conversation) = p.conversation else {
-            return Ok(());
+            return Ok(None);
         };
-        loop {
-            if !self.upload_permitted(p, current)
-                || self
+        let permitted = || {
+            self.upload_permitted(p, current)
+                && self
                     .privacy
                     .generation
                     .load(std::sync::atomic::Ordering::Acquire)
-                    != generation
-            {
+                    == generation
+        };
+        let mut temporary = false;
+        loop {
+            if !permitted() {
                 return Err(session::SessionError::UnexpectedMessage);
             }
             let ready = {
@@ -112,16 +104,22 @@ impl Node {
                 let store = owner.lock().expect("projection");
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
                 if entry.view.is_none() {
+                    temporary = state(p).history_done;
                     entry.view = Some(store.open_history_upload(&conversation)?);
                 }
                 let (step, advanced) = {
                     let view = entry.view.as_ref().expect("confirmation view");
                     let before = view.preparation_progress();
+                    // Both consumers validate the live view before and after
+                    // reading membership or a body. A ready export needs no
+                    // additional selection or terminal cursor step.
+                    if before.2 {
+                        break;
+                    }
                     let step = store.prepare_history_upload_step(
                         view,
                         crate::eventlog::sync::network::PreparationBudget::default(),
                     )?;
-                    store.validate_history_upload(view)?;
                     let advanced = step.rows != 0
                         || step.edges != 0
                         || step.bytes != 0
@@ -133,20 +131,23 @@ impl Node {
                 HISTORY_METADATA_ROWS.with(|rows| rows.set(rows.get() + step.rows));
                 step.ready
             };
-            if !self.upload_permitted(p, current)
-                || self
-                    .privacy
-                    .generation
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    != generation
-            {
-                return Err(session::SessionError::UnexpectedMessage);
-            }
             if ready {
-                return Ok(());
+                break;
+            }
+            if !permitted() {
+                return Err(session::SessionError::UnexpectedMessage);
             }
             tokio::task::yield_now().await;
         }
+        // Retaining a lease reacquires the entry. Release all guards first.
+        let cleanup = temporary.then(|| TransientReadyView {
+            lease: state(p).lease.retain(),
+            retire: true,
+        });
+        if !permitted() {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        Ok(cleanup)
     }
     fn local_confirmation_certificate(
         &self,
@@ -178,8 +179,10 @@ impl Node {
         inner: EventId,
         current: &F,
     ) -> Result<Option<EventId>, session::SessionError> {
-        self.resolve_opaque_confirmation_at(p, inner, None, current)
-            .await
+        Ok(self
+            .resolve_opaque_confirmation_at(p, inner, None, current)
+            .await?
+            .0)
     }
 
     pub(in crate::node::opaque_relay) async fn resolve_opaque_confirmation_at<
@@ -190,7 +193,7 @@ impl Node {
         inner: EventId,
         source: Option<&HistorySyncStamp>,
         current: &F,
-    ) -> Result<Option<EventId>, session::SessionError> {
+    ) -> Result<(Option<EventId>, Option<TransientReadyView>), session::SessionError> {
         let generation = self
             .privacy
             .generation
@@ -240,7 +243,7 @@ impl Node {
             }
             // A memo certifies selected membership, never current relay custody.
             // The caller still performs its exact durable-have exchange.
-            return Ok(Some(outer));
+            return Ok((Some(outer), None));
         }
         if let Some(certificate) = &before {
             let absent = self
@@ -262,23 +265,11 @@ impl Node {
                     if !permitted() {
                         return Err(session::SessionError::UnexpectedMessage);
                     }
-                    return Ok(None);
+                    return Ok((None, None));
                 }
             }
         }
-        // A completed upload may have only its compact certificate left. A
-        // view reconstructed solely for this lookup is not unfinished upload
-        // work and must not pin the cache's protected preparation slots.
-        let confirmation_only = matches!(p.incremental, Mode::Active(_))
-            && state(p).history_done
-            && state(p)
-                .lease
-                .0
-                .lock()
-                .expect("upload entry")
-                .view
-                .is_none();
-        self.prepare_opaque_confirmation(p, current).await?;
+        let temporary = self.prepare_opaque_confirmation(p, current).await?;
         let lookup = self.lookup_opaque_confirmation(p, inner)?;
         let outer = lookup.outer;
         if !self.upload_permitted(p, current)
@@ -330,11 +321,7 @@ impl Node {
                     inner,
                 );
         }
-        if confirmation_only {
-            let retired = state(p).lease.0.lock().expect("upload entry").view.take();
-            drop(retired);
-        }
-        Ok(outer)
+        Ok((outer, temporary))
     }
 
     fn lookup_opaque_confirmation(
@@ -355,12 +342,12 @@ impl Node {
         if !self.relay_send_allowed(&p.relay) {
             return Ok(ConfirmationLookup::default());
         }
+        let owner = self.sync_store(&p.recipient);
+        let store = owner.lock().expect("projection");
         let entry = s.lease.0.lock().expect("upload entry");
         let Some(view) = &entry.view else {
             return Ok(ConfirmationLookup::default());
         };
-        let owner = self.sync_store(&p.recipient);
-        let store = owner.lock().expect("projection");
         if !store.history_upload_contains(view, inner)? {
             return Ok(ConfirmationLookup {
                 outer: None,

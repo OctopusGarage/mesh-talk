@@ -589,6 +589,10 @@ network speed. Measure checkouts, progress and transport failures separately.
 Verify sliding expiry and interrupted
 continuation with `control_history_budget_` and
 `sparse_history_publication_reuses_only_acknowledged_selections`.
+In the latter, advance the local epoch by dropping an unrelated conversation,
+append one event, then cancel after loading the checkpoint and before the
+first remote page. Require zero repeated HAVE requests for the 48 previously
+dispatched events, delivery of the append and a fresh explicit target check.
 When a probe reservation fails, compute the release for both the rejected
 batch and the unfinished page using the existing admission times. Add no
 timer or reservation. In `control_history_budget_waits_`, stagger the two
@@ -663,6 +667,11 @@ Keep four history stamps per unchanged mailbox in
 target qualification and both sides of the mandatory remote probe. Misses
 and negative results retain their independent checks. Reject a source
 change in `history_publication_confirmation_rejects_source_change_during_positive_have`.
+An evicted target pair and a memo hit should each need at most one export
+preparation when the remote target is missing. Do not redo a terminal
+export step. Compare metadata rows across four interrupted confirmations
+and require immediate admission of a fifth scope in
+`cancelled_ready_history_confirmation_releases_unrelated_scope_capacity`.
 
 Stream indexed Profile headers in key order up to the remaining row and
 byte limits of each transaction. Check parent references in the same query.
@@ -2186,6 +2195,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Track the previous public lease separately from private reachability.
    Recheck current private evidence before granting a reconnect pull on
    the same endpoint. Presentation tolerance must not mask a real lapse.
+   A private recovery registers one of at most 64 directed demands before
+   waking the account owner via its availability watch. A continuous lease
+   renewal requires zero extra turns. Exercise the startup snapshot, a new
+   lease and an independent pull without periodic repair in
+   `private_evidence_wakes_account_maintenance_once_and_preserves_independent_pulls`.
    Separate expensive provider inventory reads from lightweight protocol lease
    probes; cached endpoint hints grant neither presence nor admission. Events
    refresh the inventory promptly; providers without topology events need an
@@ -3127,12 +3141,16 @@ Exercise source and epoch rollback, session and scope mismatch in
 `publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
 
 For optional history tracing, reuse the existing 1,024 custody slots and
-nonblocking observer. Allow three flags per slot and four cumulative
+nonblocking observer. Allow five flags per slot and eleven cumulative
 counters. Add no persistence, wake or query. Check collisions and disabled
 observation in `held_log_keeps_captured_work_counts_and_disabled_owner_emits_nothing`.
 In `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`,
 require six probe admissions, two repeat probes after revocation, four
 confirmed uploads across two relays and zero repeated confirmed uploads.
+On the third relay require three account probes with one repeat, three
+negative replies and two confirmed parts. A previous group observation
+cannot establish a prior account upload. Count overlap only on the first
+probe by the second recovery worker for the exact tuple in a resident slot.
 
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one

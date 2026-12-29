@@ -33,6 +33,21 @@ and cached history decision together on every retry. See
 [scheduled work](architecture/scheduled-work.md) and
 [performance requirements](performance-requirements.md).
 
+## Share one export within an exact confirmation
+
+An evicted target can need a fresh membership lookup followed immediately
+by repair. Hold its ready export under the existing admission lease for
+that request and revalidate the selected body after the network wait.
+Drop it on failure or cancellation. See
+[incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Preserve qualified dispatch progress through interrupted recovery
+
+An unrelated local deletion can invalidate a completion while leaving
+the original delivery order intact. Keep its signed publication hint in
+the existing bounded cache until replaced or evicted. Revalidate the
+selection and relay before reusing any acknowledged rank on each retry.
+
 ## Keep public discovery independent of mailbox bridging
 
 An approved, certified phone can renew [foreground participation](network/post-office-federation.md#authorized-foreground-availability)

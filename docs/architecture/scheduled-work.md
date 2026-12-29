@@ -76,6 +76,10 @@ Preserve up to 32 distinct group IDs during the roster cooldown. Combine
 them with ready work at the original deadline. A deferred full sweep or
 overflow stays broad. Unrelated devices neither consume nor renew credit.
 
+Private sibling availability queues the directed pull before advancing its
+watch. The account owner subscribes before its startup snapshot. The separate
+local notification remains available for independent pull requests.
+
 Both account fanout workers share one [history budget](../performance-requirements.md).
 Worker retirement releases queue capacity. Request another local maintenance
 turn only for an unread journal suffix, a refused queue admission or a

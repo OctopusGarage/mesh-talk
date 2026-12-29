@@ -65,22 +65,49 @@ pub(super) enum CustodyWork {
     FileProbe,
     ReplayProbe,
     ReplayAck,
+    AccountProbe,
+    AccountAck,
+    AccountMiss,
 }
 
 #[derive(Clone)]
 struct CustodySlot {
     key: ([u8; 32], ConversationId, EventId),
     probed: bool,
-    replay_probed: bool,
-    replay_acked: bool,
+    replay: PublicationSlot,
+    account: PublicationSlot,
+}
+
+#[derive(Clone, Default)]
+struct PublicationSlot {
+    probed: bool,
+    acked: bool,
 }
 
 #[derive(Clone, Copy, Default)]
-struct ReplayCounts {
+struct PublicationCounts {
     probes: u64,
     repeat_probes: u64,
     acked_parts: u64,
     repeat_acked_parts: u64,
+}
+
+impl PublicationCounts {
+    fn probe(&mut self, slot: &mut PublicationSlot) {
+        self.probes = self.probes.saturating_add(1);
+        if slot.probed {
+            self.repeat_probes = self.repeat_probes.saturating_add(1);
+        }
+        slot.probed = true;
+    }
+
+    fn ack(&mut self, slot: &mut PublicationSlot) {
+        self.acked_parts = self.acked_parts.saturating_add(1);
+        if slot.acked {
+            self.repeat_acked_parts = self.repeat_acked_parts.saturating_add(1);
+        }
+        slot.acked = true;
+    }
 }
 
 struct ChurnObservation {
@@ -93,7 +120,11 @@ struct ChurnObservation {
     repeats: u64,
     // Opt-in only. Slot collisions evict observations and can undercount repeats.
     custody_slots: Vec<Option<CustodySlot>>,
-    replay: ReplayCounts,
+    replay: PublicationCounts,
+    account: PublicationCounts,
+    account_misses: u64,
+    account_misses_after_ack: u64,
+    shared_recovery_probes: u64,
     custody_repeats: u64,
     file_custody_probes: u64,
     native_pull_failures: [u64; 3],
@@ -110,7 +141,11 @@ impl Default for ChurnObservation {
             fifo: VecDeque::new(),
             repeats: 0,
             custody_slots: Vec::new(),
-            replay: ReplayCounts::default(),
+            replay: PublicationCounts::default(),
+            account: PublicationCounts::default(),
+            account_misses: 0,
+            account_misses_after_ack: 0,
+            shared_recovery_probes: 0,
             custody_repeats: 0,
             file_custody_probes: 0,
             native_pull_failures: [0; 3],
@@ -199,6 +234,19 @@ impl OrderWorkObserver {
             r.repeat_probes,
             r.acked_parts,
             r.repeat_acked_parts,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn account_counts(&self) -> (u64, u64, u64, u64, u64, u64) {
+        let a = self.churn.account;
+        (
+            a.probes,
+            a.repeat_probes,
+            a.acked_parts,
+            a.repeat_acked_parts,
+            self.churn.account_misses,
+            self.churn.account_misses_after_ack,
         )
     }
 
@@ -608,35 +656,48 @@ impl Node {
                 *slot = Some(CustodySlot {
                     key,
                     probed: false,
-                    replay_probed: false,
-                    replay_acked: false,
+                    replay: PublicationSlot::default(),
+                    account: PublicationSlot::default(),
                 });
             }
             let slot = slot.as_mut().expect("installed custody observation");
-            let replay = &mut churn.replay;
-            // Cold sends can have an ACK without a preliminary probe. A
-            // repeated probe can also be a positive recheck after a gap.
-            if matches!(work, CustodyWork::ReplayAck) {
-                replay.acked_parts = replay.acked_parts.saturating_add(1);
-                if slot.replay_acked {
-                    replay.repeat_acked_parts = replay.repeat_acked_parts.saturating_add(1);
+            // An ACK can follow a cold upload with no probe. A miss is a
+            // reply to an existing probe. Neither admits another request.
+            let overlap = match work {
+                CustodyWork::ReplayAck => return churn.replay.ack(&mut slot.replay),
+                CustodyWork::AccountAck => return churn.account.ack(&mut slot.account),
+                CustodyWork::AccountMiss => {
+                    churn.account_misses = churn.account_misses.saturating_add(1);
+                    if slot.account.acked {
+                        churn.account_misses_after_ack =
+                            churn.account_misses_after_ack.saturating_add(1);
+                    }
+                    return;
                 }
-                slot.replay_acked = true;
-                return;
+                CustodyWork::ReplayProbe => {
+                    let shared = slot.account.probed && !slot.replay.probed;
+                    churn.replay.probe(&mut slot.replay);
+                    shared
+                }
+                CustodyWork::AccountProbe => {
+                    let shared = slot.replay.probed && !slot.account.probed;
+                    churn.account.probe(&mut slot.account);
+                    shared
+                }
+                CustodyWork::FileProbe => {
+                    churn.file_custody_probes = churn.file_custody_probes.saturating_add(1);
+                    false
+                }
+                CustodyWork::Probe => false,
+            };
+            // Count the transition once, regardless of which worker was first.
+            if overlap {
+                churn.shared_recovery_probes = churn.shared_recovery_probes.saturating_add(1);
             }
             if slot.probed {
                 churn.custody_repeats = churn.custody_repeats.saturating_add(1);
             }
             slot.probed = true;
-            if matches!(work, CustodyWork::ReplayProbe) {
-                replay.probes = replay.probes.saturating_add(1);
-                if slot.replay_probed {
-                    replay.repeat_probes = replay.repeat_probes.saturating_add(1);
-                }
-                slot.replay_probed = true;
-            } else if matches!(work, CustodyWork::FileProbe) {
-                churn.file_custody_probes = churn.file_custody_probes.saturating_add(1);
-            }
             churn.record(reason::HISTORY_CUSTODY_PROBE, None);
         }
     }
@@ -702,12 +763,21 @@ impl Node {
         let repeats = observer.churn.repeats;
         let recent = observer.churn.recent.len();
         let custody_repeats = observer.churn.custody_repeats;
-        let ReplayCounts {
+        let PublicationCounts {
             probes,
             repeat_probes,
             acked_parts,
             repeat_acked_parts,
         } = observer.churn.replay;
+        let PublicationCounts {
+            probes: account_probes,
+            repeat_probes: account_repeat_probes,
+            acked_parts: account_acked_parts,
+            repeat_acked_parts: account_repeat_acked_parts,
+        } = observer.churn.account;
+        let account_misses = observer.churn.account_misses;
+        let account_misses_after_ack = observer.churn.account_misses_after_ack;
+        let shared_recovery_probes = observer.churn.shared_recovery_probes;
         let file_probes = observer.churn.file_custody_probes;
         let [
             native_route_interrupted,
@@ -720,7 +790,7 @@ impl Node {
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} replay_probes={probes} replay_repeat_probes={repeat_probes} replay_acked_parts={acked_parts} replay_repeat_acked_parts={repeat_acked_parts} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage} retained_by_origin={retained:?} retained_labels=missing,session_expired,local_change,invalid,no_cursor,resume,delta,relay_reset,read_error,retry",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} replay_probes={probes} replay_repeat_probes={repeat_probes} replay_acked_parts={acked_parts} replay_repeat_acked_parts={repeat_acked_parts} account_probes={account_probes} account_repeat_probes={account_repeat_probes} account_acked_parts={account_acked_parts} account_repeat_acked_parts={account_repeat_acked_parts} account_misses={account_misses} account_misses_after_ack={account_misses_after_ack} shared_recovery_probes={shared_recovery_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage} retained_by_origin={retained:?} retained_labels=missing,session_expired,local_change,invalid,no_cursor,resume,delta,relay_reset,read_error,retry",
                 receive,
                 counts,
                 queries,
@@ -1144,6 +1214,19 @@ mod tests {
         collision[31] = 2;
         node.observe_history_custody(collision, mailbox, outer, CustodyWork::ReplayAck);
         node.observe_history_custody(collision, mailbox, outer, CustodyWork::ReplayProbe);
+        // One part can be checked independently by both recovery workers.
+        for work in [
+            CustodyWork::AccountProbe,
+            CustodyWork::AccountMiss,
+            CustodyWork::AccountAck,
+            CustodyWork::AccountProbe,
+            CustodyWork::AccountMiss,
+            CustodyWork::AccountAck,
+        ] {
+            node.observe_history_custody(collision, mailbox, outer, work);
+        }
+        node.observe_history_custody([1; 32], mailbox, outer, CustodyWork::AccountMiss);
+        node.observe_history_custody([1; 32], mailbox, outer, CustodyWork::AccountProbe);
         let capture = OwnerCapture(Mutex::new(Vec::new()));
         let held = node.log.lock().unwrap();
         node.observe_order_work_with_logger(&capture);
@@ -1163,7 +1246,11 @@ mod tests {
         );
         assert!(receive.contains("age_ms="));
         assert!(receive.contains("retained_by_origin=[0, 16, 0, 0, 0, 0, 0, 0, 0, 1]"));
-        assert!(receive.contains(" history_probe_repeats=3 "));
+        assert!(receive.contains(" history_probe_repeats=5 "));
+        assert!(receive.contains(" account_probes=3 account_repeat_probes=1 "));
+        assert!(receive.contains(" account_acked_parts=2 account_repeat_acked_parts=1 "));
+        assert!(receive.contains(" account_misses=3 account_misses_after_ack=1 "));
+        assert!(receive.contains(" shared_recovery_probes=1 "));
         assert!(receive.contains(" replay_probes=5 replay_repeat_probes=2 "));
         assert!(receive.contains(" replay_acked_parts=3 replay_repeat_acked_parts=1 "));
         assert!(

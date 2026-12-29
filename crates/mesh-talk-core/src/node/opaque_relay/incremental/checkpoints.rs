@@ -640,7 +640,7 @@ impl Node {
         key: &[u8],
         conv: ConversationId,
     ) -> Result<Receipt, LogError> {
-        self.load_mailbox_receipt_with_runtime(key, conv, None)
+        self.load_mailbox_receipt_with_runtime(key, conv, MailboxIntent::Duplex, None)
             .map(|loaded| loaded.receipt)
     }
     // Memoize only signature verification for bytes actually read from storage.
@@ -676,6 +676,7 @@ impl Node {
         &self,
         key: &[u8],
         conv: ConversationId,
+        intent: MailboxIntent,
         hot: Option<Receipt>,
     ) -> Result<LoadedReceipt, LogError> {
         let mut prior_dispatch = None;
@@ -742,7 +743,9 @@ impl Node {
                     return Ok(loaded_receipt(receipt));
                 }
                 Err((reason, prior)) => {
-                    prior_dispatch = prior;
+                    if intent == MailboxIntent::HistoryPublication {
+                        prior_dispatch = prior;
+                    }
                     reason
                 }
             };
@@ -757,11 +760,18 @@ impl Node {
                 rejection.observe();
             }
             self.observe_mailbox_work(reason::RECEIPT_REJECTED, None);
-            let _ = self
-                .opaque_receive_cache
-                .lock()
-                .expect("opaque cache")
-                .remove_checkpoint(key);
+            // Reject the old completion immediately. A signed send-only
+            // checkpoint can still supply ranks after fresh selection and
+            // remote checks. Keep that bounded hint until it is replaced:
+            // cancellation before the first delta must not erase it or
+            // shadow it with an empty receipt in the hot owner.
+            if prior_dispatch.is_none() {
+                let _ = self
+                    .opaque_receive_cache
+                    .lock()
+                    .expect("opaque cache")
+                    .remove_checkpoint(key);
+            }
         } else {
             if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 activity(if bytes.is_err() {
@@ -791,9 +801,9 @@ impl Node {
                 dispatched: None,
                 repair: None,
             },
+            warm: warm && prior_dispatch.is_none(),
             prior_dispatch,
             retained_origin: origin,
-            warm,
         })
     }
     pub(super) fn finish_mailbox_page(
@@ -3078,7 +3088,7 @@ mod tests {
         HINT_OPEN_ATTEMPTS.with(|count| count.set(0));
         for _ in 0..8 {
             let loaded = node
-                .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
+                .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), probe.intent, None)
                 .unwrap()
                 .receipt;
             assert!(
@@ -3128,7 +3138,7 @@ mod tests {
                 .put_checkpoint(&key, &bytes)
                 .unwrap();
             let loaded = node
-                .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
+                .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), probe.intent, None)
                 .unwrap()
                 .receipt;
             assert!(
@@ -3141,11 +3151,16 @@ mod tests {
                 .put_checkpoint(&key, &original)
                 .unwrap();
             assert!(
-                node.load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
-                    .unwrap()
-                    .receipt
-                    .repair
-                    .is_some()
+                node.load_mailbox_receipt_with_runtime(
+                    &key,
+                    probe.mailbox.id(),
+                    probe.intent,
+                    None
+                )
+                .unwrap()
+                .receipt
+                .repair
+                .is_some()
             );
         }
         // A same-generation invalidation can run after authentication, before
@@ -3524,7 +3539,7 @@ mod tests {
                 .put_checkpoint(&key, &sealed)
                 .unwrap();
             let loaded = node
-                .load_mailbox_receipt_with_runtime(&key, conversation, None)
+                .load_mailbox_receipt_with_runtime(&key, conversation, MailboxIntent::Duplex, None)
                 .unwrap()
                 .receipt;
             assert_eq!(loaded.runtime, runtime);

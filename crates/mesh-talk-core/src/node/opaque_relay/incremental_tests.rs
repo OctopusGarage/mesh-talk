@@ -2488,8 +2488,11 @@ async fn cancelled_ready_history_confirmation_releases_unrelated_scope_capacity(
     // All five compact completions survive this single cold-owner transition.
     let retired = std::mem::take(&mut *node.opaque_upload_cache.lock().unwrap());
     drop(retired);
+    let mut preparation_rows = Vec::new();
     let started = Instant::now();
     for (index, &(relay, federated)) in scopes[..4].iter().enumerate() {
+        // Each sample starts without a selection borrowed from an earlier scope.
+        drop(node.take_prepared_sync_views());
         let relay = &relays[relay];
         let mailbox = if federated {
             RelayMailbox::federated(&node.identity, &peer).unwrap()
@@ -2498,6 +2501,16 @@ async fn cancelled_ready_history_confirmation_releases_unrelated_scope_capacity(
         };
         let mailbox_id = mailbox.id();
         let outer = outers[index];
+        // Alternate between a compact membership hit and an evicted pair.
+        // Both cases need the same ready export to repair the missing target.
+        if federated {
+            let mut key =
+                bincode::serialize(&(relay.public(), peer.clone(), mailbox_id, Some(conversation)))
+                    .unwrap();
+            key.extend_from_slice(incremental::HISTORY_PUBLICATION_KEY_SUFFIX);
+            node.clear_mailbox_targets_for_test(&key);
+        }
+        incremental::HISTORY_METADATA_ROWS.set(0);
         let office = offices[index + 5].clone();
         assert!(!office.durable_have(&mailbox_id, &outer).unwrap());
         let keys = relay.secret_bytes();
@@ -2579,7 +2592,14 @@ async fn cancelled_ready_history_confirmation_releases_unrelated_scope_capacity(
             .expect("server retirement deadline")
             .unwrap()
             .unwrap();
+        preparation_rows.push(incremental::HISTORY_METADATA_ROWS.get());
     }
+    assert!(preparation_rows[0] > 0);
+    assert_eq!(
+        preparation_rows,
+        vec![preparation_rows[0]; 4],
+        "membership resolution and repair must share one prepared export"
+    );
     assert!(
         started.elapsed() < Duration::from_secs(20),
         "cancellations must leave time to test within the 30-second protection window"
@@ -3877,9 +3897,9 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
     let [tail, head] = mailbox.segment_event(&event).unwrap().map(|part| part.id);
     node.log.lock().unwrap().append_durable(event).unwrap();
 
-    // The second office shares only the immutable wrapper shape. Neither
-    // office holds a part when the first successful reservation is made.
-    for _ in 0..2 {
+    // Later offices share only the immutable wrapper shape. All start empty.
+    use crate::storage::work_summary::DbOwner;
+    for owner in [DbOwner::Control, DbOwner::Control, DbOwner::Account] {
         let root = tempfile::tempdir().unwrap();
         let office = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(root.path()).unwrap(),
@@ -3905,8 +3925,8 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
                     }
                 }));
             }
-            let result = node
-                .opaque_mailbox_round_confirmed_observing(
+            let result = owner
+                .scope(node.opaque_mailbox_round_confirmed_observing(
                     &mut channel,
                     &peer,
                     Some(conversation),
@@ -3914,7 +3934,7 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
                     None,
                     MailboxIntent::HistoryPublication,
                     RoundObservation::ControlReplay(&replay),
-                )
+                ))
                 .await;
             drop(channel);
             let (_, probes) = task.await.unwrap();
@@ -3957,15 +3977,14 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
     }
     // Each office saw a revoked probe followed by a retry and two
     // confirmed parts. Sharing the same federated wrappers is not a resend.
-    assert_eq!(
-        node.order_work_observation
-            .as_ref()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .replay_counts(),
-        (6, 2, 4, 0)
-    );
+    let observer = node
+        .order_work_observation
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap();
+    assert_eq!(observer.replay_counts(), (6, 2, 4, 0));
+    assert_eq!(observer.account_counts(), (3, 1, 2, 0, 3, 0));
 }
 
 #[tokio::test(start_paused = true)]
@@ -5323,6 +5342,25 @@ async fn sparse_history_publication_reuses_only_acknowledged_selections() {
         log.drop_conversation(&unrelated).unwrap();
     }
     let added = append(50);
+    // Interrupt the first requalification after negotiation and checkpoint
+    // load, before this stream can inspect the current remote binding.
+    let mut interrupted = OpaqueMailboxProgress::new_history_publication(
+        &relay.public(),
+        &peer,
+        conversation,
+        RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap(),
+    );
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    assert!(
+        !node
+            .advance_opaque_mailbox(&mut channel, &mut interrupted)
+            .await
+            .unwrap()
+    );
+    drop(interrupted);
+    drop(channel);
+    let (_, interrupted_probes) = task.await.unwrap();
+    assert!(interrupted_probes.is_empty());
     let (_, probes, selected) = publish().await;
     assert!(selected.iter().any(|pair| pair.0 == added));
     assert_eq!(

@@ -3200,6 +3200,14 @@ slots with independent flags for probes and confirmed uploads. A matching
 relay, mailbox and wrapper can recur after a gap or relay reset. Neither
 count establishes duplicate durable writes or recipient delivery.
 
+Budgeted account fanout reports the same four counters with the
+`account_` prefix. `account_misses` counts negative replies to its
+pre-upload checks. `account_misses_after_ack` counts those observed after
+an account upload acknowledgement in the same slot for the exact tuple.
+`shared_recovery_probes` increments once when both workers have checked
+that tuple since slot installation. Eviction or relay replacement can
+explain a fresh miss. No slot is used for scheduling or authorization.
+
 The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
 and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;

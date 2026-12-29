@@ -1227,7 +1227,9 @@ impl Node {
             } else {
                 None
             };
-            let outer = self
+            // Keep the ready export under the existing lease until the
+            // exact HAVE and any repair finish. No guard crosses the wait.
+            let (outer, _selection) = self
                 .resolve_opaque_confirmation_at(&mut progress, inner, source.as_ref(), &current)
                 .await?;
             let outer = if modern_publication {

@@ -4002,8 +4002,11 @@ repair and target evidence. For background publication only, a signed
 completed checkpoint with no receive or session state may contribute its
 acknowledged ranks to this attempt. Require a nonnegative earlier epoch,
 a nonregressing source, valid mailbox scope and shape, and the same remote
-binding and floors as for an append. Prepare a fresh authorized selection
-and verify the logical order job and count before skipping any rank.
+binding and floors as for an append. Keep that signed hint in its existing
+bounded slot until replacement or eviction. Cancellation before the first
+remote page must leave it readable on retry. An empty current receipt must
+not hide it. Prepare a fresh authorized selection and verify the logical
+order job and count before skipping any rank.
 Deleting or reordering this history replaces its order job. A change in an
 unrelated conversation can preserve the job. No prior rank authorizes an
 upload, certifies completion or answers a target request. Plain
@@ -4074,9 +4077,11 @@ Each qualification retains at most 64 exact selected inner/wrapper pairs. An
 explicit target can reuse that membership only after comparing the current local
 stamp and freshly authenticated remote binding and floors. A missing target
 lazily prepares the existing bounded selection before extending the same valid
-qualification. A view created solely for an already finished confirmation is
-retired after its validated lookup; it must not occupy a protected unfinished
-upload slot. A retained admission lease retires newly ready repair-only views
+qualification. A view created solely for an already finished upload can serve
+lookup and repair in the same confirmation. Keep only the admission lease
+across the remote check. Validate the current source before and after HAVE
+and the selected body read. Retire the temporary view at the end of that
+request. A retained admission lease retires newly ready repair-only views
 even when the caller is cancelled; the scope remains busy until that cleanup
 finishes. Existing incomplete upload views and interrupted preparation keep
 their original progress protection. This retirement never claims bulk completion.
