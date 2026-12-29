@@ -443,13 +443,13 @@ pub(in crate::node) async fn serve_inbound_frame<'a, IO: AsyncRead + AsyncWrite 
     recent: &mut recent_history::Service<InboundView<'a>>,
     bytes: &[u8],
 ) -> Result<Served, SessionError> {
-    use crate::storage::work_summary::{self, Activity};
+    use crate::storage::work_summary::{self, InboundWork};
     let frame = InboundFrame::classify(bytes);
     let activity = match frame {
-        InboundFrame::DurableHave => Some(Activity::InboundHave),
-        InboundFrame::HistoryRequest => Some(Activity::InboundRequest),
-        InboundFrame::SignedChunk => Some(Activity::InboundChunk),
-        InboundFrame::Fingerprint => Some(Activity::InboundProbe),
+        InboundFrame::DurableHave => Some(InboundWork::Have),
+        InboundFrame::HistoryRequest => Some(InboundWork::Request),
+        InboundFrame::SignedChunk => Some(InboundWork::Chunk),
+        InboundFrame::Fingerprint => Some(InboundWork::Probe),
         InboundFrame::Ordinary | InboundFrame::Extension => None,
     };
     let serve = async {
@@ -476,7 +476,7 @@ pub(in crate::node) async fn serve_inbound_frame<'a, IO: AsyncRead + AsyncWrite 
         && work_summary::is_installed()
         && work_summary::DbOwner::current() == work_summary::DbOwner::Inbound
     {
-        work_summary::inbound_scope(counter, serve).await
+        counter.scope(serve).await
     } else {
         serve.await
     }

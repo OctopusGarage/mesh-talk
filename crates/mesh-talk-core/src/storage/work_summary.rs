@@ -149,11 +149,39 @@ tokio::task_local! { static OWNER: DbOwner; }
 // Spawned work retains normal owner accounting and cannot inherit a stale frame.
 tokio::task_local! { static INBOUND_COUNTER: usize; }
 
-pub(crate) fn inbound_scope<F: std::future::Future>(
-    counter: Activity,
-    operation: F,
-) -> impl std::future::Future<Output = F::Output> {
-    INBOUND_COUNTER.scope(counter as usize, operation)
+#[derive(Clone, Copy)]
+pub(crate) enum InboundWork {
+    Have,
+    Request,
+    Chunk,
+    Probe,
+}
+
+impl InboundWork {
+    /// Count dispatch once, even if its handler yields or does no database work.
+    /// The task-local activity still counts each guard with its original owner.
+    pub(crate) fn scope<F: std::future::Future>(
+        self,
+        operation: F,
+    ) -> impl std::future::Future<Output = F::Output> {
+        self.scope_with(operation, activity)
+    }
+
+    fn scope_with<F: std::future::Future>(
+        self,
+        operation: F,
+        record_frame: impl FnOnce(Activity),
+    ) -> impl std::future::Future<Output = F::Output> {
+        use Activity::*;
+        let (frame, guard) = match self {
+            Self::Have => (FramesHave, InboundHave),
+            Self::Request => (FramesRequest, InboundRequest),
+            Self::Chunk => (FramesChunk, InboundChunk),
+            Self::Probe => (FramesProbe, InboundProbe),
+        };
+        record_frame(frame);
+        INBOUND_COUNTER.scope(guard as usize, operation)
+    }
 }
 
 impl DbOwner {
@@ -893,6 +921,10 @@ impl fmt::Display for Summary {
             ("inbound_request", w.work[Activity::InboundRequest as usize]),
             ("inbound_chunk", w.work[Activity::InboundChunk as usize]),
             ("inbound_probe", w.work[Activity::InboundProbe as usize]),
+            ("frames_have", w.work[Activity::FramesHave as usize]),
+            ("frames_request", w.work[Activity::FramesRequest as usize]),
+            ("frames_chunk", w.work[Activity::FramesChunk as usize]),
+            ("frames_probe", w.work[Activity::FramesProbe as usize]),
             (
                 "file_clear_store",
                 w.work[Activity::FileClearStore as usize],
@@ -1284,6 +1316,10 @@ pub(crate) enum Activity {
     InboundRequest,
     InboundChunk,
     InboundProbe,
+    FramesHave,
+    FramesRequest,
+    FramesChunk,
+    FramesProbe,
     FileClearStore,
     FileClearEpoch,
     FileClearFirstSeen,
@@ -2059,44 +2095,53 @@ mod tests {
     #[tokio::test]
     async fn inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals() {
         let now = Instant::now();
-        let mut window = Window::new(now);
+        let records = std::cell::RefCell::new(Window::new(now));
         let site = Site {
             file: "/private/lookup.rs",
             line: 7,
         };
         DbOwner::Inbound
             .scope(async {
-                for counter in [
-                    Activity::InboundHave,
-                    Activity::InboundRequest,
-                    Activity::InboundChunk,
-                    Activity::InboundProbe,
+                for (kind, guards) in [
+                    (InboundWork::Have, 1),
+                    (InboundWork::Request, 3),
+                    (InboundWork::Chunk, 2),
+                    (InboundWork::Probe, 0),
+                    (InboundWork::Probe, 1),
                 ] {
-                    inbound_scope(counter, async {
-                        tokio::task::yield_now().await;
-                        window.record(site, 0, Some(0), 1, 0);
-                        DbOwner::Mailbox.run(|| window.record(site, 0, Some(0), 1, 0));
-                    })
+                    kind.scope_with(
+                        async {
+                            for _ in 0..guards {
+                                tokio::task::yield_now().await;
+                                records.borrow_mut().record(site, 0, Some(0), 1, 0);
+                            }
+                            DbOwner::Mailbox
+                                .run(|| records.borrow_mut().record(site, 0, Some(0), 1, 0));
+                        },
+                        |frame| records.borrow_mut().record_activity(frame, 1),
+                    )
                     .await;
                 }
-                window.record(site, 0, Some(0), 1, 0);
+                records.borrow_mut().record(site, 0, Some(0), 1, 0);
             })
             .await;
+        let mut window = records.into_inner();
         let summary = window.take_due(now + INTERVAL).unwrap();
         let text = summary.to_string();
-        assert!(text.contains("inbound_have=1 inbound_request=1 inbound_chunk=1 inbound_probe=1"));
-        assert!(text.contains("db_inbound=[calls=5 "));
-        assert!(text.contains("db_mailbox=[calls=4 "));
+        assert!(text.contains("inbound_have=1 inbound_request=3 inbound_chunk=2 inbound_probe=1"));
+        assert!(text.contains("frames_have=1 frames_request=1 frames_chunk=1 frames_probe=2"));
+        assert!(text.contains("db_inbound=[calls=8 "));
+        assert!(text.contains("db_mailbox=[calls=5 "));
         let (pages, omitted) = summary.site_details();
-        assert_eq!(pages, ["lookup.rs:7,inbound=5,mailbox=4;"]);
+        assert_eq!(pages, ["lookup.rs:7,inbound=8,mailbox=5;"]);
         assert_eq!(omitted, 0);
         let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains("inbound_"));
-        window.work[Activity::InboundHave as usize..=Activity::InboundProbe as usize]
-            .fill(u64::MAX);
+        assert!(!quiet.contains("frames_"));
+        window.work[Activity::InboundHave as usize..=Activity::FramesProbe as usize].fill(u64::MAX);
         let saturated = window.take_due(now + 3 * INTERVAL).unwrap().to_string();
         let expected = format!(
-            " inbound_have={0} inbound_request={0} inbound_chunk={0} inbound_probe={0}",
+            " inbound_have={0} inbound_request={0} inbound_chunk={0} inbound_probe={0} frames_have={0} frames_request={0} frames_chunk={0} frames_probe={0}",
             u64::MAX
         );
         assert_eq!(saturated.len(), quiet.len() + expected.len());

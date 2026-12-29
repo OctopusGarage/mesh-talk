@@ -838,6 +838,12 @@ Keep the final verified deletion atomic.
 
 ## Check parked range progress on checkout
 
+For a scalar fingerprint response, the existing projection cache can
+select one candidate per principal, conversation and direction. Test its
+stamp after releasing the cache lock. Only a matching live stamp can
+return that answer. Independent selection checkout still brackets its
+participant check with two stamps because it can span an append.
+
 Ordinary range repair checks out a candidate by scope. Keep the captured
 metadata on the view and omit the unused second history stamp at parking.
 Checkout reacquires the compaction lease and rechecks live authority.

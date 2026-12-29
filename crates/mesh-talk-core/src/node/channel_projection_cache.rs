@@ -101,6 +101,20 @@ impl ChannelProjectionCache {
         })
     }
 
+    /// Admission keeps at most one revision per scope. The caller must release
+    /// the cache lock and match the complete live stamp before using the answer.
+    pub fn paged_candidate(
+        &self,
+        scope: &PagedProjectionScope,
+    ) -> Option<(HistorySyncStamp, SyncMetadata)> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Paged(Some(key), stamp, value) if key.as_ref() == scope => {
+                Some((stamp.clone(), *value))
+            }
+            _ => None,
+        })
+    }
+
     /// Return whether admission evicted another bounded metadata entry.
     pub fn insert_paged(
         &mut self,

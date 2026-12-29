@@ -19,6 +19,7 @@ use crate::eventlog::{
         },
     },
 };
+use crate::node::channel_projection_cache::{PagedProjectionScope, PullComparisonScope};
 use crate::node::work_observation::reason as query_reason;
 use crate::storage::work_summary::{Activity, activity};
 use std::sync::{Mutex, atomic::Ordering};
@@ -1765,16 +1766,27 @@ impl GuardedSyncStore<'_> {
         ))
     }
 
+    fn projection_principal(&self, conversation: ConversationId) -> PullComparisonScope {
+        PullComparisonScope {
+            peer: self.peer.clone(),
+            own: self.node.identity.public(),
+            own_account: self.node.account_id(),
+            conversation,
+        }
+    }
+
+    fn paged_projection_scope(&self, conversation: ConversationId) -> PagedProjectionScope {
+        PagedProjectionScope {
+            principal: self.projection_principal(conversation),
+            inbound: self.inbound,
+            pull_only: self.pull_only,
+        }
+    }
+
     fn pull_comparison_scope(
         &self,
         conversation: &ConversationId,
-    ) -> Result<
-        Option<(
-            super::super::channel_projection_cache::PullComparisonScope,
-            HistorySyncStamp,
-        )>,
-        LogError,
-    > {
+    ) -> Result<Option<(PullComparisonScope, HistorySyncStamp)>, LogError> {
         // Gate before any expensive observation or remote inventory hashing.
         if !self.pull_only
             || self.inbound
@@ -1791,15 +1803,7 @@ impl GuardedSyncStore<'_> {
         let Some(stamp) = self.history_sync_stamp(conversation)? else {
             return Ok(None);
         };
-        Ok(Some((
-            super::super::channel_projection_cache::PullComparisonScope {
-                peer: self.peer.clone(),
-                own: self.node.identity.public(),
-                own_account: self.node.account_id(),
-                conversation: *conversation,
-            },
-            stamp,
-        )))
+        Ok(Some((self.projection_principal(*conversation), stamp)))
     }
 
     fn pending_ids(&self, conversation: &ConversationId) -> Vec<EventId> {
@@ -1960,17 +1964,21 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<Option<SyncMetadata>, LogError> {
+        // Copy only an immutable candidate. No cache wait separates the
+        // two independent source observations from the returned answer.
+        let scope = self.paged_projection_scope(*conversation);
+        let candidate = self
+            .node
+            .channel_projection_cache
+            .lock()
+            .expect("projection cache lock not poisoned")
+            .paged_candidate(&scope);
         let Some(stamp) = self.history_sync_stamp(conversation)? else {
             self.node
                 .observe_mailbox_work(query_reason::QUERY_STAMP_UNKNOWN, None);
             return Ok(None);
         };
-        let metadata = self
-            .node
-            .channel_projection_cache
-            .lock()
-            .expect("projection cache lock not poisoned")
-            .get_paged(&stamp);
+        let metadata = candidate.and_then(|(stored, value)| (stored == stamp).then_some(value));
         self.node.observe_mailbox_work(
             if metadata.is_some() {
                 query_reason::QUERY_META_HIT
@@ -1979,9 +1987,6 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             },
             None,
         );
-        if metadata.is_some() && self.history_sync_stamp(conversation)?.as_ref() != Some(&stamp) {
-            return Ok(None);
-        }
         Ok(metadata)
     }
     fn open_view(&self, conversation: &ConversationId) -> Result<Self::View, LogError> {
@@ -2303,28 +2308,13 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             && let Some(stamp) = &view.metadata_stamp
             && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
         {
+            let scope = self.paged_projection_scope(view.conversation);
             let evicted = self
                 .node
                 .channel_projection_cache
                 .lock()
                 .expect("projection cache lock not poisoned")
-                .insert_paged(
-                    Some(
-                        super::super::channel_projection_cache::PagedProjectionScope {
-                            principal:
-                                super::super::channel_projection_cache::PullComparisonScope {
-                                    peer: self.peer.clone(),
-                                    own: self.node.identity.public(),
-                                    own_account: self.node.account_id(),
-                                    conversation: view.conversation,
-                                },
-                            inbound: self.inbound,
-                            pull_only: self.pull_only,
-                        },
-                    ),
-                    stamp.clone(),
-                    metadata,
-                );
+                .insert_paged(Some(scope), stamp.clone(), metadata);
             if evicted {
                 self.node
                     .observe_mailbox_work(query_reason::QUERY_META_EVICTED, None);
@@ -6107,12 +6097,25 @@ mod control_publication_tests {
             NetworkSyncStore::metadata(&*store, &current).unwrap().count,
             2
         );
-        assert_eq!(
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        let stamps = HISTORY_STAMPS.get();
+        for _ in 0..8 {
+            assert_eq!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .unwrap()
+                    .count,
+                2
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+        assert_eq!(HISTORY_STAMPS.get() - stamps, 8);
+        append(3);
+        assert!(
             NetworkSyncStore::probe_metadata(&*store, &conversation)
                 .unwrap()
-                .unwrap()
-                .count,
-            2
+                .is_none()
         );
     }
 

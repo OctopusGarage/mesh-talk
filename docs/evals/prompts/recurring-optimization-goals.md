@@ -169,6 +169,13 @@ and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
 checks, consent misses and independent visibility and disk traces before
 attributing a spike. A guard may execute several statements.
 
+For inbound work, compare the [frame and callback counters](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+by tag over the same complete windows. Report dispatches separately from
+database callbacks. One frame can cause zero or many callbacks and straddle
+a window boundary. Exclude windows with lost observations when estimating
+callbacks per dispatch. On builds without `frames_*` counters, report the
+dispatch count as unavailable.
+
 ### Finish or resume
 
 Report comparable before/after windows, focused test commands and results,

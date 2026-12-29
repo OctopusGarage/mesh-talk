@@ -197,14 +197,19 @@ test("client keeps only the documented inbound and consent removal counters", ()
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=1 drain_success=2 drain_timeout=0 ${details}`;
   const { totals, windows } = client([
-    row("12:00:30", "inbound_have=5 inbound_request=3 consent_pruned=9 inbound_unknown=42"),
-    row("12:01:00", "inbound_have=1 inbound_chunk=2 inbound_probe=4 consent_evicted=1"),
+    row("12:00:30", "inbound_have=5 inbound_request=3 frames_have=2 frames_request=1 frames_probe=1 consent_pruned=9 inbound_unknown=42 frames_unknown=7"),
+    row("12:01:00", "inbound_have=1 inbound_chunk=2 inbound_probe=4 frames_have=1 frames_chunk=1 frames_probe=1 consent_evicted=1"),
   ]);
   assert.equal(windows, 2);
   assert.equal(totals.inbound_have, 6);
   assert.equal(totals.inbound_request, 3);
   assert.equal(totals.inbound_chunk, 2);
   assert.equal(totals.inbound_probe, 4);
+  assert.equal(totals.frames_have, 3);
+  assert.equal(totals.frames_request, 1);
+  assert.equal(totals.frames_chunk, 1);
+  assert.equal(totals.frames_probe, 2);
+  assert.equal(totals.frames_unknown, undefined);
   assert.equal(totals.consent_pruned, 9);
   assert.equal(totals.consent_evicted, 1);
   assert.equal(totals.inbound_unknown, undefined);

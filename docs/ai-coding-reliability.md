@@ -2111,7 +2111,14 @@ until the ordered selection and its fingerprint finish, then checks both against
 the original events. Count the preparation of the fingerprint within the budget.
 Node-owned indexes are checked out exclusively under complete version
 and authority qualification; parked indexes have a separate bounded budget and
-cannot consume or bypass active query admission. The selection-owner regression
+cannot consume or bypass active query admission.
+For cached scalar answers, copy a candidate by principal and direction
+before observing the authoritative version. Release the cache lock before
+checking every live dependency. Keep both observations inside the exact
+stamp. This shortcut cannot qualify a leased selection across validation
+or I/O. The `participant_probe_metadata_` regressions check the read budget,
+changed authorization, appends and fresh transport sessions.
+The selection-owner regression
 checks quiet park/reactivation, preserved capacity and rejection by another
 repository owner. Runtime retirement closes publication before extracting cached
 plans and owns their real SQL cleanup through the final work-permit release. Protocol success also does not

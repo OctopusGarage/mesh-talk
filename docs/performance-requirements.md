@@ -237,6 +237,13 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+For a scalar fingerprint probe, copy the candidate from the existing
+128-entry projection cache by full principal and direction. Release the
+lock before calculating one complete current stamp. A mismatch, missing
+binding or cold index cannot authorize a hit. Eight warm probes require
+eight stamps and 16 database reads, with no new timer or stored state.
+Exercise `participant_probe_metadata_rejects_cold_and_appended_finite_views`
+and `participant_probe_metadata_loopback_reuses_without_selection_commits`.
 An independent checkout may reuse a scope validated by the preceding
 history stamp under the same committed version, repository and conversation.
 Check the epoch, retirement status, wire capabilities and logical order.
@@ -3339,8 +3346,11 @@ fingerprint versions. Check
 `inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data`,
 `range_probe_preserves_versioned_capability_flags_and_strict_decoding` and
 `inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals`.
-Keep each frame breakdown inside the existing work window. Record no
-payloads, peer identifiers or extra database queries.
+Count each classified frame once at dispatch and each database callback
+separately inside the existing work window. Allow zero or many callbacks
+per frame across yields. Keep four fixed additional counters and one
+nonblocking collector update per classified frame on the desktop. Record
+no payloads, peer identifiers or extra database queries.
 
 An empty duplex offer page needs no consent context. Keep the nonempty
 page check before hint lookup and the second check before storing a result.
