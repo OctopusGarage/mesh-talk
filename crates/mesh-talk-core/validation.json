@@ -4849,6 +4849,7 @@
             "file_manifest_requester_dispatches_the_remote_dm_and_queues_its_receipt",
             "participant_history_sync_stamp_",
             "participant_export_reuse_checks_only_completed_plans_and_revalidates_authority",
+            "participant_network_proof_rehome_invalidates_without_source_mutation",
             "participant_network_unrelated_profile_compaction_",
             "participant_network_profile_compaction_sql_failure_",
             "participant_network_missing_or_corrupt_compaction_classification_",

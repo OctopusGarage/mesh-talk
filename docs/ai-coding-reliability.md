@@ -3255,6 +3255,14 @@ regression reconstructs the exact legacy serializer and exercises that collision
 through actual compaction and parent retirement. Invalidate only the obsolete
 completion qualification; preserve compatible receive cursors and pending work.
 
+Keep routing revisions distinct from the inputs to live authorization.
+Classify a refresh only after verifying the signed device pair and binding,
+and publish its revision only after the owner commits. A role change and
+its reversal must invalidate earlier views. The peer directory regression
+`participant_network_proof_rehome_invalidates_without_source_mutation`
+also checks that a live selection can survive a rename while the persisted
+history stamp still observes the complete directory revision.
+
 When maintenance invalidates a global cursor, check whether independently
 verified facts would be downloaded and written again. Scope reuse to the exact
 transaction owner and test a real deletion between two cleanups. The

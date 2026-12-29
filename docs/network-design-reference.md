@@ -4100,6 +4100,15 @@ old absence and synchronize normally.
 Older signed checkpoints preserve incoming cursor and pending retry evidence;
 unsupported completion qualifications are discarded and rebuilt normally.
 
+A live participant view observes the directory revision of the last
+selection change. Updating an existing ordinary device's signed name or
+nonzero port preserves that revision only with both pinned device keys,
+the same full account certificate and the same non-office role. New entries,
+browser identities, explicit binding updates, role changes, transitions
+and linked devices retain invalidation. The peer's exact roster digest,
+current policy, routing revision and the persisted history stamp remain
+independent checks. The selection revision exists only in memory.
+
 Optional checkpoints and inner-to-wrapper mappings live on the existing
 encrypted profile connection. Checkpoints are locally signed and bind the full
 relay, recipient and mailbox identities, the local incoming repair revision and
@@ -4112,7 +4121,7 @@ exact history stamps. Unrelated prepared views survive this classified work;
 actual retirement, erasure and other destructive rewrites retain the global fence,
 including a file's inherited parent authority. Missing or corrupt classification
 fails closed rather than supplying reusable evidence. The private outgoing history
-fingerprint uses the V2 authority hash domain: a legacy full-counter fingerprint
+fingerprint uses the V3 authority hash domain. A legacy full-counter fingerprint
 cannot regain completion qualification when a later classified counter has the
 same numeric value. Checkpoint decoding, receive cursors and pending retries keep
 their existing representation; old outgoing completion proofs requalify through

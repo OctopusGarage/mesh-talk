@@ -269,6 +269,16 @@ observations. Recheck after validation even if the finite view permits an
 append. Keep partial or obsolete cuts on the fresh preparation path. Exercise
 `independent_custody_refreshes_retained_range_cut_after_incoming_append`.
 
+While preparing or serving a participant view, alternate an unrelated
+known device's signed name and nonzero port. Require zero restarts from
+those updates, with one runtime revision per directory and no new reads,
+tasks or timers. The full history stamp must still change. New devices,
+role changes even if immediately reversed, and account rehomes must reject
+old views. Exercise
+`participant_network_proof_rehome_invalidates_without_source_mutation`.
+Count view rejections separately from directory writes and empty group
+pages. One update can affect multiple views.
+
 For export reuse, first check for an actual prepared answer. An absent
 answer needs one live validation and zero metadata stamps. A candidate
 needs one exact stamp with two source observations followed by one live

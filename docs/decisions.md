@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep route refreshes separate from live history authorization
+
+A signed rename or nonzero port change on an existing ordinary device
+updates routing without invalidating every in-flight participant selection.
+The peer directory tracks the last change relevant to selection under its
+existing writer lock. Exact roster checks and persisted completion stamps
+keep their full evidence. See the [network contract](network-design-reference.md).
+
 ## Separate office membership from account delegation
 
 [Trusted network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)

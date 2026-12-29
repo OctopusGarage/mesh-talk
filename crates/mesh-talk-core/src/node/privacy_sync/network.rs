@@ -1705,6 +1705,9 @@ impl GuardedSyncStore<'_> {
         // No file lock is acquired inside the shared revision read.
         let book = self.node.files.lock().expect("files lock").clone();
         let projection = self.node.privacy.projection_revision.load(Ordering::SeqCst);
+        // Keep the full directory revision in the persisted V3 stamp. Only
+        // in-process views can reuse work across unrelated route refreshes.
+        let history_stamp = matches!(read, AuthorityRead::History(_));
         let ((source, destructive_policy, controls), scopes, binding) = self
             .node
             .log
@@ -1729,7 +1732,13 @@ impl GuardedSyncStore<'_> {
             .read()
             .expect("privacy lock")
             .as_ref()
-            .map(|s| s.proofs.revision());
+            .map(|s| {
+                if history_stamp {
+                    s.proofs.revision()
+                } else {
+                    s.proofs.selection_revision()
+                }
+            });
         let delivery_controls = self
             .node
             .delivery_control_ids
@@ -5792,6 +5801,67 @@ mod tests {
             .source_revision()
             .unwrap();
         let generation = node.privacy.generation.load(Ordering::SeqCst);
+        let other = DeviceIdentity::generate();
+        let other_account = Account::generate();
+        let record = |announcement: &Announce| {
+            node.privacy
+                .state
+                .write()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .proofs
+                .record(announcement)
+                .unwrap();
+        };
+        record(&Announce::new_with_account(
+            &other,
+            &other_account,
+            "Other",
+            7,
+        ));
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &view),
+            Err(LogError::StaleCursor)
+        ));
+        let view = open_prepared(&store, &conversation);
+        let preparing = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+        for (name, port) in [("Renamed", 7), ("Renamed", 8), ("Other", 7)] {
+            let before = store.history_sync_stamp(&conversation).unwrap().unwrap();
+            record(&Announce::new_with_account(
+                &other,
+                &other_account,
+                name,
+                port,
+            ));
+            assert!(
+                NetworkSyncStore::validate_view(&*store, &view).is_ok(),
+                "an unrelated route refresh must preserve the prepared selection"
+            );
+            NetworkSyncStore::validate_view(&*store, &preparing).unwrap();
+            assert!(store.history_sync_stamp(&conversation).unwrap().unwrap() != before);
+        }
+        NetworkSyncStore::prepare_view_step(&*store, &preparing, PreparationBudget::default())
+            .unwrap();
+        assert_eq!(collect(&store, &view, &HashSet::new()), vec![event.id]);
+        record(&Announce::new_post_office_with_account(
+            &other,
+            &other_account,
+            "Office",
+            8,
+        ));
+        // A role change must remain visible even if the next record reverts it.
+        record(&Announce::new_with_account(
+            &other,
+            &other_account,
+            "Other",
+            7,
+        ));
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &view),
+            Err(LogError::StaleCursor)
+        ));
+        let view = open_prepared(&store, &conversation);
         let rehomed = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
         node.privacy
             .state
