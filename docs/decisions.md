@@ -1354,6 +1354,10 @@ See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 
+Keep fork diagnostics read-only even when the provider confirms runner loss.
+For a same-repository recovery, require complete same-head checks and recheck
+all peer PR workflows before writing. Investigate mixed failures together.
+
 Allow one provider-confirmed retry of an interrupted Windows workspace shard
 or ASan archive producer. Require a current open PR and preserve the complete
 evidence chain and original failure. Keep main recovery manual and investigate
