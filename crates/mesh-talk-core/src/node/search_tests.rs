@@ -2134,11 +2134,13 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         65,
         "call evidence is observation-local"
     );
+    // Clearing calls removes only the call-only account. The sent message
+    // and the recovered legacy transcript both still establish history.
     assert_eq!(
         reopened
             .accounts_with_ever_history(&requested[..3])
             .unwrap(),
-        legacy
+        HashSet::from([requested[0].clone(), positive])
     );
     assert!(take_contact_history_keys() >= 3);
 }
