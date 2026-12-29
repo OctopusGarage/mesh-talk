@@ -3739,6 +3739,13 @@ recheck positives beyond a gap. Stop before an early target or an uncertain
 wrapper shape. Keep controls, files, segmented bodies, legacy exchanges,
 unbuffered streams and final exact custody checks sequential.
 
+For an individual negative reply, check sender permission immediately.
+When the reply requires a fresh body, the selected event reader checks
+the current history view on entry and after reading. Do not yield, send
+or advance the cursor between the reply and that read. Validate again
+before sending each part and after acknowledgement. A missing upload
+view requires a fresh selection.
+
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting
 indexed deltas. The probe uses the existing fingerprint request envelope;

@@ -306,7 +306,10 @@ history. Chunk repair still covers every
 requested chunk. A private dispatch must abort on the first authorization
 failure, including during identity selection. Only a fresh turn can retry.
 A negative custody reply requires live consent and a fresh selected body.
-The body reader owns the history check at that point.
+The body reader owns the history check at that point for a single wrapper
+and for the first missing segment. Apply the same rule to ordinary history
+and duplex repair. A positive reply, a prepared part and a completed probe
+window still need their own validation.
 A saved completion and an unfinished cursor can refer to different relay
 stores after a reconnect. Reject a stale completion independently. Preserve
 only the cursor qualified by the replacement's own evidence and the current

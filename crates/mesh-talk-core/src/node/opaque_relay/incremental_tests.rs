@@ -5199,6 +5199,109 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
 }
 
 #[tokio::test]
+async fn cached_history_miss_shares_the_body_read_admission() {
+    use crate::node::session::{SessionError, durable_have_response_for_test};
+    use std::sync::{Arc, OnceLock};
+
+    for size in [128, 62_000] {
+        let (_dir, node, remote, conversation, _) = cold_history(0);
+        let peer = remote.public();
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::Message,
+            vec![7; size],
+        );
+        let inner = event.id;
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        // Learn the wrapper on one office. A different office still needs the body.
+        for warm in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let office = IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "pw",
+                DeviceIdentity::generate(),
+            )
+            .unwrap();
+            let relay = DeviceIdentity::generate();
+            for revoke in [true, false] {
+                if !warm && revoke {
+                    continue;
+                }
+                let (mut channel, task) =
+                    connect_recording_relay(&node, office.clone(), &relay).await;
+                let checks = Arc::new(OnceLock::new());
+                if warm {
+                    let source = node.clone();
+                    let recipient = peer.clone();
+                    let first_miss = OnceLock::new();
+                    let measured = checks.clone();
+                    channel.set_test_frame_observer(Arc::new(move |sent, bytes| {
+                        let count = || {
+                            source
+                                .sync_store(&recipient)
+                                .lock()
+                                .unwrap()
+                                .qualification_counts()
+                                .1
+                        };
+                        if !sent
+                            && matches!(durable_have_response_for_test(bytes), Some((_, _, false)))
+                        {
+                            first_miss.get_or_init(count);
+                            if revoke {
+                                source.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                            }
+                        } else if sent && let Some(&before) = first_miss.get() {
+                            measured.get_or_init(|| count() - before);
+                        }
+                    }));
+                }
+                let result = node
+                    .opaque_mailbox_round_confirmed(
+                        &mut channel,
+                        &peer,
+                        Some(conversation),
+                        RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                        None,
+                        MailboxIntent::HistoryPublication,
+                    )
+                    .await;
+                drop(channel);
+                let (_, probes) = task.await.unwrap();
+                if revoke {
+                    assert!(matches!(
+                        result,
+                        Err(SessionError::Store(LogError::StaleCursor))
+                    ));
+                    assert!(checks.get().is_none(), "no frame after a stale miss");
+                    assert!(matches!(probes.as_slice(), [(_, _, false)]));
+                    continue;
+                }
+                assert!(result.unwrap().iter().any(|(id, _)| *id == inner));
+                if warm {
+                    assert_eq!(
+                        checks.get(),
+                        Some(&3),
+                        "before and after selection, then before send"
+                    );
+                    assert_eq!(probes.len(), if size == 128 { 2 } else { 4 });
+                    for &[(scope, id, held), confirmation] in probes.as_chunks::<2>().0 {
+                        assert!(!held);
+                        assert_eq!(confirmation, (scope, id, true));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::node::session::{SessionError, durable_have_response_for_test};
@@ -5300,7 +5403,13 @@ async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
                 } else {
                     assert_eq!(probes, [first, second]);
                 }
-                assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), probes.len() + 1);
+                // A positive reply needs its own view check. For a miss
+                // the selected body reader rejects the stale view directly.
+                let positive = probes.last().unwrap().2;
+                assert_eq!(
+                    incremental::HISTORY_PROBE_CHECKS.get(),
+                    probes.len() + usize::from(positive)
+                );
                 assert_eq!(
                     office.durable_have(&mailbox.id(), &tail.id).unwrap(),
                     held > 0

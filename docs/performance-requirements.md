@@ -4096,6 +4096,13 @@ both parts missing require two, three and four HAVE requests respectively.
 Charge the second existence probe even if a tail miss prepared the pair.
 Check terminal custody independently.
 
+In `cached_history_miss_shares_the_body_read_admission`, visit a second
+office with a known wrapper and an empty mailbox. From the first individual
+miss to the next send, require three history view checks for both single
+and segmented repairs. Check before and after the body read and immediately
+before sending. Keep live sender permission at the reply. No permission,
+body or reply is cached across requests. Count a probe window separately.
+
 For a private manifest, retain at most 64 acknowledged rank ranges in
 the existing file dispatch receipt. Keep the selection page bounded even
 when every rank is skipped. Interrupt after a neighbor is acknowledged.

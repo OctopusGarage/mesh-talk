@@ -4395,6 +4395,17 @@ impl Node {
         #[cfg(test)]
         HISTORY_PROBE_CHECKS.set(HISTORY_PROBE_CHECKS.get() + 1);
         self.validate_mailbox_history(p)?;
+        self.require_history_permission(p, current)
+    }
+
+    // A negative HAVE that immediately needs a selected body must still
+    // check the live sender at the reply. The synchronous body reader owns
+    // the view checks before and after selection. No result crosses a wait.
+    fn require_history_permission<F: Fn() -> bool + Sync>(
+        &self,
+        p: &OpaqueMailboxProgress,
+        current: &F,
+    ) -> Result<(), session::SessionError> {
         if !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
         }
@@ -4538,17 +4549,11 @@ impl Node {
         }
         self.admit_history_probe(p, inner, outer, current)?;
         let held = session::request_durable_have(channel, mailbox, outer).await?;
-        // On a private miss, check live consent at the reply. The selected
-        // body reader validates the same history view before and after the
-        // read. Nothing may yield or advance the cursor between these checks.
-        if held || !p.private_file_dispatch() {
-            self.validate_history_probe(p, current)?;
-        } else if !self.upload_permitted(p, current) {
-            return Err(session::SessionError::UnexpectedMessage);
-        }
         if held {
+            self.validate_history_probe(p, current)?;
             return Ok(Some(outer));
         }
+        self.require_history_permission(p, current)?;
         self.observe_publication_miss(p, outer);
         self.upload_history_event(channel, p, inner, current).await
     }
@@ -4571,7 +4576,7 @@ impl Node {
         let store = owner.lock().expect("projection");
         let e = state(p).lease.0.lock().expect("upload entry");
         match store.history_upload_event(
-            e.view.as_ref().expect("upload view"),
+            e.view.as_ref().ok_or(LogError::StaleCursor)?,
             id,
             crate::transport::MAX_PLAINTEXT,
         ) {
@@ -4618,7 +4623,7 @@ impl Node {
             if parts[index].is_none() {
                 // Cached shape only. Read the selected body on the first
                 // miss and require the exact same tail and head.
-                self.validate_history_probe(p, current)?;
+                self.require_history_permission(p, current)?;
                 let event = self
                     .selected_history_event(p, inner)?
                     .ok_or(LogError::StaleCursor)?;

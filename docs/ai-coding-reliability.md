@@ -2400,6 +2400,10 @@ Count view checks at the public operation boundary. Nested preparation can
 reuse an entry check within one synchronous turn only. Preserve observations
 after work and fresh validation after a yield, as covered by
 `range_preparation_reuses_entry_check_and_revalidates_after_work`.
+On a negative custody reply, exercise the first body read as well as the
+positive path. In `cached_history_miss_shares_the_body_read_admission`,
+count view checks from the actual reply to the next send. Revoke at that
+reply and require a stale result before any new frame.
 
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated
