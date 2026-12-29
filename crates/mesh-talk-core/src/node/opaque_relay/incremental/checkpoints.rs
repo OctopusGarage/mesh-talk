@@ -88,6 +88,37 @@ struct PreviousTargetReceipt {
 
 const DISPATCH_RECEIPT_MARKER: &[u8] = b"MTHP1";
 const SPARSE_RECEIPT_MARKER: &[u8] = b"MTHP2";
+// Distinct from every completed receipt. Old readers discard this optional
+// signed hint and perform an ordinary selection. It has no target or cursor.
+const INTERRUPTED_MARKER: &[u8] = b"MTIP1";
+
+#[derive(Serialize, Deserialize)]
+struct InterruptedDispatch {
+    epoch: i64,
+    source: i64,
+    ranks: PriorDispatch,
+}
+
+impl InterruptedDispatch {
+    fn qualifies(&self, mailbox: ConversationId, epoch: i64, source: i64) -> bool {
+        let ranks = &self.ranks;
+        (0..=epoch).contains(&self.epoch)
+            && (0..=source).contains(&self.source)
+            && ranks.remote.conversation == mailbox
+            // A first write can create a mailbox. Only a subsequent delta
+            // can bind its creation time across streams.
+            && ranks.remote.first_seen.is_some()
+            && ranks.remote.epoch >= 0
+            && ranks.upper >= 0
+            && ranks.revision >= 0
+            && (ranks.dense.is_some() || ranks.sparse.is_some())
+            && ranks.dense.is_none_or(|prefix| prefix.last >= 0)
+            && ranks
+                .sparse
+                .as_ref()
+                .is_none_or(|s| s.valid() && ranks.dense.is_none_or(|prefix| prefix.job == s.job))
+    }
+}
 // A tagged, signed local hint. Older readers reject its non-Option tag
 // and start an ordinary scan. Never change the wire cursor or old envelopes.
 const SESSION_RECHECK_MARKER: &[u8] = b"MTRC1";
@@ -703,13 +734,29 @@ impl Node {
         let warm = bytes.is_ok();
         let origin;
         if let Ok(Some(bytes)) = bytes {
-            let rejection = match checked_receipt(
-                self.open_receipt_hint(key, &bytes),
-                conv,
-                epoch,
-                source,
-                runtime,
-            ) {
+            let body = self.open_receipt_hint(key, &bytes);
+            if intent == MailboxIntent::HistoryPublication
+                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX)
+                && let Some(interrupted) = body
+                    .as_deref()
+                    .and_then(|b| b.strip_prefix(INTERRUPTED_MARKER))
+                    .and_then(bounded::<InterruptedDispatch>)
+                && interrupted.qualifies(conv, epoch, source)
+            {
+                // A fresh delta and the live order still have to qualify each
+                // rank. Do not warm a blank receipt over this evidence.
+                activity(Activity::PartialPublicationLoaded);
+                self.observe_mailbox_work(reason::RECEIPT_DURABLE, None);
+                return Ok(LoadedReceipt::empty(
+                    epoch,
+                    source,
+                    runtime,
+                    RetainedOrigin::NoCursor,
+                    Some(Box::new(interrupted.ranks)),
+                    false,
+                ));
+            }
+            let rejection = match checked_receipt(body, conv, epoch, source, runtime) {
                 Ok(mut receipt) => {
                     // Heavy-owner eviction is not new work. Only a finished
                     // attempt recorded by this Node, for this exact signed repair
@@ -787,7 +834,27 @@ impl Node {
             };
             self.observe_mailbox_work(reason::RECEIPT_MISSING, None);
         }
-        Ok(LoadedReceipt {
+        Ok(LoadedReceipt::empty(
+            epoch,
+            source,
+            runtime,
+            origin,
+            prior_dispatch,
+            warm,
+        ))
+    }
+}
+
+impl LoadedReceipt {
+    fn empty(
+        epoch: i64,
+        source: i64,
+        runtime: [u8; 16],
+        origin: RetainedOrigin,
+        prior_dispatch: Option<Box<PriorDispatch>>,
+        warm: bool,
+    ) -> Self {
+        Self {
             receipt: Receipt {
                 cursor: None,
                 pending: Vec::new(),
@@ -804,8 +871,74 @@ impl Node {
             warm: warm && prior_dispatch.is_none(),
             prior_dispatch,
             retained_origin: origin,
-        })
+        }
     }
+}
+
+impl Node {
+    pub(super) fn save_interrupted_dispatch(&self, p: &OpaqueMailboxProgress) {
+        let active = state(p);
+        if p.intent != MailboxIntent::HistoryPublication
+            || active.history_done
+            || active.receipt.completed.is_some()
+            || !matches!(
+                active.retained_origin,
+                RetainedOrigin::Missing | RetainedOrigin::NoCursor
+            )
+        {
+            return;
+        }
+        // Only record acknowledged ranks. The priority target, unsent tail and
+        // this stream's local selection cursor must not survive a restart.
+        let Some(pending) = active
+            .lease
+            .0
+            .lock()
+            .expect("upload entry")
+            .pending_dispatch
+            .clone()
+        else {
+            return;
+        };
+        let Ok((epoch, source)) = self.mailbox_local_binding() else {
+            return;
+        };
+        if active.receipt.epoch != epoch || source < active.receipt.source_floor {
+            return;
+        }
+        let hint = InterruptedDispatch {
+            epoch,
+            source,
+            ranks: PriorDispatch {
+                remote: pending.remote,
+                upper: pending.floor.0,
+                revision: pending.floor.1,
+                dense: pending.dense,
+                sparse: pending.sparse,
+            },
+        };
+        if !hint.qualifies(p.mailbox.id(), epoch, source)
+            || self.log.lock().expect("log lock").sync().is_err()
+        {
+            return;
+        }
+        let mut body = INTERRUPTED_MARKER.to_vec();
+        if bincode::serialize_into(&mut body, &hint).is_ok()
+            && let Some(bytes) = self.seal_mailbox_hint(&active.key, body)
+        {
+            let result = self
+                .opaque_receive_cache
+                .lock()
+                .expect("opaque cache")
+                .reserve_interrupted_publication(&active.key, &bytes);
+            activity(match result {
+                Ok(true) => Activity::PartialPublicationSaved,
+                Ok(false) => Activity::PartialPublicationDeclined,
+                Err(_) => Activity::PublicationWriteError,
+            });
+        }
+    }
+
     pub(super) fn finish_mailbox_page(
         &self,
         p: &mut OpaqueMailboxProgress,
@@ -1494,6 +1627,49 @@ mod tests {
         receipt.reset_receive_cursor();
         assert!(!receipt.session_only);
         assert!(matches!(receipt.session_rechecks, SessionRechecks::None));
+    }
+
+    #[test]
+    fn interrupted_dispatch_cannot_certify_a_receipt_or_bridge_unacknowledged_ranks() {
+        let proof = fixture_certificate();
+        let mailbox = proof.remote.conversation;
+        let mut hint = InterruptedDispatch {
+            epoch: 2,
+            source: 7,
+            ranks: PriorDispatch {
+                remote: proof.remote,
+                upper: proof.upper,
+                revision: proof.revision,
+                dense: Some(DispatchedRanks {
+                    job: [3; 16],
+                    last: 5,
+                }),
+                sparse: Some(SparseDispatch {
+                    job: [3; 16],
+                    runs: vec![(7, 9), (12, 14)],
+                }),
+            },
+        };
+        let mut bytes = INTERRUPTED_MARKER.to_vec();
+        bincode::serialize_into(&mut bytes, &hint).unwrap();
+        assert!(receipt_body(&bytes).is_none());
+        let loaded = bounded::<InterruptedDispatch>(&bytes[INTERRUPTED_MARKER.len()..]).unwrap();
+        assert!(loaded.qualifies(mailbox, 2, 7));
+        assert!(!loaded.ranks.sparse.unwrap().contains(10));
+        assert!(!hint.qualifies(mailbox, 1, 7));
+        assert!(!hint.qualifies(mailbox, 2, 6));
+        assert!(!hint.qualifies(ConversationId::new([99; 32]), 2, 7));
+        let first_seen = hint.ranks.remote.first_seen.take();
+        assert!(!hint.qualifies(mailbox, 2, 7));
+        hint.ranks.remote.first_seen = first_seen;
+        hint.ranks.sparse.as_mut().unwrap().job = [4; 16];
+        assert!(!hint.qualifies(mailbox, 2, 7));
+        hint.ranks.sparse.as_mut().unwrap().job = [3; 16];
+        hint.ranks.sparse.as_mut().unwrap().runs.push((12, 17));
+        assert!(!hint.qualifies(mailbox, 2, 7));
+        hint.ranks.sparse = None;
+        hint.ranks.dense = None;
+        assert!(!hint.qualifies(mailbox, 2, 7));
     }
 
     #[test]
@@ -4104,6 +4280,37 @@ mod tests {
             );
             assert!(state(&progress).receipt.completed.as_ref() == Some(&proof));
             state_mut(&mut progress).remote_floor = floor;
+            // An evicted target must prove membership again. Only the first
+            // request needs to open its authenticated on-disk mapping.
+            let mailbox = progress.mailbox.id();
+            let (evicted, mapped) = *proof.targets.last().unwrap();
+            assert!(node.remember_wrapper_id(mailbox, evicted, mapped));
+            node.opaque_upload_cache.lock().unwrap().history_wrappers = HistoryWrappers::default();
+            for opens in [1, 0] {
+                let receipt = &mut state_mut(&mut progress).receipt;
+                assert_eq!(
+                    receipt.completed.as_mut().unwrap().targets.pop(),
+                    Some((evicted, mapped))
+                );
+                HINT_OPEN_ATTEMPTS.set(0);
+                assert_eq!(
+                    node.resolve_opaque_confirmation(&mut progress, evicted, &|| true)
+                        .await
+                        .unwrap(),
+                    Some(mapped)
+                );
+                assert_eq!(HINT_OPEN_ATTEMPTS.get(), opens);
+                assert!(state(&progress).receipt.completed.as_ref() == Some(&proof));
+            }
+            let unselected = EventId::new([254; 32]);
+            node.remember_upload_wrapper(mailbox, unselected, mapped);
+            assert_eq!(
+                node.resolve_opaque_confirmation(&mut progress, unselected, &|| true)
+                    .await
+                    .unwrap(),
+                None,
+                "a warm mapping must not grant selection"
+            );
             state(&progress).lease.0.lock().unwrap().view = None;
             node.log
                 .lock()

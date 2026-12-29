@@ -4157,6 +4157,18 @@ key and value bytes. Each envelope remains at most 16 KiB. This reserve cannot
 take a receive slot. Opening validates its additive table and scalar usage
 without scanning history. Failure to open it leaves the primary path available.
 A cold publication checks the primary key first, then the reserve on a miss.
+At a control or account history budget stop, an initial send-only publication
+without a completion can use spare reserve space for a signed `MTIP1` hint.
+Use the existing publication key and store only the local epoch and source
+floor, remote binding and floors, and acknowledged order ranks. Do not
+evict another key for partial work. Check capacity again inside the write.
+Only a current selection on the same order job, with matching remote
+incarnation and nonregressing floors, may skip those ranks. Until the
+office has reported a creation time, a new mailbox has no reusable hint.
+A restart
+discards priority, explicit confirmations and all unacknowledged positions.
+No partial hint certifies completion, grants access or advances receive state.
+Older readers discard this optional envelope and perform normal selection.
 On replacement, the same transaction retires the other copy and updates
 both charges. A rollback preserves the previous proof. Downgraded clients can
 ignore the reserve. A miss or invalid receipt still requires ordinary recovery.

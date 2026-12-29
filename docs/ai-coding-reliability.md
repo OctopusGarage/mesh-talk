@@ -1743,6 +1743,14 @@ the old ranks against current inputs. See
 
 ### Unfinished pages and fairness across turns
 
+When recovery regularly spans multiple budgets, test a full close and
+reopen after a successful prefix. In-memory retries alone can hide a
+restart that spends the next allowance on the same prefix. Keep partial
+acknowledgements separate from completion and exercise cache pressure,
+source rollback and outstanding work. See
+`control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion`
+and the [publication limits](performance-requirements.md).
+
 When inventory order differs from dependency order, admit dependencies already
 present in the bounded response before their dependants. Exercise a reversed
 parent/child pair through the admission gate, including inverted signed clocks.
@@ -2264,6 +2272,9 @@ for repeated unchanged lookups as well as recompilations. In the
 [history validation tests](../crates/mesh-talk-core/src/node/privacy_sync/network.rs),
 exercise independent owner mutations, unavailable tables and recovery
 before relying on a versioned scalar read.
+An indexed plan and fewer VM steps can still hide recompilation on a
+second bind. Exercise both read orders and a sparse input on the same
+connection in `dense_wrapper_page_avoids_scattered_index_leaves`.
 
 Keep costly permission lookups inside the branch that consumes them.
 The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)

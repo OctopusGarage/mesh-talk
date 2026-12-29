@@ -4229,7 +4229,10 @@ impl Node {
                 history_only: false,
             })
             .collect();
-        let (groups, pending) = self.group_mailbox_peers(&proofs);
+        // Only ordinary DM scopes already cover a group mailbox. Add
+        // history-only devices after discovery so they cannot suppress it.
+        let (groups, pending) =
+            self.group_mailbox_peers(&proofs, peers.iter().map(|peer| &peer.public));
         peers.extend(groups.into_iter().map(|proof| DrainPeer {
             public: proof.public(),
             history_only: false,
@@ -5018,6 +5021,67 @@ mod post_office_drain_schedule_tests {
             &peer,
         )
         .0
+    }
+
+    #[tokio::test]
+    async fn mailbox_discovery_reuses_dm_coverage_but_keeps_pending_group_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = DeviceIdentity::generate();
+        let proof =
+            crate::discovery::Announce::new_with_account(&other, &Account::generate(), "Peer", 9);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let group = node
+            .create_channel("Shared", vec![proof.public()])
+            .await
+            .unwrap();
+        let discover = |expected_pending| {
+            let before = node.channel_checkpoints.state_hydrations();
+            let (peers, pending) = node.post_office_drain_peers();
+            assert_eq!(pending, expected_pending);
+            assert_eq!(peers.len(), 1);
+            assert!(!peers[0].history_only && peers[0].public == proof.public());
+            node.channel_checkpoints.state_hydrations() - before
+        };
+        node.replace_verified_dm_pull_peers(vec![proof.user_id.clone()]);
+        assert_eq!(discover(false), 0, "DM already covers this exact device");
+        node.replace_verified_dm_pull_peers(Vec::new());
+        assert_eq!(
+            discover(false),
+            1,
+            "group-only coverage needs current membership"
+        );
+
+        node.replace_verified_dm_pull_peers(vec![proof.user_id.clone()]);
+        {
+            let mut log = node.log.lock().unwrap();
+            let (parents, lamport) = log.prepare(&group).unwrap();
+            log.append(Event::new(
+                &other,
+                group,
+                1,
+                parents,
+                lamport,
+                1,
+                EventKind::ChannelLeave,
+                vec![],
+            ))
+            .unwrap();
+        }
+        assert_eq!(
+            discover(true),
+            0,
+            "a stale group must prevent a quiet watch"
+        );
+        node.await_channel_metadata(group).await.unwrap();
+        assert_eq!(discover(false), 0);
+        node.replace_verified_dm_pull_peers(Vec::new());
+        let (peers, pending) = node.post_office_drain_peers();
+        assert!(!pending && peers.is_empty());
     }
 
     #[test]

@@ -3371,6 +3371,11 @@ local storage outcomes, never relay custody. A primary refusal includes
 preserving a publication when the reserve has room. After a primary refusal,
 `publication_reserved` counts completed outgoing receipts admitted by the
 [bounded reserve](network-design-reference.md). They retain no key or identity.
+For interrupted group publications, `partial_saved` counts accepted hints
+and `partial_declined` counts unavailable or insufficient spare space.
+`partial_loaded` counts locally validated hints before checking the remote
+binding and selection. It cannot establish how many probes were avoided.
+Only these aggregate counts appear in the existing desktop work window.
 Sparse historical counters distinguish periodic device skips (`historical_skipped`)
 from endpoint admissions deferred beyond the shared floor (`historical_backoff`).
 Completed attempts contribute to `historical_spec_failed`,

@@ -2168,6 +2168,12 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
             .unwrap()
             .put_wrapper_hint(&hint_key, b"invalid-signature")
             .unwrap();
+        // A corrupted durable hint only exercises body recovery once the
+        // independently authenticated in-memory mappings are cold too.
+        node.opaque_upload_cache
+            .lock()
+            .unwrap()
+            .clear_history_wrappers();
         let missing = counted_scope_exchange(
             &node,
             office.clone(),
@@ -4134,6 +4140,12 @@ async fn account_budget_resumes_without_repeating_the_same_priority_probe() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion() {
+    assert_history_budget_continuation(HistoryRetry::Reopen).await;
+    assert_history_budget_continuation(HistoryRetry::ReopenAfterUpload).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
     assert_history_budget_continuation(HistoryRetry::Control).await;
     assert_history_budget_continuation(HistoryRetry::Profile).await;
@@ -4142,6 +4154,8 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
 }
 
 enum HistoryRetry {
+    Reopen,
+    ReopenAfterUpload,
     Control,
     Profile,
     AccountHandoff,
@@ -4149,10 +4163,12 @@ enum HistoryRetry {
 }
 
 async fn assert_history_budget_continuation(retry: HistoryRetry) {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+
     let limit = ControlHistoryBudget::LIMIT;
-    let (_directory, node, remote, conversation, _) = cold_history((limit + 7) as u64);
+    let (directory, mut node, remote, conversation, last) = cold_history((limit + 7) as u64);
     let root = tempfile::tempdir().unwrap();
-    let office = IndexedPostOffice::open_with_lease(
+    let mut office = IndexedPostOffice::open_with_lease(
         ProfileStorageLease::acquire(root.path()).unwrap(),
         &root.path().join("relay.log"),
         "pw",
@@ -4160,18 +4176,32 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     )
     .unwrap();
     let peer = remote.public();
-    // The second office knows the wrappers but has no local completion.
-    recorded_scope_exchange(
-        &node,
-        office.clone(),
-        &DeviceIdentity::generate(),
-        &peer,
-        conversation,
-        true,
-        None,
-        MailboxIntent::HistoryPublication,
-    )
-    .await;
+    if matches!(retry, HistoryRetry::ReopenAfterUpload) {
+        // Establish the mailbox incarnation but leave the entire initial
+        // budget for real uploads. Acknowledgements must survive reopening.
+        let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let event = node
+            .log
+            .lock()
+            .unwrap()
+            .get(&last.unwrap())
+            .unwrap()
+            .unwrap();
+        office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+    } else {
+        // The second office knows the wrappers but has no local completion.
+        recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &DeviceIdentity::generate(),
+            &peer,
+            conversation,
+            true,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+        .await;
+    }
     let relay = DeviceIdentity::generate();
     let budget = ControlHistoryBudget::default();
     let account = ControlHistoryBudget::default();
@@ -4220,6 +4250,28 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
             ));
             assert!(budget.resume_at().is_some());
             assert_eq!(replay.history.refused_at(), budget.resume_at());
+            if matches!(
+                retry,
+                HistoryRetry::Reopen | HistoryRetry::ReopenAfterUpload
+            ) {
+                let proof = node
+                    .roster
+                    .lock()
+                    .unwrap()
+                    .historical_announcement(&peer)
+                    .unwrap()
+                    .clone();
+                let secret = node.identity.secret_bytes();
+                let account = Account::from_secret_bytes(node.account.secret_bytes());
+                drop(node);
+                (node, _, _) = super::super::test_support::node_with_files(
+                    directory.path(),
+                    DeviceIdentity::from_secret_bytes(secret.0, secret.1),
+                    account,
+                    &proof,
+                );
+                node.set_bridge_discovery_enabled(true);
+            }
             if matches!(retry, HistoryRetry::RelayRotation) {
                 // Retire all hot entries, then publish the very same history
                 // through another authenticated endpoint. It needs its own

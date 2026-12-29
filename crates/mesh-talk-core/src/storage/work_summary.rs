@@ -786,6 +786,18 @@ impl fmt::Display for Summary {
                 w.work[Activity::PublicationWriteError as usize],
             ),
             (
+                "partial_saved",
+                w.work[Activity::PartialPublicationSaved as usize],
+            ),
+            (
+                "partial_declined",
+                w.work[Activity::PartialPublicationDeclined as usize],
+            ),
+            (
+                "partial_loaded",
+                w.work[Activity::PartialPublicationLoaded as usize],
+            ),
+            (
                 "budget_cursor_empty",
                 w.work[Activity::BudgetCursorEmpty as usize]
                     .saturating_add(w.work[Activity::BudgetAccountEmpty as usize]),
@@ -1350,6 +1362,9 @@ pub(crate) enum Activity {
     PublicationRefused,
     PublicationReserved,
     PublicationWriteError,
+    PartialPublicationSaved,
+    PartialPublicationDeclined,
+    PartialPublicationLoaded,
     BudgetCursorEmpty,
     BudgetCursorKept,
     BudgetCursorReset,
@@ -2558,6 +2573,27 @@ mod tests {
     }
 
     #[test]
+    fn partial_publication_counts_are_sparse_and_reset_each_window() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::PublicationMissing as usize] = 5;
+        w.work[Activity::PartialPublicationSaved as usize] = 3;
+        w.work[Activity::PartialPublicationDeclined as usize] = 4;
+        w.work[Activity::PartialPublicationLoaded as usize] = 2;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("partial_saved=3 partial_declined=4 partial_loaded=2"));
+        assert!(text.contains("publication_missing=5"));
+        assert!(!text.contains("publication_accepted="));
+        assert!(text.len() < 1536);
+
+        w.work[Activity::PartialPublicationLoaded as usize] = 1;
+        let next = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(next.contains("partial_loaded=1"));
+        assert!(!next.contains("partial_saved="));
+        assert!(!next.contains("partial_declined="));
+    }
+
+    #[test]
     fn window_is_bounded_redacted_and_keeps_write_and_latency_outliers() {
         let now = Instant::now();
         let mut w = Window::new(now);
@@ -2611,6 +2647,7 @@ mod tests {
         w.work[Activity::PublicationReserved as usize] = 7;
         w.work[Activity::PublicationWriteError as usize] = 6;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(!text.contains("partial_"));
         assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
         assert!(!text.contains("group_probe_retry="));
         assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_reserved=7 publication_write_error=6"));

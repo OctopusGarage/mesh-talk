@@ -437,6 +437,11 @@ coalesced route changes, mixed keys and pending invites. Check isolated retries 
 `early_retry_only_contacts_the_failed_member_of_a_mixed_group`.
 
 Resolve the remaining candidates in one shared membership pass.
+When ordinary DM intake already covers both device keys, keep the initial
+projection and pending-repair checks. Skip the second membership lookup
+for that device. Require zero additional state restorations in the covered
+one-group case and one after DM eligibility is removed in
+`mailbox_discovery_reuses_dm_coverage_but_keeps_pending_group_repair`.
 With no eligible peers, read no current group states.
 With one distinct candidate in each of two current groups, restore two
 states even with duplicate announcements. A stale group must not suppress
@@ -1916,8 +1921,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    automatic index. Check `dense_wrapper_page_avoids_scattered_index_leaves`
    and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
    Exercise the production selector on a fresh connection and confirm
-   it executed the full-page statement. Reversing the same keys may add
+   it executed the full-page statement. Check the tail by candidate rowid
+   so its unique-index leaf stays cold. Require zero SQL recompilations
+   when rebinding the cached full page. Reversed and scattered pages may add
    at most two pager misses over that order's indexed baseline.
+   For exact target lookups, verify live membership before consulting
+   the existing authenticated wrapper FIFO. A repeated selected target
+   needs zero additional hint opens in
+   `completion_does_not_promote_new_append_or_cancelled_final_probe`.
    Measure disordered pages separately. They still require exact seeks.
    For runtime session progress, keep at most 128 confirmed comparisons per
    open receive cache. After cleanup and the first exact confirmation, a
@@ -3150,6 +3161,19 @@ Keep at most one attempt-local set of prior ranks under the existing receipt
 limits until the first remote page. Add no persistent records or idle work.
 Exercise source and epoch rollback, session and scope mismatch in
 `publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
+
+For initial account and group control publications, keep at most one
+optional partial hint per mailbox in the existing 128-entry, 2 MiB
+publication reserve. Attempt one save only on budget refusal after at
+least 16 acknowledged history rows in that stream on an established mailbox.
+Use three sparse counters in the existing host work summary. Add no timer, startup
+scan or per-row writes. A full reserve can decline new partial work.
+In `control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion`,
+stop at 64 of 71 rows and reopen the sender's profile. Require seven
+remaining probes, then zero on the completed retry. Check gaps, rollback
+and cache pressure in
+`interrupted_dispatch_cannot_certify_a_receipt_or_bridge_unacknowledged_ranks`
+and `completed_publication_prefers_free_reserve_space_and_preserves_fifo_at_capacity`.
 
 For optional history tracing, reuse the existing 1,024 custody slots and
 nonblocking observer. Allow five flags per slot and eleven cumulative

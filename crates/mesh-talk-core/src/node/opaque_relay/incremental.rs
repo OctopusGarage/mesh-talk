@@ -763,6 +763,11 @@ impl UploadCache {
     }
 
     #[cfg(test)]
+    pub(super) fn clear_history_wrappers(&mut self) {
+        self.history_wrappers = HistoryWrappers::default();
+    }
+
+    #[cfg(test)]
     pub(super) fn clear(&mut self) {
         self.verified_receipts.clear();
         self.entries.clear();
@@ -1143,6 +1148,7 @@ struct CompletedUpload {
 }
 // Dispatch is a fact about immutable order ranks. It carries no authorization,
 // target pairs, receive cursor or evidence that the current history is complete.
+#[derive(Serialize, Deserialize)]
 struct PriorDispatch {
     remote: RemoteBinding,
     upper: i64,
@@ -3373,8 +3379,24 @@ impl Node {
         if p.conversation.is_some() {
             observe.check_preparation(local_deadline.take())?;
         }
-        self.incremental_history_step(channel, p, current, observe)
-            .await?;
+        if let Err(error) = self
+            .incremental_history_step(channel, p, current, observe)
+            .await
+        {
+            // A rolling limit can end every stream before a long publication
+            // finishes. Keep the original scheduling result even if the optional
+            // restart hint cannot be saved. No per-row or per-page writes.
+            if matches!(error, session::SessionError::ResourceUnavailable)
+                && matches!(observe, RoundObservation::ControlReplay(_))
+                && p.control_history
+                    .as_ref()
+                    .is_some_and(|b| b.refused_at().is_some())
+                && p.uploaded.len() >= WRAPPER_PAGE_IDS
+            {
+                self.save_interrupted_dispatch(p);
+            }
+            return Err(error);
+        }
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
             && state(p).history_done

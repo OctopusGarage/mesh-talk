@@ -343,23 +343,30 @@ impl Node {
             return Ok(ConfirmationLookup::default());
         }
         let owner = self.sync_store(&p.recipient);
-        let store = owner.lock().expect("projection");
-        let entry = s.lease.0.lock().expect("upload entry");
-        let Some(view) = &entry.view else {
-            return Ok(ConfirmationLookup::default());
-        };
-        if !store.history_upload_contains(view, inner)? {
-            return Ok(ConfirmationLookup {
-                outer: None,
-                unselected: true,
-            });
+        {
+            let store = owner.lock().expect("projection");
+            let entry = s.lease.0.lock().expect("upload entry");
+            let Some(view) = &entry.view else {
+                return Ok(ConfirmationLookup::default());
+            };
+            if !store.history_upload_contains(view, inner)? {
+                return Ok(ConfirmationLookup {
+                    outer: None,
+                    unselected: true,
+                });
+            }
         }
-        if let Some(outer) = self.cached_wrapper_id(p.mailbox.id(), inner) {
+        // Admission takes the cache before the entry. Keep only the lease
+        // while checking the shared mapping, after verifying membership.
+        if let Some(outer) = self.known_upload_wrapper(p.mailbox.id(), inner) {
             return Ok(ConfirmationLookup {
                 outer: Some(outer),
                 unselected: false,
             });
         }
+        let store = owner.lock().expect("projection");
+        let entry = s.lease.0.lock().expect("upload entry");
+        let view = entry.view.as_ref().ok_or(LogError::StaleCursor)?;
         let event = match store.history_upload_event(view, inner, crate::transport::MAX_PLAINTEXT) {
             Ok(Some(event)) => event,
             Ok(None) | Err(LogError::PageBudgetTooSmall { .. }) => {

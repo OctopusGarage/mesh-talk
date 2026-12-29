@@ -1131,9 +1131,11 @@ async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale
     let proofs = [f.bp.clone(), proof, f.bp.clone()];
     let reads = || f.a.channel_checkpoints.state_hydrations();
     let before = reads();
-    assert!(f.a.group_mailbox_peers(&[]).0.is_empty());
+    assert!(f.a.group_mailbox_peers(&[], []).0.is_empty());
     assert_eq!(reads(), before);
-    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    let mut substituted = f.bp.public();
+    substituted.x25519_pub = other.public().x25519_pub;
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, [&substituted]);
     assert!(!pending);
     assert_eq!(peers.len(), 2);
     assert!(peers.iter().any(|p| p.public() == f.bp.public()));
@@ -1158,12 +1160,12 @@ async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale
         ))
         .unwrap();
     }
-    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, []);
     assert!(pending);
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].public(), f.bp.public());
     f.a.await_channel_metadata(group).await.unwrap();
-    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, []);
     assert!(!pending);
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].public(), f.bp.public());

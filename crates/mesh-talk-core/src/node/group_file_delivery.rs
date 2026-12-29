@@ -1003,7 +1003,11 @@ impl Node {
         Ok(Some(offer))
     }
 
-    pub(super) fn group_mailbox_peers(&self, proofs: &[Announce]) -> (Vec<Announce>, bool) {
+    pub(super) fn group_mailbox_peers<'a>(
+        &self,
+        proofs: &[Announce],
+        covered_by_dm: impl IntoIterator<Item = &'a PublicIdentity>,
+    ) -> (Vec<Announce>, bool) {
         let mut pending = false;
         let selected = (|| -> Result<Vec<Announce>, LogError> {
             let me = self.identity.public();
@@ -1042,6 +1046,15 @@ impl Node {
                 }
                 members
             };
+            if members.is_empty() {
+                return Ok(Vec::new());
+            }
+            // Check every matching projection above, even for a covered
+            // device. Stale groups still need repair and block a quiet watch.
+            // Only unresolved devices need the second membership pass.
+            for peer in covered_by_dm {
+                known_devices.remove(&(peer.ed25519_pub, peer.x25519_pub));
+            }
             let mut unresolved = BTreeSet::new();
             let mut peers = Vec::new();
             for peer in members {

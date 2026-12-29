@@ -81,10 +81,13 @@ fn wrapper_page_sql(full: bool) -> &'static str {
             slots = *SLOTS,
         )
     });
-    // History uploads often insert a whole page in order. Check both endpoints
-    // once before trying adjacent rowids. Even a matching span can contain
-    // unrelated rows. Validate every key and fall back to its exact index seek
-    // on a mismatch or hole, within the same statement and read snapshot.
+    // History uploads often insert a whole page in order. Find the first
+    // row by key, then check the last key at its predicted rowid to avoid
+    // reading another scattered index leaf. Even a matching span can contain
+    // unrelated rows. Validate every key and fall back to its exact index
+    // seek on a mismatch or hole in this same snapshot. Compare the scalar
+    // result outside the tail lookup. Binding the tail key inside an EXISTS
+    // query can make SQLite recompile the cached statement on every page.
     static FULL: LazyLock<String> = LazyLock::new(|| {
         format!(
             "WITH wanted(pos,k) AS (VALUES {slots})
@@ -92,8 +95,9 @@ fn wrapper_page_sql(full: bool) -> &'static str {
              WHERE w.sequence=coalesce(
                (SELECT p.sequence FROM opaque_wrapper_ids p NOT INDEXED
                 WHERE p.sequence=(SELECT a.sequence FROM opaque_wrapper_ids a
-                  WHERE a.key=?1 AND a.sequence+{last}=
-                    (SELECT sequence FROM opaque_wrapper_ids WHERE key=?{count}))+wanted.pos
+                  WHERE a.key=?1 AND (
+                    SELECT z.key FROM opaque_wrapper_ids z NOT INDEXED
+                    WHERE z.sequence=a.sequence+{last})=?{count})+wanted.pos
                   AND p.key=wanted.k),
                (SELECT sequence FROM opaque_wrapper_ids WHERE key=wanted.k))",
             slots = *SLOTS,
@@ -224,8 +228,8 @@ const CHECKPOINTS: Bucket = Bucket {
     bytes: 8 * 1024 * 1024,
     value_limit: 16 * 1024,
 };
-// Only completed send-only receipts declined by the primary bucket can
-// enter this FIFO. Receive cursors never compete with these rows.
+// Completed send-only receipts declined by the primary bucket own this
+// FIFO. Interrupted dispatch may borrow spare space without eviction.
 const PUBLICATIONS: Bucket = Bucket {
     table: "opaque_publication_reserve",
     entries: 128,
@@ -273,6 +277,13 @@ struct Bucket {
     entries: i64,
     bytes: i64,
     value_limit: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Admission {
+    Fifo,
+    PreferReserve,
+    SpareOnly,
 }
 
 pub(super) fn initialize(profile: &ProfileStorage) -> Result<(), LogError> {
@@ -373,7 +384,7 @@ impl Bucket {
         profile: &ProfileStorage,
         key: &[u8],
         value: &[u8],
-        overflow: Option<&Bucket>,
+        admission: Admission,
     ) -> Result<Option<bool>, LogError> {
         profile.database().read(|c| {
             let existing: Option<(i64, bool)> = c
@@ -385,6 +396,11 @@ impl Bucket {
                 .optional()?;
             if matches!(existing, Some((_, true))) {
                 return Ok(Some(true));
+            }
+            if matches!(admission, Admission::SpareOnly)
+                && !self.fits_without_eviction(c, key, (key.len() + value.len()) as i64)?
+            {
+                return Ok(Some(false));
             }
             if self.table == CHECKPOINTS.table && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 let (records, bytes) = self.usage(c)?;
@@ -398,8 +414,8 @@ impl Bucket {
                 {
                     // A nearly full receive store may have just one publication
                     // slot. Keep it when the completed receipt fits the reserve.
-                    if let Some(reserve) = overflow
-                        && reserve.fits_without_eviction(c, key, charge)?
+                    if matches!(admission, Admission::PreferReserve)
+                        && PUBLICATIONS.fits_without_eviction(c, key, charge)?
                     {
                         return Ok(Some(false));
                     }
@@ -425,14 +441,14 @@ impl Bucket {
         cache: &OpaqueReceiveCache,
         key: &[u8],
         value: &[u8],
-        overflow: Option<&Bucket>,
+        admission: Admission,
     ) -> Result<bool, LogError> {
         self.key(key)?;
         if value.len() > self.value_limit {
             return Err(invalid("opaque cache blob limit"));
         }
         let profile = cache.checkpoint_profile()?;
-        if let Some(result) = self.preflight(cache, profile, key, value, overflow)? {
+        if let Some(result) = self.preflight(cache, profile, key, value, admission)? {
             return Ok(result);
         }
         // Validate the published barrier before entering the SQL guard. The
@@ -450,11 +466,15 @@ impl Bucket {
             if previous < 0 || previous > bytes { return Err(invalid("invalid opaque cache record charge")); }
             bytes -= previous;
             let added = i64::from(existing.is_none());
+            if matches!(admission, Admission::SpareOnly) &&
+                (records+added > self.entries || bytes+charge > self.bytes) {
+                return Ok(false);
+            }
             if self.table == CHECKPOINTS.table && (records+added > self.entries || bytes+charge > self.bytes) {
                 let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
                 // Capacity may have changed since the read-only probe.
-                if let Some(reserve) = overflow
-                    && reserve.fits_without_eviction(c, key, charge)?
+                if matches!(admission, Admission::PreferReserve)
+                    && PUBLICATIONS.fits_without_eviction(c, key, charge)?
                 {
                     return Ok(false);
                 }
@@ -592,7 +612,7 @@ impl OpaqueReceiveCache {
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        CHECKPOINTS.put(self, key, value, None)
+        CHECKPOINTS.put(self, key, value, Admission::Fifo)
     }
     /// Only the signed, completed publication caller can retry a declined
     /// primary save in the reserve. General checkpoints retain their FIFO.
@@ -605,8 +625,12 @@ impl OpaqueReceiveCache {
         if !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
             return Err(invalid("expected publication checkpoint"));
         }
-        let overflow = self.publication_reserve_ready.then_some(PUBLICATIONS);
-        CHECKPOINTS.put(self, key, value, overflow.as_ref())
+        let admission = if self.publication_reserve_ready {
+            Admission::PreferReserve
+        } else {
+            Admission::Fifo
+        };
+        CHECKPOINTS.put(self, key, value, admission)
     }
     pub(in crate::node) fn remove_checkpoint(&self, key: &[u8]) -> Result<(), LogError> {
         if self.publication_reserve_ready && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
@@ -622,7 +646,17 @@ impl OpaqueReceiveCache {
         if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
             return Ok(false);
         }
-        PUBLICATIONS.put(self, key, value, None)
+        PUBLICATIONS.put(self, key, value, Admission::Fifo)
+    }
+    pub(in crate::node) fn reserve_interrupted_publication(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, LogError> {
+        if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            return Ok(false);
+        }
+        PUBLICATIONS.put(self, key, value, Admission::SpareOnly)
     }
     pub(in crate::node) fn get_wrapper_hint(
         &self,
@@ -690,7 +724,7 @@ impl OpaqueReceiveCache {
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        WRAPPERS.put(self, key, value, None)
+        WRAPPERS.put(self, key, value, Admission::Fifo)
     }
     pub(in crate::node) fn session_epoch(&self) -> [u8; 16] {
         self.session
@@ -1313,16 +1347,47 @@ mod tests {
             assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
             assert_eq!(query.get_status(StatementStatus::Sort), 0);
             assert_eq!(query.get_status(StatementStatus::AutoIndex), 0);
-            misses
+            // A dense page should leave the last key's separate index
+            // leaf cold. A point lookup after the page exposes that cost.
+            let tail = crate::storage::database::cache_misses_for_test(&c, || {
+                c.query_row(
+                    "SELECT sequence FROM opaque_wrapper_ids WHERE key=?1",
+                    [page.last().unwrap()],
+                    |_| Ok(()),
+                )
+                .unwrap();
+            });
+            drop(query);
+            if full {
+                // Use a fresh read cache on the same connection to force
+                // another bind without disturbing the cold pager measurement.
+                let mut reads = WrapperReads::default();
+                assert_eq!(reads.select(&c, &keys).unwrap().len(), page.len());
+                assert_eq!(reads.queries, 1);
+                let query = c.prepare_cached(sql).unwrap();
+                assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+            }
+            (misses, tail)
         };
         let page = &mut keys[128..128 + WRAPPER_PAGE_IDS];
-        let indexed = measure(page, false);
-        let dense = measure(page, true);
+        let (indexed, warm_tail) = measure(page, false);
+        let (dense, cold_tail) = measure(page, true);
         assert!(dense * 2 <= indexed && indexed > 0, "{dense} vs {indexed}");
+        assert_eq!(warm_tail, 0);
+        assert!(cold_tail > 0, "dense page already read the tail index leaf");
         page.reverse();
-        let indexed = measure(page, false);
-        let reversed = measure(page, true);
+        let (indexed, _) = measure(page, false);
+        let (reversed, _) = measure(page, true);
         assert!(reversed <= indexed + 2, "{reversed} vs {indexed}");
+        let sparse = keys
+            .iter()
+            .step_by(211)
+            .take(WRAPPER_PAGE_IDS)
+            .cloned()
+            .collect::<Vec<_>>();
+        let (indexed, _) = measure(&sparse, false);
+        let (scattered, _) = measure(&sparse, true);
+        assert!(scattered <= indexed + 2, "{scattered} vs {indexed}");
     }
 
     #[test]
@@ -1718,6 +1783,13 @@ mod tests {
         // If neither bucket has spare capacity, the primary may still
         // replace a publication. No receive cursor can be its victim.
         let next = publication_key(129);
+        assert!(
+            !cache
+                .reserve_interrupted_publication(&next, b"partial")
+                .unwrap()
+        );
+        assert_eq!(cache.get_checkpoint(&next).unwrap(), None);
+        assert!(cache.get_checkpoint(&primary).unwrap().is_some());
         assert!(
             cache
                 .put_completed_publication_primary(&next, b"third")
