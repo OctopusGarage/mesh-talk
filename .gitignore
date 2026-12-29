@@ -25,7 +25,7 @@ dist/
 **/*/dist/
 frontend/dist/
 release_zips/
-docker/post-office/binaries/
+services/native-post-office/container/binaries/
 .docker-relay-build/
 
 # Build artifacts

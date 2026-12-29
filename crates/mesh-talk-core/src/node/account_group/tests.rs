@@ -681,6 +681,28 @@ fn configure(node: &Node, path: &Path, port: u16) {
     .unwrap();
 }
 
+fn configured_announcement(host: &Node, port: u16) -> Option<Announce> {
+    host.privacy
+        .state
+        .read()
+        .unwrap()
+        .as_ref()
+        .filter(|state| state.own.tcp_port == port)
+        .map(|state| state.own.clone())
+}
+
+// A full host must advertise the same proof on discovery, renewal and Noise.
+// Finish reading the host's configuration before taking the observer's lock.
+fn advertise_configured_peer(observer: &Node, host: &Node, address: std::net::SocketAddr) {
+    let announcement = configured_announcement(host, address.port())
+        .expect("the fixture must advertise the configured listener");
+    observer
+        .roster
+        .lock()
+        .unwrap()
+        .update(&announcement, address.ip(), &observer.user_id());
+}
+
 fn link(left: &Node, right: &Node) {
     left.account_devices
         .lock()

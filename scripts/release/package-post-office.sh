@@ -30,7 +30,7 @@ mkdir -p "$temporary/release"
 cp "$source_binary" "$temporary/release/$binary"
 sed "s@/blob/main/docs/@/blob/$tag/docs/@g" docs/post-office-release.md > "$temporary/release/README.md"
 if [[ "$platform" == windows_* ]]; then
-  cp scripts/install-post-office-windows.ps1 "$temporary/release/install-post-office-windows.ps1"
+  cp services/native-post-office/install-post-office-windows.ps1 "$temporary/release/install-post-office-windows.ps1"
 fi
 
 (

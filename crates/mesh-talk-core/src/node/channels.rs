@@ -7520,6 +7520,22 @@ mod fanout_tests {
                         tokio::task::yield_now().await;
                     }
                 }
+                phase.set("signed account authority convergence");
+                // Accepting the invitation makes the group eligible for an
+                // independent authority upgrade. Both control owners can park
+                // before that final signed event is published and replicated.
+                loop {
+                    let [left, right] = nodes.each_ref().map(|node| {
+                        control_metadata_setup_value(
+                            node.account_group_projection(group).map_err(NodeError::Log),
+                        )
+                        .and_then(|projection| projection.authority.current_event())
+                    });
+                    if left.is_some() && left == right {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 phase.set("local metadata query readiness");
                 for node in &nodes {
                     settle_group_metadata(node, group);

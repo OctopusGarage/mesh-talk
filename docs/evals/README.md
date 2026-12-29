@@ -61,8 +61,8 @@ the real model-backed AI eval. The canonical executable suite is
 | MT-AI-004 | `AGENTS.md`                            | Project guidance preserves module boundaries, validation commands, and security expectations.                                                                                                                                       |
 | MT-AI-005 | `docs/evals/README.md`                 | Delivery guidance distinguishes deterministic and model-backed evaluation, trigger rules, and human review.                                                                                                                         |
 | MT-AI-006 | `docs/network/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
-| MT-AI-007 | `docs/network/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
-| MT-AI-008 | `docs/network/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
+| MT-AI-007 | `docs/operations/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
+| MT-AI-008 | `docs/operations/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
 | MT-AI-009 | `docs/network/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
 | MT-AI-010 | `docs/network/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
 | MT-PERF-IDLE-001 | `docs/performance-requirements.md` | Review idle work after synchronization, interpret syscall and storage counters, and identify missing desktop or relay evidence. |
@@ -126,7 +126,7 @@ the enrollment prerequisites, run
 ```bash
 mkdir -p target/ai-eval
 PWA_RUNTIME_REPORT=target/ai-eval/enrollment.json \
-  PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs
+  PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e/pwa-enrollment.mjs
 ```
 
 The JSON records the Git revision and dirty flag, engine, effective office
@@ -282,7 +282,7 @@ its own ignored directory. The example uses test-only KDF parameters.
 cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
 npm run build:protocol --prefix services/public-post-office
 mkdir -p tmp/evals
-PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 PWA_RUNTIME_REPORT=tmp/evals/base.json node scripts/e2e-pwa-enrollment.mjs
+PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 PWA_RUNTIME_REPORT=tmp/evals/base.json node scripts/e2e/pwa-enrollment.mjs
 node scripts/evals/product.mjs review tmp/evals/base.json
 cargo test --locked -p mesh-talk-core --lib --no-run
 node scripts/evals/product.mjs native
@@ -464,7 +464,7 @@ Use a fresh output directory for every run and remove it after review.
   media before concealment. `quietDuringSpeechMs` counts 20 ms windows
   above −35 dBFS RMS in the reference and at or below −50 dBFS in playback.
 - `ipv4Kbps` estimates offered traffic per stream. Each frame adds 80 bytes
-  from [sealing](../../frontend/src/store/groupVoiceDistribution.ts), 62 from
+  from [sealing](../../frontend/src/store/groupVoice/distribution.ts), 62 from
   [fanout](../../crates/mesh-talk-core/src/voice_fanout/wire.rs) and 28 for
   IPv4/UDP. `sentKbps` excludes queue drops. No link layer or control traffic
   is modeled. Transit p95 includes late arrivals. Lookahead is reported
@@ -830,7 +830,7 @@ outside the repository. A source review cannot certify an OS gesture.
 | Upstream document | Checks and evidence |
 | --- | --- |
 | README.md | Track the full topic index. Exercise both a normal browser and a separately installed client. |
-| CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
+| .github/CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
 | LICENSE | MIT reference. Keep attribution with any redistributed material. |
 | docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
 | docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |

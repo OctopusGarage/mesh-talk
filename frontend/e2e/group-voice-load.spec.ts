@@ -23,12 +23,12 @@ for (const members of [8, 16, 32]) {
       );
     const before = await cpu();
     const result = await page.evaluate(async (count) => {
-      const codecPath = "/src/store/groupAudioOpus.ts";
-      const wirePath = "/src/store/groupVoiceDistribution.ts";
-      const codec: typeof import("../src/store/groupAudioOpus") = await import(
+      const codecPath = "/src/store/groupVoice/opus.ts";
+      const wirePath = "/src/store/groupVoice/distribution.ts";
+      const codec: typeof import("../src/store/groupVoice/opus") = await import(
         codecPath
       );
-      const wire: typeof import("../src/store/groupVoiceDistribution") =
+      const wire: typeof import("../src/store/groupVoice/distribution") =
         await import(wirePath);
       const rounds = 60;
       const timings: number[] = [];
@@ -122,12 +122,10 @@ for (const members of [8, 16, 32]) {
     }, members);
     const browserCpuSeconds = (await cpu()) - before;
     await session.detach();
-    await test
-      .info()
-      .attach("voice-load", {
-        body: JSON.stringify({ members, browserCpuSeconds, ...result }),
-        contentType: "application/json",
-      });
+    await test.info().attach("voice-load", {
+      body: JSON.stringify({ members, browserCpuSeconds, ...result }),
+      contentType: "application/json",
+    });
     expect(result.directions).toBe(members * (members - 1));
     expect(result.repairs).toBe((result.directions * result.rounds) / 15);
     expect(result.bytes).toBe(

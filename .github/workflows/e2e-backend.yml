@@ -10,6 +10,7 @@ on:
   merge_group:
     types: [checks_requested]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: ["main"]
   schedule:
     - cron: "0 5 * * 3" # Wednesdays 05:00 UTC
@@ -32,6 +33,7 @@ env:
 # exercises the standalone CLI on Ubuntu and Windows without instrumentation.
 jobs:
   scope:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     uses: ./.github/workflows/ci-scope.yml
 
   verified-backend:
@@ -79,9 +81,9 @@ jobs:
           if-no-files-found: error
 
   backend-platform:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, verified-backend]
-    name: Backend core (${{ matrix.lane }})
+    name: Backend core (${{ matrix.lane }})${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,7 +172,7 @@ jobs:
       profile: native
 
   native-core:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     needs: [scope, verified-native]
     uses: ./.github/workflows/hidden-contacts-native.yml
     with:

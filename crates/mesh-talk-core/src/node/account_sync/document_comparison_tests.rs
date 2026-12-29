@@ -459,3 +459,114 @@ fn removing_one_control_peer_clears_only_its_deferred_resume() {
     assert!(comparisons.resume_pending(&retained));
     assert_eq!(comparisons.deadline(&retained), Some(deadline));
 }
+
+// Model a cross-peer Wake interrupting an actual unpaired read. The input
+// hint is consumed at dispatch, before the worker can report local pressure.
+fn interrupted_by_wake() -> (DocumentComparisons, DocumentPeer, DocumentPeer) {
+    let [a, b] = [1, 2].map(|id| {
+        DocumentPeer::new(
+            &PublicIdentity {
+                ed25519_pub: [id; 32],
+                x25519_pub: [id + 2; 32],
+            },
+            DocumentLane::Control,
+        )
+    });
+    let requests = HashMap::new();
+    let mut comparisons = DocumentComparisons::default();
+    let original = comparisons.dispatch(&a, &ControlInputs::new(&requests, &[]));
+    comparisons.replace_for_wake(b.identity(), &a);
+    comparisons.restore(&a, original, None, DeviceSyncPolicy::default);
+    (comparisons, a, b)
+}
+
+#[test]
+fn deferred_wake_replacement_precedes_only_its_interrupted_peer_on_the_first_retry() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let (mut comparisons, a, b) = interrupted_by_wake();
+    let requests = HashMap::new();
+    let hint = wake::ControlWakeHint::test_token(b.public(), [1; 16], 3);
+    let mut replacement = comparisons.dispatch(&b, &ControlInputs::new(&requests, &[hint]));
+    assert!(comparisons.replacement_pending(&b));
+    let now = std::time::Instant::now();
+    let first = now + Duration::from_millis(250);
+    replacement.cursor = Cursor::control_test_deferral(first);
+    assert!(
+        comparisons
+            .finish(&b, replacement, None, DeviceSyncPolicy::default())
+            .continuation
+    );
+
+    let unselected = HashSet::new();
+    let deadline = |key| comparisons.dispatch_deadline(key, &unselected);
+    assert_eq!(deadline(&a), Some(first));
+    assert_eq!(deadline(&b), Some(first));
+    assert!(comparisons.resume_pending(&a));
+    assert!(comparisons.replacement_pending(&b));
+    assert!(
+        comparisons.control_priority(&b, false, None)
+            < comparisons.control_priority(&a, false, None)
+    );
+    assert!(
+        comparisons.control_priority(&a, true, None)
+            < comparisons.control_priority(&b, false, None)
+    );
+    assert_eq!(
+        comparisons.dispatch_deadline(&a, &HashSet::from([a.identity()])),
+        None
+    );
+    let mut other = a.clone();
+    other.x25519_pub[0] ^= 1;
+    comparisons.restore(
+        &other,
+        Cursor::control().into(),
+        None,
+        DeviceSyncPolicy::default,
+    );
+    assert_eq!(comparisons.dispatch_deadline(&other, &unselected), None);
+
+    // A later deferral may keep B protected but cannot hold A for five seconds.
+    let inputs = ControlInputs::new(&requests, &[]);
+    let mut retry = comparisons.dispatch(&b, &inputs);
+    assert!(comparisons.replacement_pending(&b));
+    let later = first + Duration::from_secs(5);
+    retry.cursor = Cursor::control_test_deferral(later);
+    comparisons.finish(&b, retry, None, DeviceSyncPolicy::default());
+    assert_eq!(comparisons.dispatch_deadline(&b, &unselected), Some(later));
+    assert!(
+        comparisons
+            .dispatch_deadline(&a, &unselected)
+            .is_none_or(|at| at <= first)
+    );
+    let mut admitted = comparisons.dispatch(&b, &inputs);
+    admitted.cursor = Cursor::control_test_page(None);
+    comparisons.finish(&b, admitted, None, DeviceSyncPolicy::default());
+    assert!(!comparisons.replacement_pending(&b));
+    assert_eq!(comparisons.dispatch_deadline(&a, &unselected), None);
+}
+
+#[test]
+fn wake_replacement_retires_on_remote_failure_or_identity_loss() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let (mut comparisons, a, b) = interrupted_by_wake();
+    let mut remote = comparisons.dispatch(&b, &ControlInputs::new(&HashMap::new(), &[]));
+    remote.cursor = Cursor::control_test_timeout(std::time::Instant::now());
+    comparisons.finish(&b, remote, None, DeviceSyncPolicy::default());
+    assert!(!comparisons.replacement_pending(&b));
+    assert!(comparisons.deadline(&b).is_some());
+    assert_eq!(comparisons.dispatch_deadline(&a, &HashSet::new()), None);
+
+    for lose_sender in [true, false] {
+        let (mut comparisons, a, b) = interrupted_by_wake();
+        let lost = if lose_sender { &b } else { &a };
+        comparisons.remove(&DocumentPeer::new(&lost.public(), DocumentLane::Directory));
+        assert!(comparisons.replacement_pending(&b));
+        comparisons.remove(lost);
+        assert!(!comparisons.replacement_pending(&b));
+
+        let (mut comparisons, a, b) = interrupted_by_wake();
+        let retained = if lose_sender { &a } else { &b };
+        comparisons.retain(&HashSet::from([retained.identity()]));
+        assert!(!comparisons.replacement_pending(&b));
+    }
+}

@@ -238,5 +238,6 @@ jobs:
           typos
           cargo deny check
           cargo machete
-          shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/*
+          bash scripts/ci/shellcheck.sh
           actionlint
+          node --test scripts/ci/pr-capacity.test.mjs scripts/diagnostics/{merge-queue,required-checks}.test.mjs

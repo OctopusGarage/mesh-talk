@@ -12,8 +12,8 @@ import { auth } from "@/lib/api/auth";
 import { accountDocuments } from "@/lib/api/accountDocuments";
 import { diag } from "@/lib/api/diagnostics";
 import i18n, { setLanguage } from "@/lib/i18n";
-import { publishAppearanceBeforeLink } from "@/lib/linkedAppearance";
-import { publishContactsBeforeLink } from "@/lib/linkedContacts";
+import { publishAppearanceBeforeLink } from "@/lib/linkedDevices/appearance";
+import { publishContactsBeforeLink } from "@/lib/linkedDevices/contacts";
 import { publishDraftsBeforeLink, useDrafts } from "@/store/drafts";
 import { useAuth } from "@/store/auth";
 import {
@@ -32,11 +32,11 @@ vi.mock("@/lib/api/accountDocuments", async (original) => ({
   },
 }));
 
-vi.mock("@/lib/linkedAppearance", () => ({
+vi.mock("@/lib/linkedDevices/appearance", () => ({
   publishAppearanceBeforeLink: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/linkedContacts", () => ({
+vi.mock("@/lib/linkedDevices/contacts", () => ({
   publishContactsBeforeLink: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/store/drafts", async (original) => ({

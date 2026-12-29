@@ -19,7 +19,7 @@ For a CI miss or flaky fixture, identify the owning correction and focused regre
 - [ ] Platform-specific changes have native evidence on affected platforms; browser mocks alone do not establish native correctness
 - [ ] Networking changes ship an integration assertion (discovery/relay)
 - [ ] AI eval / smoke gate run when code, prompts, model config, agent rules, or core flows changed (`make eval-smoke`; `make ai-eval` for prompt/model/agent changes; `make smoke-full` for release-critical flow changes)
-- [ ] Specs under `specifications/` updated if protocol/flows changed
+- [ ] Owning guides in `docs/` updated for changes to protocols or user flows
 - [ ] Applicable maintenance inventory items reviewed, with evidence, justified exclusions and owned follow-ups recorded below
 
 ## Change alignment

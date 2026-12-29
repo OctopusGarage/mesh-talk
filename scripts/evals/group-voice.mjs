@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compileFunction } from "node:vm";
-import { decodeMuLaw, FRAME_SAMPLES, VOICE_RATE } from "../../frontend/src/store/groupAudioCodecSamples.ts";
+import { decodeMuLaw, FRAME_SAMPLES, VOICE_RATE } from "../../frontend/src/store/groupVoice/audioCodecSamples.ts";
 
 const frameMs = 20;
 const samples = 960; // 48 kHz mono
@@ -62,7 +62,7 @@ export function network(count, bytes, { loss = 0, burst = 1, jitter = 0, kbps = 
   };
 }
 
-const worklet = readFileSync(new URL("../../frontend/src/store/groupAudioCodecWorklet.js", import.meta.url), "utf8");
+const worklet = readFileSync(new URL("../../frontend/src/store/groupVoice/groupAudioCodecWorklet.js", import.meta.url), "utf8");
 // Use the same JS realm for warmup and measured capture. Only the checked-in worklet runs.
 let Capture;
 compileFunction(worklet, ["sampleRate", "registerProcessor", "AudioWorkletProcessor"])(

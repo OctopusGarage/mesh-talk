@@ -62,7 +62,7 @@ test(
       join(root, "scripts/validation/syntax.mjs"),
     );
     for (const file of [
-      "scripts/patch-coverage.mjs",
+      "scripts/validation/patch-coverage.mjs",
       "scripts/validation/stage.mjs",
       "scripts/validation/stage-inputs.mjs",
     ])
@@ -132,6 +132,14 @@ process.exit(process.env.PLAN_BLOCKED ? 2 : 0);
           },
         },
       );
+    writeFileSync(trace, "");
+    const localArgs = ["--check-only", "--"];
+    const local = run(0, localArgs, {}, false);
+    assert.equal(local.status, 0, local.stderr);
+    assert.match(local.stdout, /Verified candidate [0-9a-f]{40} against origin\/main at [0-9a-f]{40}/);
+    assert.notEqual(run(0, localArgs, { PLAN_BLOCKED: "1" }, false).status, 0);
+    assert.notEqual(run(0, [...localArgs, "--draft"], {}, false).status, 0);
+    assert.equal(readFileSync(trace, "utf8"), "", "local checks never publish");
     const fast = run(7, args, {}, false);
     assert.equal(fast.status, 0, fast.stderr);
     assert.deepEqual(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createVoiceKey, sealVoiceFrame } from "../../frontend/src/store/groupVoiceDistribution.ts";
+import { createVoiceKey, sealVoiceFrame } from "../../frontend/src/store/groupVoice/distribution.ts";
 import { encodePcmu, network, run, scenarios } from "../evals/group-voice.mjs";
 
 test("capture uses the worklet, acknowledges credits and preserves 20 ms boundaries", () => {

@@ -10,7 +10,7 @@ Users usually address another account, while delivery and cryptographic sessions
 operate on persistent devices. Linked devices, recovery-created devices, and
 legacy device identities make a single account-level delivery status ambiguous.
 
-The identity terms used here are defined in the [domain glossary](../../GLOSSARY.md).
+The identity terms used here are defined in the [domain glossary](../glossary.md).
 
 ## Decision
 

@@ -1,6 +1,6 @@
 # Domain language and DDD conventions
 
-Use [GLOSSARY.md](../../GLOSSARY.md) as the single domain glossary. This guide owns DDD
+Use [docs/glossary.md](../glossary.md) as the single domain glossary. This guide owns DDD
 vocabulary, identifier translations and modeling conventions; it does not replace
 protocol specifications or require a directory/class for every DDD pattern.
 
@@ -8,14 +8,14 @@ protocol specifications or require a directory/class for every DDD pattern.
 
 | Question                                               | Authoritative reference                                                 |
 | ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| What does a product/domain term mean?                  | [Canonical glossary](../../GLOSSARY.md)                                     |
+| What does a product/domain term mean?                  | [Canonical glossary](../glossary.md)                                     |
 | How do we model and name responsibilities?             | This guide                                                              |
 | Which implementation owns a decision?                  | [Module ownership](module-boundaries.md)                                |
 | What are the protocol and security invariants?         | [Architecture](../ARCHITECTURE.md)                                         |
 | What are the network, presence and delivery contracts? | [Network reference](../network-design-reference.md)                        |
-| Which syntax/style applies to a language?              | [Development conventions](../../specifications/development_conventions.md) |
+| Which syntax/style applies to a language?              | [Development conventions](../development/conventions.md) |
 | Which checks apply to a change?                        | [Testing feedback loop](../testing-feedback-loop.md)                       |
-| Where should documentation live?                       | [Documentation guidelines](../DOCUMENTATION_GUIDELINES.md)                 |
+| Where should documentation live?                       | [Documentation guidelines](../development/documentation-guidelines.md)                 |
 
 Definitions live once in the glossary; implementation details live with their
 owning reference. Link to a definition rather than creating a second glossary.
@@ -25,7 +25,7 @@ For ambiguous existing symbols, use the translation table below.
 
 | Term                      | Repository convention                                                                                                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ubiquitous language       | The shared domain terms in `GLOSSARY.md`, used in code, tests, docs and review discussions. Existing wire identifiers may retain historical spellings.                                                                 |
+| Ubiquitous language       | The shared domain terms in `docs/glossary.md`, used in code, tests, docs and review discussions. Existing wire identifiers may retain historical spellings.                                                                 |
 | Domain                    | The problem of authenticated private conversations, authorized history and optional encrypted custody. A cryptographic domain separator is a different use of “domain.”                                               |
 | Bounded context           | A scope in which a model and its terms have one consistent meaning. A crate, directory, deployment process or React feature is not automatically a bounded context.                                                   |
 | Entity                    | A domain concept tracked by identity through change, such as an account, device or channel. A struct alone does not establish entity identity.                                                                        |
@@ -49,7 +49,7 @@ are demonstrated; do not relabel architectural layers as contexts.
 
 ## Existing symbols and overloaded names
 
-The root [`GLOSSARY.md`](../../GLOSSARY.md) is the detailed domain reference,
+The [`docs/glossary.md`](../glossary.md) is the detailed domain reference,
 including compatibility notes. This guide indexes it and owns modeling rules.
 
 Paths below are repository-relative. The table describes current representations;

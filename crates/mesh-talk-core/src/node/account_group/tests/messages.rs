@@ -452,11 +452,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     for left in [&source, &reference, &external] {
         for (right, address) in [&source, &reference, &external].into_iter().zip(&addresses) {
             if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Send fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+                advertise_configured_peer(left, right, *address);
             }
         }
         // Finish the signed roster write before the first Control exchange.
@@ -540,23 +536,25 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         });
     }
     source.publish_account_group_access(&mut None);
-    let forward = super::message_action_reference::ColdReferenceTrace::install(&reference, &source);
-    let reverse = super::message_action_reference::ColdReferenceTrace::install(&source, &reference);
+    let startup = super::message_action_reference::ColdReferencePair::install(&reference, &source);
     source_host.launch();
     external_host.launch();
     reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            super::has_account_group_operation_support(
-                &reference,
-                &source,
-                Some(AccountGroupOperationKind::Text),
-            ) && super::has_account_group_operation_support(&source, &reference, None)
+            // The held variant deliberately delays the requester publisher.
+            (held_cold_control || startup.ready())
+                && super::has_account_group_operation_support(
+                    &reference,
+                    &source,
+                    Some(AccountGroupOperationKind::Text),
+                )
+                && super::has_account_group_operation_support(&source, &reference, None)
         }),
         pull_group_control(&reference, &source, addresses[0], group),
     )
     .await;
-    drop((forward, reverse));
+    drop(startup);
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member
