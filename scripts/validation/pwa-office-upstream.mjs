@@ -39,6 +39,7 @@ const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
 const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
 const discover = nativePublic || process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
 const testDirectory = discover && !nativePublic && !gated;
+const broadcasts = testDirectory && process.env.PWA_TEST_LEGACY_DIRECTORY !== "1";
 const viewer = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
 const viewerId = hex(new Uint8Array(await crypto.subtle.exportKey("raw", viewer.publicKey)));
 const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
@@ -220,6 +221,8 @@ fixture: try {
     return child;
   }
   await stop(await start());
+  const replica = discover && await relayProfile("replica");
+  if (replica) await stop(await start([], replica));
   const rules = [{ role: "revocation-source", account, key: account }];
   let publicRelay;
   if (nativePublic) {
@@ -237,7 +240,7 @@ fixture: try {
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: testDirectory ? [account, viewerId].join(",") : account,
-        ...(testDirectory ? { DIRECTORY_BRIDGES: [account,local.key].join(",") } : {}),
+        ...(testDirectory ? { DIRECTORY_BRIDGES: [account, local.key, ...(broadcasts ? [replica.key] : [])].join(",") } : {}),
         PWA_ORIGIN: "https://phone.test",
         NODE_SIGNING_PKCS8: target.secret,
       },
@@ -260,7 +263,7 @@ fixture: try {
 
   for (const key of [device, local.key])
     await grant({ role: "bridge", device: key, mailbox });
-  async function enrollPhone() {
+  async function enrollPhone(account, issuer = accountKeys) {
     const keys = await crypto.subtle.generateKey("Ed25519", false, [
       "sign",
       "verify",
@@ -273,10 +276,10 @@ fixture: try {
     const sign = async (key, message) =>
       new Uint8Array(await crypto.subtle.sign("Ed25519", key, message));
     const certificate = await sign(
-      accountKeys.privateKey,
+      issuer.privateKey,
       concat(text("mesh-talk-device-cert-v1"), bytes(account, 32), ed),
     );
-    await grant({ role: "device", mailbox, device, certificate: hex(certificate) });
+    if (issuer === accountKeys) await grant({ role: "device", mailbox, device, certificate: hex(certificate) });
     const prefix = (value) => {
       const length = new Uint8Array(4);
       new DataView(length.buffer).setUint32(0, value.length);
@@ -313,6 +316,8 @@ fixture: try {
     async function renew({
       tamper = false,
       invalidAnnouncement = false,
+      watchTag,
+      target = "ab".repeat(16),
       route = mailbox,
       post = call,
     } = {}) {
@@ -320,13 +325,18 @@ fixture: try {
         account,
         mailbox: route,
         device,
-        target: "ab".repeat(16),
+        target,
         announce: invalidAnnouncement
           ? { ...announce, name: "Unsigned name" }
           : announce,
         expires: Math.floor(Date.now() / 1000) + 15,
       });
+      const watch = watchTag && JSON.stringify([Math.floor(Date.now()/1000)+3600,[watchTag]]);
+      const watchSignature = watch && hex(await sign(keys.privateKey,
+        text("mesh-talk-office-watch-v2\n"+lease+"\n"+watch)));
       const packet = JSON.stringify({
+        watch,
+        watchSignature,
         lease: tamper ? lease.replace('"Phone"', '"Other phone"') : lease,
         signature: hex(
           await sign(
@@ -335,7 +345,7 @@ fixture: try {
           ),
         ),
       });
-      const scope = { mailbox: route, device, certificate: hex(certificate) };
+      const scope = { account, mailbox: route, device, certificate: hex(certificate) };
       const challenge = await post("challenge", scope);
       assert.equal(challenge.status, 200);
       const { nonce } = await challenge.json();
@@ -354,11 +364,12 @@ fixture: try {
         signature: hex(await sign(keys.privateKey, text(proof))),
       });
       assert.equal(reply.status, tamper ? 403 : 200);
+      if (reply.ok) return reply.json();
     }
-    return { device, renew, signing: keys, certificate: hex(certificate) };
+    return { device, userId, renew, signing: keys, certificate: hex(certificate) };
   }
-  const phone = gated || discover ? await enrollPhone() : undefined;
-  const wrongPhone = gated && !discover ? await enrollPhone() : undefined;
+  const phone = gated || discover ? await enrollPhone(account) : undefined;
+  const wrongPhone = gated && !discover ? await enrollPhone(account) : undefined;
   if (gated) {
     await writeFile(
       grants,
@@ -491,16 +502,14 @@ fixture: try {
     return result.json();
   }
   if (discover) {
-    const replica = await relayProfile("replica");
     const third = await relayProfile("third");
-    await stop(await start([], replica));
     await stop(await start([], third));
     for (const relay of [local, replica, third]) {
       await writeFile(
         relay.grants,
         JSON.stringify([
           { role: "account", account },
-          ...(testDirectory ? [{role:"account",account:viewerId}] : []),
+          ...(testDirectory && !broadcasts ? [{role:"account",account:viewerId}] : []),
           { role: "account-bridge", account, device: relay.key },
           { role: "revocation-source", account, key: endpoint.key },
           ...[mailbox, otherMailbox].map((mailbox) => ({
@@ -519,7 +528,7 @@ fixture: try {
       await start(["--office-http-public"], publicRelay);
     }
     const { mailbox: _, ...config } = upstream;
-    await writeFile(settings, JSON.stringify({ ...config, discover: true }));
+    await writeFile(settings, JSON.stringify({ ...config, discover: true, ...(broadcasts ? {federate_presence:true} : {}) }));
     const connector = await start(["--office-upstream", settings]);
     const secondConnector = await start(
       ["--office-upstream", settings],
@@ -591,12 +600,18 @@ fixture: try {
         assert.equal(result.status,tamper ? 403 : 200);
         return result.json();
       }
+      if (broadcasts) assert.equal((await localPost("challenge",other)).status,403);
       await phone.renew({post:localPost});
+      if (broadcasts) {
+        await awaitValue(() => endpoint.broadcastUploads > 0, "Publication before a viewer request");
+        await awaitValue(() => endpoint.broadcastDownloads > 0, "Propagation to a second pinned relay");
+      }
       await lookup(true);
       const initial = await lookup();
-      assert.equal(initial.coverage, "pending");
-      assert.equal(initial.peers, undefined);
-      const peers = await awaitValue(async () => {
+      assert.equal(initial.coverage, broadcasts ? "federated" : "pending");
+      assert.deepEqual(initial.proofs, []);
+      if (!broadcasts) assert.equal(initial.peers, undefined);
+      const peers = broadcasts ? initial.peers : await awaitValue(async () => {
         await delay(600);
         const result = await lookup();
         assert.deepEqual(result.proofs,[]);
@@ -606,6 +621,30 @@ fixture: try {
       assert.equal(peers.length,1);
       assert.equal(hex(Uint8Array.from(peers[0].announce.ed25519_pub)),phone.device);
       assert.ok(peers[0].expires_at_secs*1000>Date.now());
+      if (broadcasts) {
+        assert.equal((await localPost("challenge",other)).status,403);
+        assert.equal(endpoint.viewerForwards, 0);
+        assert.equal(endpoint.broadcastUploads, 1, "An import must not be echoed");
+        console.log("Two pinned offices exchanged a public lease before the first lookup. No viewer grant or forwarding.");
+        // This second phone is admitted only at the public office under a
+        // different account. Its signed public watch must reach both LANs.
+        const roaming = await enrollPhone(viewerId, viewer);
+        assert.equal((await secondPost("challenge", {...other,device:roaming.device,
+          certificate:roaming.certificate})).status,403);
+        const before = endpoint.broadcastDownloads;
+        await roaming.renew({watchTag:tag});
+        await awaitValue(() => endpoint.broadcastDownloads >= before + 2, "Public registration pushed to both LANs");
+        for (const post of [localPost,secondPost]) {
+          const remote = await awaitValue(async () =>
+            (await phone.renew({post,target:roaming.userId})).peer,
+            "Locally imported public phone announcement");
+          assert.equal(remote.announce.user_id,roaming.userId);
+          assert.equal(hex(Uint8Array.from(remote.announce.ed25519_pub)),roaming.device);
+          assert.ok(remote.expires_at_secs*1000 > Date.now());
+          assert.deepEqual(Object.keys(remote).sort(),["announce","expires_at_secs"]);
+        }
+        console.log("Public-only phone was independently visible in both LAN directories without a LAN grant.");
+      }
       await call("revoke",{account:viewerId,device:phone.device},true);
       assert.equal((await call("challenge",other)).status,403);
       console.log("Cross-account directory matched a live LAN peer without a mail bridge and rejected tamper and revocation.");

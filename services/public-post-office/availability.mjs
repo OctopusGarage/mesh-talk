@@ -336,3 +336,161 @@ export class DirectoryInterests {
     return true;
   }
 }
+
+// Volatile federation state belongs to the pinned inventory object, independent
+// of viewer sessions. Keep provenance so removing one relay cannot suppress
+// another relay's copy of the same device.
+const localOffice = Symbol("locally registered devices");
+export class PublicAnnouncements {
+  #sources = new Map();
+  #checks;
+  constructor(checks) {
+    this.#checks = checks;
+  }
+  clear() {
+    this.#sources.clear();
+  }
+  revoke(source) {
+    this.#sources.delete(source);
+  }
+  #prune(now) {
+    for (const [source, rows] of this.#sources) {
+      for (const [id, row] of rows)
+        if (row.peer.expires_at_secs <= now) rows.delete(id);
+      if (!rows.size) this.#sources.delete(source);
+    }
+  }
+  #live(pins, except) {
+    const merged = new Map();
+    for (const [source, rows] of this.#sources) {
+      if ((source !== localOffice && !pins.has(source)) || source === except) continue;
+      for (const [id, row] of rows) {
+        if ((merged.get(id)?.peer.expires_at_secs ?? 0) < row.peer.expires_at_secs)
+          merged.set(id, row);
+      }
+    }
+    return merged;
+  }
+  // A local registration uses the same verification, deadline and device
+  // merge as an import. Its mailbox and signed watch stay on the account.
+  register(account, device, peer) {
+    const now = Number(seconds());
+    this.#prune(now);
+    const rows = this.#sources.get(localOffice) ?? new Map();
+    const row = announcement(this.#checks, peer, now);
+    if (!row || row.account !== account || row.peer.expires_at_secs <= now ||
+        row.device !== device) return false;
+    const id = row.peer.announce.user_id;
+    const old = rows.get(id);
+    if (old && old.peer.expires_at_secs >= row.peer.expires_at_secs) return false;
+    if (!old && (rows.size >= 1024 ||
+        [...rows.values()].filter(item => item.account === account).length >= 64)) return false;
+    rows.set(id, row);
+    this.#sources.set(localOffice, rows);
+    return true;
+  }
+  withdraw(account, device) {
+    const rows = this.#sources.get(localOffice);
+    if (!rows) return;
+    for (const [id, row] of rows) {
+      if (row.account === account && (!device || row.device === device)) rows.delete(id);
+    }
+  }
+  exchange(source, pins, { peers, after }) {
+    if (!pins.has(source) || !Array.isArray(peers) || peers.length > 32 ||
+        typeof after !== "string" || !/^(?:[a-f0-9]{32})?$/.test(after))
+      return;
+    const now = Number(seconds());
+    this.#prune(now);
+    const rows = this.#sources.get(source) ?? new Map();
+    const updates = new Map();
+    let added = 0;
+    for (const peer of peers) {
+      const row = announcement(this.#checks, peer, now);
+      if (!row) return;
+      const id = row.peer.announce.user_id;
+      if (row.peer.expires_at_secs <= now) continue;
+      if (updates.has(id)) return;
+      const old = rows.get(id);
+      if (old && old.peer.expires_at_secs >= row.peer.expires_at_secs) continue;
+      if (!old) added++;
+      updates.set(id, row);
+    }
+    if (rows.size + added > 1024) return;
+    const others = this.#live(pins, source);
+    let changed = false;
+    for (const [id, row] of updates) {
+      if ((others.get(id)?.peer.expires_at_secs ?? 0) < row.peer.expires_at_secs)
+        changed = true;
+      rows.set(id, row);
+    }
+    if (rows.size) this.#sources.set(source, rows);
+    const value = { peers: [] };
+    let size = 0;
+    for (const id of [...others.keys()].sort()) {
+      if (id <= after) continue;
+      const row = others.get(id);
+      if ((rows.get(id)?.peer.expires_at_secs ?? 0) >= row.peer.expires_at_secs) continue;
+      if (value.peers.length === 32 || size + row.size > 60 * 1024) {
+        value.next = value.peers.at(-1).announce.user_id;
+        break;
+      }
+      value.peers.push(row.peer);
+      size += row.size;
+    }
+    return { changed, value };
+  }
+  read({ lease, grants }, pins) {
+    this.#prune(Number(seconds()));
+    const [, owner, , , through] = lease.split("\n");
+    const audience = new Set(grants.filter(([, rights]) => rights.includes("s")).map(([tag]) => tag));
+    const best = new Map();
+    for (const row of this.#live(pins).values()) {
+      const tag = this.#checks.participantReference(owner, row.account, BigInt(through));
+      if (audience.has(tag) &&
+          (best.get(tag)?.peer.expires_at_secs ?? 0) < row.peer.expires_at_secs)
+        best.set(tag, row);
+    }
+    const peers = [];
+    let size = 0;
+    for (const {peer, size: bytes} of best.values()) {
+      if (size + bytes > 64 * 1024) continue;
+      size += bytes;
+      peers.push(peer);
+    }
+    return peers;
+  }
+}
+
+// Validate in the same Rust announcement verifier as a native relay. Rebuild
+// the wire projection so unrelated fields cannot be relayed or retained.
+function announcement(checks, peer, now) {
+  const a = peer?.announce;
+  const c = a?.account_cert;
+  const expiry = peer?.expires_at_secs;
+  const fixed = (v, n) => Array.isArray(v) && v.length === n &&
+    v.every(byte => Number.isInteger(byte) && byte >= 0 && byte < 256);
+  if (!Number.isSafeInteger(expiry) || expiry < 0 || expiry > now + 15 ||
+      !c || a.post_office !== false || typeof a.user_id !== "string" ||
+      !/^[a-f0-9]{32}$/.test(a.user_id) || typeof a.name !== "string" ||
+      a.name.length > 1024 || !Number.isInteger(a.tcp_port) || a.tcp_port < 1 ||
+      a.tcp_port > 65535 || !fixed(a.ed25519_pub, 32) || !fixed(a.x25519_pub, 32) ||
+      !fixed(c.account_ed25519_pub, 32) || !fixed(c.device_ed25519_pub, 32) ||
+      !c.device_ed25519_pub.every((n, i) => n === a.ed25519_pub[i]) ||
+      !fixed(c.signature, 64) || !fixed(a.sig, 64) ||
+      !checks.announcement(a.user_id, a.name, a.tcp_port, Uint8Array.from([
+        ...a.ed25519_pub, ...a.x25519_pub, ...c.account_ed25519_pub, ...c.signature, ...a.sig,
+      ]))) return;
+  const {user_id, name, tcp_port, ed25519_pub, x25519_pub, sig} = a;
+  const {account_ed25519_pub, device_ed25519_pub, signature} = c;
+  const clean = { expires_at_secs: expiry, announce: {
+    user_id, name, tcp_port, ed25519_pub, x25519_pub, sig, post_office: false,
+    account_cert: {account_ed25519_pub, device_ed25519_pub, signature},
+  }};
+  return {
+    peer: clean,
+    account: account_ed25519_pub.map(n => n.toString(16).padStart(2, "0")).join(""),
+    device: ed25519_pub.map(n => n.toString(16).padStart(2, "0")).join(""),
+    size: new TextEncoder().encode(JSON.stringify(clean)).length + 1,
+  };
+}

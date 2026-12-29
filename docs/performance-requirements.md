@@ -1450,7 +1450,19 @@ office fixture. Measure physical phone battery and directory load separately.
 ## Headless post-office nodes
 
 [Independent directory queries](network/post-office-federation.md#public-discovery-through-a-lan-office)
-reuse the foreground renewal and inventory socket. Bound a carrier to 64
+reuse the foreground renewal and inventory socket. With publication enabled,
+use the native directory change watch, reconnect and a coalescing change
+hint. An initial pull is allowed once per connection. Batch for 150 ms
+and share the existing 1.1-second admission interval. Bound each exchange
+to 32 announcements and 60 KiB per page, 128 pages per turn and two retries
+five seconds apart after failure. A new origin or connection starts new
+work. Keep at most 2,048 device deadlines per connector and 1,024 live
+entries per pinned source at the public office. Reclaim expired entries
+on access without writing a table or arming an idle poll. Verify fan-out
+before a first viewer query and check that imports do not echo. Measure
+high-cardinality convergence separately from the two-site check.
+
+For legacy query forwarding, bound a carrier to 64
 volatile viewer tickets, four pinned bridges, one dispatch per viewer
 device per three seconds, 64 signed interests and 64 KiB of returned
 records per page. Retire tickets on the next operation after their 15-second
@@ -3500,7 +3512,7 @@ replacement and retirement in
 
 The consent discovery cursor alone may wrap to the first eight offers.
 For a warm, complete first page of zero to seven offers with no cursor
-movement, budget one checked read guard per discovery, zero offer SELECTs
+movement, budget one checked read guard per discovery, zero offer SELECT statements
 and zero writes. `stationary_consent_discovery_shares_one_checked_cursor_guard`
 exercises 32 repeats and removal. This counts callbacks, excluding later
 control selection. Keep the separate cursor validation when moving. Test

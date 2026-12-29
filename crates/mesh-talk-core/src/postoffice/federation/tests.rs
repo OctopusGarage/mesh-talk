@@ -777,3 +777,40 @@ async fn modern_federation_carries_presence_beyond_legacy_128() {
         130
     );
 }
+
+#[test]
+fn public_announcement_exchange_preserves_expiry_and_rejects_unverified_pages() {
+    let source = FederationDirectory::new();
+    let destination = FederationDirectory::new();
+    let now = unix_now();
+    let proof = FederatedPresence {
+        announce: Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "test",
+            443,
+        ),
+        expires_at_secs: now + 12,
+    };
+    assert!(source.merge_public_announcements(std::slice::from_ref(&proof)));
+    assert!(destination.merge_public_announcements(&source.public_announcements()));
+    assert!(source.merge_public_announcements(&destination.public_announcements()));
+    let mut older = proof.clone();
+    older.expires_at_secs -= 4;
+    assert!(source.merge_public_announcements(&[older]));
+    let live = source.public_announcements();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].expires_at_secs, proof.expires_at_secs);
+    let empty = FederationDirectory::new();
+    let mut tampered = proof.clone();
+    tampered.announce.name.push('!');
+    assert!(!empty.merge_public_announcements(&[proof.clone(), tampered]));
+    assert!(!empty.merge_public_announcements(&vec![proof.clone(); 33]));
+    let mut long = proof.clone();
+    long.expires_at_secs += 80;
+    assert!(!empty.merge_public_announcements(&[long]));
+    let mut expired = proof;
+    expired.expires_at_secs = now - 1;
+    assert!(empty.merge_public_announcements(&[expired]));
+    assert!(empty.public_announcements().is_empty());
+}

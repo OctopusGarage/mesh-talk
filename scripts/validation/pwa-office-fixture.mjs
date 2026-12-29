@@ -134,6 +134,9 @@ export async function prepareOffice(tls, listen) {
     presenceReads: 0,
     inventoryReads: 0,
     presenceReplies: 0,
+    broadcastUploads: 0,
+    broadcastDownloads: 0,
+    viewerForwards: 0,
   };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
@@ -196,6 +199,14 @@ export async function prepareOffice(tls, listen) {
           ...(body.length ? { body } : {}),
         },
       );
+      if (req.method === "POST" && req.url === "/v1/presence-bridge") {
+        const packet = JSON.parse(JSON.parse(body).packet);
+        if (packet.directoryTicket) endpoint.viewerForwards++;
+        if (packet.broadcast === 1 && response.ok) {
+          endpoint.broadcastUploads += packet.peers.length;
+          endpoint.broadcastDownloads += (await response.clone().json()).peers.length;
+        }
+      }
       if (
         response.ok &&
         req.method === "POST" &&

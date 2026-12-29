@@ -1,4 +1,6 @@
 //! Account discovery owns an inventory stream and one writer for scoped mail.
+#[path = "announcements.rs"]
+mod announcements;
 use super::{
     DISCOVER, IO_TIMEOUT, MailSocket, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote,
     fixed_hex, invalid, stopped,
@@ -50,6 +52,7 @@ pub(crate) struct AccountUpstream {
     store: IndexedPostOffice,
     publish: bool,
     gate: Option<PhoneGate>,
+    federation: Option<mesh_talk_core::postoffice::federation::FederationDirectory>,
 }
 
 #[derive(Deserialize)]
@@ -106,12 +109,16 @@ struct Hints {
 #[derive(Default)]
 struct Wake {
     directory: Option<mpsc::Sender<String>>,
+    broadcasts: Option<watch::Sender<Option<u64>>>,
     hints: Mutex<Hints>,
     changed: Notify,
 }
 
 impl Wake {
     fn link(&self, connected: bool) {
+        if !connected && let Some(changes) = &self.broadcasts {
+            changes.send_replace(None);
+        }
         let mut hints = self.hints.lock().expect("upstream wake");
         if hints.connected != connected {
             hints.connected = connected;
@@ -122,6 +129,20 @@ impl Wake {
 
     fn note(&self, message: &str) -> io::Result<()> {
         if let Some(request) = message.strip_prefix("directory/") {
+            if let Some(changes) = &self.broadcasts {
+                match request {
+                    "ready" => {
+                        changes.send_replace(Some(0));
+                    }
+                    "refresh" => changes.send_modify(|value| {
+                        if let Some(v) = value {
+                            *v = v.wrapping_add(1);
+                        }
+                    }),
+                    _ => {}
+                }
+                return Ok(());
+            }
             if let Some(queue) = &self.directory
                 && request.len() <= 24 * 1024 + 65
             {
@@ -180,6 +201,7 @@ impl AccountUpstream {
         office: Arc<Office>,
         publish: bool,
         gate: Option<PhoneGate>,
+        federate_presence: bool,
     ) -> io::Result<Self> {
         if !office.upstream_account_allowed(&remote.account_id, &remote.key) {
             return Err(invalid(
@@ -189,7 +211,17 @@ impl AccountUpstream {
         let registry = store
             .office_ingress(remote.key, remote.account_id, CONTROL)
             .map_err(io::Error::other)?;
+        let federation = if federate_presence {
+            Some(
+                office
+                    .federation_directory()
+                    .ok_or(invalid("missing federation directory"))?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
+            federation,
             remote,
             control: hex::encode(CONTROL),
             registry,
@@ -202,7 +234,9 @@ impl AccountUpstream {
 
     pub(super) async fn run(self, mut stop: watch::Receiver<bool>) {
         let (directory, mut interests) = mpsc::channel(8);
+        let (broadcasts, hints) = watch::channel(None);
         let wake = Wake {
+            broadcasts: self.federation.as_ref().map(|_| broadcasts),
             directory: (self.publish && self.gate.is_none()).then_some(directory),
             ..Default::default()
         };
@@ -215,6 +249,9 @@ impl AccountUpstream {
                     biased;
                     _ = stopped(&mut ending) => {}
                     _ = async {
+                        if let Some(directory) = &self.federation {
+                            return self.exchange_announcements(directory, hints).await;
+                        }
                         while let Some(query) = interests.recv().await {
                             self.answer_directory(query).await;
                         }
@@ -293,10 +330,14 @@ impl AccountUpstream {
     ) -> io::Result<()> {
         let mut denials = self.office.subscribe_denials();
         self.check_account()?;
+        let version = wake
+            .directory
+            .as_ref()
+            .map(|_| if self.federation.is_some() { 3 } else { 2 });
         let socket = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            socket = self.remote.subscribe(&self.control, true, wake.directory.is_some()) => socket?,
+            socket = self.remote.subscribe(&self.control, true, version) => socket?,
         };
         let mut socket = MailSocket::new(socket);
         let mut requests = self.remote.account_socket.connect();

@@ -1257,6 +1257,10 @@ impl Office {
                 .is_some_and(|bridges| bridges.iter().any(|bridge| self.bridge_allowed(bridge))))
             && !self.revoked.contains(scope)
     }
+    pub(super) fn federation_directory(&self) -> Option<FederationDirectory> {
+        self.directory.clone()
+    }
+
     pub(super) fn upstream_account_allowed(&self, account: &[u8; 32], issuer: &[u8; 32]) -> bool {
         let device = self.identity.public().ed25519_pub;
         self.public_custody.is_none()

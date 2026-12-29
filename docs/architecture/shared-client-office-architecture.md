@@ -275,9 +275,10 @@ Use the existing foreground connection owner for two independent operations.
 For [public directory participation](../network/post-office-federation.md#authorized-foreground-availability),
 the certified device signs its own rotating interests. The publishing
 authority is either the reciprocal participant or a current public
-announcement from the approved federation. A pinned directory carrier
-can answer on behalf of a different inventory account without introducing
-a mailbox bridge for the viewer. Private account projections retain
+announcement from the approved federation. LAN and public offices both
+originate and merge [public announcements](../network/post-office-federation.md#public-discovery-through-a-lan-office).
+The inventory connection authenticates federation between the two hosts.
+Viewers need no mailbox bridge on the other side. Private projections retain
 their original grant and expiry requirements.
 
 - **Publish once per device and selected route.** An eligible desktop or

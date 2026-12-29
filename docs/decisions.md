@@ -25,11 +25,13 @@ and cached history decision together on every retry. See
 ## Keep public discovery independent of mailbox bridging
 
 An approved, certified phone can renew [foreground participation](network/post-office-federation.md#authorized-foreground-availability)
-from its verified contacts without a daily desktop projection. A LAN office
-can answer an authorized interest through an explicitly pinned public
-connection whose inventory belongs to another account. A successful mail
-bridge on its own establishes neither directory coverage nor permission to
-read the viewer's mail.
+from its verified contacts without a daily desktop projection. Participating
+[offices exchange public announcements](network/post-office-federation.md#public-discovery-through-a-lan-office)
+independently of viewer accounts. Keep the original lease through every
+hop and match the phone's signed interests at the public office. Both
+LAN and public offices originate and import opted-in announcements. Requiring
+a mailbox grant for the viewer on a reachable LAN office coupled discovery
+to unrelated access policy. Retain the old request path for mixed fleets.
 
 ## Admit both hosted PWA origins on every managed office
 

@@ -2212,7 +2212,11 @@ checks the mailbox boundary separately from grant denial. When a shared
 connection carries discovery and account mail, exercise a different
 viewer and carrier account. Assert an authenticated positive match and
 a denied mail scope independently, as in the [upstream fixture](../scripts/validation/pwa-office-upstream.mjs).
-An acknowledged subscription alone provides no evidence of a return path.
+For a federated directory, observe publication and import before the first
+viewer query. Keep the viewer out of local mailbox grants. Otherwise a
+fixture may hide a deployment that only works when the viewer happens to
+be admitted by the connected relay. An acknowledged subscription alone
+provides no evidence of a return path.
 For WebAuthn,
 submit a response for the wrong operation before the intended one. Only the
 matching operation may consume the challenge, before verifying the response.

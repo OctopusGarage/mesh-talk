@@ -51,6 +51,8 @@ struct Settings {
     #[serde(default)]
     publish: bool,
     start_on_phone: Option<String>,
+    #[serde(default)]
+    federate_presence: bool,
 }
 
 #[derive(Clone)]
@@ -176,6 +178,13 @@ impl OfficeConnector {
         store: IndexedPostOffice,
         local_office: Option<Arc<Office>>,
     ) -> io::Result<Self> {
+        if settings.federate_presence
+            && (!settings.discover || !settings.publish || settings.start_on_phone.is_some())
+        {
+            return Err(invalid(
+                "presence federation requires ungated discovery and publication",
+            ));
+        }
         let key = fixed_hex(&settings.key)?;
         let account = fixed_hex(&settings.account)?;
         if settings.discover == settings.mailbox.is_some() {
@@ -231,8 +240,15 @@ impl OfficeConnector {
             return Ok(Self::Mailbox(route));
         }
         let office = local_office.ok_or(invalid("account discovery requires a LAN office"))?;
-        account::AccountUpstream::new(remote, store, office, settings.publish, gate)
-            .map(Self::Account)
+        account::AccountUpstream::new(
+            remote,
+            store,
+            office,
+            settings.publish,
+            gate,
+            settings.federate_presence,
+        )
+        .map(Self::Account)
     }
 
     pub(super) async fn run(self, stop: watch::Receiver<bool>) {
@@ -259,7 +275,7 @@ impl Remote {
         &self,
         mailbox: &str,
         directional: bool,
-        directory: bool,
+        directory: Option<u8>,
     ) -> io::Result<Socket> {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
@@ -267,8 +283,8 @@ impl Remote {
         if directional {
             body["directional"] = json!(true);
         }
-        if directory {
-            body["directoryHints"] = json!(2);
+        if let Some(version) = directory {
+            body["directoryHints"] = json!(version);
         }
         self.http.bridge_socket(&body).await
     }
@@ -606,7 +622,7 @@ impl OfficeUpstream {
         let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            result = self.remote.subscribe(&self.mailbox, self.gate.is_some(), false) => result,
+            result = self.remote.subscribe(&self.mailbox, self.gate.is_some(), None) => result,
         };
         let mut socket = match subscription {
             Ok(socket) => Some(MailSocket::new(socket)),

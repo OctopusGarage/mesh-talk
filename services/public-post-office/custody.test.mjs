@@ -22,7 +22,7 @@ import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
-import { DirectoryInterests } from "./availability.mjs";
+import { DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
 import { checks } from "./node-office-verifier.mjs";
@@ -4275,4 +4275,63 @@ test("directory coverage requires a current pinned responder even for an empty a
   assert.deepEqual(read(), { coverage: "pending" });
   directory.clear();
   assert.equal(directory.accept("source", sent[0], []), false);
+});
+
+test("public announcements merge by device, expire at origin and survive loss of one source", (t) => {
+  const now = 1900000000;
+  t.mock.method(Date, "now", () => now * 1000);
+  // The signed native fixture exercises the real WASM verifier. Isolate the
+  // carrier policy, audience, cursor and lifetime here using synthetic keys.
+  const office = new PublicAnnouncements({
+    announcement: (_, name) => name === "public",
+    participantReference: (owner, account) => owner + account.slice(0, 2),
+  });
+  const pins = new Set(["west", "east"]);
+  const peer = (id, lifetime = 12, owner = 1) => ({
+    expires_at_secs: now + lifetime,
+    announce: {
+      name: "public", user_id: id.toString(16).padStart(32, "0"),
+      post_office: false, tcp_port: 443, sig: Array(64).fill(0),
+      ed25519_pub: Array(32).fill(id), x25519_pub: Array(32).fill(2),
+      account_cert: {
+        device_ed25519_pub: Array(32).fill(id),
+        account_ed25519_pub: Array(32).fill(owner), signature: Array(64).fill(0),
+      },
+    },
+  });
+  const send = (source, peers, after = "") => office.exchange(source, pins, {peers, after});
+  const read = () => office.read({lease:"test\nowner\nphone\n1\n2000000000",
+    grants:[["owner01","dps"]]}, pins);
+  const bad = peer(2);
+  bad.announce.name = "tampered";
+  assert.equal(send("untrusted", [peer(1)]), undefined);
+  assert.equal(send("east", [peer(1), bad]), undefined);
+  assert.equal(send("east", [peer(1,16)]), undefined);
+  assert.deepEqual(read(), []);
+  const extra = peer(1,9);
+  extra.announce.remark = "private";
+  assert.ok(send("east", [extra,peer(2,8),peer(3,12,2)]).changed);
+  assert.deepEqual(read(), [peer(1,9)]);
+  assert.ok(send("west", [peer(1,13)]).changed);
+  assert.equal(send("west", [peer(1,11)]).changed, false);
+  assert.deepEqual(read(), [peer(1,13)]);
+  office.revoke("west");
+  assert.deepEqual(read(), [peer(1,9)]);
+  pins.delete("east");
+  assert.deepEqual(read(), []);
+  pins.add("east");
+  Date.now.mock.mockImplementation(() => (now+9)*1000);
+  assert.deepEqual(read(), []);
+  office.clear();
+  Date.now.mock.mockImplementation(() => now*1000);
+  const page = Array.from({length:32},(_,i)=>peer(i+1));
+  assert.equal(send("east", [...page, peer(33)]), undefined);
+  send("east", page);
+  send("east", [peer(33)]);
+  const first = send("west", []).value;
+  assert.deepEqual(first.peers,page);
+  assert.deepEqual(send("west", [], first.next).value.peers,[peer(33)]);
+  assert.equal(send("east", []).value.peers.length,0);
+  office.clear();
+  assert.deepEqual(read(), []);
 });

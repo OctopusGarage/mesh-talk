@@ -1100,33 +1100,60 @@ federation directory. Keep the legacy signed announcement and primary
 target response intact. The phone verifies each returned signature,
 certificate, membership and original lifetime before showing a match.
 
-For an independent Worker path, an operator can configure
-`DIRECTORY_BRIDGES` as the existing inventory account public key followed
-by one to four pinned LAN office public keys, comma-separated in lowercase
-hex. Leave it unset to disable cross-account forwarding. Only a current
-account bridge on that inventory with directory support can receive a
-ticket. Enable discovery and publication on the LAN office. A connector
-gated by a specific phone cannot answer independent queries. The LAN office
-must already admit the viewer's account and device.
+For independent public discovery, set the Worker's `DIRECTORY_BRIDGES`
+to the inventory account public key followed by one to four pinned LAN
+office public keys, comma-separated in lowercase hex. Each participating
+office needs the existing inventory bridge and revocation source for that
+account. Leave the binding unset to disable cross-account forwarding.
 
-The Worker sends only the certified version 2 lease and signed interests.
-A pinned office verifies the viewer again and matches current public
-announcements without registering the viewer, reading mail or activating
-a route. The authenticated control reply consumes the bridge's ticket.
-The next foreground turn can collect matching unexpired entries. No
-answer and an empty answer both leave unobserved contacts unknown.
-For version 2, the optional `coverage` field distinguishes a disabled
-path, a disconnected carrier, a pending ticket, an answered query and
-an unavailable lookup. An empty answer from a still-authorized source
-confirms the return path. It cannot establish that a contact is offline.
-This exchange reveals device and account public keys and correlatable
-audience references to the selected operators. It contains no mailbox,
-conversation target, private contact fields or directory replica.
+Enable `"federate_presence": true` in each participating native upstream
+file alongside `"discover": true` and `"publish": true`. This requires an
+ungated connector and the federation directory. Roll out the Worker first,
+then each native binary and its setting together. Older native binaries
+reject unknown settings. Remove the field before starting one. This opt-in
+shares the public device name, keys, certificate, advertised port and signed
+announcement of each publicly discoverable participant with the selected
+operator and its participating offices. It never exports a LAN scan,
+origin route, local address, conversation, nickname or private roster.
+
+The authenticated inventory socket negotiates directory version 3. A
+connection or change in the existing federation directory triggers a
+bounded exchange of public announcements. Only the signed control request
+from a pinned online office can publish or pull pages. The public office
+checks device and certificate signatures and merges by device while
+preserving source attribution and the original expiry. Other pinned offices
+receive a change hint and merge the public page through the same native
+directory. An imported record cannot renew itself by circulating. Removal
+of a source invalidates its copies at the public office. Already delivered
+observations expire at the original deadline.
+
+The public office also originates announcements. An account-authorized
+device can send its ordinary signed registration and signed public watch.
+The account owner verifies the lease, watch and writer, and forwards only
+the certified announcement and original deadline to the shared directory.
+An ordinary private lease, reciprocal availability proof or mailbox grant
+alone cannot publish a public announcement. Public registration and
+subscription are independent. Revoking a device retires its registration.
+An unavailable carrier cannot invalidate a committed mailbox operation.
+
+A certified, admitted phone uses its existing signed version 2 interests
+to read matching devices directly from the public office. No individual
+phone grant or authorized mailbox on any LAN office is required. Both the
+public office and phone check expiry. A missing match leaves the contact
+unknown. The optional `coverage` reports `federated` for a confirmed
+exchange or a matching live record and `syncing` during initial connection.
+A deployment without active version 3 publishers or matching records can
+still answer via the version 2 request path. That path forwards signed
+interests to older pinned connectors, requires an admitted viewer there,
+and distinguishes pending, answered, disconnected, disabled and unavailable
+lookups. Neither protocol confers mail rights.
 
 Exercise independent carrier and viewer accounts with
 `PWA_TEST_UPSTREAM_DISCOVER=1 node scripts/validation/pwa-office-upstream.mjs`.
-Include a live match, an unauthorized bridge challenge, a tampered
-participant record and viewer revocation.
+Check the upload and second office download before any viewer lookup, a
+first-turn match, a public-only device visible at both LAN offices,
+denied local access, tamper and revocation. Repeat with
+`PWA_TEST_LEGACY_DIRECTORY=1` to exercise the old query path.
 
 ### Phone directory replicas
 

@@ -273,6 +273,45 @@ impl FederationDirectory {
         (peer, Self::matching_page(live, &owner, through, tags, now))
     }
 
+    /// Only opt-in directory registrations cross this boundary. A routed peer
+    /// retains its original deadline, including on a return through another site.
+    pub fn public_announcements(&self) -> Vec<FederatedPresence> {
+        let now = unix_now();
+        let mut peers = self
+            .0
+            .lock()
+            .expect("directory lock not poisoned")
+            .export_federated(Instant::now(), now);
+        peers.retain(|p| {
+            p.announce.account_cert.is_some()
+                && !p.announce.post_office
+                && p.expires_at_secs > now
+                && p.expires_at_secs <= now.saturating_add(15)
+        });
+        peers
+    }
+
+    /// An HTTPS federation page is authenticated by the connector. It carries
+    /// public discovery only, never a call route, gateway or origin assertion.
+    pub fn merge_public_announcements(&self, peers: &[FederatedPresence]) -> bool {
+        let now = unix_now();
+        if peers.len() > 32
+            || peers.iter().any(|p| {
+                p.expires_at_secs > now.saturating_add(15)
+                    || p.announce.account_cert.is_none()
+                    || p.announce.post_office
+                    || !p.announce.valid_presence()
+            })
+        {
+            return false;
+        }
+        self.0
+            .lock()
+            .expect("directory lock not poisoned")
+            .import_federated(peers, now);
+        true
+    }
+
     /// Read-only lookup. An upstream directory request must never register a
     /// phone, activate export or create a mailbox route on behalf of a viewer.
     pub fn participant_page(

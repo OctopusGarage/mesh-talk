@@ -12,6 +12,37 @@ fn key(value: &str) -> bool {
     value.len() == 64 && super::lower_hex(value)
 }
 
+/// The public directory carries the same certified announcement as native
+/// federation. The adapter passes the two device keys, issuer, certificate
+/// signature and announcement signature in that order. Lease and carrier
+/// authorization are checked separately by the receiving office.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn verify_directory_announcement(id: &str, name: &str, port: u16, proof: &[u8]) -> bool {
+    use crate::{account::DeviceCertificate, discovery::announce::Announce};
+    if id.len() != 32 || name.len() > 1024 || proof.len() != 224 {
+        return false;
+    }
+    let device = proof[..32].try_into().expect("checked length");
+    Announce {
+        user_id: id.into(),
+        ed25519_pub: device,
+        x25519_pub: proof[32..64].try_into().expect("checked length"),
+        name: name.into(),
+        tcp_port: port,
+        post_office: false,
+        account_cert: Some(DeviceCertificate {
+            account_ed25519_pub: proof[64..96].try_into().expect("checked length"),
+            device_ed25519_pub: device,
+            signature: proof[96..160].try_into().expect("checked length"),
+        }),
+        sig: proof[160..].to_vec(),
+    }
+    .valid_presence()
+}
+
 /// Rotating reference for an authorized audience. An operator with the
 /// admitted account keys can correlate interests. Never include profile data.
 #[cfg_attr(

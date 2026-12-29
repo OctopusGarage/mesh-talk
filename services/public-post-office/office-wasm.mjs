@@ -19,6 +19,7 @@ export function officeVerifier(binding, module) {
     typeof binding.public_deposit !== "function" ||
     typeof binding.public_writer !== "function" ||
     typeof binding.public_phone_writer !== "function" ||
+    typeof binding.verify_directory_announcement !== "function" ||
     typeof binding.presence_update !== "function" ||
     typeof binding.live_visit_allowed !== "function" ||
     typeof binding.live_sealed_allowed !== "function" ||
@@ -77,6 +78,7 @@ export function officeVerifier(binding, module) {
     availability: {
       reference: binding.availability_reference,
       lease: binding.verify_availability_lease,
+      announcement: binding.verify_directory_announcement,
       participant: binding.verify_participant,
       participantReference: binding.participant_reference,
       grant: binding.verify_availability_grant,

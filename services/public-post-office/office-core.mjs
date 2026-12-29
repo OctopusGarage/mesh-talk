@@ -1,4 +1,4 @@
-import { Availability, DirectoryInterests, directoryPins } from "./availability.mjs";
+import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
@@ -266,6 +266,8 @@ export function accountClass(Base, checks) {
       this.leases = new Map();
       this.availability = new Availability(checks.availability);
       this.interests = new DirectoryInterests(checks.availability);
+      this.broadcasts = new PublicAnnouncements(checks.availability);
+      this.synced = new WeakSet();
       this.busy = new WeakSet();
       // A receive permit belongs to this socket generation, never to storage.
       this.live = new WeakMap();
@@ -392,6 +394,9 @@ export function accountClass(Base, checks) {
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
           if (b.directoryHints === 2) tags.push("directory-v2");
+          const pins = directoryPins(this.config);
+          if (b.directoryHints === 3 && pins?.source === b.account && pins.devices.includes(b.device))
+            tags.push("directory-v3");
           if (b.directional === true) tags.push("directional");
         }
         for (const socket of this.ctx.getWebSockets(tag))
@@ -408,6 +413,7 @@ export function accountClass(Base, checks) {
               this.writer({device: b.device, mailbox}) === "AccountPhone")
           .map(({mailbox,tail}) => "inbox/" + mailbox + "/" + tail)
         : [];
+      if (tags.includes("directory-v3")) catchup.push("directory/ready");
       if (this.ctx.upgrade) return this.ctx.upgrade(tags, catchup);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, tags);
@@ -626,11 +632,61 @@ export function accountClass(Base, checks) {
         }
       }
     }
+    directorySources(pins) {
+      return new Set(pins.devices.filter(device => this.bridge({ device })));
+    }
+    directorySockets(source, sources) {
+      const active = new Map();
+      for (const socket of this.ctx.getWebSockets("directory-v3")) {
+        const tags = this.ctx.getTags(socket);
+        if (socket.readyState !== 1 || !tags.includes("inventory") ||
+            !tags.includes("account/" + source)) continue;
+        for (const id of sources)
+          if (tags.includes("device/" + id)) active.set(id, socket);
+      }
+      return active;
+    }
+    notifyPublishers(sockets) {
+      for (const socket of sockets.values()) {
+        try { this.sendSocket(socket, "directory/refresh"); } catch { /* reconnect catches up */ }
+      }
+    }
+    // Internal RPC only. No public endpoint can choose a source or send an
+    // unverified device record into another account's directory.
+    localAnnouncement(account, device, peer) {
+      const pins = directoryPins(this.config);
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins ||
+          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(account) ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(pins.source))))
+        return;
+      if (!peer) return this.broadcasts.withdraw(account, device);
+      if (this.sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length) return;
+      if (this.broadcasts.register(account, device, peer))
+        this.notifyPublishers(this.directorySockets(pins.source, this.directorySources(pins)));
+    }
+    async updateAnnouncement(account, device, peer) {
+      const pins = directoryPins(this.config);
+      if (!pins) return;
+      try {
+        const target = account === pins.source ? this : this.config.MAIL.getByName(pins.source);
+        await target.localAnnouncement(account, device, peer);
+      } catch {
+        // Optional presence recovers at the next renewal. A missing reply
+        // must not invalidate an independently committed mailbox operation.
+      }
+    }
     queryParticipants(source, data) {
       const pins = directoryPins(this.config);
       if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins || pins.source !== source ||
           (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(source))))
         return;
+      const sources = this.directorySources(pins);
+      const peers = this.broadcasts.read(data, sources);
+      const active = this.directorySockets(source, sources);
+      if (peers.length || [...active.values()].some(socket => this.synced.has(socket)))
+        return { coverage: "federated", peers };
+      if (active.size) return { coverage: "syncing" };
+      // Compatibility with a fleet that has not enabled publication yet.
       const bridges = new Map();
       for (const socket of this.ctx.getWebSockets("directory-v2")) {
         const tags = this.ctx.getTags(socket);
@@ -659,7 +715,7 @@ export function accountClass(Base, checks) {
       const sql = this.sql;
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
-          this.leases.clear(); this.availability.clear(); this.interests.clear();
+          this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
           clear(sql);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
@@ -676,6 +732,7 @@ export function accountClass(Base, checks) {
         });
         for (const socket of this.ctx.getWebSockets())
           socket.close(1008, "Disabled");
+        await this.updateAnnouncement(b.account);
         return [200, {}];
       }
       if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
@@ -694,11 +751,12 @@ export function accountClass(Base, checks) {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
             sql.exec("DELETE FROM challenge");
-            this.leases.clear(); this.availability.clear(); this.interests.clear();
+            this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
             pruneAlerts(sql);
           });
           for (const socket of this.ctx.getWebSockets("phone"))
             socket.close(1008, "Reauthorize");
+          await this.updateAnnouncement(b.account);
         }
         return [200, {}];
       }
@@ -739,6 +797,7 @@ export function accountClass(Base, checks) {
           pruneAlerts(sql);
           this.leases.clear();
           this.availability.revoke(b.device);
+          this.broadcasts.revoke(b.device);
           sql.exec("DELETE FROM account_bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
@@ -750,6 +809,7 @@ export function accountClass(Base, checks) {
         for (const socket of this.ctx.getWebSockets("device/" + b.device))
           socket.close(1008, "Revoked");
         this.invalidateRoutes();
+        await this.updateAnnouncement(b.account, b.device);
         return [200, {}];
       }
       if (!mailboxId(b.mailbox)) return [400, {}];
@@ -824,6 +884,7 @@ export function accountClass(Base, checks) {
         inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
+      let registration;
       if (action === "challenge") {
         const writer = this.writer(b);
         const window = Math.floor(now / checks.challengeWindowMs);
@@ -913,6 +974,19 @@ export function accountClass(Base, checks) {
               ))
             )
               return [403, {}];
+            // Only the public watch signed by this account device opts
+            // into federation. Never promote a private mailbox lease alone.
+            if (directoryPins(this.config) && lease.announce && typeof packet.watch === "string" &&
+                /^[a-f0-9]{128}$/.test(packet.watchSignature) && await verify(
+                  bytes(b.device, 32), bytes(packet.watchSignature, 64),
+                  text("mesh-talk-office-watch-v2\n" + packet.lease + "\n" + packet.watch),
+                )) {
+              const [through, tags] = JSON.parse(packet.watch);
+              if (Number.isSafeInteger(through) && through > now / 1000 &&
+                  through <= now / 1000 + 86400 && Array.isArray(tags) && tags.length > 0 &&
+                  tags.length <= 64 && tags.every(validId))
+                registration = {announce: lease.announce, expires_at_secs: lease.expires};
+            }
             packet = {
               packet: b.packet,
               expires: lease.expires,
@@ -974,6 +1048,8 @@ export function accountClass(Base, checks) {
         );
       // All checks below and the mutation run in one synchronous storage turn.
       let discovered = false;
+      let notifyDirectory;
+      let publishAnnouncement = false;
       const answer = this.ctx.storage.transactionSync(() => {
         if (
           !allowed() ||
@@ -1091,6 +1167,20 @@ export function accountClass(Base, checks) {
           return [202, {}];
         }
         if (packet) {
+          if (action === "presence-bridge" && packet.broadcast === 1) {
+            const pins = directoryPins(this.config);
+            if (!pins || pins.source !== b.account || b.mailbox !== control) return [403, {}];
+            const sources = this.directorySources(pins);
+            const connections = this.directorySockets(b.account, sources);
+            const publisher = connections.get(b.device);
+            if (!publisher) return [403, {}];
+            connections.delete(b.device);
+            const page = this.broadcasts.exchange(b.device, sources, packet);
+            if (!page) return [400, {}];
+            this.synced.add(publisher);
+            if (page.changed) notifyDirectory = connections;
+            return [200, page.value];
+          }
           if (action === "presence-bridge" && packet.directoryTicket !== undefined) {
             const pins = directoryPins(this.config);
             if (!pins || pins.source !== b.account || !pins.devices.includes(b.device) ||
@@ -1142,8 +1232,10 @@ export function accountClass(Base, checks) {
           )
             packet.result = current.result;
           publishRoute?.();
-          if (update === "Replace")
+          if (update === "Replace") {
             this.leases.set(b.mailbox, packet);
+            publishAnnouncement = registration && writer === "AccountPhone";
+          }
           return [200, packet.result ?? {}];
         }
         if (!wire) {
@@ -1212,6 +1304,14 @@ export function accountClass(Base, checks) {
         if (decision === "AppendAndNotify") enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
+      if (notifyDirectory) this.notifyPublishers(notifyDirectory);
+      if (publishAnnouncement) {
+        await this.updateAnnouncement(b.account, b.device, registration);
+        if (!allowed() || this.writer(b) !== "AccountPhone") {
+          await this.updateAnnouncement(b.account, b.device);
+          return [403, {}];
+        }
+      }
       if (
         answer[0] < 300 &&
         (discovered ||
