@@ -125,7 +125,7 @@ fn queued_setup_ready(comparison: &Mutex<QueuedSetupComparison>) -> bool {
     comparison.ready(comparison.lifetime.as_ref())
 }
 
-// SessionReady is observed before commit. Bind the accepted revision trace to
+// Both Wake transports are observed before commit. Bind the accepted revision trace to
 // the exact authenticated receiving task/frame, retaining the first receipt of
 // each token so a duplicate delivery cannot manufacture a new setup boundary.
 #[derive(Default)]
@@ -1415,8 +1415,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                         *epoch,
                         *revision,
                     );
-                    // SessionReady authenticated the frame; actual Wake commit
-                    // and WakeAck remain behind this owned preparation gate.
+                    // Hold both authenticated transports before Wake commit
+                    // and WakeAck, including direct requests without SessionReady.
                     let _ = queued_a_wakes.acquire().await;
                 }
                 if observed == peer
@@ -2376,7 +2376,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 && a_settled()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
-        record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("epoch={} requested_revision={b_setup_revision} accepted={:?} task={:?}", hex::encode(b_setup_epoch), b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
+        record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("requested_revision={b_setup_revision} accepted={:?} task={:?}", b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
         // Do not start the protected B turn while cold setup still occupies
         // every socket to B. Admission itself remains with the real scheduler.
         assert!(reference.sessions.wait_for_peer_socket(&b.identity.public()).await);
@@ -2387,8 +2387,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let expected_a_wake = a.account_wake_token_for_test();
         super::cold_account_setup(async {
             tokio::select! {
-                token = queued_a_sender.as_mut() => {
-                    panic!("the gated Wake cannot acknowledge before receiver commit: {token:?}");
+                _ = queued_a_sender.as_mut() => {
+                    panic!("the gated Wake cannot acknowledge before receiver commit");
                 }
                 _ = super::observe_account_fixture_condition(|| {
                     queued_a_wake_observed.lock().unwrap().receiving.values()

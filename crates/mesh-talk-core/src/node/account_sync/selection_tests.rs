@@ -3447,9 +3447,20 @@ async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
 
 #[tokio::test]
 async fn account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
     let (dir, source, sibling) = sibling_nodes();
     let outsider = open_sibling(&dir.path().join("outsider"), &Account::generate());
+    let admitted = Arc::new(AtomicUsize::new(0));
+    *source.account_session_test_hook.lock().unwrap() = Some(Arc::new({
+        let expected = sibling.identity.public();
+        let admitted = admitted.clone();
+        move |peer, frame| {
+            assert!(peer == expected && matches!(frame, AccountHistoryFrame::Wake { .. }));
+            admitted.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async {})
+        }
+    }));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server_source = source.clone();
@@ -3506,6 +3517,7 @@ async fn account_wake_requires_exact_linked_noise_identity_and_deduplicates_revi
             index == 1,
             "only the first certified revision wakes a pull"
         );
+        assert_eq!(admitted.load(Ordering::Relaxed), index);
     }
     server.await.unwrap();
 }
@@ -4849,6 +4861,100 @@ async fn account_wake_reclaims_a_peer_slot_without_a_new_publication() {
     .await
     .expect("one matching release must suffice within the original exchange budget");
     assert!(receiver.received_wake_for_test(&source, expected));
+}
+
+#[tokio::test]
+async fn account_wake_gate_precedes_commit_and_ack_on_both_transports() {
+    for one_shot in [false, true] {
+        for revoke in [false, true] {
+            let (dir, source, receiver) = sibling_nodes();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let peer = sibling_peer(&source, &receiver, listener.local_addr().unwrap());
+            if one_shot {
+                // A recent rejected session probe selects a direct V2 Wake.
+                source
+                    .sessions
+                    .note_account_unsupported(source.peer_endpoint_key(peer.addr, &peer.public));
+            }
+            let expected = source.account_wake_token_for_test();
+            let sender = source.identity.public();
+            let (entered, held) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            let gate = std::sync::Mutex::new(Some((entered, resume)));
+            *receiver.account_session_test_hook.lock().unwrap() =
+                Some(Arc::new(move |peer, frame| {
+                    assert!(peer == sender);
+                    assert!(matches!(
+                        frame,
+                        AccountHistoryFrame::Wake { epoch, revision, .. }
+                            if (epoch, revision) == expected
+                    ));
+                    let (entered, resume) = gate.lock().unwrap().take().expect("one gate per Wake");
+                    Box::pin(async move {
+                        entered.send(()).unwrap();
+                        resume.await.unwrap();
+                    })
+                }));
+            let serve = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let channel = receiver.privacy_accept(stream).await.unwrap();
+                receiver.serve_connection(channel).await;
+            };
+            let send = async {
+                let mut channel = source
+                    .begin_account_exchange(
+                        &peer,
+                        AccountSyncVersion::V2,
+                        AccountHistoryFrame::Wake {
+                            account_id: source.account_id(),
+                            epoch: expected.0,
+                            revision: expected.1,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(channel.reusable(), !one_shot);
+                let reply = channel.recv();
+                tokio::pin!(reply);
+                tokio::select! {
+                    result = &mut reply => panic!("Wake bypassed the receiver gate (one_shot={one_shot}, reply={})", result.is_ok()),
+                    result = held => result.unwrap(),
+                }
+                assert!(!receiver.received_wake_for_test(&source, expected));
+                assert!(futures_util::poll!(&mut reply).is_pending());
+                if revoke {
+                    let empty = crate::node::account_devices::AccountDevices::open(
+                        &dir.path().join("unlinked.log"),
+                        "pw",
+                        &receiver.account_id(),
+                    )
+                    .unwrap();
+                    let _guard = receiver
+                        .privacy
+                        .gate
+                        .try_write()
+                        .expect("gate cannot retain privacy admission");
+                    *receiver.account_devices.lock().unwrap() = empty;
+                }
+                release.send(()).unwrap();
+                let result = reply.await;
+                if revoke {
+                    assert!(result.is_err(), "a retired sibling cannot receive an ack");
+                } else {
+                    assert!(matches!(
+                        AccountHistoryFrame::decode_versioned(&result.unwrap()),
+                        Some((AccountSyncVersion::V2, AccountHistoryFrame::WakeAck { epoch, revision }))
+                            if (epoch, revision) == expected
+                    ));
+                }
+                assert_eq!(receiver.received_wake_for_test(&source, expected), !revoke);
+            };
+            let exchange = async { tokio::join!(serve, send) };
+            tokio::time::timeout(Duration::from_secs(5), Box::pin(exchange))
+                .await
+                .expect("the original Wake and its receiver must retire together");
+        }
+    }
 }
 
 #[tokio::test]

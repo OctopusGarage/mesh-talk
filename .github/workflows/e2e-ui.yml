@@ -11,7 +11,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "43 0 * * *" # Leave 160 minutes before the daily Nightly trigger.
   workflow_dispatch:
     inputs:
       extended:

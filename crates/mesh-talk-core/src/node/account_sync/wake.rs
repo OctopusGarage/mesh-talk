@@ -263,16 +263,41 @@ impl Node {
         epoch: [u8; 16],
         revision: u64,
     ) -> bool {
+        let admitted = |channel: &SecureChannel<TcpStream>| {
+            version == AccountSyncVersion::V2
+                && epoch != [0; 16]
+                && revision != 0
+                && account_id == self.account_id()
+                && channel.io_admitted()
+                && self.certified_sibling(channel.peer_identity())
+                && self.account_allowed(channel.peer_identity(), channel.peer_announcement())
+        };
+        #[cfg(test)]
+        {
+            // The one-shot path has no SessionReady. Observe only authenticated
+            // siblings, release every guard for the hold, then recheck at commit.
+            let hook = self.account_session_test_hook.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                {
+                    let _operation = self.privacy.gate.read().await;
+                    if !admitted(channel) {
+                        return false;
+                    }
+                }
+                hook(
+                    channel.peer_identity().clone(),
+                    AccountHistoryFrame::Wake {
+                        account_id: account_id.to_owned(),
+                        epoch,
+                        revision,
+                    },
+                )
+                .await;
+            }
+        }
         {
             let _operation = self.privacy.gate.read().await;
-            if version != AccountSyncVersion::V2
-                || epoch == [0; 16]
-                || revision == 0
-                || account_id != self.account_id()
-                || !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
+            if !admitted(channel) {
                 return false;
             }
             self.observe_sibling_availability(channel.peer_identity());

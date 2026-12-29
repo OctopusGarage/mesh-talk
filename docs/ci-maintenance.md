@@ -300,6 +300,14 @@ which Cargo recompiles with dev features. Keep Thin LTO and the release
 settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
+On Windows the example alone splits core code generation into four units.
+The helper checks the core feature list in Cargo's production and driver
+records before sealing the binaries. Compare the two command durations
+and fresh versus rebuilt artifact counts in the native build log. Fresh
+artifacts can come from the previous command on the same runner. Inspect
+the restore step separately for a remote cache hit. Keep cache writes on
+trusted main only. Remove the example's core codegen override if cold build
+times, memory use or scenario durations regress.
 
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
@@ -842,8 +850,9 @@ Each matrix-owning scope reads queued and in-progress runs once in parallel,
 with a shared five-second deadline and at most 100 results per state. Public
 fork PRs read the base repository's public inventory without credentials.
 Private forks, missing access, rate limits and partial results select the
-smallest limits. The weekly sanitizer run starts at 07:17 UTC on Monday to
-avoid the simultaneous 06:00 UTC CI, Health and Scorecard starts. The
+smallest limits. Monday starts in UTC are CI at 06:00, Sanitizers at
+07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
+00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
 repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
 These snapshots cannot reserve organization slots or preempt running work.
 Keep main, Nightly and Stable independent of PR concurrency groups. Compare

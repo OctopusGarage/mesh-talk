@@ -3884,7 +3884,15 @@ The [queued-control fixture](../crates/mesh-talk-core/src/node/account_group/tes
 holds A's real receiver before Wake commit, verifies its epoch/revision and live
 original read, then releases it only after B's validated prefix and A's exact
 protected resume exist. The same owned sender must receive its actual WakeAck
-after release. Establish its authenticated receiving boundary before arming the
+after release. Put the hold at the [Wake receiver](../crates/mesh-talk-core/src/node/account_sync/wake.rs)
+shared by session and one-shot V2 requests. A capability cooldown can select
+the latter without a SessionReady exchange. The
+[loopback regression](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
+`account_wake_gate_precedes_commit_and_ack_on_both_transports` requires one
+hold per request, a pending acknowledgement and no recorded revision while
+held. Release privacy admission during the hold and recheck it before commit
+so a revoked sibling receives no acknowledgement.
+Establish the authenticated receiving boundary before arming the
 natural read, so preparation does not wait on transport admission while that
 exact read must remain live. Give the original and resumed reads independent
 server gates. Release the original responder when the scheduler has joined
