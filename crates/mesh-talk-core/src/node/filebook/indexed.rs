@@ -360,10 +360,10 @@ impl IndexedFileBook {
         self.scan_offers(None, Some(author), after, CONSENT_OFFER_PAGE as i64, true)
     }
 
-    /// Reuse only a complete first page for which discovery cannot move
-    /// the checked position. The caller holds the consent cursor read guard
-    /// and has already validated this exact account incarnation on it.
-    pub(in crate::node) fn stationary_consent_page_on(
+    /// Share the consent cursor's connection only for the exact account
+    /// incarnation already checked on it. Migration handles and independent
+    /// profiles must pass the file book's own check on their own connection.
+    pub(in crate::node) fn consent_page_on(
         &self,
         c: &Connection,
         profile: &Arc<ProfileStorage>,
@@ -377,27 +377,15 @@ impl IndexedFileBook {
         {
             return Ok(None);
         }
-        let epoch = self.profile.database().source_epoch();
-        let candidate = {
-            let pages = self.consent_offers.lock().expect("consent offer cache");
-            pages
-                .iter()
-                .find(|page| {
-                    page.author == author
-                        && page.epoch == epoch
-                        && page.offers.len() < CONSENT_OFFER_PAGE
-                        && page
-                            .offers
-                            .last()
-                            .is_none_or(|offer| offer.ordinal == position)
-                })
-                .map(|page| (page.version, page.offers.clone()))
-        };
-        let Some((version, offers)) = candidate else {
-            return Ok(None);
-        };
-        let current = crate::storage::database::EncryptedDatabase::main_data_version_on(c)?;
-        Ok((current == Some(version)).then_some(offers))
+        self.scan_offers_on(
+            c,
+            None,
+            Some(author),
+            position,
+            CONSENT_OFFER_PAGE as i64,
+            true,
+        )
+        .map(Some)
     }
 
     fn scan_offers(
@@ -410,50 +398,113 @@ impl IndexedFileBook {
     ) -> Result<Vec<FileOffer>, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            let source = if file.is_none() && author.is_some() && limit == CONSENT_OFFER_PAGE as i64 && c.is_autocommit() {
-                author.zip(crate::storage::database::EncryptedDatabase::main_data_version_on(c)?)
-                    .map(|(author, version)| (author, self.profile.database().source_epoch(), version))
-            } else {
-                None
-            };
-            let read = |after: i64| -> Result<Vec<FileOffer>, LogError> {
-                if let Some((author, epoch, version)) = source
-                    && let Some(page) = self.consent_offers.lock().expect("consent offer cache").iter()
-                        .find(|page| page.author == author && page.epoch == epoch && page.version == version)
-                    && (page.offers.len() < CONSENT_OFFER_PAGE || after == 0)
-                {
-                    return Ok(page.offers.iter().filter(|offer| offer.ordinal > after).copied().collect());
-                }
-                #[cfg(test)]
-                OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
-                // Distinct statements preserve key seeks on each compound index.
-                let selector = match (file,author) { (Some(_),Some(_)) => " AND file=?4 AND author=?5", (Some(_),None) => " AND file=?4", (None,Some(_)) => " AND author=?5", (None,None) => "" };
-                let mut statement = c.prepare_cached(&format!("SELECT ordinal,event,file,parent,author FROM file_book_offers WHERE account=?1 AND ordinal>?2{selector} ORDER BY ordinal LIMIT ?3"))?;
-                statement.raw_bind_parameter(1,self.account.as_slice())?;
-                statement.raw_bind_parameter(2,after)?;
-                statement.raw_bind_parameter(3,limit)?;
-                if let Some(file)=file { statement.raw_bind_parameter(4,file.as_bytes().as_slice())?; }
-                if let Some(author)=author { statement.raw_bind_parameter(5,author.ed25519_pub().as_slice())?; }
-                let mut rows = statement.raw_query();
-                let mut result = Vec::new();
-                while let Some(row)=rows.next()? { result.push(FileOffer { ordinal:row.get(0)?,event:EventId::new(blob(row,1)?),file:ConversationId::new(blob(row,2)?),parent:ConversationId::new(blob(row,3)?),author:crate::eventlog::Author::from_ed25519(blob(row,4)?) }); }
-                if let Some((author, epoch, version)) = source
-                    && after == 0
-                {
-                    let mut pages = self.consent_offers.lock().expect("consent offer cache");
-                    pages.retain(|page| page.author != author && page.epoch == epoch && page.version == version);
-                    if pages.len() == 16 { pages.pop_front(); }
-                    pages.push_back(AuthorOffers { author, epoch, version, offers: result.clone() });
-                }
-                Ok(result)
-            };
-            let result = read(after)?;
-            if wrap && result.is_empty() && after != 0 {
-                read(0)
-            } else {
-                Ok(result)
-            }
+            self.scan_offers_on(c, file, author, after, limit, wrap)
         })
+    }
+
+    fn scan_offers_on(
+        &self,
+        c: &Connection,
+        file: Option<ConversationId>,
+        author: Option<crate::eventlog::Author>,
+        after: i64,
+        limit: i64,
+        wrap: bool,
+    ) -> Result<Vec<FileOffer>, LogError> {
+        let source = if file.is_none()
+            && author.is_some()
+            && limit == CONSENT_OFFER_PAGE as i64
+            && c.is_autocommit()
+        {
+            author
+                .zip(crate::storage::database::EncryptedDatabase::main_data_version_on(c)?)
+                .map(|(author, version)| (author, self.profile.database().source_epoch(), version))
+        } else {
+            None
+        };
+        let read = |after: i64| -> Result<Vec<FileOffer>, LogError> {
+            if let Some((author, epoch, version)) = source
+                && let Some(page) = self
+                    .consent_offers
+                    .lock()
+                    .expect("consent offer cache")
+                    .iter()
+                    .find(|page| {
+                        page.author == author && page.epoch == epoch && page.version == version
+                    })
+                && (page.offers.len() < CONSENT_OFFER_PAGE || after == 0)
+            {
+                // Only a short first page proves there is no later offer.
+                if wrap
+                    && page
+                        .offers
+                        .last()
+                        .is_none_or(|offer| offer.ordinal <= after)
+                {
+                    return Ok(page.offers.clone());
+                }
+                return Ok(page
+                    .offers
+                    .iter()
+                    .filter(|offer| offer.ordinal > after)
+                    .copied()
+                    .collect());
+            }
+            #[cfg(test)]
+            OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
+            // Distinct statements preserve key seeks on each compound index.
+            let selector = match (file, author) {
+                (Some(_), Some(_)) => " AND file=?4 AND author=?5",
+                (Some(_), None) => " AND file=?4",
+                (None, Some(_)) => " AND author=?5",
+                (None, None) => "",
+            };
+            let mut statement = c.prepare_cached(&format!("SELECT ordinal,event,file,parent,author FROM file_book_offers WHERE account=?1 AND ordinal>?2{selector} ORDER BY ordinal LIMIT ?3"))?;
+            statement.raw_bind_parameter(1, self.account.as_slice())?;
+            statement.raw_bind_parameter(2, after)?;
+            statement.raw_bind_parameter(3, limit)?;
+            if let Some(file) = file {
+                statement.raw_bind_parameter(4, file.as_bytes().as_slice())?;
+            }
+            if let Some(author) = author {
+                statement.raw_bind_parameter(5, author.ed25519_pub().as_slice())?;
+            }
+            let mut rows = statement.raw_query();
+            let mut result = Vec::new();
+            while let Some(row) = rows.next()? {
+                result.push(FileOffer {
+                    ordinal: row.get(0)?,
+                    event: EventId::new(blob(row, 1)?),
+                    file: ConversationId::new(blob(row, 2)?),
+                    parent: ConversationId::new(blob(row, 3)?),
+                    author: crate::eventlog::Author::from_ed25519(blob(row, 4)?),
+                });
+            }
+            if let Some((author, epoch, version)) = source
+                && after == 0
+            {
+                let mut pages = self.consent_offers.lock().expect("consent offer cache");
+                pages.retain(|page| {
+                    page.author != author && page.epoch == epoch && page.version == version
+                });
+                if pages.len() == 16 {
+                    pages.pop_front();
+                }
+                pages.push_back(AuthorOffers {
+                    author,
+                    epoch,
+                    version,
+                    offers: result.clone(),
+                });
+            }
+            Ok(result)
+        };
+        let result = read(after)?;
+        if wrap && result.is_empty() && after != 0 {
+            read(0)
+        } else {
+            Ok(result)
+        }
     }
 
     /// None means migration is complete; Some(None) starts the first bounded turn.
@@ -2085,6 +2136,23 @@ mod tests {
         ));
         let next = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert_eq!(next.import_position().unwrap(), None);
+        // The connection is shared, but the new owner's cursor check cannot
+        // authorize an offer scan through the old file book.
+        let shared = next
+            .profile
+            .database()
+            .read(|c| {
+                next.check(c)?;
+                f.book.consent_page_on(
+                    c,
+                    &next.profile,
+                    next.receive_owner.as_ref().unwrap(),
+                    original.author,
+                    0,
+                )
+            })
+            .unwrap();
+        assert!(shared.is_none());
         assert_eq!(next.revision().unwrap(), 0);
         assert!(next.manifest(manifest.file_conv()).unwrap().is_none());
         assert!(!next.processed(entry.event_id).unwrap());

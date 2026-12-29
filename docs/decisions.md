@@ -888,6 +888,11 @@ the file book's existing revision checks. Only a short first page proves
 completeness. Read one bounded manifest snapshot under the owner check and
 release the connection before scalar decoding and integrity checks.
 
+Read the discovery cursor and its bounded offer page on one connection
+when the participant incarnation and profile match. Keep a separate
+position check for every move. A migration or independent profile retains
+its own file book check.
+
 Mailbox growth can affect custody of a confirmed control. It cannot publish
 a pending local decision. Keep the original expiry for unpublished pending
 offers across appends while the local producer and mailbox binding match.

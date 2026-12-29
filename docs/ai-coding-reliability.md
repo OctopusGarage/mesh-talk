@@ -3404,6 +3404,9 @@ also checks invalidation after removal. Only a short page read from the
 beginning proves completeness. Exercise a short suffix followed by a wrap
 in `consent_discovery_never_treats_a_short_suffix_as_complete`. Check the
 live durable position before collapsing a stationary scan into one guard.
+Share a cursor guard with a bounded page read only for the same profile,
+owner incarnation and connection outside a transaction. Recheck the
+position after releasing that guard before advancing the cursor.
 
 Treat derived-index cache retirement as a storage mutation when its destructor
 marks/deletes SQL rows. Fully version-qualified plans must not expire only because

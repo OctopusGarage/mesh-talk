@@ -379,7 +379,7 @@ impl IndexedFileConsentStore {
             let durable = Self::durable_offer_scan_position_on(c, owner, peer)?;
             let position = self.effective_offer_position(peer, durable);
             let author = crate::eventlog::Author::from_ed25519(*peer);
-            let page = files.stationary_consent_page_on(c, profile, owner, author, position)?;
+            let page = files.consent_page_on(c, profile, owner, author, position)?;
             Ok((position, page))
         })
     }
@@ -1339,9 +1339,39 @@ mod tests {
     }
 
     #[test]
+    fn consent_discovery_checks_full_wrap_and_declines_another_profile() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let sender = sender.public();
+        let page = node.file_consent_offers(&sender).unwrap();
+        assert_eq!(page.len(), 8);
+        let guards = READ_GUARDS.get();
+        assert_eq!(node.file_consent_offers(&sender).unwrap(), page);
+        assert_eq!(READ_GUARDS.get() - guards, 1);
+
+        let (_other_directory, other, _) = consent_offer_fixture(0);
+        let files = other.files.lock().unwrap().clone();
+        let (_, shared_page) = node
+            .file_consent
+            .lock()
+            .unwrap()
+            .begin_offer_scan(&sender.ed25519_pub, &files)
+            .unwrap();
+        assert!(shared_page.is_none());
+    }
+
+    #[test]
     fn consent_discovery_never_treats_a_short_suffix_as_complete() {
+        use crate::storage::database::observations::READ_GUARDS;
         let (_directory, node, sender) = consent_offer_fixture(10);
-        let discover = || node.file_consent_offers(&sender.public()).unwrap();
+        let discover = || {
+            let guards = READ_GUARDS.get();
+            let offers = node.file_consent_offers(&sender.public()).unwrap();
+            // Cold, suffix and wrap each read the page with the cursor,
+            // then independently recheck the cursor before moving it.
+            assert_eq!(READ_GUARDS.get() - guards, 2);
+            offers
+        };
         let first = discover();
         let tail = discover();
         assert_eq!((first.len(), tail.len()), (8, 2));

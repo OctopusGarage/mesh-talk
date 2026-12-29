@@ -3458,6 +3458,12 @@ exercises 32 repeats and removal. This counts callbacks, excluding later
 control selection. Keep the separate cursor validation when moving. Test
 tail order and wrapping with `consent_offer_scan_reuses_small_author_window_and_observes_changes`
 and `consent_discovery_never_treats_a_short_suffix_as_complete`.
+For the same checked owner, use two read guards per moving page, including
+cold discovery, the two-offer tail and the wrap in the ten-offer case.
+The first guard covers discovery and the second rechecks progress. An
+exact eight-offer wrap still checks for a suffix but needs one guard when
+the position is unchanged. Exercise that boundary and a distinct profile
+in `consent_discovery_checks_full_wrap_and_declines_another_profile`.
 
 For private attachment history with negotiation, remote delta and controls
 already finished, run live admission immediately after the cooperative

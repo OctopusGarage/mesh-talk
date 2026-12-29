@@ -186,24 +186,29 @@ impl Node {
             return Ok(Vec::new());
         }
         let files = self.files.lock().expect("files lock").clone();
-        let (before, stationary) = self
+        let (before, shared_page) = self
             .file_consent
             .lock()
             .expect("file consent lock")
             .begin_offer_scan(&sender.ed25519_pub, &files)?;
-        let offers = if let Some(page) = stationary {
-            page
-        } else {
-            let author = crate::eventlog::Author::from_ed25519(sender.ed25519_pub);
-            let page = files.wrapping_author_offers_page(author, before)?;
-            if let Some(last) = page.last() {
-                self.file_consent
-                    .lock()
-                    .expect("file consent lock")
-                    .advance_offer_scan(&sender.ed25519_pub, before, last.ordinal)?;
-            }
-            page
+        let shared = shared_page.is_some();
+        let offers = match shared_page {
+            Some(page) => page,
+            None => files.wrapping_author_offers_page(
+                crate::eventlog::Author::from_ed25519(sender.ed25519_pub),
+                before,
+            )?,
         };
+        // Only an unchanged position read together with the offers is
+        // settled. Revalidate every move after releasing the read guard.
+        if let Some(last) = offers.last()
+            && (!shared || last.ordinal != before)
+        {
+            self.file_consent
+                .lock()
+                .expect("file consent lock")
+                .advance_offer_scan(&sender.ed25519_pub, before, last.ordinal)?;
+        }
         Ok(offers
             .into_iter()
             .map(|offer| (offer.file, offer.event))

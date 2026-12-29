@@ -4089,7 +4089,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "A full author offer page covers only the initial cursor. Scalar manifest validation uses one bounded snapshot after connection release. Direct file offer classification checks membership events and local channel evidence on the same profile connection and preserves live authorization checks.",
+            "name": "Consent discovery reads the cursor and bounded offer page together for the same checked owner, independently validating every cursor move. A full author offer page covers only the initial cursor. Scalar manifest validation uses one bounded snapshot after connection release. Direct file offer classification checks membership events and local channel evidence on the same profile connection and preserves live authorization checks.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
