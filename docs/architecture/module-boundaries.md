@@ -235,9 +235,13 @@ chunk. Coalesce simultaneous hints and allow at most two automatic attempts
 before manual retry. Decoder and activation errors keep manual fallback.
 `ProgressiveMedia` owns the reader lifetime. On Linux, `linuxVideo.ts`
 owns MediaSource updates and `linuxVideoSegments.ts` adapts encoded packets.
-The IPC and URI entry points share `chat_commands/playback.rs` admission.
-See
-[partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
+For an explicit video attachment, keep the status subscription after play
+while the same card stays mounted. Publishing a saved path must preserve
+playback and pause. Saved history alone must not open a reader.
+On Linux MediaSource, use the decoded frame as the poster and wait for
+`loadeddata` before restoring the playhead. An early seek during metadata
+delivery can block GStreamer while tracks initialize. The IPC and URI entry
+points share `chat_commands/playback.rs` admission. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
 `useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and

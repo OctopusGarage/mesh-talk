@@ -509,8 +509,14 @@ function FileBubble({
   const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
   const savedPath = useSavedDownloadPath(file.fileConv);
+  // Export may prune the received chunks during playback. Keep the existing
+  // reader's consent subscription across export and pause, but do not start
+  // readers for saved attachments when opening history.
+  const [playbackFile, setPlaybackFile] = useState<string>();
   const status = useFileStatus(
-    savedPath && !file.media ? undefined : file.fileConv || undefined,
+    savedPath && !file.media && playbackFile !== file.fileConv
+      ? undefined
+      : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
   const personalDownload =
@@ -596,7 +602,6 @@ function FileBubble({
   const video = isVideo(file.name);
   const inline = file.media && withinInlineCap(file.name, file.size);
   const largeVideo = video && file.media && !inline;
-  const [playingFile, setPlayingFile] = useState<string>();
   const progressive =
     !readOnly &&
     !metadataPending &&
@@ -606,7 +611,7 @@ function FileBubble({
     !status?.unavailable &&
     transferMode === "encrypted" &&
     (video
-      ? !available || !inline || playingFile === file.fileConv
+      ? !available || !inline || playbackFile === file.fileConv
       : !available &&
         file.size <= 32 * 1024 * 1024 &&
         /\.(png|jpe?g)$/i.test(file.name));
@@ -694,7 +699,7 @@ function FileBubble({
               videoSize={file.size}
               receivingVideo={(status?.done ?? 0) > 0}
               onPlaying={(playing) =>
-                setPlayingFile(playing ? file.fileConv : undefined)
+                setPlaybackFile(playing ? file.fileConv : undefined)
               }
             >
               {preview}
@@ -755,6 +760,9 @@ function FileBubble({
           video={video}
           videoSize={file.size}
           receivingVideo={(status?.done ?? 0) > 0}
+          onPlaying={(playing) => {
+            if (playing && !file.media) setPlaybackFile(file.fileConv);
+          }}
         >
           {videoFrame}
         </ProgressiveMedia>

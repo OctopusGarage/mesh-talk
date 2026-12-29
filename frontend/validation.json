@@ -3429,7 +3429,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. Linux WebKit uses a disposable MediaSource over bounded IPC reads. A seek replaces pending packets and releasing the reader stops further reads.",
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. Linux WebKit uses a disposable MediaSource over bounded IPC reads. Wait for loadeddata before restoring playback and avoid a synthetic poster seek on Linux. Automatic export preserves a started attachment reader across pause without opening saved history. A seek replaces pending packets and releasing the reader stops further reads.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {

@@ -688,6 +688,15 @@ rejected direct `meshvideo` playback. Exercise the Linux MediaSource adapter
 with MP4 metadata at both ends, audio and video tracks, WebM, repeated seeks,
 retry and playback to the end. A save fallback alone cannot establish playback.
 
+An open reader for a signed video attachment can share one export handle
+per file across at most 16 tracked files per node. The existing export pass
+adds a 32-byte digest per 48 KiB chunk, at most 200,000 digests (6.4 MB)
+per tracked file. Reads reuse the range limit and one chunk of scratch space.
+There is no startup scan, extra export pass or timer. Check uninterrupted
+playback after export with the sender suspended, same-size in-place edits,
+and release with the last reader. A stale saved path must never authorize a
+new read.
+
 Load the adapter only for a visible Linux video reader. Each input has
 a 1 MiB source cache and rejects individual parser reads above 4 MiB.
 Limit pending encoded packets to 8 MiB and 4096 packets between output

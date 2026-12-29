@@ -14,6 +14,7 @@ const MAX: usize = 256;
 pub(super) struct Downloads {
     durable: Mutex<HashMap<Key, Option<watch::Sender<()>>>>,
     playback: Mutex<HashMap<PlaybackKey, Weak<Reply>>>,
+    exports: Mutex<HashMap<ConversationId, Weak<VideoExport>>>,
 }
 // Only concurrent requests for the same signed ciphertext from the same
 // provider can share I/O. Never retain an answer after the last waiter leaves.
@@ -21,7 +22,93 @@ type PlaybackKey = (Key, EventId, [u8; 32]);
 type Reply = OnceCell<Result<Option<Event>, ()>>;
 const MAX_PLAYBACK: usize = 16;
 
+/// A live video reader can follow an ordinary attachment through export.
+/// The node holds only a weak reference. No pathname or unverified bytes are
+/// accepted from a renderer, and closing the last reader releases the handle.
+#[derive(Default)]
+pub struct VideoExport(std::sync::OnceLock<VerifiedExport>);
+
+struct VerifiedExport {
+    file: Mutex<std::fs::File>,
+    binding: [u8; 32],
+    hashes: Vec<[u8; 32]>,
+}
+
+impl VideoExport {
+    pub(super) fn publish(&self, file: std::fs::File, binding: [u8; 32], hashes: Vec<[u8; 32]>) {
+        let _ = self.0.set(VerifiedExport {
+            file: Mutex::new(file),
+            binding,
+            hashes,
+        });
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    pub(super) fn read(
+        &self,
+        binding: [u8; 32],
+        size: u64,
+        bytes: std::ops::Range<u64>,
+    ) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let export = self.0.get()?;
+        if export.binding != binding || bytes.start >= bytes.end || bytes.end > size {
+            return None;
+        }
+        let stride = crate::file::CHUNK_SIZE as u64;
+        let mut offset = bytes.start / stride * stride;
+        let mut output = Vec::with_capacity((bytes.end - bytes.start) as usize);
+        let mut buffer = vec![0; crate::file::CHUNK_SIZE];
+        // Only this handle's cursor is serialized, on the blocking pool.
+        // The user may edit a published file in place. Verify every touched
+        // chunk before slicing, including both edges of an unaligned read.
+        let mut file = export.file.lock().ok()?;
+        if file.metadata().ok()?.len() != size {
+            return None;
+        }
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        while offset < bytes.end {
+            let part = &mut buffer[..stride.min(size - offset) as usize];
+            file.read_exact(part).ok()?;
+            if crate::file::file_checksum(part) != *export.hashes.get((offset / stride) as usize)? {
+                return None;
+            }
+            output.extend_from_slice(super::content::window(&bytes, offset, part)?);
+            offset += stride;
+        }
+        Some(output)
+    }
+}
+
+impl super::Node {
+    /// Register interest before the first read, without claiming a download.
+    pub fn watch_video_export(&self, file: ConversationId) -> Option<Arc<VideoExport>> {
+        let mut exports = self.signed_downloads.exports.lock().expect("video exports");
+        exports.retain(|_, slot| slot.strong_count() > 0);
+        if let Some(active) = exports.get(&file).and_then(Weak::upgrade) {
+            return Some(active);
+        }
+        if exports.len() >= MAX_PLAYBACK {
+            return None;
+        }
+        let slot = Arc::new(VideoExport::default());
+        exports.insert(file, Arc::downgrade(&slot));
+        Some(slot)
+    }
+}
+
 impl Downloads {
+    pub fn export(&self, file: ConversationId) -> Option<Arc<VideoExport>> {
+        self.exports
+            .lock()
+            .expect("video exports")
+            .get(&file)?
+            .upgrade()
+    }
+
     pub fn playback(
         &self,
         file: ConversationId,

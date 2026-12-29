@@ -238,6 +238,14 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   initializer yields to a waiter. A missing chunk excludes that replica until
   verified progress on another provider. A broken connection retires the
   provider for this range. Sequential reads keep the successful connection.
+  For a signed file with a live video reader, the normal export pass hashes
+  each plaintext chunk. After verification and publication of the staged
+  object, that reader can continue through the same handle when transient
+  chunks are reclaimed. Check the current offer and transfer fingerprint,
+  authenticate every touched chunk even for a short read, and recheck
+  authorization before returning bytes. An edited chunk cannot supply
+  playback data. Closing the last reader releases this in-memory index
+  after outstanding work finishes. Saved history cannot reopen it by path.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
 - When Linux WebKitGTK would hand a custom URI to GStreamer, the player

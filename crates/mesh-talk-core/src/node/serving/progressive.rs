@@ -271,6 +271,24 @@ impl Node {
                 }
                 body = local()?;
             }
+            if body.is_none()
+                && let Some(export) = self.signed_downloads.export(file).filter(|e| e.ready())
+            {
+                let fingerprint = file_transfer_fingerprint(&m).ok_or_else(unavailable)?;
+                let bytes = read.bytes.clone();
+                let permit = self.runtime_work.admit().ok_or_else(unavailable)?;
+                let local = permit
+                    .spawn_blocking(move || export.read(fingerprint, binding.1, bytes))
+                    .await
+                    .map_err(|_| unavailable())?
+                    .into_inner();
+                if self.video_offer(file)? != binding {
+                    return Err(unavailable());
+                }
+                if let Some(data) = local {
+                    return Ok(data);
+                }
+            }
             while body.is_none() {
                 if sources.is_none() {
                     sources = Some(crate::node::content::Sources::new(
@@ -464,6 +482,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        let last = crate::node::session::request_signed_chunk(&mut channel, file, author, 1)
+            .await
+            .unwrap()
+            .unwrap();
         drop(channel);
         server.abort();
         let _ = server.await;
@@ -474,6 +496,26 @@ mod tests {
         );
         assert_eq!(read.unwrap(), [42; 16]);
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        let reader = b.watch_video_export(file).unwrap();
+        store.lock().unwrap().ingest(last).unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let saved = b
+            .save_automatic_download_if("bob", file, downloads.path(), |commit| commit())
+            .unwrap();
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
+        let offset = CHUNK_SIZE as u64 - 5;
+        assert_eq!(
+            b.video_range(file, offer.id, offset, 16).await.unwrap(),
+            [42; 16]
+        );
+        let mut edited = vec![42; CHUNK_SIZE * 2];
+        edited[CHUNK_SIZE + 20] = 33;
+        std::fs::write(saved, edited).unwrap();
+        assert!(b.video_range(file, offer.id, offset, 16).await.is_err());
+        assert_eq!(b.video_range(file, offer.id, 0, 4).await.unwrap(), [42; 4]);
+        drop(reader);
+        assert!(b.signed_downloads.export(file).is_none());
+        assert!(b.video_range(file, offer.id, 0, 4).await.is_err());
     }
 
     #[tokio::test]

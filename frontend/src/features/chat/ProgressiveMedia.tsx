@@ -48,6 +48,27 @@ export function ProgressiveMedia({
     current: () => boolean;
     seconds: number;
   } | null>(null);
+  function restorePosition(clip: HTMLVideoElement, seekPoster: boolean) {
+    if (
+      !clip.paused ||
+      clip.currentTime !== 0 ||
+      !Number.isFinite(clip.duration) ||
+      clip.duration <= 0
+    )
+      return;
+    const point = resume.current;
+    if (
+      point?.fileConv === fileConv &&
+      point.current() &&
+      point.seconds > 0 &&
+      point.seconds < clip.duration
+    ) {
+      clip.currentTime = point.seconds;
+    } else {
+      resume.current = null;
+      if (seekPoster) clip.currentTime = Math.min(0.04, clip.duration / 2);
+    }
+  }
   function rememberPosition(clip: HTMLVideoElement, sought = false) {
     const point = resume.current;
     if (!point || clip.seeking) return;
@@ -200,27 +221,13 @@ export function ProgressiveMedia({
             playsInline
             preload="metadata"
             onLoadedMetadata={({ currentTarget: clip }) => {
-              // Seek once within the fresh reader's speculative budget. A
-              // decoder reset must not overwrite a user's existing seek.
-              if (
-                clip.paused &&
-                clip.currentTime === 0 &&
-                Number.isFinite(clip.duration) &&
-                clip.duration > 0
-              ) {
-                const point = resume.current;
-                if (
-                  point?.fileConv === fileConv &&
-                  point.current() &&
-                  point.seconds > 0 &&
-                  point.seconds < clip.duration
-                ) {
-                  clip.currentTime = point.seconds;
-                } else {
-                  resume.current = null;
-                  clip.currentTime = Math.min(0.04, clip.duration / 2);
-                }
-              }
+              if (!linux.current) restorePosition(clip, true);
+            }}
+            onLoadedData={({ currentTarget: clip }) => {
+              // WebKitGTK can block while flushing a MediaSource seek before
+              // GStreamer has initialized both tracks. Its first frame already
+              // supplies a poster, so only restore an actual playhead here.
+              if (linux.current) restorePosition(clip, false);
             }}
             onPlay={({ currentTarget: clip }) => {
               resume.current = {

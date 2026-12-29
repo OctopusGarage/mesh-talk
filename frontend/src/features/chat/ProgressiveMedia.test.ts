@@ -12,6 +12,13 @@ const mocks = vi.hoisted(() => ({
   current: vi.fn(() => true),
   epoch: 0,
 }));
+vi.mock("./linuxVideo", () => ({
+  linuxVideo: () => ({
+    url: "blob:linux-reader",
+    advance: vi.fn(),
+    close: vi.fn(),
+  }),
+}));
 vi.mock("@/lib/api", () => ({ chat: mocks }));
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ owner: "alice", current: mocks.current }),
@@ -40,7 +47,7 @@ async function mount(video: boolean, onPlaying?: (playing: boolean) => void) {
     root.render(
       createElement(
         ProgressiveMedia,
-        { fileConv: "file", video, onPlaying },
+        { fileConv: "file", video, videoSize: 1000, onPlaying },
         "download",
       ),
     ),
@@ -447,4 +454,38 @@ it("wakes a failed visible reader on the first chunk and never polls for more", 
   await act(async () => root.unmount());
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("receiving");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("waits for a decoded Linux frame before resuming and never seeks for the initial poster", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", {
+    userAgent: "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15",
+  });
+  vi.stubGlobal("MediaSource", class {});
+  mocks.openVideoReader
+    .mockResolvedValueOnce("linux")
+    .mockResolvedValueOnce("retry");
+  const { host, close } = await mount(true);
+  try {
+    const initial = host.querySelector("video")!;
+    expect(initial.src).toBe("blob:linux-reader");
+    Object.defineProperty(initial, "duration", { value: 110 });
+    await act(async () => initial.dispatchEvent(new Event("loadedmetadata")));
+    expect(initial.currentTime).toBe(0);
+    await act(async () => initial.dispatchEvent(new Event("loadeddata")));
+    expect(initial.currentTime).toBe(0);
+    await act(async () => initial.dispatchEvent(new Event("play")));
+    initial.currentTime = 83;
+    await act(async () => initial.dispatchEvent(new Event("error")));
+    await act(async () => host.querySelector("button")!.click());
+    const retry = host.querySelector("video")!;
+    Object.defineProperty(retry, "duration", { value: 110 });
+    await act(async () => retry.dispatchEvent(new Event("loadedmetadata")));
+    expect(retry.currentTime).toBe(0);
+    await act(async () => retry.dispatchEvent(new Event("loadeddata")));
+    expect(retry.currentTime).toBe(83);
+    expect(retry.paused).toBe(true);
+  } finally {
+    await close();
+  }
 });

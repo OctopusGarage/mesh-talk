@@ -14,6 +14,7 @@ use tokio::sync::{Semaphore, watch};
 
 struct Reader {
     node: Weak<mesh_talk_core::node::Node>,
+    _export: Option<Arc<mesh_talk_core::node::VideoExport>>,
     revision: u64,
     window: String,
     file: ConversationId,
@@ -85,6 +86,7 @@ pub async fn open_video_reader<R: tauri::Runtime>(
                     tokio::task::spawn_blocking(move || node.video_offer(file))
                         .await
                         .map_err(|_| unavailable())??;
+                let export = runtime.handle().watch_video_export(file);
                 admission.checked_at_lock_revision(runtime, revision, || {
                     let mut readers = READERS.lock().expect("readers");
                     readers.retain(|_, r| {
@@ -98,6 +100,7 @@ pub async fn open_video_reader<R: tauri::Runtime>(
                         token.clone(),
                         Arc::new(Reader {
                             node: weak,
+                            _export: export,
                             revision,
                             window,
                             file,

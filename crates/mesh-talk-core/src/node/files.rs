@@ -3071,11 +3071,34 @@ impl Node {
         }
 
         let legacy = matches!(manifest.unprotected(), AnyManifest::V1(_));
+        // Hash the same verified plaintext stream, without a second file pass.
+        // Only an open reader for a fixed-stride signed file needs this index.
+        let playback = self.signed_downloads.export(file_conv).filter(|slot| {
+            !slot.ready()
+                && manifest.kind() == Some(FileKind::File)
+                && manifest.protection().is_none()
+                && manifest.snapshot_layout().is_none()
+                && manifest.transfer_mode().is_encrypted()
+                && !manifest.uses_verified_ranges()
+                && manifest.chunk_size() == Some(CHUNK_SIZE as u32)
+                && total as usize <= super::session::MAX_HAVE_IDS_TOTAL
+        });
+        let mut hashes = if playback.is_some() {
+            Vec::with_capacity(total as usize)
+        } else {
+            Vec::new()
+        };
+        let mut exported = None;
         publish_attachment_export(dest, manifest.size(), |part| {
             let mut verifier =
                 mesh_blob::BlobVerifier::new(total, manifest.size(), manifest.checksum())
                     .map_err(|error| NodeError::File(error.to_string()))?;
-            let f = std::fs::File::create(part)
+            let f = std::fs::File::options()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .read(playback.is_some())
+                .open(part)
                 .map_err(|e| export_io_error("create staged attachment", e))?;
             let mut writer = std::io::BufWriter::new(f);
             for (i, id) in chunk_ids.enumerate() {
@@ -3095,6 +3118,9 @@ impl Node {
                 verifier
                     .push(i as u32, &plain)
                     .map_err(|error| NodeError::File(error.to_string()))?;
+                if playback.is_some() {
+                    hashes.push(crate::file::file_checksum(&plain));
+                }
                 writer
                     .write_all(&plain)
                     .map_err(|e| export_io_error(&format!("write chunk {i}"), e))?;
@@ -3107,8 +3133,16 @@ impl Node {
                 .finish()
                 .map_err(|error| NodeError::File(error.to_string()))?;
             writer.flush().map_err(|e| export_io_error("flush", e))?;
+            if playback.is_some() {
+                exported = writer.into_inner().ok();
+            }
             Ok(())
         })?;
+        if let (Some(slot), Some(handle)) = (playback, exported)
+            && let Some(binding) = file_transfer_fingerprint(&manifest)
+        {
+            slot.publish(handle, binding, hashes);
+        }
         let personal_host =
             super::conversation::account_conversation_id(&self.account_id(), &self.account_id());
         let personal = self

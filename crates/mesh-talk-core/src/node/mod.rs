@@ -212,6 +212,7 @@ pub use channel::checkpoint::activity::{
     ChannelActivityCursor, ChannelActivityPage, ChannelActivityPageLimit,
 };
 pub use channel::{ChannelActivity, ReceivedChannelMessage};
+pub use content_flights::VideoExport;
 pub use delivery_observation::{
     DeliveryCustody, DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
 };

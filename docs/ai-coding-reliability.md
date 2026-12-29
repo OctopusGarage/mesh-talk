@@ -3922,7 +3922,12 @@ open an application URL. Exercise the deployed origin and input method
 with actual decoded frames, seek and reader release. For partial video,
 pair the portable `video-player-layout.spec.ts` regression with the
 [native playback checks](performance-requirements.md#outgoing-file-preparation).
-A successful download fallback alone does not exercise decoding.
+A successful download fallback alone does not exercise decoding. For
+MediaSource, separate metadata from first-frame readiness. Check the
+absence of an initial seek with `ProgressiveMedia.test.ts` and repeat with
+a delayed encrypted transfer between two native clients. Require advancing
+frames and a successful distant seek while verified receipt is incomplete,
+then compare the exported bytes with the original.
 
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The

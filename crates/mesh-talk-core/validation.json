@@ -4512,7 +4512,7 @@
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
           {
-            "name": "Concurrent video reads share only an in-flight signed chunk from the same provider and offer. Readers independently recheck authority, never advance receipts, recover after cancellation and reconsider sparse sources after verified progress.",
+            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers independently recheck authority, never advance receipts, recover after cancellation and reconsider sparse sources after verified progress.",
             "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
           },
           {
