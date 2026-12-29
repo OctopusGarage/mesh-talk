@@ -250,7 +250,7 @@ mod tests {
         let root = event(&author, 1, vec![], 1, EventKind::Message);
         repo.append(&root).unwrap();
         let view = repo.open_view(&root.conversation_id).unwrap();
-        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let mut selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
         db.selection_work_transaction(|c| {
             let key = selection.id.as_slice();
             c.execute(
@@ -264,6 +264,12 @@ mod tests {
             )?;
             Ok(())
         }).unwrap();
+        selection.park();
+        assert!(matches!(
+            repo.selected_upload_contains(&selection, &view, root.id, 1),
+            Err(LogError::StaleCursor)
+        ));
+        selection.activate().unwrap();
         let ids = || {
             repo.selected_upload_id_rank_page(
                 &selection,
@@ -296,6 +302,35 @@ mod tests {
         };
         repo.validate_view(&view).unwrap();
         repo.scope_queries.store(0, Ordering::Relaxed);
+        let checks = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(LIVE_SELECTION_SQL)?
+                    .get_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        let membership_runs = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(UPLOAD_MEMBERSHIP_SQL)?
+                    .get_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        let before = checks();
+        let before_membership = membership_runs();
+        assert!(contains().unwrap());
+        assert!(body().unwrap().is_some());
+        assert!(
+            !repo
+                .selected_upload_contains(&selection, &view, root.id, 0)
+                .unwrap()
+        );
+        assert_eq!(
+            checks() - before,
+            0,
+            "exact upload queries must inline the live selection check"
+        );
+        assert_eq!(membership_runs() - before_membership, 3);
         for _ in 0..8 {
             assert_eq!(ids().unwrap().0, vec![root.id]);
             assert!(contains().unwrap());
@@ -317,6 +352,22 @@ mod tests {
         assert!(page().unwrap().0.is_empty());
         assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
 
+        // Scratch retirement alone must produce stale, not false.
+        for retired in [true, false] {
+            db.selection_work_transaction(|c| {
+                c.execute(
+                    "UPDATE participant_work.participant_sync_views SET retired=?1 WHERE id=?2",
+                    params![retired, selection.id.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            if retired {
+                assert!(matches!(contains(), Err(LogError::StaleCursor)));
+                assert!(matches!(body(), Err(LogError::StaleCursor)));
+            }
+        }
+        assert!(!contains().unwrap());
         repo.append(&event(
             &author,
             2,

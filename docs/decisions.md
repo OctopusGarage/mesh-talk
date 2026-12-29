@@ -729,7 +729,10 @@ An exact reuse result already verifies readiness, current authority and the
 source cut. Return that view directly from the session helper. Preserve the
 separate checks before export and after any wait. File availability reads
 one bounded window against outgoing membership and the captured cutoff.
-Keep the result local to the request. See the
+Keep the result local to the request. Validate retention in fixed pages
+inside the selection transaction. An exact upload lookup may combine the
+live selection and outgoing checks under the same guard. Never carry a
+scratch result across a new request, even with unchanged MAIN. See the
 [performance requirements](performance-requirements.md) for regression tests.
 
 ## Separate contact work from inventory pagination

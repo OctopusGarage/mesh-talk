@@ -2380,6 +2380,11 @@ ID page. The direct and mailbox consumers share that rule in
 For an active page, keep reusable statements inside the authorized transaction.
 A negative decision on the first parent must not mask a later read error.
 Check that the flags and both cursor positions roll back together.
+For batched membership checks, preserve repeated input positions and
+distinguish an expired owner from an absent item. Inject a missing ID
+past a valid page and verify rollback of rows, receipts and cursor in
+`selection_retention_checks_are_bounded_and_preserve_the_resume_point`.
+Count SQLite statement runs separately from connection acquisitions.
 When measuring completed work, first assert its durable queue lane is absent;
 an existing lane can make insertion idempotent while hiding recreate/retire
 churn. The settled account-maintenance regression exercises actual reception

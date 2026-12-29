@@ -1946,6 +1946,9 @@
         "frontend/e2e/person-presence.spec.ts",
         "frontend/src/components/identity/IdentityCrest.tsx",
         "frontend/src/features/chat/ConversationHeaders.tsx",
+        "frontend/src/features/chat/ConversationHeadersSession.test.ts",
+        "frontend/src/features/chat/VerifyContactDialog.tsx",
+        "frontend/src/features/chat/VerifyContactDialog.test.ts",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/features/chat/memberProfileDetails.ts",
         "frontend/src/features/chat/memberProfileDetails.test.ts"
@@ -1953,6 +1956,7 @@
       "frontend": [
         "src/store/presence.test.ts",
         "src/features/chat/ConversationHeadersSession.test.ts",
+        "src/features/chat/VerifyContactDialog.test.ts",
         "src/features/chat/PersonalDevices.test.ts",
         "src/lib/presenceLabels.test.ts",
         "src/features/chat/connectionState.test.ts",

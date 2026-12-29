@@ -225,8 +225,10 @@ Exercise
 Only the repository's committed view facts can be shared between upload
 ID, membership, body and rank reads. On the same leased connection and
 unchanged MAIN version, eight repetitions of all four reads must execute
-zero additional scope queries. Read the selection owner and outgoing flags
-every time, including after scratch-only updates. A new required protocol
+zero additional scope queries. For each exact upload lookup, read the
+live selection owner and outgoing flag in one statement. Recheck on every
+call, including after scratch-only updates. A missing or retired selection
+returns a stale cursor even when the requested ID is absent. A new required protocol
 capability invalidates the old view even when the requested row is absent.
 For both body paths, match the actual conversation and revalidate the
 leased view while the retained header row is open, before copying a body.
@@ -407,12 +409,19 @@ last row, startup migration and cancellation with
 `legacy_and_runtime_selection_retirement_share_one_allowance` and
 `selection_retirement_wakes_local_cleanup_without_network_source_change`.
 
-For ranked headers, both parent membership checks and the per-row retention
-check in selection batches, run
+For ranked headers, both parent membership checks and retention checks
+in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.
 Changing the bound rank, child or cutoff must incur zero SQLite reprepares, retain
 indexed searches and return the correct row without a temporary sort.
 Do not retain membership results across policy changes.
+In the same transaction as the selection rows, receipts and cursor, verify
+retention for 8 to 16 input slots per statement. Use scalar queries for
+shorter tails. Check the domain, conversation and exclusive commit cutoff for
+each slot, including repeated IDs. A 128-row turn must use eight retention
+statements and zero scalar checks. This still performs 128 indexed lookups.
+Exercise `selection_retention_checks_are_bounded_and_preserve_the_resume_point`
+for a failed second page and retry.
 
 In each active export transaction, prepare the next-rank and flag-update
 statements once. Prepare the parent query only if a candidate needs closure.
@@ -1957,6 +1966,13 @@ hint in a hidden renderer still incurs delivery and JavaScript work. Require
 zero WebView roster events for 30 hidden renewals and a batch interrupted by
 hide. Check both [host and renderer recovery](architecture/scheduled-work.md#desktop-identity-recovery)
 without deferring durable reception.
+
+Thirty renewals with unchanged visible presence must cause zero extra
+React commits in the direct-message header and closed verification dialog.
+Keep the online edge for repair independent of the displayed dot and retain
+live device changes for trust. Exercise
+`ConversationHeadersSession.test.ts` and `VerifyContactDialog.test.ts`
+with the presence store. Measure roster IPC separately.
 
 Keep recording time independent of optional visualization. During a visible
 recording allow at most one waveform sampler at 80 ms intervals. Release the

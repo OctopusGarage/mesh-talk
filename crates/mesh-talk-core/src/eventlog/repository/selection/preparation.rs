@@ -55,9 +55,20 @@ impl EventHeader {
     }
 }
 
-// Drive exact index seeks from at most 16 slots. SQL row order need not
-// match rank order. A second edge for any slot invalidates the whole page.
 const _: () = assert!(MAX_MESSAGE_RUN == 16);
+// Drive one exact seek per input slot, including repeated IDs. The unique
+// (domain, id) key permits exactly one match per retained slot. Padding
+// cannot match and a gap anywhere rejects the entire transaction.
+const RETAINED_PAGE: &str = "WITH input(id) AS (VALUES
+    (?4),(?5),(?6),(?7),(?8),(?9),(?10),(?11),
+    (?12),(?13),(?14),(?15),(?16),(?17),(?18),(?19))
+    SELECT count(*) FROM input CROSS JOIN retained_events AS e INDEXED BY retained_events_ids
+    WHERE input.id IS NOT NULL AND e.domain=CAST(?1 AS BLOB)
+      AND e.conversation=CAST(?2 AS BLOB) AND e.id=input.id
+      AND e.commit_ordinal<CAST(?3 AS INTEGER)";
+
+// SQL row order need not match rank order. A second edge for any slot
+// invalidates the whole page.
 const RUN_PARENTS_SQL: &str = "WITH input(slot,child) AS (VALUES
     (0,?3),(1,?4),(2,?5),(3,?6),(4,?7),(5,?8),(6,?9),(7,?10),
     (8,?11),(9,?12),(10,?13),(11,?14),(12,?15),(13,?16),(14,?17),(15,?18))
@@ -677,6 +688,55 @@ impl EventRepository {
     ) -> Result<(), LogError> {
         self.save_selection_batch(selection, view, &[], context)
     }
+
+    fn require_retained_page_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        page: &[SelectionRow],
+    ) -> Result<(), LogError> {
+        let binding = &view.binding;
+        if page
+            .iter()
+            .any(|row| row.header.conversation != binding.conversation)
+        {
+            return Err(LogError::StaleCursor);
+        }
+        let domain = self.domain.0.as_slice();
+        let conversation = binding.conversation.as_bytes().as_slice();
+        if page.len() < 8 {
+            // A short tail costs less than filling and scanning the slot table.
+            let mut stmt = c.prepare_cached(RETAINED_BEFORE_CUTOFF)?;
+            for row in page {
+                let args = params![
+                    domain,
+                    conversation,
+                    row.header.id.as_bytes().as_slice(),
+                    binding.cutoff
+                ];
+                if !stmt.query_row(args, |r| r.get::<_, bool>(0))? {
+                    return Err(LogError::StaleCursor);
+                }
+            }
+            return Ok(());
+        }
+        let mut args: [&dyn rusqlite::ToSql; MAX_MESSAGE_RUN + 3] =
+            [&None::<i64>; MAX_MESSAGE_RUN + 3];
+        args[0] = &domain;
+        args[1] = &conversation;
+        args[2] = &binding.cutoff;
+        for (slot, row) in args[3..].iter_mut().zip(page) {
+            *slot = row.header.id.as_bytes();
+        }
+        let matches: usize = c
+            .prepare_cached(RETAINED_PAGE)?
+            .query_row(&args[..], |r| r.get(0))?;
+        if matches != page.len() {
+            return Err(LogError::StaleCursor);
+        }
+        Ok(())
+    }
+
     /// Publish one bounded admission turn and its resume cursor together. The
     /// caller's policy checks remain authoritative; this owner fences retention,
     /// scope and incarnation again before making any buffered decisions durable.
@@ -691,38 +751,25 @@ impl EventRepository {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
             if !rows.is_empty() {
-                let mut retained_before = c.prepare_cached(RETAINED_BEFORE_CUTOFF)?;
                 let mut insert = c.prepare_cached(
                     "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
                 )?;
-                for row in rows {
-                    if row.header.conversation != view.binding.conversation {
-                        return Err(LogError::StaleCursor);
-                    }
-                    let retained: bool = retained_before.query_row(
-                        params![
-                            self.domain.0.as_slice(),
-                            view.binding.conversation.as_bytes().as_slice(),
+                for page in rows.chunks(MAX_MESSAGE_RUN) {
+                    self.require_retained_page_on(c, view, page)?;
+                    for row in page {
+                        insert.execute(params![
+                            selection.id.as_slice(),
                             row.header.id.as_bytes().as_slice(),
-                            view.binding.cutoff,
-                        ],
-                        |r| r.get(0),
-                    )?;
-                    if !retained {
-                        return Err(LogError::StaleCursor);
-                    }
-                    insert.execute(params![
-                        selection.id.as_slice(),
-                        row.header.id.as_bytes().as_slice(),
-                        row.rank,
-                        row.candidate,
-                        row.selected,
-                        row.own,
-                    ])?;
-                    if row.receipt {
-                        c.prepare_cached(
-                            "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
-                        )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                            row.rank,
+                            row.candidate,
+                            row.selected,
+                            row.own,
+                        ])?;
+                        if row.receipt {
+                            c.prepare_cached(
+                                "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
+                            )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                        }
                     }
                 }
             }
@@ -815,6 +862,105 @@ mod tests {
             repo.selection_parents_step(&other, &view, child.id, None, (false, &[]), 1),
             Err(LogError::StaleCursor | LogError::ConversationRetiring)
         ));
+    }
+
+    #[test]
+    fn selection_retention_checks_are_bounded_and_preserve_the_resume_point() {
+        use rusqlite::StatementStatus::Run;
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let author = DeviceIdentity::generate();
+        let mut rows = Vec::new();
+        for seq in 1..=128 {
+            let item = event(&author, seq, vec![], seq, EventKind::Message);
+            repo.append(&item).unwrap();
+            rows.push(SelectionRow {
+                header: repo.header(&item.id).unwrap().unwrap(),
+                rank: seq as i64 - 1,
+                candidate: true,
+                selected: true,
+                own: false,
+                receipt: seq % 2 == 1,
+            });
+        }
+        let view = repo.open_view(&rows[0].header.conversation).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let save =
+            |batch: &[SelectionRow]| repo.save_selection_batch(&selection, &view, batch, b"after");
+        let counts = || {
+            db.read(|c| {
+                c.query_row(
+                    "SELECT (SELECT count(*) FROM participant_work.participant_sync_rows WHERE view=?1),
+                            (SELECT count(*) FROM participant_work.participant_sync_receipts WHERE view=?1)",
+                    [selection.id.as_slice()],
+                    |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?)),
+                ).map_err(Into::into)
+            }).unwrap()
+        };
+        repo.save_selection_progress(&selection, &view, b"before")
+            .unwrap();
+        let late = event(&author, 129, vec![], 129, EventKind::Message);
+        repo.append(&late).unwrap();
+        // Fail after a full page, both in the short tail and in a second full page.
+        for width in [17, 32] {
+            let original = rows[16].header;
+            for rejected in [
+                EventHeader {
+                    id: EventId::new([0; 32]),
+                    ..original
+                },
+                EventHeader {
+                    conversation: ConversationId::new([2; 32]),
+                    ..original
+                },
+                repo.header(&late.id).unwrap().unwrap(),
+            ] {
+                rows[16].header = rejected;
+                assert!(matches!(save(&rows[..width]), Err(LogError::StaleCursor)));
+                assert_eq!(counts(), (0, 0));
+                assert_eq!(
+                    repo.selection_progress(&selection, &view)
+                        .unwrap()
+                        .as_deref(),
+                    Some(b"before".as_slice())
+                );
+            }
+            rows[16].header = original;
+        }
+        let scalar_runs = || {
+            db.read(|c| Ok(c.prepare_cached(RETAINED_BEFORE_CUTOFF)?.get_status(Run)))
+                .unwrap()
+        };
+        let page_runs = || {
+            db.read(|c| Ok(c.prepare_cached(RETAINED_PAGE)?.get_status(Run)))
+                .unwrap()
+        };
+        let initial_pages = page_runs();
+        let before = scalar_runs();
+        save(&rows).unwrap();
+        assert_eq!(counts(), (128, 64));
+        assert_eq!(page_runs() - initial_pages, 8);
+        assert_eq!(
+            scalar_runs() - before,
+            0,
+            "full pages should never issue per-ID retention queries"
+        );
+        let saved = rows[1].header;
+        rows[1].header = rows[0].header;
+        save(&rows[..8]).unwrap();
+        rows[1].header = saved;
+        save(&rows[..7]).unwrap();
+        assert_eq!(page_runs() - initial_pages, 9);
+        assert_eq!(scalar_runs() - before, 7);
+        assert_eq!(counts(), (128, 64));
+        assert_eq!(
+            repo.selection_progress(&selection, &view)
+                .unwrap()
+                .as_deref(),
+            Some(b"after".as_slice())
+        );
     }
 
     #[test]
@@ -965,6 +1111,32 @@ fn selection_lookup_plans_reuse_indexed_statements() {
             counts.push(c.prepare_cached(sql)?.get_status(RePrepare));
         }
         assert_eq!(counts, [0; 4]);
+        let mut page = c.prepare_cached(RETAINED_PAGE)?;
+        let domain = repo.domain.0.as_slice();
+        let conversation = conv.as_bytes().as_slice();
+        for (chunk, cutoff) in ids.chunks_exact(MAX_MESSAGE_RUN).zip([0, i64::MAX]) {
+            let mut args: [&dyn rusqlite::ToSql; MAX_MESSAGE_RUN + 3] =
+                [&cutoff; MAX_MESSAGE_RUN + 3];
+            args[0] = &domain;
+            args[1] = &conversation;
+            for (slot, id) in args[3..].iter_mut().zip(chunk) {
+                *slot = id.as_bytes();
+            }
+            let count: usize = page.query_row(&args[..], |r| r.get(0))?;
+            assert_eq!(count, if cutoff == 0 { 0 } else { MAX_MESSAGE_RUN });
+            let plan = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {RETAINED_PAGE}"))?
+                .query_map(&args[..], |r| r.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" ");
+            assert!(
+                plan.contains("SEARCH e USING INDEX retained_events_ids")
+                    && plan.contains("id=?")
+                    && !plan.contains("TEMP B-TREE"),
+                "{plan}"
+            );
+        }
+        assert_eq!(page.get_status(RePrepare), 0);
         Ok(())
     })
     .unwrap();

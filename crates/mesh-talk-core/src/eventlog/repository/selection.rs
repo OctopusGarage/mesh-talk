@@ -18,6 +18,24 @@ pub(crate) use preparation::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, Se
 pub(crate) use recent_history::RecentCursor;
 
 const STEP: usize = 512;
+// Scratch membership may change without a committed source change. An
+// absent owner row is stale even if the requested event is absent too.
+macro_rules! live_selection_sql {
+    ($projection:literal) => {
+        concat!(
+            "SELECT ",
+            $projection,
+            " FROM participant_work.participant_sync_views
+             WHERE id=CAST(?1 AS BLOB) AND owner=CAST(?2 AS BLOB)
+             AND domain=CAST(?3 AS BLOB) AND retired=0"
+        )
+    };
+}
+const LIVE_SELECTION_SQL: &str = live_selection_sql!("1");
+const UPLOAD_MEMBERSHIP_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
+     WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB) AND rank<CAST(?5 AS INTEGER) AND outgoing=1)"
+);
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS participant_sync_range_ids(view BLOB NOT NULL,lane BLOB NOT NULL,id BLOB NOT NULL CHECK(length(id)=32),PRIMARY KEY(view,lane,id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS participant_sync_range_nodes(view BLOB NOT NULL,lane BLOB NOT NULL,bits INTEGER NOT NULL,key BLOB NOT NULL,count INTEGER NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(view,lane,bits,key)) WITHOUT ROWID;
@@ -106,6 +124,11 @@ pub(crate) struct Selection {
     admission_limit: usize,
 }
 impl Selection {
+    fn admitted_id(&self) -> Result<&[u8], LogError> {
+        self.admission.as_ref().ok_or(LogError::StaleCursor)?;
+        Ok(self.id.as_slice())
+    }
+
     pub(crate) fn runtime_id(&self) -> [u8; 16] {
         self.id
     }
@@ -468,11 +491,11 @@ impl EventRepository {
         })
     }
     fn require_selection_on(&self, c: &Connection, selection: &Selection) -> Result<(), LogError> {
-        if selection.admission.is_none() {
-            return Err(LogError::StaleCursor);
-        }
-        let valid:bool=c.prepare_cached("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE id=?1 AND owner=?2 AND domain=?3 AND retired=0)")?.query_row(params![selection.id.as_slice(),self.selection_owner.as_slice(),self.domain.0.as_slice()],|r|r.get(0))?;
-        if !valid {
+        if !c.prepare_cached(LIVE_SELECTION_SQL)?.exists(params![
+            selection.admitted_id()?,
+            self.selection_owner.as_slice(),
+            self.domain.0.as_slice()
+        ])? {
             return Err(LogError::StaleCursor);
         }
         Ok(())
@@ -624,16 +647,23 @@ impl EventRepository {
         id: EventId,
         upper: i64,
     ) -> Result<bool, LogError> {
-        self.require_selection_on(c, selection)?;
+        let outgoing = c
+            .prepare_cached(UPLOAD_MEMBERSHIP_SQL)?
+            .query_row(
+                params![
+                    selection.admitted_id()?,
+                    self.selection_owner.as_slice(),
+                    self.domain.0.as_slice(),
+                    id.as_bytes().as_slice(),
+                    upper,
+                ],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .ok_or(LogError::StaleCursor)?;
+        // Even a negative result must not outlive a changed capability.
         self.validate_committed_view_on(c, view, None)?;
-        let mut stmt = c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
-             WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",
-        )?;
-        Ok(stmt.query_row(
-            params![selection.id.as_slice(), id.as_bytes().as_slice(), upper],
-            |r| r.get(0),
-        )?)
+        Ok(outgoing)
     }
 
     pub(crate) fn selected_upload_event(
