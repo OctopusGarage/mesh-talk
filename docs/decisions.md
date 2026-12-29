@@ -24,6 +24,11 @@ diff and dismiss stale approvals when that diff changes.
 [Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
 need complete verification of their own commit before enabling a queue.
 
+Keep Windows release and test-driver Cargo invocations separate. Verify
+the test-only feature boundary from the actual compiler records. Tune
+the example independently and [measure both commands](ci-maintenance.md#measure-the-bottleneck-before-choosing-the-optimization)
+before attributing any improvement to a warm cache or parallel code generation.
+
 ## Group files by the task they support
 
 The root README maps source and tools. The [documentation map](README.md)
@@ -89,6 +94,9 @@ The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
 The queued-source fixture keeps the latest comparison evidence per peer so
 one busy sibling cannot evict another sibling's proof of retirement.
+Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
+belongs at the shared receiver. A recent session rejection can route a
+certified sibling's next Wake directly over a fresh authenticated socket.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
@@ -1358,6 +1366,10 @@ fractional remeasurements until the first visible row or reader intent changes.
 See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
+
+Keep fork diagnostics read-only even when the provider confirms runner loss.
+For a same-repository recovery, require complete same-head checks and recheck
+all peer PR workflows before writing. Investigate mixed failures together.
 
 Allow one provider-confirmed retry of an interrupted Windows workspace shard
 or ASan archive producer. Require a current open PR and preserve the complete

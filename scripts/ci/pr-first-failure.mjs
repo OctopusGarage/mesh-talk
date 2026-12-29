@@ -112,10 +112,39 @@ function isDependentGuard(lost, collector, jobs) {
     .every((name) => jobs.filter((job) => job.name === name && job.conclusion === "success").length === 1);
 }
 
-export function inspectPrFailure({ run, repository, server = "https://github.com", pages }) {
+// The source workflow alone cannot establish isolation. A different workflow
+// may have already executed a failing test on this very same candidate.
+function isolatedHead(pages, repository, run, failed, lines) {
+  try {
+    const inventory = pages(`repos/${repository}/commits/${run.head_sha}/check-runs?filter=all`);
+    const checks = inventory.flatMap(page => page.check_runs);
+    const byId = new Map(checks.map(check => [check.id, check]));
+    if (!inventory.length || byId.size !== checks.length || !inventory.every(page => page.total_count === checks.length) ||
+        !checks.every(check => positiveId(check.id) && check.head_sha === run.head_sha) ||
+        !failed.every(job => byId.get(job.id)?.conclusion === job.conclusion)) {
+      lines.push("", "Missing or inconsistent head check inventory. Inspect all workflows.");
+      return false;
+    }
+    const source = new Set(failed.map(job => job.id));
+    const blockers = checks.filter(check => check.status !== "completed" ||
+      (!source.has(check.id) && !["success", "neutral", "skipped"].includes(check.conclusion)));
+    if (blockers.length) {
+      lines.push("", "Other failed or unfinished checks prevent recovery:",
+        ...blockers.slice(0, 12).map(check => `- ${label(check.name)} (check ${check.id})`));
+      return false;
+    }
+    return true;
+  } catch {
+    lines.push("", "Head checks unavailable. Inspect all workflows.");
+    return false;
+  }
+}
+
+export function inspectPrFailure({ run, repository, server = "https://github.com", pages, advisoryOnly = false }) {
   assert.ok(
     run.event === "pull_request" &&
-      run.head_repository?.full_name === repository &&
+      (run.head_repository?.full_name === repository ||
+        (advisoryOnly === true && /^[\w.-]+\/[\w.-]+$/.test(run.head_repository?.full_name))) &&
       responsePaths.has(run.name) && responsePaths.get(run.name) === run.path &&
       run.status === "completed" &&
       run.run_attempt === 1 &&
@@ -151,7 +180,8 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
     const jobUrl = `${url}/job/${job.id}`;
     const steps = (job.steps ?? []).filter((step) => unsuccessful.has(step.conclusion) && positiveId(step.number));
     const links = steps.map((step) => `${stepArea(step.name)} [${label(step.name)}](${jobUrl}#step:${step.number}:1)`);
-    lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${links.length ? " — " + links.join(", ") : ""}`);
+    const observation = unallocated(job) ? " — no runner or steps, awaiting provider evidence" : "";
+    lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${observation}${links.length ? " — " + links.join(", ") : ""}`);
   }
 
   const candidates = failed.map(job => ({
@@ -167,12 +197,21 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
       lines.push("", "GitHub annotations were unavailable. Inspect the original job.");
     }
     if ((expected !== disconnectMessage || run.conclusion === "failure") &&
-        confirmedRunnerError(notes, expected, job)) rerunJob = job.id;
+        confirmedRunnerError(notes, expected, job)) {
+      lines.push("", `GitHub confirmed ${expected === allocationMessage ? "allocation failure" : "hosted runner disconnect"} for job ${job.id}.`);
+      if (isolatedHead(pages, repository, run, failed, lines)) {
+        if (advisoryOnly) {
+          lines.push("", `Read-only evidence. Maintainers may retry job ${job.id} with dependents once after verifying the current PR head and first attempt.`);
+          return { summary: lines.join("\n") + "\n" };
+        }
+        rerunJob = job.id;
+      }
+    }
   }
   lines.push(
     "",
     rerunJob
-      ? "GitHub reported an isolated hosted runner interruption. Requesting one failed job and its dependents."
+      ? "An isolated hosted runner interruption qualifies for a live PR and workflow recheck."
       : "Operator review required. Automatic recovery requires a single eligible runner interruption and no independent failures.",
   );
   return { summary: lines.join("\n") + "\n", rerunJob };
@@ -184,11 +223,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { summary, rerunJob } = inspectPrFailure({
       run,
       repository: process.env.GITHUB_REPOSITORY,
+      advisoryOnly: run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY,
       server: process.env.GITHUB_SERVER_URL,
       pages: (route) =>
         JSON.parse(
-          execFileSync("gh", ["api", "--paginate", "--slurp", `${route}?per_page=100`], {
+          execFileSync("gh", ["api", "--paginate", "--slurp", `${route}${route.includes("?") ? "&" : "?"}per_page=100`], {
             encoding: "utf8",
+            timeout: 30_000,
             maxBuffer: 16 * 1024 * 1024,
           }),
         ),

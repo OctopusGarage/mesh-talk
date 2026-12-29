@@ -33,13 +33,18 @@ const allocation = {
 const message = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const annotation = { annotation_level: "failure", message };
 
-function inspect(jobs, notes = [annotation], source = run) {
+function inspect(jobs, notes = [annotation], source = run, options = {}) {
   return inspectPrFailure({
     run: source,
     repository,
+    advisoryOnly: options.advisoryOnly,
     pages(route) {
       if (route === `repos/${repository}/actions/runs/25/attempts/1/jobs`) {
         return jobs.map((job) => ({ total_count: jobs.length, jobs: [job] }));
+      }
+      if (route === `repos/${repository}/commits/${run.head_sha}/check-runs?filter=all`) {
+        const checks = [...jobs, ...(options.peers ?? [])];
+        return options.pages ?? [{ total_count: checks.length, check_runs: checks }];
       }
       assert.equal(route, `repos/${repository}/check-runs/60/annotations`);
       return [notes];
@@ -62,6 +67,50 @@ const macGuard = {
 const archiveLoss = [archive, scope, host, skippedMatrix, macGuard];
 const allocationFailure = { ...annotation, path: ".github" };
 const capacityNotice = { annotation_level: "notice", path: ".github", message: "macOS arm64 capacity constraints" };
+
+test("a second workflow failure or incomplete head evidence vetoes otherwise eligible recovery", () => {
+  const peer = { ...completed, id: 101, name: "ASan core shard (5/8)" };
+  const check = options => inspect(archiveLoss, [allocationFailure], run, options);
+  assert.equal(check({ peers: [peer] }).rerunJob, archive.id);
+  for (const bad of [
+    { conclusion: "failure" }, { conclusion: "cancelled" }, { status: "queued", conclusion: null },
+    { head_sha: "c".repeat(40) }, { id: archive.id }, { conclusion: "unknown" },
+  ]) {
+    assert.equal(check({ peers: [{ ...peer, ...bad }] }).rerunJob, undefined);
+  }
+  assert.match(check({ peers: [{ ...peer, conclusion: "failure" }] }).summary, /ASan core shard/);
+  for (const pages of [[], [{ total_count: 1, check_runs: [peer] }],
+    [{ total_count: 6, check_runs: archiveLoss }], [{ total_count: 5, check_runs: [peer, ...archiveLoss.slice(1)] }]]) {
+    assert.equal(check({ pages }).rerunJob, undefined);
+  }
+});
+
+test("fork failures produce trusted job links and manual instructions with no actionable output", () => {
+  const fork = { ...run, head_repository: { full_name: "outside/repo" } };
+  const result = inspect(archiveLoss, [allocationFailure], fork, { advisoryOnly: true });
+  assert.equal(result.rerunJob, undefined);
+  assert.match(result.summary, /example\/repo\/actions\/runs\/25\/job\/60/);
+  assert.match(result.summary, /[Mm]aintainer.*job 60/);
+  assert.doesNotMatch(result.summary, /outside|Requesting/);
+  assert.doesNotMatch(inspect(archiveLoss, [capacityNotice], fork, { advisoryOnly: true }).summary, /retry job 60/);
+});
+
+test("#487 keeps executed Linux and ASan assertions distinct from unallocated macOS and ignores log text", () => {
+  const mac = { ...allocation, name: "macOS native Host" };
+  for (const [name, step, error] of [
+    ["Linux default tests (2/2) / execute", "Execute the exact archive cohort", "peer socket capacity busy"],
+    ["ASan core shard (5/8)", "Test serial ASan partition", "UnexpectedEof"],
+  ]) {
+    const executed = { ...completed, id: 99, name, conclusion: "failure",
+      steps: [{ number: 4, name: step, conclusion: "failure", log: error + message }] };
+    const source = name.startsWith("ASan") ? { ...run, name: "Sanitizers", path: ".github/workflows/sanitizers.yml" } : run;
+    const result = inspect(source === run ? [mac, executed] : [executed], [allocationFailure], source);
+    assert.equal(result.rerunJob, undefined);
+    assert.ok(result.summary.includes("tests [" + step));
+    assert.ok(!result.summary.includes(error));
+    if (source === run) assert.match(result.summary, /no runner or steps/);
+  }
+});
 
 test("targets the unallocated macOS archive when the matrix never ran and only the upstream guard failed", () => {
   const { rerunJob, summary } = inspect(archiveLoss, [capacityNotice, allocationFailure]);
@@ -148,10 +197,15 @@ test("accepts only matching PR source constraints", () => {
 
 test("workflow is PR-scoped and writes only via recovery job", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/pr-first-failure.yml", import.meta.url), "utf8");
-  assert.match(workflow, /workflow_run:\n    workflows: \[CI, Sanitizers\]\n    types: \[completed\]\n    branches-ignore: \[main\]/);
+  assert.match(workflow, /workflow_run:\n    workflows: \[CI, Sanitizers\]\n    types: \[completed\]/);
+  assert.doesNotMatch(workflow, /branches-ignore:/); // A fork may call its branch main.
   assert.match(workflow, /github\.event\.workflow_run\.event == 'pull_request'/);
   assert.match(workflow, /github\.event\.workflow_run\.run_attempt == 1/);
-  assert.match(workflow, /if: github\.run_attempt == 1 && needs\.inspect\.outputs\.job != ''/);
+  assert.match(workflow, /if: github\.run_attempt == 1 && needs\.inspect\.outputs\.job != '' && github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  const [reader, writer] = workflow.split("\n  recover:\n");
+  assert.match(reader, /ref: \$\{\{ github.sha \}\}/);
+  assert.doesNotMatch(reader, /: write|download-artifact/);
+  assert.doesNotMatch(writer, /uses:|checkout|download-artifact/);
   assert.equal((workflow.match(/actions: write/g) || []).length, 1);
 });
 
@@ -166,24 +220,33 @@ test("queued PR recovery requests only the still-open, current first attempt", {
     gh() {
       case "$2" in
         repos/example/repo/actions/runs/25) jq -r "$4" <<< "$RUN_JSON" ;;
+        repos/example/repo/actions/runs\?head_sha=*) echo "$PEERS_JSON" ;;
         repos/example/repo/pulls/445) jq -r "$4" <<< "$PR_JSON" ;;
         --method) echo "$3 $4" ;;
         *) exit 91 ;;
       esac
     }
   `;
-  const source = { status: "completed", event: "pull_request", head_sha: run.head_sha, run_attempt: 1, pull_requests: [{ number: 445 }] };
-  const open = { state: "open", head: { sha: run.head_sha } };
-  const execute = (result, pr) => {
+  const source = { ...run, pull_requests: [{ number: 445 }] };
+  const open = { state: "open", head: { sha: run.head_sha, repo: { full_name: repository } } };
+  const other = { ...source, id: 26, conclusion: "success" };
+  const execute = (result, pr, peers = [source, other], count = peers.length) => {
     const child = spawnSync("bash", ["-eo", "pipefail", "-c", stub + script], {
       encoding: "utf8",
       env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: "/dev/null", GITHUB_REPOSITORY: repository,
-        JOB_ID: "60", RUN_ID: "25", SOURCE_SHA: run.head_sha, RUN_JSON: JSON.stringify(result), PR_JSON: JSON.stringify(pr) },
+        JOB_ID: "60", RUN_ID: "25", SOURCE_SHA: run.head_sha, RUN_JSON: JSON.stringify(result), PR_JSON: JSON.stringify(pr),
+        PEERS_JSON: JSON.stringify({ total_count: count, workflow_runs: peers }) },
     });
     assert.equal(child.status, 0, child.stderr);
     return child.stdout.trim();
   };
   assert.equal(execute(source, open), "POST repos/example/repo/actions/jobs/60/rerun");
+  assert.equal(execute(source, { ...open, head: { ...open.head, repo: { full_name: "fork/repo" } } }), "");
+  assert.equal(execute(source, open, [source], 101), "");
+  assert.equal(execute(source, open, [other]), "");
+  assert.equal(execute(source, open, [source, source]), "");
+  for (const change of [{ conclusion: "failure" }, { status: "in_progress" }, { run_attempt: 2 }, { head_sha: "b".repeat(40) }])
+    assert.equal(execute(source, open, [source, { ...other, ...change }]), "");
   for (const change of [{ event: "push" }, { head_sha: "b".repeat(40) }, { status: "in_progress" }, { run_attempt: 2 }, { pull_requests: [] },
     { pull_requests: [{ number: 445 }, { number: 446 }] }]) {
     assert.equal(execute({ ...source, ...change }, open), "");

@@ -917,6 +917,7 @@
             "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
             "account_wake_admits_the_initial_revision_before_the_first_timer_turn",
             "account_wake_reclaims_a_peer_slot_without_a_new_publication",
+            "account_wake_gate_precedes_commit_and_ack_on_both_transports",
             "legacy_wake_shares_one_peer_wait_with_the_rejected_session_probe",
             "account_wake_stops_after_one_saturated_peer_wait",
             "account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint",

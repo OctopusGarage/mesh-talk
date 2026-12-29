@@ -45,12 +45,19 @@ function requireSource(root, expected) {
   return current.sourceSha;
 }
 
-async function requireCargoExecutables(output, required, paths, root) {
+async function requireCargoExecutables(output, required, paths, root, ciDriver) {
   const records = [];
+  const coreFeatures = [];
+  let reused = 0, compiled = 0;
   for (const line of output.split("\n")) {
     try {
       const record = JSON.parse(line);
-      if (record.reason === "compiler-artifact" && record.executable) records.push(record);
+      if (record.reason !== "compiler-artifact") continue;
+      if (record.executable) records.push(record);
+      if (record.fresh === true) reused++;
+      if (record.fresh === false) compiled++;
+      if (record.target?.name === "mesh_talk_core" && record.target.kind?.includes("lib"))
+        coreFeatures.push(record.features);
     } catch { /* Cargo may interleave plain diagnostics with its JSON messages. */ }
   }
   const suffix = process.platform === "win32" ? ".exe" : "";
@@ -65,6 +72,10 @@ async function requireCargoExecutables(output, required, paths, root) {
       }
     }
   }
+  if (ciDriver && (!coreFeatures.length || coreFeatures.some(features =>
+    !Array.isArray(features) || features.includes("fast-test-kdf") !== Boolean(required.app))))
+    throw Error("Unexpected or missing core features in native CI build");
+  return { reused, compiled };
 }
 
 export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false } = {}) {
@@ -88,6 +99,9 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
         ...(ciDriver ? [
           "--config", "profile.release.package.mesh-talk-core.opt-level=1",
           "--config", "profile.release.package.mesh-talk.opt-level=1",
+          // Split the large test-only core on Windows. The app and CLI above
+          // keep the workspace release profile and never see example features.
+          ...(env.RUNNER_OS === "Windows" ? ["--config", "profile.release.package.mesh-talk-core.codegen-units=4"] : []),
         ] : []),
       ],
     },
@@ -97,10 +111,16 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
     // Windows builds the production binaries cold before compiling the driver.
     const coldWindowsRelease = ciDriver && env.RUNNER_OS === "Windows" && command.executables?.productionApp;
     const timeoutMs = coldWindowsRelease ? 2_400_000 : 1_800_000;
+    const start = performance.now();
     const result = await run(command.program, command.args, { cwd: command.cwd, env, timeoutMs });
+    const elapsed = Math.round(performance.now() - start);
     if (result.output) log(result.output);
     if (result.code !== 0 || result.timedOut || result.error || result.cancelled || result.cleanupUnverified) throw Error(`Native build failed: ${result.error || result.output || (result.timedOut ? "command timed out" : `exit ${result.code}`)}`);
-    if (command.executables) await requireCargoExecutables(requireCommandStdout(result), command.executables, paths, root);
+    if (command.executables) {
+      const { reused, compiled } = await requireCargoExecutables(requireCommandStdout(result), command.executables, paths, root, ciDriver);
+      const phase = command.executables.productionApp ? "production" : "driver";
+      log(`[native-build] ${phase} elapsedMs=${elapsed} reused=${reused} compiled=${compiled}`);
+    }
     requireSource(root, sourceSha);
   }
   const artifacts = await artifactsAt(paths);

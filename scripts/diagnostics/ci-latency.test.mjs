@@ -1381,6 +1381,17 @@ test("Linux native sessions share one verified build while Windows builds indepe
   assert.doesNotMatch(workflowJob(workflow, "linux-build"), /--ci-driver/u);
   assert.doesNotMatch(windows, /needs:/u);
   assert.match(windows, /steps: \*native_checks/u);
+  assert.match(workflow, /upstream_result:\n        type: string\n        required: true/u);
+  assert.ok(linux.includes("upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}"));
+  const choose = Function("github", "inputs", "matrix", "fromJSON", "return " +
+    windows.match(/^    runs-on: \x24\{\{ (.*) \}\}$/mu)[1]);
+  const runner = (upstream_result, event_name = "pull_request", full = "true", verified_sources = "{}") =>
+    choose({ event_name }, { upstream_result, full, verified_sources }, { os: "windows-2022", runner: "windows-2022" }, JSON.parse);
+  for (const outcome of ["failure", "cancelled", "skipped", ""]) assert.equal(runner(outcome), "ubuntu-latest");
+  assert.equal(runner("success"), "windows-2022");
+  assert.equal(runner("", "workflow_dispatch", ""), "windows-2022");
+  assert.equal(runner("failure", "workflow_dispatch"), "ubuntu-latest");
+  assert.equal(runner("success", "push", "true", '{"windows-2022":"receipt"}'), "ubuntu-latest");
   const gate = env => runGate(file, "Require a successful Linux producer before download", {
     RESULT: "success", ARTIFACT: "123", MANIFEST: "a".repeat(64), ...env,
   }).status;

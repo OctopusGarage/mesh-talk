@@ -36,10 +36,13 @@ with a different cached stable release. Keep the manifest compiler comparison
 and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
 The PR first-failure workflow inspects completed first attempts of CI and
-Sanitizers from this repository. Runner allocation failures remain eligible under
+Sanitizers, including forks with a branch named main. The source event must
+be a pull request. Forks receive job links and manual guidance in the read-only
+summary. They can never emit a recovery output or start the write job.
+Same-repository runner allocation failures remain eligible under
 the existing platform rules. The step links carry the same advisory operation
 labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
-These use existing step metadata with no extra workflow requests or jobs.
+These use existing step metadata without reading logs or artifacts.
 They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
 failing at its upstream guard. For an unallocated macOS archive require
@@ -65,9 +68,17 @@ sanitizer finding, completed test failure or UI timeout through this path.
 The read-only inspector uses trusted default-branch code. The write job only
 receives a numeric job ID and never executes candidate code or artifacts.
 
+For an otherwise eligible interruption, fetch all check runs on that head.
+Verify the failed job IDs and conclusions. An incomplete inventory, independent
+failure or pending check stops recovery. A test reporting socket capacity or
+an unexpected EOF remains an executed failure, even alongside an unallocated
+host. No log substring can grant a retry.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
-again and match its current head to the failed source. A delayed recovery must
+again and match its current head and repository to the failed source. Recheck
+the PR workflow inventory on the same SHA. A truncated page, retry, unfinished
+workflow or unsuccessful peer stops the request. A delayed recovery must
 never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
@@ -289,6 +300,14 @@ which Cargo recompiles with dev features. Keep Thin LTO and the release
 settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
+On Windows the example alone splits core code generation into four units.
+The helper checks the core feature list in Cargo's production and driver
+records before sealing the binaries. Compare the two command durations
+and fresh versus rebuilt artifact counts in the native build log. Fresh
+artifacts can come from the previous command on the same runner. Inspect
+the restore step separately for a remote cache hit. Keep cache writes on
+trusted main only. Remove the example's core codegen override if cold build
+times, memory use or scenario durations regress.
 
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
@@ -831,8 +850,9 @@ Each matrix-owning scope reads queued and in-progress runs once in parallel,
 with a shared five-second deadline and at most 100 results per state. Public
 fork PRs read the base repository's public inventory without credentials.
 Private forks, missing access, rate limits and partial results select the
-smallest limits. The weekly sanitizer run starts at 07:17 UTC on Monday to
-avoid the simultaneous 06:00 UTC CI, Health and Scorecard starts. The
+smallest limits. Monday starts in UTC are CI at 06:00, Sanitizers at
+07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
+00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
 repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
 These snapshots cannot reserve organization slots or preempt running work.
 Keep main, Nightly and Stable independent of PR concurrency groups. Compare

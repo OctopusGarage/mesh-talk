@@ -4,10 +4,20 @@ import test from "node:test";
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
-test("the weekly sanitizer sweep starts separately from Monday CI and Health", () => {
-  const schedule = read("sanitizers").match(/^    - cron: "([^"]+)"/mu)?.[1];
-  assert.equal(schedule, "17 7 * * 1");
-  for (const workflow of ["ci", "check-health", "scorecard"]) assert.ok(!read(workflow).includes(schedule));
+test("weekly assurance retains Monday frequency and daily UI starts well before Nightly", () => {
+  const start = (name, day) => {
+    const cron = [...read(name).matchAll(/^    - cron: ["'](\d+) (\d+) \* \* (\*|\d)["']/gmu)];
+    assert.equal(cron.length, 1, name);
+    const [, minute, hour, weekday] = cron[0];
+    assert.equal(weekday, day, name);
+    return Number(hour) * 60 + Number(minute);
+  };
+  const monday = ["ci", "sanitizers", "check-health", "scorecard"].map(name => start(name, "1"));
+  assert.equal(monday[1], 7 * 60 + 17);
+  for (const [index, minutes] of monday.entries()) {
+    if (index) assert.ok(minutes - monday[index - 1] >= 45, "stagger weekly workers");
+  }
+  assert.ok(start("release", "*") - start("e2e-ui", "*") >= 120);
 });
 
 for (const [name, expectsPush] of [
