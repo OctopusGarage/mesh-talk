@@ -24,6 +24,11 @@ diff and dismiss stale approvals when that diff changes.
 [Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
 need complete verification of their own commit before enabling a queue.
 
+Keep Windows release and test-driver Cargo invocations separate. Verify
+the test-only feature boundary from the actual compiler records. Tune
+the example independently and [measure both commands](ci-maintenance.md#measure-the-bottleneck-before-choosing-the-optimization)
+before attributing any improvement to a warm cache or parallel code generation.
+
 ## Group files by the task they support
 
 The root README maps source and tools. The [documentation map](README.md)

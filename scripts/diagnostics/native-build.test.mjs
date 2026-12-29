@@ -28,7 +28,15 @@ async function fixture(t) {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await writeFile(path.join(root, file), `built from ${git(["rev-parse", "HEAD"])}: ${file}`);
     }
-    return completed(program === "npm" ? "built" : relative.map(file => JSON.stringify({ reason: "compiler-artifact", target: { name: path.basename(file, suffix), kind: [args.includes("--example") ? "example" : "bin"] }, executable: path.join(root, file), fresh: true })).join("\n"));
+    if (program === "npm") return completed("built");
+    const example = args.includes("--example");
+    return completed([
+      { reason: "compiler-artifact", target: { name: "mesh_talk_core", kind: ["lib"] },
+        features: example ? ["fast-test-kdf"] : [], fresh: false },
+      ...relative.map(file => ({ reason: "compiler-artifact", target: {
+        name: path.basename(file, suffix), kind: [example ? "example" : "bin"],
+      }, executable: path.join(root, file), fresh: true })),
+    ].map(record => JSON.stringify(record)).join("\n"));
   };
   const appBinary = path.join(root, `target/release/examples/native-contact-eval${suffix}`);
   const nodeBinary = path.join(root, `target/release/mesh-talk-node${suffix}`);
@@ -88,7 +96,7 @@ test("CI driver codegen stays isolated from production binaries and source verif
   const f = await fixture(t);
   await f.build();
   const [frontend, production, driver] = f.calls;
-  await f.build({ ciDriver: true });
+  await f.build({ ciDriver: true, env: { RUNNER_OS: "Linux" } });
   assert.deepEqual(f.calls.slice(3), [
     frontend, production,
     { ...driver, args: [...driver.args, "--config", "profile.release.package.mesh-talk-core.opt-level=1", "--config", "profile.release.package.mesh-talk.opt-level=1"] },
@@ -99,6 +107,31 @@ test("CI driver codegen stays isolated from production binaries and source verif
     run: (program, args, options) => args.includes("--example") ? completed("") : f.run(program, args, options),
   }), /did not report the required example/u);
   assert.equal((await f.verify()).buildVerified, false);
+});
+
+test("Windows splits only driver codegen and rejects missing or mixed core features before sealing", async t => {
+  const f = await fixture(t);
+  const logs = [];
+  const options = { ciDriver: true, env: { RUNNER_OS: "Windows" }, log: line => logs.push(line) };
+  await f.build();
+  await f.build(options);
+  assert.deepEqual(f.calls[4], f.calls[1]);
+  assert.deepEqual(f.calls[5].args, [...f.calls[2].args, "--config", "profile.release.package.mesh-talk-core.opt-level=1",
+    "--config", "profile.release.package.mesh-talk.opt-level=1", "--config", "profile.release.package.mesh-talk-core.codegen-units=4"]);
+  assert.ok(logs.some(line => /production .*reused=2 compiled=1/.test(line)));
+  assert.ok(logs.some(line => /driver .*reused=1 compiled=1/.test(line)));
+  for (const mode of ["missing", "mixed", "test-in-production", "wrong-driver"]) {
+    await assert.rejects(f.build({ ...options, async run(program, args, params) {
+      const result = await f.run(program, args, params);
+      if (program !== "cargo" || args.includes("--example") !== (mode === "wrong-driver")) return result;
+      const [core, ...bins] = result.stdout.split("\n");
+      const altered = { ...JSON.parse(core), features: mode === "wrong-driver" ? [] : ["fast-test-kdf"] };
+      if (mode === "mixed") bins.unshift(core);
+      if (mode !== "missing") bins.unshift(JSON.stringify(altered));
+      return completed(bins.join("\n"));
+    } }), /core feature/);
+    assert.equal((await f.verify()).buildVerified, false);
+  }
 });
 
 test("missing proof and binaries from a previous commit cannot certify current source", async t => {
