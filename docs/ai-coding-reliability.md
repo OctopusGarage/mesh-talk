@@ -2881,6 +2881,17 @@ Defer dependent writes until admission succeeds. In the public office quota
 test, query bridge inventory after a rejected phone deposit to verify that
 the transaction published no new route.
 
+Prove forwarding for the exact authorized account. A live discovery socket
+or a valid custody receipt cannot establish that account's import path.
+Exercise two independently authorized accounts against one pinned service,
+including a second account with a working directory but no bridge, then
+verify both transfer directions and isolation after admission. Keep a
+recipient receipt as the only delivery evidence. See the
+[upstream fixture](../scripts/validation/pwa-office-upstream.mjs).
+On a client, scope fallback to a verified target and a transient outage.
+The [phone fixture](../scripts/e2e-pwa-enrollment.mjs) must reject altered
+identity, denial and missing recipients even if earlier rows remain visible.
+
 A status change can resize a scroll viewport without changing the rows.
 Capture the reading position before inserting a notice. Keep a pinned tail
 visible and leave readers of older messages in place. Repeat the same

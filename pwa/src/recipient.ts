@@ -234,6 +234,7 @@ function post(
   gateway: string,
   path: "/v1/recipient",
   body: unknown,
+  timeout?: number,
 ): Promise<Announcement>;
 async function post(
   gateway: string,
@@ -614,7 +615,7 @@ async function lookup(
       ? "mesh-talk-browser-contacts-v1"
       : "mesh-talk-browser-recipient-v1",
     listing ? utf8(after ?? "") : unhex(target, 16),
-    listing ? 3000 : undefined,
+    3000,
     read,
   );
   const request = {
@@ -627,7 +628,7 @@ async function lookup(
     signature,
   };
   read?.guard();
-  if (!listing) return post(binding.gateway, "/v1/recipient", request);
+  if (!listing) return post(binding.gateway, "/v1/recipient", request, 3000);
   const { records, gateways, offices, gatewayProof, next, pageProof, remarks, availability, noteLinks } =
     await post(binding.gateway, "/v1/contacts", request).catch((error) => {
       read?.guard();

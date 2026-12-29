@@ -1552,6 +1552,32 @@ try {
     .getByText("Recipient signature verification failed", { exact: true })
     .waitFor();
   alteredReplies.delete("/v1/recipient");
+  // Losing the gateway after a signed list was rendered still reaches
+  // local history. Stop at that boundary so the next click can exercise
+  // the ordinary live lookup on the same row.
+  await contact.evaluate(async (button, url) => {
+    const fetch = window.fetch;
+    const request = navigator.locks.request;
+    let lost = 0;
+    try {
+      window.fetch = (input, ...args) => {
+        if (String(input) !== url) return fetch.call(window, input, ...args);
+        lost++;
+        return Promise.reject(new TypeError("Gateway unreachable"));
+      };
+      navigator.locks.request = function (name, ...args) {
+        if (name === "mesh-talk-pwa/submission" && args[0]?.ifAvailable)
+          return Promise.reject(Error("Reached verified history"));
+        return request.call(this, name, ...args);
+      };
+      await button.onclick();
+      if (lost !== 1 || document.querySelector("#recipient-status").textContent !== "Reached verified history")
+        throw Error("Transport loss blocked verified contact history");
+    } finally {
+      window.fetch = fetch;
+      navigator.locks.request = request;
+    }
+  }, recipientUrl);
   const proof = page.waitForRequest(
     (r) => r.url() === recipientUrl && r.method() === "POST",
   );

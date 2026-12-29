@@ -175,6 +175,140 @@ the operations exercised by its endpoints.
 | Media across separate NATs | The [desktop](../../crates/mesh-talk-core/src/node/call/turn.rs) can request short-lived credentials from a pinned office. The [foreground PWA](../../pwa/src/voice-session.ts) defaults to direct ICE. Per-call approval enables a signed TURN grant over the selected public office socket for mixed or relay-only ICE. | For browser relay support, require an explicitly approved issuer and credentials scoped to setup. Block direct candidates, verify the selected relay pair and bidirectional audio, then block TURN too and verify bounded failure and microphone release. |
 | Device continuity | A passkey can authorize an office operation or unlock local records. New device certification still requires an authorized device. | Test an already certified phone with its desktop offline separately from enrolling a fresh phone. Independent enrollment requires the reviewed recovery design below. |
 
+## Proposed authorization for federated delivery
+
+**Target, pending implementation.** Approve a device once and choose a delivery
+scope once per account. Any reachable, admitted office can take a sealed
+message into custody within that scope. Operators enroll offices in a federation
+once. Adding a member to an already approved network requires no phone QR,
+account bridge grant or change of conversation. Joining another network,
+changing the trust authority or widening visibility requires fresh consent.
+A user who selected a fixed set of office identities retains that fixed set.
+
+### Current limits and design choices
+
+Native [federation](../network/post-office-federation.md) already exchanges
+opaque v3 envelopes between trusted offices. Public HTTPS/WSS custody currently
+stores mail in an account partition. Its [connector](../network/post-office-federation.md#discover-account-mailboxes-from-a-native-office)
+requires an independently permitted account inventory on each selected bridge.
+Multiple inventories can share one pinned service today. An announcement or a
+successful deposit can coexist with zero active importers. Neither authorizes
+mail transfer. Keep this compatibility path available during migration.
+
+| Approach | Setup and effect | Decision |
+| --- | --- | --- |
+| Per-account bridge at each site | Requires account by site configuration. It can strand accepted mail if any required importer is missing. | Retain for explicitly scoped legacy deployments. |
+| Enroll every office as a delegate for every account | Removes prompts but exposes account inventories and multiplies revocation state. | Reject. |
+| Replicate eligible opaque mail under a federation policy | Configure peers once, keep device operations at the account boundary and resume independently per neighbor. Peers can correlate envelope metadata. | Target for a user-approved federation. |
+
+### Who can do what
+
+| Decision | Authority and evidence | Limit |
+| --- | --- | --- |
+| Install and unlock | The installation protects its keys locally. HTTPS, LAN trust roots, allowed web origins and passkeys have separate checks. | None of these creates an account device or federation member. Development and release origins keep separate keys. |
+| Enroll or withdraw a device | The account owner certifies each device and records signed grants and withdrawals in the replicated private directory. | A phone keeps its own keys. A grant to send cannot certify devices, issue network memberships or control a desktop. |
+| Use an office | The operator admits the account under quota. A certified, current device proves its identity and operation scope to the selected office. | An office may deny local service. Account membership and an active network connection confer no general administration rights. |
+| Choose delivery scope | The account's signed policy names local only, specific identities, or an approved federation and its authority. Replicate this choice privately to enrolled devices. | An explicit device or conversation restriction can narrow it. Preserve physical-LAN-only and restricted mailbox policies. |
+| Forward an envelope | Each office authenticates its neighbor and checks current membership, network, allowed direction, scope, expiry and quota. | Only approved opaque mail and its delivery receipts participate. A neighbor receives no account credential, private directory, subscription, raw address book or account inventory. |
+| Find people | The publisher's visibility policy controls public announcements. Private presence requires an audience grant. | Online never authorizes a read or retargets an encrypted conversation. A withheld observation leaves status unknown. |
+| Sync private data | The signed account directory and feature grants authorize each writer, reader and withdrawal. | Remarks, avatars, sent history and settings keep their existing encryption, writer and conflict rules. Public contact names never replace private remarks. |
+| Use optional services | File access, group membership, calls, TURN, OS notifications, remote control and agent access keep their own approval owners. | A delivery policy, TLS connection or push wake cannot substitute for those checks. |
+
+For any operation intersect the applicable grants with current policy and
+verified capabilities. A missing permission or unsupported operation excludes
+that path. A signature mismatch or explicit denial stops the affected operation.
+A stale configuration, timeout or missing route cannot widen its audience.
+
+### Handoff and recovery
+
+1. **Admission.** A client submits the existing opaque envelope and its selected
+   scope to an authenticated office. Check device and account status before
+   committing. Keep the account mapping private to the admitting office.
+   Never forward credentials or impersonate the client. Allow local delivery
+   without a public dependency.
+2. **Custody.** Commit the envelope, original expiry and eligible forwarding
+   work atomically before acknowledging storage. Use the existing event ID.
+   An upgrade must explicitly preserve scope in the storage and wire contracts.
+   The current shared v3 inventory cannot isolate arbitrary mixed networks.
+   Keep restricted mail out of it. Reject unsupported isolation or use separate
+   stores until eligibility is enforced on every inventory, read and export.
+3. **Federation.** Use the existing bounded inventory and per-neighbor
+   checkpoints. A LAN office can initiate an authenticated outbound connection
+   through NAT. HTTPS/WSS and native transports must enforce identical transfer
+   decisions. Keep one authorized session per neighbor and scope. Wake on a
+   commit, membership change, reconnect or missed progress. Reconcile changed
+   pages after a gap. Preserve original age across retries and hops. Cap work,
+   memory, retry rate and retention at the existing relay budgets.
+4. **Public adapter.** Project eligible deposits into a federation inventory of
+   opaque mailbox and event IDs. Keep account indexes, policy generations,
+   withdrawals and subscriptions in their owning partition. A split store needs
+   a durable outbox at the custody commit, idempotent import and acknowledgment,
+   and reconciliation after restart. A notification alone cannot commit a
+   transfer. Return mail must be retrievable by its authorized endpoint through
+   a matching mailbox scope without leaking which account owns that mailbox to
+   another office. Test the reverse path with the sender's computer off.
+5. **Delivery.** Deduplicate by immutable event ID on each hop and at the
+   receiving client. Retry an ambiguous submission with its original owner.
+   After custody the network may transfer that same envelope along any
+   eligible path. Never generate a replacement message to obtain a receipt.
+   A valid recipient proof can return by a different approved office.
+   Keep device delivery distinct from reading and from history replication.
+
+### Revocation and failure
+
+- Device withdrawal stops new challenges, subscriptions and commits for the
+  affected device. Recheck on commit after a concurrent withdrawal. Honor a
+  newer denial before reconnect or replay. Old account credentials cannot
+  authorize a replacement installation.
+- Removing a relay closes its sessions, retires its pending work and prevents
+  subsequent reads and exports. A partitioned peer may lag until the approved
+  membership or policy expires. Require fresh authority before resuming. Never
+  promise remote erasure of ciphertext that was already copied.
+- Reducing scope stops further exports from the affected scope. Bind decisions
+  to a policy revision and fence queued work at execution. New members receive
+  only retained mail eligible under both the original scope and the current
+  policy. Never backfill historical private or local-only mail implicitly.
+- When all eligible paths are down, retain the original pending work until its
+  deadline and resume on recovery. Denial, capacity exhaustion and expiration
+  require distinct outcomes. Show no delivery confirmation without proof.
+
+### Product behavior and rollout
+
+During setup explain which trusted offices may store ciphertext and observe
+mailbox identifiers, traffic timing and size buckets. Offer automatic delivery
+within that network and a local-only choice. Keep a fixed-office choice in
+advanced settings. Show one account-level choice, the current device list and
+a way to revoke each device. Opening verified chat history should survive a
+network interruption. Keep addresses, certificates, routing costs and retries
+in Settings. Show saved locally, accepted and awaiting delivery, or delivered
+in the conversation. When a confirmed forwarding gap persists, offer one
+actionable explanation. A missing receipt alone cannot identify a failed hop.
+
+Before enabling automatic federation, negotiate the capability, validate a
+read-only comparison with current eligibility and migrate one approved scope
+at a time. Keep one export owner during handoff and preserve cursors and
+unacknowledged work through rollback. Legacy clients keep their existing
+grants. Never silently convert a device, mailbox or account grant into network
+consent. Retire manual account bridges only after the following gates pass.
+
+- Two accounts, three LAN offices and one public office. Connect an enrolled
+  phone on cellular with its computer off. Transfer both ways across LANs and
+  return a verified receipt through another office without an account bridge.
+- Add and remove a member during transfer. Block one path, all paths, WSS
+  only and one direction. Restart after custody and before acknowledgment.
+  Verify bounded catch-up, no duplicate display and no reset of original age.
+- Exercise private and public presence, absent audiences, restricted mailboxes,
+  stale grants, revoked devices, unauthorized networks, forged peers and
+  exhausted quotas. Verify no unauthorized metadata in inventories, logs or
+  notifications. Test old clients and a mixed fleet before switching writers.
+
+Design references include [Matrix federation transactions](https://spec.matrix.org/latest/server-server-api/#transactions)
+for retry identity, [XMPP delivery receipts](https://xmpp.org/extensions/xep-0184.html)
+for recipient evidence, [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html#section-1.1)
+for the distinction between delegation and impersonation, and
+[RFC 9171](https://www.rfc-editor.org/rfc/rfc9171.html#section-4.4.2) for
+lifetime across relays. These comparisons introduce no protocol dependency.
+
 ## Proposed contact and presence parity
 
 This is a design for [interchangeable access nodes](../roadmap.md#interchangeable-phone-access-nodes).

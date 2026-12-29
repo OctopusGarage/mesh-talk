@@ -761,8 +761,14 @@ Reuse the roster's eight-route bound for participant continuity. Check
 No extra timer runs at startup or idle. Foreground phone renewals use one
 turn every seven seconds including network time, with at least one second
 after a stall. Apply improvements as offices reply and reject retired turns.
-Check the foreground lease test in the office custody suite. Physical phone
-suspension and routed loss still require device measurements.
+Check the foreground lease and routed presentation tests in the office
+custody suite. Bound the phone projection to 65 accounts, one visible list
+deadline and at most one pending paint per frame. Follow the
+[person presence windows](network-design-reference.md#person-presence-contract)
+without renewing a proof, persisting observations or adding requests.
+A failed foreground read can try at most two ranked backup offices per turn,
+with a five-second request signal per candidate. Physical phone suspension
+and routed loss still require device measurements.
 
 Direct recovery and visible DM demand use the [delivery scheduler](architecture/scheduled-work.md).
 Do not scan conversations at startup or add idle polling. Bound cooldown state

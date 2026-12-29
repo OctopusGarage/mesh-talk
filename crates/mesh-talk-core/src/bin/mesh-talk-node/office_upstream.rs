@@ -138,7 +138,18 @@ impl OfficeConnector {
                 return Err(invalid("office cannot connect to itself"));
             }
             for (prior_origin, prior) in &configs {
-                if prior_origin == &origin || prior.key == settings.key {
+                // Each discovered account has its own grants, inventory,
+                // cursors and socket. Share only the exact pinned service.
+                if (prior_origin == &origin || prior.key == settings.key)
+                    && (prior_origin != &origin
+                        || prior.key != settings.key
+                        || !prior.discover
+                        || !settings.discover
+                        || prior.account == settings.account
+                        || prior.ca_der != settings.ca_der
+                        || prior.loopback_proxy_port != settings.loopback_proxy_port
+                        || (prior.federate_presence && settings.federate_presence))
+                {
                     return Err(invalid("duplicate upstream origin or key"));
                 }
                 if prior.account == settings.account && (prior.discover || settings.discover) {
@@ -779,6 +790,25 @@ mod tests {
         });
         fs::write(&paths[0], first.to_string()).unwrap();
         let mut other = first.clone();
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "duplicate upstream origin or key");
+        other["account"] = json!(hex::encode([14; 32]));
+        other["url"] = json!("https://A.example:443/");
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "account discovery requires a LAN office");
+        for (field, value) in [
+            ("key", json!(hex::encode([13; 32]))),
+            ("url", json!("https://b.example")),
+            ("loopback_proxy_port", json!(9090)),
+            ("ca_der", json!("other.der")),
+            ("discover", json!(false)),
+        ] {
+            let mut conflicting = other.clone();
+            conflicting[field] = value;
+            fs::write(&paths[1], conflicting.to_string()).unwrap();
+            assert_eq!(check(&paths), "duplicate upstream origin or key");
+        }
+        other = first.clone();
         other["url"] = json!("https://b.example");
         fs::write(&paths[1], other.to_string()).unwrap();
         assert_eq!(check(&paths), "duplicate upstream origin or key");

@@ -3849,6 +3849,30 @@ test("phone message details keep receipt clocks separate and skip missing times"
   assert.equal(describeTimes({ clock: 0, receiptAt: Number.MAX_VALUE }, en), "");
 });
 
+test("routed online presentation tolerates gaps without extending proof or replay", async () => {
+  const { OnlineObservations } = await import("../../pwa/src/office.ts");
+  const peers = new OnlineObservations();
+  // The same original publication can have just 500 ms left on arrival.
+  peers.observe("routed", 15000, true, 14500);
+  peers.observe("private", 15000, false, 14500);
+  assert.equal(peers.nextChange(14500), 15000);
+  assert.deepEqual(peers.get("routed", 14999), { until: 15000, slow: false });
+  assert.equal(peers.get("private", 15000), undefined);
+  assert.deepEqual(peers.get("routed", 15000), { until: 120000, slow: true });
+  peers.observe("routed", 15000, true, 22000);
+  assert.equal(peers.nextChange(22000), 120000);
+  peers.observe("routed", 31000, false, 23000);
+  assert.equal(peers.get("routed", 24000).slow, false);
+  assert.equal(peers.nextChange(31000), 120000);
+  assert.equal(peers.get("routed", 120000), undefined);
+  peers.observe("routed", 23500, true, 21000);
+  peers.forgetMissing(new Map());
+  assert.equal(peers.get("routed", 22000), undefined);
+  peers.observe("routed", 26000, true, 24000);
+  peers.clear();
+  assert.equal(peers.nextChange(24000), Infinity);
+});
+
 test("foreground leases publish promptly and ignore stale or retired replies", async () => {
   const { leaseDelay, observeOfficeLeases } = await import("../../pwa/src/office.ts");
   const slow = Promise.withResolvers();

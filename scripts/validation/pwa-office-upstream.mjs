@@ -410,6 +410,7 @@ fixture: try {
       signature,
     );
     const scope = {
+      account: author.account ?? account,
       device: author.device,
       mailbox: route,
       certificate: author.certificate,
@@ -419,7 +420,7 @@ fixture: try {
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
       "deposit",
-      account,
+      scope.account,
       author.device,
       route,
       nonce,
@@ -468,6 +469,7 @@ fixture: try {
     author = { device, signing },
   ) {
     const scope = {
+      account: author.account ?? account,
       device: author.device,
       mailbox: route,
       certificate: author.certificate,
@@ -477,7 +479,7 @@ fixture: try {
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
       "read",
-      account,
+      scope.account,
       author.device,
       route,
       nonce,
@@ -510,6 +512,11 @@ fixture: try {
         JSON.stringify([
           { role: "account", account },
           ...(testDirectory && !broadcasts ? [{role:"account",account:viewerId}] : []),
+          ...(broadcasts && relay === third ? [
+            { role: "account", account: viewerId },
+            { role: "account-bridge", account: viewerId, device: relay.key },
+            { role: "revocation-source", account: viewerId, key: endpoint.key },
+          ] : []),
           { role: "account-bridge", account, device: relay.key },
           { role: "revocation-source", account, key: endpoint.key },
           ...[mailbox, otherMailbox].map((mailbox) => ({
@@ -560,7 +567,16 @@ fixture: try {
       url: proxyUrl.origin,
       loopback_proxy_port: Number(proxyUrl.port),
     }));
-    const thirdConnector = await start(["--office-upstream", thirdSettings], third);
+    const thirdArgs = ["--office-upstream", thirdSettings];
+    if (broadcasts) {
+      await grant({ role: "account", account: viewerId });
+      await grant({ role: "account-bridge", account: viewerId, device: third.key });
+      const secondAccount = join(dir, "second-account.json");
+      const primary = JSON.parse(await readFile(thirdSettings, "utf8"));
+      await writeFile(secondAccount, JSON.stringify({ ...primary, account: viewerId }));
+      thirdArgs.push("--office-upstream", secondAccount);
+    }
+    const thirdConnector = await start(thirdArgs, third);
     const thirdPost = relayPost(third);
     const secondPost = relayPost(replica);
     await awaitValue(
@@ -568,8 +584,8 @@ fixture: try {
       "Empty account inventory",
     );
     if (testDirectory) {
-      // Only the relay's original account owns an inventory stream. Its
-      // foreign viewer has a certified phone and no bridge grant.
+      // Neither directory publisher has a mail grant for the viewer.
+      // Only the third relay also bridges this account.
       await grant({account: viewerId, role:"account"});
       const signed = async (key, data) => hex(new Uint8Array(
         await crypto.subtle.sign("Ed25519",key,data)));
@@ -644,6 +660,20 @@ fixture: try {
           assert.deepEqual(Object.keys(remote).sort(),["announce","expires_at_secs"]);
         }
         console.log("Public-only phone was independently visible in both LAN directories without a LAN grant.");
+        // The same pinned office can also serve another authorized account.
+        // Keep the original inventory active for the remaining checks below.
+        const author = { ...roaming, account: viewerId };
+        const separate = "4d544633" + "64".repeat(28);
+        const inbound = await deposit(call, separate, author);
+        await awaitValue(async () =>
+          (await read(thirdPost, 0, separate, author)).items.some(item => item.id === inbound),
+          "Second account inbound custody on the same pinned service");
+        const outbound = await deposit(thirdPost, separate, author);
+        await awaitValue(async () =>
+          (await read(call, 0, separate, author)).items.some(item => item.id === outbound),
+          "Second account outbound custody on the same pinned service");
+        assert.deepEqual((await read(call, 0, separate, phone)).items, []);
+        console.log("Second account imported and exported independently on one pinned service.");
       }
       await call("revoke",{account:viewerId,device:phone.device},true);
       assert.equal((await call("challenge",other)).status,403);

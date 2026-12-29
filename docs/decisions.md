@@ -3222,6 +3222,16 @@ unknown or malformed body gets a placeholder only after the browser verifies
 the event, opens the ratchet and checks the account route. This lets later
 replies arrive without exposing restricted content or fetching artwork.
 
+### Keep federation transport separate from account delegation
+
+Admit distinct discovery accounts at the same pinned service with separate
+authority, sessions and checkpoints under the existing four-route limit.
+Only one route publishes the shared directory. Preserve the original grants
+when onboarding another account. The [target policy](architecture/shared-client-office-architecture.md#proposed-authorization-for-federated-delivery)
+uses a user's explicit federation scope and operator-managed peer membership
+for opaque transit. It requires a scoped inventory before activation.
+Keep legacy bridges explicit until then.
+
 ### Separate public mailbox device and bridge authority
 
 A [desktop route](network/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox)

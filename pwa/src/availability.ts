@@ -85,7 +85,7 @@ export async function acceptAnnouncements(
   interests: Map<string, Permission>,
   expires: number,
   guard: () => void,
-  receive: (account: string, until: number) => void,
+  receive: (account: string, until: number, routed?: boolean) => void,
 ) {
   if (!Array.isArray(peers) || peers.length > interests.size) return;
   for (const row of peers) {
@@ -105,7 +105,7 @@ export async function acceptAnnouncements(
     if (!entry || !interests.has(entry.account)) continue;
     const until = Math.min(expires, row.expires_at_secs) * 1000;
     guard();
-    if (until > Date.now()) receive(entry.account, until);
+    if (until > Date.now()) receive(entry.account, until, true);
   }
 }
 
@@ -116,7 +116,7 @@ export async function availabilityTurn(
   mailbox: string,
   interests: Map<string, Permission>,
   guard: () => void,
-  onProof: (account: string, until: number) => void,
+  onProof: (account: string, until: number, routed?: boolean) => void,
   participant = false,
 ) {
   const eligible = offices.filter(

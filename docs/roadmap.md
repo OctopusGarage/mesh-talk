@@ -220,7 +220,9 @@ the user's public-network consent. A manual preference is optional.
 The phone can replicate encrypted snapshots through approved offices and
 renew foreground leases outside chat. See [limits and scope](network/post-office-federation.md#phone-directory-replicas).
 Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
-mail independently, but native directory lookups currently use a bridge.
+mail independently. Approved offices exchange public announcements without a
+per-viewer mail grant. Public custody still needs explicit account bridges for
+LAN transfer. See the [proposed authorization model](architecture/shared-client-office-architecture.md#proposed-authorization-for-federated-delivery).
 The [contact and presence proposal](architecture/shared-client-office-architecture.md#proposed-contact-and-presence-parity)
 describes independent public operation, privacy boundaries and acceptance.
 

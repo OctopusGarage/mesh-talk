@@ -43,6 +43,7 @@ import {
   mailRequest,
   mailProof,
   leaseDelay,
+  OnlineObservations,
   officeListener,
   longPollListener,
 } from "./office.js";
@@ -715,14 +716,17 @@ let presenceTimer: number | undefined;
 function connection(presence?: boolean | number) {
   clearTimeout(presenceTimer);
   panel.refresh();
-  const live = recipient && active() ? onlineUntil.get(recipient.account) : 0;
-  const remaining = Math.max(typeof presence === "number" ? presence : 0, live ?? 0) - Date.now();
+  const live = recipient && active() ? onlineUntil.get(recipient.account) : undefined;
+  const direct = typeof presence === "number" ? presence : 0;
+  const remaining = Math.max(direct, live?.until ?? 0) - Date.now();
   const label =
     remaining <= 0 && navigator.onLine && presence === false
       ? t("Offline", "离线")
-      : presence === true || remaining > 0
+      : presence === true || direct > Date.now() || (live && !live.slow)
         ? t("Online", "在线")
-        : t("Direct chat", "私聊");
+        : live?.slow
+          ? t("Online · slow connection", "在线 · 连接较慢")
+          : t("Direct chat", "私聊");
   const subtitle = $("subtitle");
   if (subtitle.textContent !== label) subtitle.textContent = label;
   if (remaining > 0) presenceTimer = setTimeout(connection, remaining);
@@ -1717,7 +1721,7 @@ function orderContacts() {
 reloadContacts.onclick = () => loadContacts();
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
-const onlineUntil = new Map<string, number>();
+const onlineUntil = new OnlineObservations();
 type Permission = NonNullable<Contact["availability"]>;
 let permissions = new Map<string,Permission | undefined>();
 const visibleAccounts = new Set<string>();
@@ -1733,6 +1737,7 @@ function setPermissions(contacts: Contact[]) {
   permissions = new Map();
   for (const peer of contacts)
     permissions.set(peer.account, peer.availability);
+  onlineUntil.forgetMissing(permissions);
 }
 function presenceInterests() {
   const selected = new Map<string,Permission | undefined>();
@@ -1753,8 +1758,7 @@ function showOnline() {
   clearTimeout(expiry);
   const now = Date.now();
   if (document.hidden || !navigator.onLine) onlineUntil.clear();
-  for (const [id, until] of onlineUntil)
-    if (until <= now) onlineUntil.delete(id);
+  const next = onlineUntil.nextChange(now);
   if (screen !== "choose") return;
   for (const row of [
     $("recent"),
@@ -1763,23 +1767,26 @@ function showOnline() {
     const peer = row === $("recent") ? recipient : contactPeers.get(row);
     const icon = row.querySelector(".avatar");
     if (!icon) continue;
-    const online = !!peer && onlineUntil.has(peer.account);
-    icon.classList.toggle("online", online);
-    if (online) row.setAttribute("aria-description", t("Online", "在线"));
+    const state = peer && onlineUntil.get(peer.account, now);
+    icon.classList.toggle("online", !!state);
+    if (state)
+      row.setAttribute("aria-description", state.slow
+        ? t("Online · slow connection", "在线 · 连接较慢")
+        : t("Online", "在线"));
     else row.removeAttribute("aria-description");
   }
-  if (onlineUntil.size)
-    expiry = setTimeout(
-      showOnline,
-      Math.max(1, Math.min(...onlineUntil.values()) - now),
-    );
+  if (Number.isFinite(next)) expiry = setTimeout(showOnline, Math.max(1, next - now));
 }
-function observe(account: string, until: number) {
-  if (until > Date.now()) {
-    if (!onlineUntil.has(account) && onlineUntil.size >= 65)
-      onlineUntil.delete(required(onlineUntil.keys().next().value));
-    onlineUntil.set(account, Math.max(until, onlineUntil.get(account) ?? 0));
-  }
+function observe(account: string, until: number, routed = false) {
+  onlineUntil.observe(account, until, routed);
+}
+let onlineFrame: number | undefined;
+function scheduleOnline() {
+  if (onlineFrame !== undefined || screen !== "choose") return;
+  onlineFrame = requestAnimationFrame(() => {
+    onlineFrame = undefined;
+    showOnline();
+  });
 }
 window.addEventListener("offline", showOnline);
 document.addEventListener("visibilitychange", showOnline);
@@ -1844,13 +1851,14 @@ function scheduleLease() {
           if (active() && officeRoute) connection(until);
         },
         presenceInterests(),
-        (account,until) => {
+        (account, until, routed) => {
           if (grants !== permissions) return;
-          observe(account,until);
+          observe(account, until, routed);
+          // Do not wait for an unreachable LAN office to settle.
+          scheduleOnline();
           if (active() && recipient?.account === account) connection(until);
         },
       ).catch(() => {});
-      if (ready() && grants.size) showOnline();
     }
     if (ready() && directoryNodes().length)
       leaseTimer = setTimeout(tick, leaseDelay(performance.now() - started));
@@ -2386,10 +2394,20 @@ async function loadContacts(background = false, initial?: Directory) {
 }
 async function selectRecipient(id: string, expected?: Contact) {
   return withRecipientSelection(async () => {
-    const peer = await findRecipient(id);
+    // A live row has already passed the signed roster and device checks.
+    // A lost connection must not strand it. Never mask denial or bad proof.
+    const owner = linked;
+    const view = contactView;
+    const peer = await findRecipient(id).catch((error) => {
+      if (!expected || !owner || linked !== owner || contactView !== view ||
+          screen !== "choose" || !temporaryDeliveryFailure(error))
+        throw error;
+      return expected;
+    });
     if (
       expected &&
-      (expected.account !== peer.account || expected.name !== peer.name)
+      (expected.account !== peer.account || expected.name !== peer.name ||
+        hex(expected.public.x25519_pub) !== hex(peer.public.x25519_pub))
     )
       throw Error("Recipient identity mismatch");
     if (expected) {
@@ -4536,8 +4554,7 @@ async function check(now = false) {
         backupOffice &&
         // A saturated office cannot service reads. Probe only our paired
         // desktop, still respecting pending custody and signed history.
-        ((error instanceof ConnectionProblem && !error.status) ||
-          (error instanceof Error && "status" in error && error.status === 429))
+        (routeUnavailable(error) || httpStatus(error) === 429)
       ) {
         await restoreDesktop(target, via, epoch, now);
         if (!officeRoute && recipient === target) return;
@@ -4552,24 +4569,8 @@ async function check(now = false) {
         return;
       if (error instanceof Error && error.name === "AbortError") return;
       listener.result(via, false, observed);
-      const backup = await failover(error);
-      if (!backup) throw error;
-      // Saving the route yields to navigation, sends and connectivity changes.
-      if (
-        !active() ||
-        sending ||
-        recipient !== target ||
-        routeEpoch !== epoch + 1 ||
-        officeRoute !== backup
-      )
-        return;
-      await renderReplies(
-        target,
-        true,
-        backup,
-        false,
-        inboxGuard(target, backup, routeEpoch),
-      );
+      if (!routeUnavailable(error) || !backupOffice) throw error;
+      await readBackup(target, via, epoch, error);
     }
     if (recipient === target) {
       if (
@@ -5056,15 +5057,45 @@ async function useBackup(next = backupOffice) {
   scheduleLease();
   return next;
 }
-async function failover(error: unknown) {
-  // A policy or identity failure never authorizes trying a different path.
-  if (
-    !recipient ||
-    !backupOffice ||
-    !(error instanceof ConnectionProblem) ||
-    error.status
-  )
+// A gateway outage can change a read path or an unsubmitted intent.
+// A denial, quota, invalid proof or ambiguous submission cannot.
+function routeUnavailable(error: unknown) {
+  return temporaryDeliveryFailure(error) ||
+    [408, 502, 503, 504].includes(Number(httpStatus(error)));
+}
+async function readBackup(target: Contact, via: Endpoint, epoch: number, failure: unknown) {
+  const guard = inboxGuard(target, via, epoch);
+  // Bound foreground work even when every approved endpoint is down.
+  const candidates = listener.rank(backups).filter(o => o.key !== via?.key);
+  for (const candidate of candidates.slice(0, 2)) {
+    guard();
+    let rows: View;
+    try {
+      const route = { ...candidate, signal: AbortSignal.timeout(5000) };
+      rows = await panel.watch(candidate, () =>
+        replies(target, true, route, false, false, undefined, guard, true),
+      );
+    } catch (error) {
+      guard();
+      if (!routeUnavailable(error)) throw error;
+      listener.result(candidate, false);
+      continue;
+    }
+    guard();
+    listener.result(candidate, true);
+    paint(rows);
+    if (rows.more) invalidate(candidate);
+    // A receipt can arrive via a different approved office. Keep submission
+    // ownership unchanged until the durable queue and pending receipts clear.
+    const pinned = via && await hasOfficeWork(target, via);
+    guard();
+    if (!pinned) await useBackup(candidate);
     return;
+  }
+  throw failure;
+}
+async function failover(error: unknown) {
+  if (!recipient || !backupOffice || !routeUnavailable(error)) return;
   const epoch = routeEpoch,
     target = recipient,
     submitting = sending;
@@ -5082,7 +5113,7 @@ async function failover(error: unknown) {
       try {
         await checkOffice({ ...candidate, signal: AbortSignal.timeout(3000) });
       } catch (problem) {
-        if (problem instanceof ConnectionProblem && !problem.status) continue;
+        if (routeUnavailable(problem)) continue;
         throw problem;
       }
     }

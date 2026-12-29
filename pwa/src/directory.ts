@@ -96,7 +96,7 @@ async function officeName(binding: Binding, peer: Target, guard?: Guard) {
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
 type DirectoryWatch = {
   page: Map<string, Permission>;
-  receive: (account:string, until:number) => void;
+  receive: (account: string, until: number, routed?: boolean) => void;
 };
 const introductions = new Map<string, Introduction>();
 export function presenceFor(
@@ -537,7 +537,7 @@ export async function renewPhone(
   guard: Guard,
   onPresence: (until: number) => void,
   interests?: Map<string, Permission | undefined>,
-  receive?: (account:string, until:number) => void,
+  receive?: (account: string, until: number, routed?: boolean) => void,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");

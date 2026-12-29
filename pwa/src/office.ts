@@ -52,6 +52,43 @@ interface Link extends Route {
   retry?: Set<string>;
 }
 
+// Keep the shared person presentation window separate from proof validity.
+// Only a verified public announcement can contribute routed tolerance.
+// Derive the deadline from the original lease, never from replay time.
+export class OnlineObservations {
+  private readonly rows = new Map<string, { fresh: number; routed: number }>();
+  clear() {
+    this.rows.clear();
+  }
+  forgetMissing(accounts: ReadonlyMap<string, unknown>) {
+    for (const account of this.rows.keys())
+      if (!accounts.has(account)) this.rows.delete(account);
+  }
+  observe(account: string, until: number, routed = false, now = Date.now()) {
+    if (!Number.isFinite(until) || until <= now || until > now + 16000) return;
+    const row = this.rows.get(account) ?? { fresh: 0, routed: 0 };
+    row.fresh = Math.max(row.fresh, until);
+    if (routed) row.routed = Math.max(row.routed, until - 15000 + 120000);
+    if (!this.rows.has(account) && this.rows.size >= 65)
+      this.rows.delete(this.rows.keys().next().value!);
+    this.rows.set(account, row);
+  }
+  get(account: string, now = Date.now()) {
+    const row = this.rows.get(account);
+    if (row && row.fresh > now) return { until: row.fresh, slow: false };
+    if (row && row.routed > now) return { until: row.routed, slow: true };
+    this.rows.delete(account);
+  }
+  nextChange(now: number) {
+    let next = Infinity;
+    for (const id of this.rows.keys()) {
+      const state = this.get(id, now);
+      if (state) next = Math.min(next, state.until);
+    }
+    return next;
+  }
+}
+
 // Network time counts toward the foreground interval. Never overlap turns
 // or burst to catch up after a stall.
 export function leaseDelay(elapsedMs: number) {

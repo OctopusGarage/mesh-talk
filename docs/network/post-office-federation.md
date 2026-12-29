@@ -914,8 +914,14 @@ WSS use CONNECT through 127.0.0.1 with the original office TLS identity
 and signing pin. There is no direct fallback on proxy failure. Other
 routes keep their own transport settings.
 
-Repeat `--office-upstream` with separate files for up to four public offices.
-Each requires a distinct pinned key and HTTPS origin. Fixed routes may
+Repeat `--office-upstream` with separate files for up to four routes.
+Distinct offices require distinct pins and HTTPS origins. Different accounts
+using discovery may share the same canonical origin and pinned key with
+identical CA and proxy settings. Give each its own grants, settings and
+inventory. Enable `federate_presence` on at most one of these routes.
+A live directory stream cannot transport a different account's mail.
+See the [proposed federation policy](../architecture/shared-client-office-architecture.md#proposed-authorization-for-federated-delivery)
+for the longer-term alternative to account bridges. Fixed routes may
 publish the same local mailbox to several offices for one account. An import
 from any office is excluded from every enabled export of that mailbox in
 the custody transaction. Later activations exclude existing mail. Each
