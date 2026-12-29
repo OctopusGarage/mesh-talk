@@ -1606,6 +1606,15 @@ same run on a fresh scoped bridge measured 21 writes including the initial
 device index entry. Production billing, fan-out and reconnect traffic need
 separate observation.
 
+Count HTTP requests through the entire challenge and response, including
+identity verification. After the initial subscription, the negotiated
+foreground fixture completes directory, presence, read and deposit work
+with zero extra HTTP requests on an idle matching socket. An ordinary
+authenticated operation still uses two request frames including the challenge.
+Share the existing single in-flight slot and its deadline. Verify the
+inventory and broadcast paths independently of the phone. No additional
+connection, repeating task or persistent session cache is needed.
+
 On a [storage outage](network/post-office-federation.md#foreground-phone-notifications),
 reuse the existing listener or delivery deadline. Retain at most sixteen
 pause entries per browser runtime and one deadline per native pinned client.

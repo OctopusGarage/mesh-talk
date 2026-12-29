@@ -300,11 +300,7 @@ impl MailboxHttp {
         serde_json::from_slice(&data).map_err(|_| invalid("invalid office reply"))
     }
 
-    async fn verify_identity(&self) -> io::Result<()> {
-        let mut challenge = [0u8; 32];
-        OsRng.fill_bytes(&mut challenge);
-        let challenge = hex::encode(challenge);
-        let identity = self.post("identity", &json!({"client":challenge})).await?;
+    fn verify_identity(&self, challenge: &str, identity: &Value) -> io::Result<()> {
         let signature = identity["signature"]
             .as_str()
             .ok_or(invalid("missing office identity proof"))?;
@@ -323,6 +319,25 @@ impl MailboxHttp {
         action: &str,
         payload: &str,
     ) -> io::Result<Value> {
+        self.bridge_session_proof(device, account, mailbox, action, payload, async |_| {
+            Ok(None)
+        })
+        .await
+        .map(|(proof, _)| proof)
+    }
+
+    /// An existing authenticated inventory connection can return a fresh
+    /// office signature and one-use challenge together. None means no frame
+    /// was submitted. Never repeat an ambiguous request on another transport.
+    pub async fn bridge_session_proof(
+        &self,
+        device: &DeviceIdentity,
+        account: &str,
+        mailbox: &str,
+        action: &str,
+        payload: &str,
+        session: impl AsyncFnOnce(Value) -> io::Result<Option<Value>>,
+    ) -> io::Result<(Value, bool)> {
         self.proof(
             Signer {
                 device,
@@ -334,6 +349,7 @@ impl MailboxHttp {
             mailbox,
             action,
             payload,
+            session,
         )
         .await
     }
@@ -344,7 +360,8 @@ impl MailboxHttp {
         mailbox: &str,
         action: &str,
         payload: &str,
-    ) -> io::Result<Value> {
+        session: impl AsyncFnOnce(Value) -> io::Result<Option<Value>>,
+    ) -> io::Result<(Value, bool)> {
         let Signer {
             device,
             account,
@@ -354,13 +371,25 @@ impl MailboxHttp {
         } = signer;
         authorize()?;
         let device_key = hex::encode(device.public().ed25519_pub);
-        self.verify_identity().await?;
-        authorize()?;
+        self.check_available()?;
         let mut body = json!({"account":account,"device":device_key,"mailbox":mailbox});
         if let Some(cert) = certificate {
             body["certificate"] = json!(hex::encode(cert.signature));
         }
-        let challenge = self.post("challenge", &body).await?;
+        let mut client = [0u8; 32];
+        OsRng.fill_bytes(&mut client);
+        let client = hex::encode(client);
+        let mut request = body.clone();
+        request["client"] = json!(client);
+        let challenge = if let Some(reply) = session(request).await? {
+            self.verify_identity(&client, &reply)?;
+            reply
+        } else {
+            let identity = self.post("identity", &json!({"client":client})).await?;
+            self.verify_identity(&client, &identity)?;
+            authorize()?;
+            self.post("challenge", &body).await?
+        };
         authorize()?;
         let nonce = challenge["nonce"]
             .as_str()
@@ -381,7 +410,7 @@ impl MailboxHttp {
         };
         let signed = office_request_text(action, account, &device_key, mailbox, nonce, payload);
         body["signature"] = json!(hex::encode(device.sign(signed.as_bytes())));
-        Ok(body)
+        Ok((body, challenge["socketProof"] == 1))
     }
 
     pub fn verify_receipt(
@@ -539,7 +568,7 @@ impl<'a> DeviceMailbox<'a> {
         field: &str,
         value: Value,
     ) -> io::Result<Value> {
-        let mut body = self
+        let (mut body, _) = self
             .http
             .proof(
                 Signer {
@@ -552,6 +581,7 @@ impl<'a> DeviceMailbox<'a> {
                 &self.id,
                 action,
                 payload,
+                async |_| Ok(None),
             )
             .await?;
         body[field] = value;
@@ -611,7 +641,7 @@ impl<'a> DeviceMailbox<'a> {
 
     async fn event_proof(&self) -> io::Result<Value> {
         const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
-        let mut proof = self
+        let (mut proof, _) = self
             .http
             .proof(
                 Signer {
@@ -624,6 +654,7 @@ impl<'a> DeviceMailbox<'a> {
                 &self.id,
                 "events",
                 &hex::encode(Sha256::digest(SUBSCRIBE.as_bytes())),
+                async |_| Ok(None),
             )
             .await?;
         proof["packet"] = json!(SUBSCRIBE);

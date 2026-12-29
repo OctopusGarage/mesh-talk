@@ -46,13 +46,22 @@ pub(super) struct SocketRequest {
 // cannot send queued operations through its successor.
 #[derive(Default)]
 pub(super) struct AccountSocket {
-    active: watch::Sender<Option<mpsc::Sender<SocketRequest>>>,
+    active: watch::Sender<Option<Session>>,
+}
+
+#[derive(Clone)]
+struct Session {
+    sender: mpsc::Sender<SocketRequest>,
+    supports_proofs: bool,
 }
 
 impl AccountSocket {
-    pub(super) fn connect(&self) -> mpsc::Receiver<SocketRequest> {
+    pub(super) fn connect(&self, supports_proofs: bool) -> mpsc::Receiver<SocketRequest> {
         let (sender, receiver) = mpsc::channel(1);
-        self.active.send_replace(Some(sender));
+        self.active.send_replace(Some(Session {
+            sender,
+            supports_proofs,
+        }));
         receiver
     }
 
@@ -61,11 +70,31 @@ impl AccountSocket {
     }
 
     pub(super) async fn request(&self, action: &'static str, body: &Value) -> RequestResult {
-        let Some(sender) = self.active.borrow().clone() else {
+        self.dispatch(action, body, false).await
+    }
+
+    // Capabilities and the sender are selected atomically for one generation.
+    // An older office never sees an unsupported action after reconnection.
+    pub(super) async fn negotiated(
+        &self,
+        action: &'static str,
+        body: &Value,
+    ) -> io::Result<Option<Value>> {
+        self.dispatch(action, body, true)
+            .await?
+            .map(Reply::into_value)
+            .transpose()
+    }
+
+    async fn dispatch(&self, action: &'static str, body: &Value, extended: bool) -> RequestResult {
+        let Some(session) = self.active.borrow().clone() else {
             return Ok(None);
         };
+        if extended && !session.supports_proofs {
+            return Ok(None);
+        }
         let (reply, result) = oneshot::channel();
-        match sender.try_send(SocketRequest {
+        match session.sender.try_send(SocketRequest {
             action,
             body: body.clone(),
             reply,
@@ -179,11 +208,11 @@ mod tests {
         let body = json!({"after":0});
         assert!(matches!(dispatch.request("read", &body).await, Ok(None)));
 
-        let mut previous = dispatch.connect();
+        let mut previous = dispatch.connect(true);
         let (result, mut replacement) = tokio::join!(dispatch.request("read", &body), async {
             let held = previous.recv().await.expect("admitted read");
             dispatch.disconnect();
-            let replacement = dispatch.connect();
+            let replacement = dispatch.connect(false);
             drop(previous);
             drop(held);
             replacement
@@ -191,6 +220,13 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.kind()),
             Some(io::ErrorKind::ConnectionReset)
+        );
+        assert!(
+            dispatch
+                .negotiated("challenge", &body)
+                .await
+                .unwrap()
+                .is_none()
         );
         assert!(matches!(
             replacement.try_recv(),

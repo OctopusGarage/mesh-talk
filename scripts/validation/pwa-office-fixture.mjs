@@ -136,6 +136,8 @@ export async function prepareOffice(tls, listen) {
     presenceReplies: 0,
     broadcastUploads: 0,
     broadcastDownloads: 0,
+    socketBroadcastUploads: 0,
+    socketProofs: 0,
     viewerForwards: 0,
   };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
@@ -279,6 +281,10 @@ export async function prepareOffice(tls, listen) {
               mailbox: frame.body.mailbox,
               device: frame.body.device,
             };
+            if (frame.action === "presence-bridge") {
+              const packet = JSON.parse(frame.body.packet);
+              if (packet.broadcast === 1) pending.broadcast = packet.peers.length;
+            }
             if (
               frame.action === "presence-bridge" &&
               frame.body.packet === '{"discover":true}'
@@ -310,6 +316,13 @@ export async function prepareOffice(tls, listen) {
           ) {
             const reply = JSON.parse(data);
             if (reply.id === pending.id) {
+              if (reply.status === 200 && pending.action === "challenge")
+                endpoint.socketProofs++;
+              if (reply.status === 200 && pending.broadcast !== undefined) {
+                endpoint.socketBroadcastUploads += pending.broadcast;
+                endpoint.broadcastUploads += pending.broadcast;
+                endpoint.broadcastDownloads += reply.value.peers.length;
+              }
               endpoint.trackSocketReply?.({
                 ...pending,
                 connection,

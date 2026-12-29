@@ -65,6 +65,12 @@ async function readBody(request) {
 }
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+async function officeSignature(env, client) {
+  return nodeSignature(
+    await signingKey(env),
+    ["mesh-talk-public-office-identity-v1", client].join("\n"),
+  );
+}
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
 const actions = [
   "mobile",
@@ -171,10 +177,7 @@ export const office = {
     }
     if (action === "identity") {
       if (!validId(body?.client)) return response({}, 400, cors);
-      const signature = await nodeSignature(
-        await signingKey(env),
-        ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
-      );
+      const signature = await officeSignature(env, body.client);
       return Response.json(
         { signature, accountAccess: true },
         { headers: { ...cors, "Cache-Control": "no-store" } },
@@ -478,11 +481,16 @@ export function accountClass(Base, checks) {
       try {
         const { id, action, body } = JSON.parse(message);
         const inventory = tags.includes("inventory");
+        const challenge =
+          action === "challenge" && validId(body?.client) &&
+          (inventory || tags.includes("mail/" + body.mailbox));
         const lookup =
           inventory &&
           action === "presence-bridge" &&
-          body?.packet === '{"discover":true}' &&
-          body?.mailbox === control;
+          body?.mailbox === control &&
+          (body.packet === '{"discover":true}' ||
+            (tags.includes("directory-v3") && typeof body.packet === "string" &&
+              JSON.parse(body.packet)?.broadcast === 1));
         const mail =
           ["read", "deposit"].includes(action) &&
           (inventory
@@ -492,6 +500,7 @@ export function accountClass(Base, checks) {
           !Number.isSafeInteger(id) ||
           id < 1 ||
           !(
+            challenge ||
             lookup ||
             mail ||
             (checks.phoneSocketAction(action) &&
@@ -508,6 +517,8 @@ export function accountClass(Base, checks) {
         )
           return socket.close(1008, "Invalid scope");
         let [status, value] = await this.handle(action, body, inventory);
+        if (challenge && status === 200)
+          value.signature = await officeSignature(this.config, body.client);
         if (action === "live" && status === 202)
           [status, value] = await this.forwardLive(socket, body);
         await signReply(checks, this.config, action, body, status, value);
@@ -994,6 +1005,7 @@ export function accountClass(Base, checks) {
           200,
           {
             nonce,
+            socketProof: 1,
             directory: 1,
             ...(permitted && accountAccess() && writer === "AccountPhone" &&
               directAccounts(this.config).includes(b.account) ? { direct: 1 } : {}),

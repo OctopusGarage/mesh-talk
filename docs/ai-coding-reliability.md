@@ -3086,6 +3086,9 @@ writes. Test cold replacement between challenge and use, replay, rate
 exhaustion, and a working identity endpoint with unavailable storage. The
 [office regressions](../services/public-post-office/custody.test.mjs) cover
 idle signed reads and a second approved office during a storage outage.
+Count preparatory HTTP calls even with a healthy push subscription. Exercise
+an established socket with HTTP disabled, a stale identity reply, a scope
+mismatch and reconnection to a peer without the negotiated capability.
 
 The standalone phone PWA has no native profile IPC. Its local encrypted
 IndexedDB records belong to that installation. Compare a draft revision

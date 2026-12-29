@@ -383,6 +383,51 @@ test("phone metadata cannot cross socket scope or use a bridge", async () => {
   }
 });
 
+test("a socket challenge must stay in scope and prove the pinned key on every request", async (t) => {
+  const { webSocketMessage } = accountClass(class {}, checks).prototype;
+  const { attachOfficeSession, mailRequest } = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key: device };
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cd".repeat(28);
+  const scope = { account, device, mailbox };
+  const tags = ["account/" + account, "device/" + device, "phone", "mail/" + mailbox];
+  for (const change of [{ account: device }, { device: account }, { mailbox: account }, { client: "" }]) {
+    let closed, dispatched = false;
+    await webSocketMessage.call({
+      config: { ACCOUNT_KEYS: [account, device].join(",") },
+      busy: new Set(), ctx: { getTags: () => tags },
+      handle() { dispatched = true; },
+    }, { close(code) { closed = code; } }, JSON.stringify({
+      id: 1, action: "challenge", body: { ...scope, client: account, ...change },
+    }));
+    assert.equal(closed, 1008);
+    assert.equal(dispatched, false);
+  }
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  t.mock.method(globalThis, "fetch", async () => assert.fail("no fallback after a sent frame"));
+  const calls = [];
+  let previous;
+  const receive = attachOfficeSession(route, { ...scope, socketProof: 1 }, {
+    readyState: 1,
+    send(data) {
+      const { id, action, body } = JSON.parse(data);
+      calls.push(action);
+      if (action === "read") return receive(JSON.stringify({ id, status: 200, value: { items: [], more: false } }));
+      crypto.subtle.sign("Ed25519", signing.privateKey, text("mesh-talk-public-office-identity-v1\n" + body.client))
+        .then(bytes => {
+          previous ??= hex(new Uint8Array(bytes));
+          receive(JSON.stringify({ id, status: 200, value: { signature: previous, nonce: "cd".repeat(32) } }));
+        });
+    },
+  }, lifetime.signal, () => lifetime.abort());
+  const read = () => mailRequest(route, { signing }, account, mailbox, "read", 0);
+  assert.deepEqual(await read(), { items: [], more: false });
+  await assert.rejects(read(), /identity changed/);
+  assert.deepEqual(calls, ["challenge", "read", "challenge"]);
+});
+
 test("phone socket capability preserves HTTPS fallback and the caller deadline", async (t) => {
   const { attachOfficeSession, mailRequest } =
     await import("../../packages/web-protocol/office-request.js");
@@ -2136,9 +2181,7 @@ test("custody survives process replacement, retries and account revocation", asy
       try {
         listing = await query(sessionOffice);
         assert.deepEqual(listing, snapshot);
-        assert.ok(
-          !calls.slice(before).includes("office.test/v1/presence-bridge"),
-        );
+        assert.equal(calls.length, before, "inventory and its fresh proof reuse the authorized socket");
         inventory.removeEventListener("message", receiveInventory);
         let id = 1;
         async function socketRequest(action, body, status) {
@@ -3285,24 +3328,20 @@ test("custody survives process replacement, retries and account revocation", asy
           ),
         ),
       );
-      // Drive the same client request path as the foreground PWA. HTTPS
-      // remains available for discovery and nonces only during this exchange.
+      // Exercise the foreground PWA path, including the pin and the nonce.
       const { attachOfficeSession } =
         await import("../../packages/web-protocol/office-request.js");
       const controller = new AbortController();
       const onReply = attachOfficeSession(
         remote,
-        { account: owner, device: pub, mailbox },
+        { account: owner, device: pub, mailbox, socketProof: 1 },
         live,
         controller.signal,
         () => controller.abort(),
       );
       const deliver = ({ data }) => onReply(data);
       live.addEventListener("message", deliver);
-      globalThis.fetch = async (url, init) => {
-        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
-        return runtime.dispatchFetch(url.href, init);
-      };
+      globalThis.fetch = async () => assert.fail("an idle negotiated session needs no HTTPS preflight");
       try {
         const reader = { signing: device };
         const exchange = (action, packet) => mailRequest(

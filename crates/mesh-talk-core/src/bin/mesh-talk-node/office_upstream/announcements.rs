@@ -123,7 +123,15 @@ impl AccountUpstream {
             .await?;
         self.check_account()?;
         body["packet"] = json!(packet);
-        let response = self.remote.http.post("presence-bridge", &body).await?;
+        let response = match self
+            .remote
+            .account_socket
+            .negotiated("presence-bridge", &body)
+            .await?
+        {
+            Some(reply) => reply,
+            None => self.remote.http.post("presence-bridge", &body).await?,
+        };
         self.check_account()?;
         Ok(response)
     }

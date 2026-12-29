@@ -699,6 +699,8 @@ fixture: try {
           1,
           "An import must not be echoed",
         );
+        assert.equal(endpoint.socketBroadcastUploads, 1, "Publication reuses the inventory socket");
+        assert.ok(endpoint.socketProofs > 0, "A negotiated connection returns fresh office proofs");
         console.log(
           "Two pinned offices exchanged a public lease before the first lookup. No viewer grant or forwarding.",
         );
@@ -1130,6 +1132,11 @@ fixture: try {
         ),
       "Second mailbox deposits on the existing account session",
     );
+    if (!nativePublic) {
+      assert.ok(socketReplies.some(reply => reply.connection === connected.connection &&
+        reply.action === "challenge" && reply.mailbox === otherMailbox && reply.status === 200),
+        "Mailbox proof travels on the authenticated connection");
+    }
     assert.ok(
       (await read(call, 0, otherMailbox, phone)).items.some(
         (item) => item.id === secondSocketDeposit,

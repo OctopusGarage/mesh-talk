@@ -359,13 +359,13 @@ impl AccountUpstream {
             .directory
             .as_ref()
             .map(|_| if self.federation.is_some() { 3 } else { 2 });
-        let socket = tokio::select! {
+        let (socket, supports_proofs) = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
             socket = self.remote.subscribe(&self.control, true, version) => socket?,
         };
         let mut socket = MailSocket::new(socket);
-        let mut requests = self.remote.account_socket.connect();
+        let mut requests = self.remote.account_socket.connect(supports_proofs);
         let notice = |message: &str| wake.note(message);
         *delay = Duration::from_secs(1);
         wake.link(true);

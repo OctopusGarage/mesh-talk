@@ -20,6 +20,9 @@ in the active account writer. This bounds idle storage writes and requires
 fresh proof after a lost exchange. A storage outage pauses only the affected
 pinned endpoint. Select another approved route without transferring a
 pending receipt or inferring authorization from a working identity endpoint.
+On negotiated connections, carry a fresh office signature and nonce together
+over the existing socket. Repeated authenticated reads and announcements
+otherwise incur new HTTP requests even when push is healthy.
 See [phone notifications and office admission](network/post-office-federation.md#foreground-phone-notifications).
 
 ## Separate live handoff from authorized repair

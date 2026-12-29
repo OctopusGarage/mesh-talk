@@ -64,18 +64,19 @@ export function attachOfficeSession(
   }
   const send = (route, action, body, listen, deadline = route.signal) => {
     const phone = phoneMetadata(action);
+    const challenge = action === "challenge" && proof.socketProof === 1;
     if (
       pending ||
       signal.aborted ||
       socket.readyState !== 1 ||
-      (route.signal && !phone) ||
+      (route.signal && !phone && !challenge) ||
       route.lifetimeSignal !== office.lifetimeSignal ||
       route.url !== office.url ||
       body.account !== proof.account ||
       body.device !== proof.device ||
-      (proof.mailbox === "4d544633" + "00".repeat(28)
+      (!challenge && (proof.mailbox === "4d544633" + "00".repeat(28)
         ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
-        : !phone && action !== "read" && action !== "deposit" && action !== "live") ||
+        : !phone && action !== "read" && action !== "deposit" && action !== "live")) ||
       !boxes.includes(body.mailbox)
     )
       return;
@@ -208,13 +209,17 @@ export function attachOfficeSession(
   };
 }
 
-async function request(office, action, body, phoneSocket = false) {
+function requestRoute(office) {
   office.lifetimeSignal?.throwIfAborted();
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
   office.beforeRequest?.();
   if (officeRetryDelay(office)) throw new OfficeUnavailable(url.origin);
+  return url;
+}
+async function request(office, action, body, phoneSocket = false) {
+  const url = requestRoute(office);
   const exchange =
     phoneSocket || action === "read" || action === "deposit" || action === "presence-bridge"
       ? sessions.get(office.key)?.send(office, action, body)
@@ -241,6 +246,9 @@ async function request(office, action, body, phoneSocket = false) {
     }));
   if (!exchange) recordUnavailable(office, response);
   if (action === "identity") return identityReply(response);
+  return officeResult(response);
+}
+function officeResult(response) {
   if (!response.ok)
     throw Object.assign(
       Error(
@@ -255,9 +263,11 @@ async function request(office, action, body, phoneSocket = false) {
 export async function checkOffice(office) {
   const key = unhex(office.key, 32);
   const client = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const { signature, accountAccess } = await request(office, "identity", {
-    client,
-  });
+  const { signature, accountAccess } = await request(office, "identity", { client });
+  await verifyOffice(key, client, signature);
+  return accountAccess === true;
+}
+async function verifyOffice(key, client, signature) {
   if (
     !(await verify(
       key,
@@ -266,7 +276,20 @@ export async function checkOffice(office) {
     ))
   )
     throw Error("Post-office identity changed");
-  return accountAccess === true;
+}
+async function socketChallenge(office, context, action) {
+  const session = sessions.get(office.key);
+  if (!session || office.probe || !(phoneMetadata(action) || action === "read" ||
+      action === "deposit" || action === "presence-bridge")) return;
+  requestRoute(office);
+  const client = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const pending = session.send(office, "challenge", { ...context, client });
+  if (!pending) return;
+  // Only an unsent frame can fall back to HTTPS. A rejected or lost reply
+  // ends the exchange without submitting the protected operation.
+  const reply = await officeResult(await pending);
+  await verifyOffice(unhex(office.key, 32), client, reply.signature);
+  return reply;
 }
 export async function mailProof(
   office,
@@ -278,8 +301,6 @@ export async function mailProof(
   capabilities,
 ) {
   if (office.admit) await office.admit();
-  const supportsAccounts = await checkOffice(office);
-  if (office.accountOnly && !supportsAccounts) return;
   const pub = hex(
     new Uint8Array(
       await crypto.subtle.exportKey("raw", device.signing.publicKey),
@@ -289,8 +310,11 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxPush, inboxFrame, live, watch, phoneSocket } =
-    await request(office, "challenge", context);
+  const attached = await socketChallenge(office, context, action);
+  const supportsAccounts = !!attached || await checkOffice(office);
+  if (office.accountOnly && !supportsAccounts) return;
+  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxPush, inboxFrame, live, watch, phoneSocket, socketProof } =
+    attached ?? await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (office.transitOnly && (action !== "directory" || transit !== 1 || accountAccess !== true))
     throw Error("Transit unavailable");
@@ -385,6 +409,8 @@ export async function mailProof(
         : { after: value }),
   };
   if (watchFrame) Object.defineProperty(proof, "watchFrame", { value: watchFrame });
+  if (socketProof === 1 && (action === "events" || action === "presence-bridge"))
+    Object.defineProperty(proof, "socketProof", { value: 1 });
   return proof;
 }
 export async function mailRequest(

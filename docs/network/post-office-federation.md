@@ -1569,6 +1569,23 @@ account, device and subscribed mailbox. A bridge has no such access. Use
 HTTPS when the socket is unavailable, busy or outside scope. Preserve the
 caller deadline and never resend an in-flight request on a lost reply.
 
+When the subscription challenge advertises `socketProof: 1`, the session
+can carry a `challenge` frame with the same account, device, mailbox and
+optional certificate, plus a fresh 32-byte hex `client`. Verify the returned
+`signature` using the existing office identity check on that client value
+before signing with the returned nonce. The frame spends the same rate
+budget and the protected operation still requires its own proof. Pin the
+capability to the connection that negotiated it. Initial contact, a legacy
+connection or an unmatched phone scope uses the HTTPS identity check before
+sending any scope to that endpoint.
+
+The phone must already have that mailbox on its session. An authenticated
+inventory connection can also request challenges in its authorized account
+partition. A negotiated `directory-v3` inventory session can transfer signed
+broadcast pages through `presence-bridge` on its control mailbox. Recheck
+the pinned publisher, account and current grant for every exchange. A stale
+signature, rejected scope or lost frame ends the attempt.
+
 When the challenge advertises `live: 1`, the shared client adapter can use
 `liveRequest` on a phone socket. Both devices must already share an authorized
 account, mailbox and fresh 32-byte visit ID. First register a receiver for the

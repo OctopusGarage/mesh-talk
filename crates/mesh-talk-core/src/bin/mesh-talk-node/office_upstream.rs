@@ -291,13 +291,31 @@ impl OfficeConnector {
 
 impl Remote {
     async fn proof(&self, mailbox: &str, action: &str, payload: &str) -> io::Result<Value> {
+        self.session_proof(mailbox, action, payload)
+            .await
+            .map(|(proof, _)| proof)
+    }
+
+    async fn session_proof(
+        &self,
+        mailbox: &str,
+        action: &str,
+        payload: &str,
+    ) -> io::Result<(Value, bool)> {
         if let Some(next) = &self.admission {
             let mut next = next.lock().await;
             sleep_until(*next).await;
             *next = Instant::now() + Duration::from_millis(1100);
         }
         self.http
-            .bridge_proof(&self.device, &self.account, mailbox, action, payload)
+            .bridge_session_proof(
+                &self.device,
+                &self.account,
+                mailbox,
+                action,
+                payload,
+                async |body| self.account_socket.negotiated("challenge", &body).await,
+            )
             .await
     }
 
@@ -306,9 +324,11 @@ impl Remote {
         mailbox: &str,
         directional: bool,
         directory: Option<u8>,
-    ) -> io::Result<Socket> {
+    ) -> io::Result<(Socket, bool)> {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
-        let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
+        let (mut body, supports_proofs) = self
+            .session_proof(mailbox, "presence-bridge", &payload)
+            .await?;
         body["packet"] = json!(SUBSCRIBE);
         if directional {
             body["directional"] = json!(true);
@@ -316,7 +336,7 @@ impl Remote {
         if let Some(version) = directory {
             body["directoryHints"] = json!(version);
         }
-        self.http.bridge_socket(&body).await
+        Ok((self.http.bridge_socket(&body).await?, supports_proofs))
     }
 
     async fn signed_request(
@@ -720,7 +740,7 @@ impl OfficeUpstream {
             result = self.remote.subscribe(&self.mailbox, self.gate.is_some(), None) => result,
         };
         let mut socket = match subscription {
-            Ok(socket) => Some(MailSocket::new(socket)),
+            Ok((socket, _)) => Some(MailSocket::new(socket)),
             Err(error)
                 if matches!(
                     error.kind(),
