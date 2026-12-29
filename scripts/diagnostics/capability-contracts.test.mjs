@@ -223,8 +223,13 @@ test("session capability retains executable generation and retirement obligation
       "src-tauri/src/commands.rs",
     ],
     [
-      "Signed account nicknames project into persisted desktop and frontend state only for the current installed session; old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
-      "runtime_bootstrap::tests::signed_account_nickname_persists_emits_and_rejects_retired_owner",
+      "Signed account nicknames project into persisted desktop and frontend state only for the current installed session. Only a periodic repair with aligned runtime and session names may skip the unchanged profile body. A racing commit remains pending for full verification. Old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
+      [
+        "runtime_bootstrap::tests::signed_account_nickname_persists_emits_and_rejects_retired_owner",
+        "runtime_bootstrap::tests::profile_repair_leaves_a_racing_commit_for_full_verification",
+        "runtime_bootstrap::tests::legacy_bound_linked_account_without_card_recovers_its_existing_nickname",
+        "runtime_bootstrap::tests::adopted_profile_binding_cannot_publish_the_joining_local_nickname",
+      ],
       "src-tauri/src/runtime_bootstrap.rs",
     ],
     [
