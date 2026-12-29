@@ -228,6 +228,15 @@ is part of the publication. Only the history owner may advance DM ranks.
 See the [relay contract](network-design-reference.md).
 See [scheduled work](architecture/scheduled-work.md).
 
+## Read saved group parents in bounded pages
+
+Use the event log to reconstruct the exact ancestor set for saved group
+operations. Share retirement checks only inside a guarded page, including
+when a chain reveals one key at a time. Each operation validates its own
+frontier, including the extra recall target. Recovery rebuilds the cut
+after preflight releases the log. See the
+[page limits](performance-requirements.md).
+
 ## Scope repeated authorization work to the current step
 
 Read immutable event permissions together for a bounded run of content

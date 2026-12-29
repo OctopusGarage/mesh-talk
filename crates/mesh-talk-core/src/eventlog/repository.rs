@@ -578,6 +578,69 @@ impl EventRepository {
         upload: Option<&network::NetworkView>,
         check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
     ) -> Result<Option<Event>, LogError> {
+        self.get_with_header_on(
+            c,
+            id,
+            |row| {
+                if let Some(view) = upload {
+                    // Keep retirement validation inside this active MAIN row. A
+                    // scratch selection alone cannot establish the body's scope.
+                    if ConversationId::new(blob(row, 1)?) != view.binding.conversation {
+                        return Err(corrupt("selected upload conversation differs"));
+                    }
+                    self.validate_committed_view_on(c, view, None)?;
+                    read_header(row)
+                } else {
+                    self.visible_header_on(c, row)
+                }
+            },
+            check,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn scope_query_count(&self) -> usize {
+        self.scope_queries
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn read_parent_page(
+        &self,
+        walk: &mut super::persist::ParentWalk,
+        #[cfg(test)] check_read: impl Fn(&EventId) -> Result<(), LogError>,
+    ) -> Result<(), LogError> {
+        self.database.read(|c| {
+            // Only this connection guard excludes local retirement. Resolve
+            // the actual scope before decoding each row, including a foreign
+            // parent that can itself be retiring. Never reuse a body proof.
+            let mut active = None;
+            walk.read_page(|id| {
+                #[cfg(test)]
+                check_read(id)?;
+                self.get_with_header_on(
+                    c,
+                    id,
+                    |row| {
+                        let actual = ConversationId::new(blob(row, 1)?);
+                        if active != Some(actual) {
+                            self.require_active_on(c, &actual)?;
+                            active = Some(actual);
+                        }
+                        read_header(row)
+                    },
+                    |_| Ok(()),
+                )
+            })
+        })
+    }
+
+    fn get_with_header_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        visible_header: impl FnOnce(&Row<'_>) -> Result<EventHeader, LogError>,
+        check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
+    ) -> Result<Option<Event>, LogError> {
         // End both SQL result lifetimes before deserializing. During the BLOB
         // copy SQLite and Rust each own encoded bytes; during decode only Rust
         // owns them. This keeps the documented three-copy estimate meaningful.
@@ -590,17 +653,7 @@ impl EventRepository {
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
-            let header = if let Some(view) = upload {
-                // Keep retirement validation inside this active MAIN row. A
-                // scratch selection alone cannot establish the body's scope.
-                if ConversationId::new(blob(row, 1)?) != view.binding.conversation {
-                    return Err(corrupt("selected upload conversation differs"));
-                }
-                self.validate_committed_view_on(c, view, None)?;
-                read_header(row)?
-            } else {
-                self.visible_header_on(c, row)?
-            };
+            let header = visible_header(row)?;
             if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }

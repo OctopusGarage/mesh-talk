@@ -4053,6 +4053,14 @@ instead of discarding it and reopening its signed event; the warm terminal
 recipient regression counts real consent signature calls across repeated queue
 reconstruction. [Delivery-store controls](../crates/mesh-talk-core/src/node/delivery_store_tests.rs)
 cover identical, conflicting, forged, reopened and erased reservations.
+When the next key comes from a verified body, a fixed batch of known keys
+alone leaves a linear chain at one query for scope per event. Let the retained
+event owner discover keys inside a bounded page. Check the actual conversation
+on each row, renew visibility on each guard and verify every body. Keep
+preflight and journal recovery independent. Exercise a long chain with
+overlapping roots, an excluded effect, a failed middle read and retirement in
+`causal_parents_page_a_chain_and_reject_stale_or_incomplete_views`.
+
 Hot point reads should reuse bounded compiled statements without retaining
 results or weakening source checks. The [event repository regressions](../crates/mesh-talk-core/src/eventlog/repository/tests.rs)
 count actual VM executions for repeated hit/miss reads and keep domain binding,

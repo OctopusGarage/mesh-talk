@@ -104,6 +104,17 @@ not regain a spent live admission. Test repeated local contention through
 the ceiling, a route change and progress. Include waits that defer before
 socket allocation when evaluating useful progress.
 
+For group operation preflight and journal recovery, reconstruct the saved
+causal cut only when validating that operation. Fetch each distinct ancestor
+once per validation. The indexed reader shares one retirement lookup within a
+same-conversation page of at most 16 verified events. End the page after
+ciphertext and parent IDs reach 256 KiB, allowing the last body to cross
+the threshold. Check 33 small events in three guards and three scope queries,
+plus an empty cut with zero guards, in
+`causal_parents_page_a_chain_and_reject_stale_or_incomplete_views`.
+The projection still retains the exact ancestor set for this operation.
+No idle scan, persisted cache or extra retry is needed.
+
 For settled group operation publication, take one guard for the paired
 source revisions. For committed files in the existing 16-result limit,
 use one additional guard per owner for headers, suppression and recalls.

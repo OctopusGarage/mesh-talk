@@ -8,7 +8,7 @@
 
 use super::{OperationReference, RequestRecord, invalid};
 use crate::{
-    eventlog::{Event, EventId, LogError, persist::PersistentEventLog},
+    eventlog::{Event, LogError, persist::PersistentEventLog},
     identity::device::PublicIdentity,
     node::{
         AccountGroupRole, MessageDestination, Node,
@@ -18,7 +18,7 @@ use crate::{
         recall::RecallMark,
     },
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn validate_bound(
     operation: &OperationReference,
@@ -96,29 +96,12 @@ pub(super) fn validate_parent_view(
     log: &PersistentEventLog,
 ) -> Result<Vec<PublicIdentity>, LogError> {
     validate_bound(operation, request, input, witness, event, recall)?;
-    let mut ancestors: HashMap<EventId, Event> = HashMap::new();
-    let mut parent_ids = HashSet::new();
-    let mut pending = witness.parents.clone();
-    while let Some(id) = pending.pop() {
-        if ancestors.contains_key(&id) {
-            continue;
-        }
-        let parent = log
-            .get(&id)?
-            .ok_or_else(|| invalid("message action causal parent missing"))?;
-        if parent.conversation_id != operation.group || parent.id == event.id {
-            return Err(invalid("invalid message action causal parent"));
-        }
-        pending.extend(
-            parent
-                .parents
-                .iter()
-                .copied()
-                .filter(|id| parent_ids.insert(*id)),
-        );
-        ancestors.insert(id, parent);
-    }
-    let events: Vec<_> = ancestors.values().collect();
+    let cut = log.collect_causal_parents(
+        operation.group,
+        &witness.parents,
+        std::slice::from_ref(event),
+    )?;
+    let events: Vec<_> = cut.events.values().collect();
     let view = View::new(&events);
     let projection = view.membership(operation.group);
     let mut source = Node::public_account_group_source(
@@ -152,7 +135,7 @@ pub(super) fn validate_parent_view(
         return Err(invalid("message action recipients changed"));
     }
     if let Some(target) = &witness.target
-        && ancestors.get(&target.original.id) != Some(&target.original)
+        && cut.events.get(&target.original.id) != Some(&target.original)
     {
         return Err(invalid("recall target missing from saved causal view"));
     }
@@ -167,13 +150,10 @@ pub(super) fn validate_parent_view(
         .map(|parent| parent.seq)
         .max()
         .unwrap_or(0);
-    let mut heads: Vec<_> = ancestors
-        .keys()
-        .copied()
-        .filter(|id| !parent_ids.contains(id))
-        .collect();
+    let mut heads = cut.heads;
     if let MessageActionInput::ExtendedRecall { target, rule } = input {
-        if !ancestors
+        if !cut
+            .events
             .get(target)
             .is_some_and(|message| message.parents.contains(rule))
             || crate::node::group_metadata::saved_recall_grant(&view, *target) != Some(*rule)
@@ -181,9 +161,9 @@ pub(super) fn validate_parent_view(
             return Err(invalid("invalid saved group recall grant"));
         }
         heads.push(*target);
+        heads.sort();
+        heads.dedup();
     }
-    heads.sort();
-    heads.dedup();
     if heads != witness.parents
         || max_clock.checked_add(1) != Some(event.lamport)
         || max_seq.checked_add(1) != Some(event.seq)
@@ -196,6 +176,7 @@ pub(super) fn validate_parent_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eventlog::EventId;
     use crate::{
         channel::ChannelMeta,
         discovery::Announce,
