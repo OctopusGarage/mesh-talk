@@ -880,7 +880,7 @@ export async function deliverPending(
             () => {},
           );
           receipt = await mailRequest(
-            office,
+            { ...office, recipient: peer },
             device,
             hex(binding.certificate.account_ed25519_pub),
             hex(box.id),
@@ -1397,7 +1397,7 @@ export async function replies(
             if (!receipt) return;
             const wire = unhex(receipt, receipt.length / 2);
             await mailRequest(
-              readOffice,
+              { ...readOffice, recipient: peer },
               device,
               hex(binding.certificate.account_ed25519_pub),
               hex(box.id),

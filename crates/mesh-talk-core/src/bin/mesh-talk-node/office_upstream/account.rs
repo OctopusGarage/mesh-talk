@@ -94,6 +94,7 @@ struct Route {
     pending: Work,
     transfer: Option<Arc<OfficeUpstream>>,
     armed: bool,
+    urgent: bool,
     stamp: Option<MailboxWatchToken>,
     retry: Instant,
 }
@@ -506,6 +507,7 @@ impl AccountUpstream {
                 pending: Work::all(self.publish),
                 transfer: None,
                 armed: self.gate.is_none(),
+                urgent: false,
                 stamp: None,
                 retry: Instant::now(),
             });
@@ -540,6 +542,8 @@ impl AccountUpstream {
             if let Some(route) = routes.get_mut(stamp.conversation.as_bytes())
                 && route.stamp.as_ref() != Some(&stamp)
             {
+                // The first snapshot is already covered by inventory.
+                route.urgent |= route.stamp.is_some();
                 route.stamp = Some(stamp);
                 route.pending.outbound = true;
             }
@@ -616,6 +620,7 @@ impl AccountUpstream {
         let mut denials = self.office.subscribe_denials();
         let mut routes = BTreeMap::<Mailbox, Route>::new();
         let mut previous = CONTROL;
+        let mut priority = Priority::default();
         let mut reconcile = true;
         let mut refresh = true;
         let mut refresh_at = Instant::now();
@@ -641,6 +646,7 @@ impl AccountUpstream {
             }
             for (id, hint) in hints.routes {
                 if let Some(route) = routes.get_mut(&id) {
+                    route.urgent |= hint.inbound && route.armed;
                     route.pending.inbound |= hint.inbound && route.armed;
                     route.pending.presence |= hint.presence;
                 } else {
@@ -677,8 +683,7 @@ impl AccountUpstream {
                     observe_at = Instant::now() + RETRY;
                 }
             }
-            if ready && let Some((id, route)) = next_route(&mut routes, previous, now) {
-                previous = id;
+            if ready && let Some((id, route)) = priority.select(&mut routes, &mut previous, now) {
                 if let Err(error) = self.transfer(id, route, stop).await {
                     if error.kind() == io::ErrorKind::PermissionDenied {
                         // Recheck account authority and retire denied mailbox work.
@@ -738,23 +743,98 @@ impl AccountUpstream {
     }
 }
 
-fn next_route(
-    routes: &mut BTreeMap<Mailbox, Route>,
-    previous: Mailbox,
-    now: Instant,
-) -> Option<(Mailbox, &mut Route)> {
-    let ready = |route: &Route| route.pending.any() && route.retry <= now;
-    let id = *routes
-        .range((Excluded(previous), Unbounded))
-        .chain(routes.range(..=previous))
-        .find(|(_, route)| ready(route))?
-        .0;
-    routes.get_mut(&id).map(|route| (id, route))
+// Alternate a live mailbox hint with the ordinary circular scan. Advancing
+// the same cursor for both would let a hot mailbox skip quiet routes forever.
+#[derive(Default)]
+struct Priority {
+    previous: Option<Mailbox>,
+    yield_to_scan: bool,
+}
+
+impl Priority {
+    fn select<'a>(
+        &mut self,
+        routes: &'a mut BTreeMap<Mailbox, Route>,
+        previous: &mut Mailbox,
+        now: Instant,
+    ) -> Option<(Mailbox, &'a mut Route)> {
+        let choose = |cursor: Mailbox, live: bool| {
+            routes
+                .range((Excluded(cursor), Unbounded))
+                .chain(routes.range(..=cursor))
+                .find(|(_, route)| {
+                    (!live || route.urgent) && route.pending.any() && route.retry <= now
+                })
+                .map(|(id, _)| *id)
+        };
+        let urgent = (!self.yield_to_scan)
+            .then(|| choose(self.previous.unwrap_or(CONTROL), true))
+            .flatten();
+        self.yield_to_scan = urgent.is_some();
+        let id = if let Some(id) = urgent {
+            self.previous = Some(id);
+            id
+        } else {
+            *previous = choose(*previous, false)?;
+            *previous
+        };
+        let route = routes.get_mut(&id)?;
+        route.urgent = false;
+        Some((id, route))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_mail_preempts_history_without_moving_the_fair_cursor_or_bypassing_retry() {
+        let mut routes = BTreeMap::new();
+        let now = Instant::now();
+        for n in 1..=64 {
+            routes.insert(
+                [n; 32],
+                Route {
+                    pending: Work::all(true),
+                    transfer: None,
+                    armed: true,
+                    urgent: false,
+                    stamp: None,
+                    retry: now,
+                },
+            );
+        }
+        let mut priority = Priority::default();
+        let mut cursor = [0; 32];
+        let last = [64; 32];
+        for i in 1..=63 {
+            routes.get_mut(&last).unwrap().urgent = true;
+            assert_eq!(
+                priority.select(&mut routes, &mut cursor, now).unwrap().0,
+                last
+            );
+            assert_eq!(
+                priority.select(&mut routes, &mut cursor, now).unwrap().0,
+                [i; 32]
+            );
+        }
+        let hot = routes.get_mut(&last).unwrap();
+        hot.urgent = true;
+        hot.retry = now + RETRY;
+        assert_eq!(
+            priority.select(&mut routes, &mut cursor, now).unwrap().0,
+            [1; 32]
+        );
+        for route in routes.values_mut() {
+            route.pending = Work::default();
+        }
+        assert!(
+            priority
+                .select(&mut routes, &mut cursor, now + RETRY)
+                .is_none()
+        );
+    }
 
     #[test]
     fn repeated_blocked_upgrades_leave_https_mailbox_work_eligible() {

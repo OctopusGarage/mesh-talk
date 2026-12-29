@@ -13,6 +13,27 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio::net::TcpListener;
 
+#[test]
+fn desktop_office_settings_are_optional_bounded_and_never_follow_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("desktop-offices.json");
+    let load = || super::public_mailbox::local_settings(dir.path());
+    assert!(load().is_none());
+    std::fs::write(&config, vec![b' '; 65537]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, [0xff]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, "[]").unwrap();
+    assert_eq!(load().as_deref(), Some("[]"));
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("other");
+        std::fs::rename(&config, &target).unwrap();
+        std::os::unix::fs::symlink(target, config).unwrap();
+        assert!(load().is_none());
+    }
+}
+
 // Live positive observers may wait for a bounded projection, but storage and
 // authorization failures must remain fatal. Empty ready history stays distinct.
 fn ready_history(result: Result<Vec<HistoryEntry>, NodeError>) -> Option<Vec<HistoryEntry>> {

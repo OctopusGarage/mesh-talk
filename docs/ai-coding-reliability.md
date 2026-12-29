@@ -1073,6 +1073,14 @@ with translated flows and return packets on both sides. A route in the client
 and a listening TURN process do not prove that an internal bridge passes
 traffic. Compare the zero-flow direct attempt with the relay-only call.
 
+### Share a writer between live mail and catch-up
+
+A changed mailbox can preempt a backlog only if the next ordinary turn
+retains its independent scan position. Respect retry deadlines in both
+lanes. Commit a paced export before yielding. Exercise sustained changes
+at one hot mailbox while all other mailboxes remain pending in
+`new_mail_preempts_history_without_moving_the_fair_cursor_or_bypassing_retry`.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

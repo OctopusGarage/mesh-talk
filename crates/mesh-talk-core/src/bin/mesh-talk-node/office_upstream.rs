@@ -625,7 +625,8 @@ impl OfficeUpstream {
         .await
         .map_err(io::Error::other)?
         .map_err(io::Error::other)?;
-        for item in page.items {
+        let mut items = page.items.into_iter();
+        while let Some(item) = items.next() {
             if *stop.borrow() {
                 return Ok(false);
             }
@@ -656,6 +657,11 @@ impl OfficeUpstream {
             .await
             .map_err(io::Error::other)??;
             cursor = next;
+            // A shared writer must return to pending live mail after one
+            // paced upload. Never yield before committing the export cursor.
+            if !excluded && self.remote.admission.is_some() && items.len() > 0 {
+                return Ok(true);
+            }
         }
         Ok(page.more)
     }

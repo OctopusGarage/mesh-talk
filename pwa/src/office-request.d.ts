@@ -4,6 +4,7 @@ export interface Office {
   key: string;
   url: string;
   presence?: boolean;
+  recipient?: import("./message.js").Peer;
   availabilityOnly?: true;
   participantOnly?: true;
   notesOnly?: true;

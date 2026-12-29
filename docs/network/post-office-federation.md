@@ -831,7 +831,39 @@ An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
 revocation. Removing an account rule does not revoke individual credentials.
 
+### Address mail within one public office
+
+On the Worker or Node host, `DIRECT_ACCOUNTS` is an optional comma-separated
+list of two to eight distinct lowercase account signing keys. Keep it separate
+from transit principals. Each entry admits an account partition. Grant account
+access separately to both sides. Removing a direct entry also removes admission
+if the account has no independent entry in `ACCOUNT_KEYS`. Keep the direct
+list in the operator's deployment configuration across upgrades.
+
+A certified sender checks the challenge for `direct: 1` and signs
+`direct-v1:<account fingerprint><device signing key>:<envelope digest>`
+using 32, 64 and 64 lowercase hex characters respectively. This exposes
+destination routing metadata to the office. Use the original proof on older
+hosts. Preserve legacy clients, explicit mailbox grants and relay permissions.
+An authorized deposit keeps the sender's original custody record. The office
+can place the same ciphertext in the destination partition under its own
+current permission, revocation, quota and expiry checks. Copies cannot
+delegate account access or recursively forward. Repeated deposits reuse the
+event ID and the earlier deadline. A source receipt alone cannot establish
+that the second copy exists. Only a recipient confirmation proves delivery.
+
 ### Connect a signed-in desktop to a public mailbox
+
+For persistent per-installation settings use a regular `desktop-offices.json`
+file beside the desktop's `accounts` directory. Restrict writes to the owner.
+The environment setting below takes precedence. The file is optional and
+invalid files leave the desktop usable. Restart to apply a change.
+An optional `peer_accounts` array names up to twelve verified account
+fingerprints. At startup the profile's signed device bindings can fill
+remaining peer slots after explicit pins. An optional `prefer_direct: true`
+allows an approved public transfer alongside a LAN candidate in the existing
+custody race. Use the same account grants and device pins for either desktop
+or phone correspondents.
 
 Before starting the desktop, set `MESH_TALK_DESKTOP_OFFICES` to a JSON array
 of one to four routes, at most 64 KiB in total. Each route is an object.

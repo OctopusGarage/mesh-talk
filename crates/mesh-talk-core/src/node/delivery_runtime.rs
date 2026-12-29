@@ -2556,16 +2556,28 @@ impl Node {
             }
             self.record_relay_attempt_result(&po.public, result.as_ref().copied())
         });
-        if race_custody(attempts, origin, origin_cost).await {
-            return true;
-        }
-        if self.public_mailbox.get().is_some()
-            && let Ok(Some(_expiry)) = tokio::time::timeout(
-                super::route_timing::MAX_CONTROL_DEADLINE,
-                self.deposit_public_mail(destination),
-            )
-            .await
-        {
+        let public = async {
+            self.public_mailbox.get().is_some()
+                && matches!(
+                    tokio::time::timeout(
+                        super::route_timing::MAX_CONTROL_DEADLINE,
+                        self.deposit_public_mail(destination),
+                    )
+                    .await,
+                    Ok(Some(_))
+                )
+        };
+        // An explicitly preferred public office can be the recipient's
+        // only route. Give it one of the two existing slots, and retain
+        // the same bounded grace when a LAN office wins custody first.
+        let held = if self.prefers_public_mail(destination) {
+            use futures_util::future::Either;
+            let routes = std::iter::once(Either::Left(public)).chain(attempts.map(Either::Right));
+            race_custody(routes, Some(0), Some(std::time::Duration::from_secs(3))).await
+        } else {
+            race_custody(attempts, origin, origin_cost).await || public.await
+        };
+        if held {
             // A public custody deadline never retires recipient delivery.
             return true;
         }

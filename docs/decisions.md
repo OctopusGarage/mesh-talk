@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Address eligible mail within one public office
+
+Two certified clients on the same office can exchange opaque pairwise mail
+without an always-online desktop or a LAN connector. Bind the intended account
+and device to the sender's deposit proof. Check each account's authority
+independently. Preserve the difference between a custody receipt and recipient
+confirmation. See [same-office delivery](network/post-office-federation.md#address-mail-within-one-public-office).
+
 ## Keep route refreshes separate from live history authorization
 
 A signed rename or nonzero port change on an existing ordinary device

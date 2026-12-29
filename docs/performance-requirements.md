@@ -1568,6 +1568,13 @@ On admission of a new upstream envelope, check at most 512 export scopes
 in the custody transaction. Do no periodic echo scans. Exercise a blocked
 upgrade alongside a healthy office and verify independent restart cursors.
 
+With a shared upstream writer, keep one urgency bit per admitted mailbox
+and alternate eligible live changes with the ordinary scan. A first snapshot
+uses the ordinary scan. Yield after a paced upload commits its cursor if
+the page has more work. No idle scans or timers are added. Exercise 64
+pending mailboxes with a continuously changing last mailbox and a delayed
+retry. This measures scheduling fairness independently of network latency.
+
 Apply the headless CPU and private-memory targets to the dedicated post-office
 process, including its attributable helpers. A relay stays available to receive
 connections, serve mailbox requests and maintain required protocol leases while

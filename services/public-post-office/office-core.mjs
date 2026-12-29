@@ -1,4 +1,4 @@
-import { admittedPartition, expireTransit, policy, publishTransit, routeTransit, setupTransit,
+import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
   transitState, transitCapacity, transitNetwork, transitRoutes, transitRows, withdrawTransit } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
@@ -750,11 +750,17 @@ export function accountClass(Base, checks) {
       }
       this.sql.exec("DELETE FROM transit_wake WHERE ticket=?",wake.ticket);
     }
-    async handle(action, b, inventorySocket = false, requestOrigin = null, forwarded = null) {
+    async handle(action, b, inventorySocket = false, requestOrigin = null, forwarded = null, delivery = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       const network = transitNetwork(this.config);
       const member = network && b.account === network.id;
+      // Only an internal call can supply delivery. Never derive it from an
+      // HTTP body or socket frame. The first partition owns the nonce.
+      if (delivery && (action !== "deposit" || forwarded || member ||
+          !Number.isSafeInteger(delivery.expires) || delivery.expires <= Date.now() ||
+          await directTarget(this.config, b.account, b.to) !== delivery.account))
+        return [403, {}];
       // Only an internal call from the nonce owner can select the second leg.
       // HTTP and WebSocket dispatch cannot supply this argument.
       if (forwarded && (!member || forwarded !== network.id || !["read","deposit"].includes(action)))
@@ -935,10 +941,12 @@ export function accountClass(Base, checks) {
             b.device,
           )
           .toArray().length === 1;
-      const permitted = !explicit() && delegated() && (await certified(b));
+      const recipient = delivery && { account: delivery.account, device: b.to.slice(32), mailbox: b.mailbox };
+      const permitted = (recipient || (!explicit() && delegated())) && (await certified(b));
       // Check authority after crypto and again in the storage transaction.
       const allowed = () =>
-        inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
+        recipient ? permitted && this.accountAccess(recipient) && this.writer(recipient) === "AccountPhone"
+          : inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
       let registration;
@@ -982,6 +990,8 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
+            ...(permitted && accountAccess() && writer === "AccountPhone" &&
+              directAccounts(this.config).includes(b.account) ? { direct: 1 } : {}),
             ...(network && permitted && writer === "AccountPhone" ? {transit:1} : {}),
             ...(writer === "AccountPhone" ? { availability: 1, participant: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
@@ -1071,6 +1081,11 @@ export function accountClass(Base, checks) {
           return [400, {}];
         }
         payload = hex(await digest(wire));
+        if (b.to !== undefined) {
+          if (typeof b.to !== "string" || !/^[a-f0-9]{96}$/.test(b.to) || b.expires !== undefined ||
+              !permitted || member || forwarded || b.mailbox === control) return [403, {}];
+          payload = "direct-v1:" + b.to + ":" + payload;
+        }
         if (b.expires !== undefined) {
           if (!Number.isSafeInteger(b.expires) || b.expires <= 0) return [400,{}];
           payload = "until-v1:" + b.expires + ":" + payload;
@@ -1108,7 +1123,7 @@ export function accountClass(Base, checks) {
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
       // Arm before custody. A lost wake retries from a single durable flag.
-      const eligible = network && !member && permitted && this.writer(b) === "AccountPhone" &&
+      const eligible = network && !delivery && !member && permitted && this.writer(b) === "AccountPhone" &&
         (action === "deposit" || action === "presence" || action === "directory");
       const policyRequest = eligible && [1,2].includes(directoryItem?.transit);
       const subscribed = eligible && action !== "directory" && transitState(sql,b.device,network.id).enabled;
@@ -1118,7 +1133,7 @@ export function accountClass(Base, checks) {
       if (wire && (!member || forwarded)) {
         const alert = sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
           .toArray().length;
-        const due = Math.min(now + (alert ? 1600 : checks.retentionMs),b.expires ?? Infinity);
+        const due = Math.min(now + (alert ? 1600 : checks.retentionMs),delivery?.expires ?? b.expires ?? Infinity);
         if (due > now) await arm(this.ctx,due);
       }
       // All checks below and the mutation run in one synchronous storage turn.
@@ -1134,7 +1149,7 @@ export function accountClass(Base, checks) {
       const answer = this.ctx.storage.transactionSync(() => {
         if (
           !allowed() ||
-          (!forwarded && !sql
+          (!delivery && !forwarded && !sql
             .exec(
               "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
               challengeKey(b.mailbox, b.nonce),
@@ -1152,11 +1167,14 @@ export function accountClass(Base, checks) {
         // Classify current grants inside the same transaction as custody.
         const custodyNow = Date.now();
         if (wire && b.expires !== undefined && b.expires <= custodyNow) return [410,{}];
-        const writer = this.writer(b);
+        if (delivery && delivery.expires <= custodyNow) return [410, {}];
+        const writer = delivery ? "AccountBridge" : this.writer(b);
+        if (wire && b.to !== undefined && !delivery &&
+            (!accountAccess() || writer !== "AccountPhone" || explicit())) return [403, {}];
         const publish = subscribed && writer === "AccountPhone" && !explicit();
         if (
           (action === "read" || action === "deposit") &&
-          writer === "AccountBridge" && !forwarded &&
+          writer === "AccountBridge" && !forwarded && !delivery &&
           !sql.exec(
             "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
             b.mailbox,
@@ -1365,15 +1383,16 @@ export function accountClass(Base, checks) {
           return [200, { items, more: false }];
         }
         const id = hex(wire.subarray(0, 32));
+        const deadline = delivery?.expires ?? b.expires;
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
         const decide = (usage) =>
           checks.publicDeposit(custodyNow, existing?.expires, usage, wire.length, writer);
         if (existing && decide() === "Reuse") {
-          if (b.expires < existing.expires) {
-            sql.exec("UPDATE mail SET expires=? WHERE id=?",b.expires,id);
-            existing.expires = b.expires;
+          if (deadline < existing.expires) {
+            sql.exec("UPDATE mail SET expires=? WHERE id=?",deadline,id);
+            existing.expires = deadline;
           }
           publishRoute?.();
           return [200, { id, ...existing }];
@@ -1395,7 +1414,7 @@ export function accountClass(Base, checks) {
             b.mailbox,
             id,
             wire,
-            Math.min(custodyNow + checks.retentionMs,b.expires ?? Infinity),
+            Math.min(custodyNow + checks.retentionMs,deadline ?? Infinity),
           )
           .one();
         publishRoute?.();
@@ -1406,6 +1425,16 @@ export function accountClass(Base, checks) {
       });
       if (member && !forwarded && answer[0] === 202)
         return routeTransit(this.config,network,action,b);
+      // Only addressed, certified deposits can cross partitions. A retry
+      // reuses both event IDs and the earliest expiry. Do not echo the copy.
+      if (!delivery && wire && b.to && answer[0] < 300) {
+        const target = await directTarget(this.config, b.account, b.to);
+        if (target && allowed() && accountAccess() && !explicit()) {
+          const [status] = await this.config.MAIL.getByName(target).handle(
+            action, b, false, null, null, { account: target, expires: answer[1].expires });
+          if (status >= 500) return [503, {}];
+        }
+      }
       if (wakeTransit) await this.#flushTransit(singleWake);
       if (policyRequest && answer[0] === 200 && answer[1].network === network.id) {
         try {

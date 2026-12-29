@@ -228,7 +228,7 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, transit, availability, participant, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (office.transitOnly && (action !== "directory" || transit !== 1 || accountAccess !== true))
@@ -281,13 +281,20 @@ export async function mailProof(
     action === "mobile" ||
     action === "presence" ||
     action === "presence-bridge";
-  const payload = presence
+  let payload = presence
     ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
     : deposit
       ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
       : action === "read"
         ? "page-v1:" + value
         : String(value);
+  if (deposit && direct === 1 && accountAccess === true && device.certificate && office.recipient) {
+    const { account: target, public: peer } = office.recipient;
+    const to = target + hex(new Uint8Array(peer.ed25519_pub));
+    if (!/^[a-f0-9]{96}$/.test(to)) throw Error("Invalid public recipient");
+    context.to = to;
+    payload = "direct-v1:" + to + ":" + payload;
+  }
   const signature = hex(
     new Uint8Array(
       await crypto.subtle.sign(

@@ -81,6 +81,7 @@ struct Signer<'a> {
     device: &'a DeviceIdentity,
     account: &'a str,
     certificate: Option<&'a DeviceCertificate>,
+    recipient: Option<&'a str>,
     authorize: Authority<'a>,
 }
 
@@ -283,6 +284,7 @@ impl MailboxHttp {
                 device,
                 account,
                 certificate: None,
+                recipient: None,
                 authorize: &|| Ok(()),
             },
             mailbox,
@@ -303,6 +305,7 @@ impl MailboxHttp {
             device,
             account,
             certificate,
+            recipient,
             authorize,
         } = signer;
         authorize()?;
@@ -320,6 +323,18 @@ impl MailboxHttp {
             .ok_or(invalid("missing office nonce"))?;
         fixed_hex::<32>(nonce)?;
         body["nonce"] = json!(nonce);
+        let addressed;
+        let payload = if let Some(to) = recipient
+            && action == "deposit"
+            && challenge["direct"] == 1
+            && challenge["accountAccess"] == true
+        {
+            body["to"] = json!(to);
+            addressed = format!("direct-v1:{to}:{payload}");
+            &addressed
+        } else {
+            payload
+        };
         let signed = office_request_text(action, account, &device_key, mailbox, nonce, payload);
         body["signature"] = json!(hex::encode(device.sign(signed.as_bytes())));
         Ok(body)
@@ -427,6 +442,8 @@ pub struct DeviceMailbox<'a> {
     device: &'a DeviceIdentity,
     certificate: DeviceCertificate,
     mailbox: RelayMailbox,
+    peer: [u8; 32],
+    recipient: Option<String>,
     account: String,
     id: String,
 }
@@ -449,6 +466,8 @@ impl MailboxHttp {
             device,
             account: hex::encode(certificate.account_ed25519_pub),
             id: hex::encode(mailbox.id().as_bytes()),
+            peer: peer.ed25519_pub,
+            recipient: None,
             certificate,
             mailbox,
         })
@@ -456,6 +475,15 @@ impl MailboxHttp {
 }
 
 impl<'a> DeviceMailbox<'a> {
+    /// Use only a verified account binding for this exact peer. Old offices
+    /// continue to receive the original, unaddressed deposit proof.
+    pub(crate) fn addressed_to(mut self, account: Option<&str>) -> Self {
+        if let Some(id) = account.filter(|id| fixed_hex::<16>(id).is_ok()) {
+            self.recipient = Some(format!("{id}{}", hex::encode(self.peer)));
+        }
+        self
+    }
+
     pub fn authorized_by(mut self, authorize: Authority<'a>) -> Self {
         self.authorize = authorize;
         self
@@ -474,6 +502,7 @@ impl<'a> DeviceMailbox<'a> {
                     device: self.device,
                     account: &self.account,
                     certificate: Some(&self.certificate),
+                    recipient: self.recipient.as_deref(),
                     authorize: self.authorize,
                 },
                 &self.id,
@@ -545,6 +574,7 @@ impl<'a> DeviceMailbox<'a> {
                     device: self.device,
                     account: &self.account,
                     certificate: Some(&self.certificate),
+                    recipient: self.recipient.as_deref(),
                     authorize: self.authorize,
                 },
                 &self.id,

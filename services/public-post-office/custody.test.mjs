@@ -4387,7 +4387,7 @@ test("public announcements merge by device, expire at origin and survive loss of
   assert.deepEqual(read(), []);
 });
 
-test("federated custody survives restart and fences prior policy and membership", async () => {
+test("federated custody survives restart and fences prior policy and membership", async (t) => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-transit-"));
   const scope = "4d544e31" + "10".repeat(28);
   const mailbox = "4d544633" + "11".repeat(28);
@@ -4425,10 +4425,17 @@ test("federated custody survives restart and fences prior policy and membership"
     join(text("mesh-talk-device-cert-v1"),bytes(account,32),bytes(sibling.device,32)),
   );
   phone.certificate = certificate;
+  const recipientRoot = await generate();
+  const recipient = await generate();
+  recipient.account = recipientRoot.device;
+  recipient.certificate = await recipientRoot.sign(
+    join(text("mesh-talk-device-cert-v1"), bytes(recipient.account, 32), bytes(recipient.device, 32)),
+  );
   const source = await officeModules();
   const bindings = {
     PWA_ORIGIN: "https://phone.test",
     ACCOUNT_KEYS: account,
+    DIRECT_ACCOUNTS: [account, recipient.account].join(","),
     ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
     NODE_SIGNING_PKCS8: hex(
       new Uint8Array(
@@ -4466,7 +4473,7 @@ test("federated custody survives restart and fences prior policy and membership"
   };
   const context = (sender, box) =>
     sender.certificate
-      ? { account, device: sender.device, certificate: sender.certificate, mailbox: box }
+      ? { account: sender.account ?? account, device: sender.device, certificate: sender.certificate, mailbox: box }
       : { account: scope, device: sender.device, mailbox: box };
   const request = async (sender, action, value, expected = 200, age = {}) => {
     const b = context(sender, action === "presence-bridge" ? control : mailbox);
@@ -4479,6 +4486,7 @@ test("federated custody survives restart and fences prior policy and membership"
               action === "deposit" ? value : text(JSON.stringify(value)),
             ),
           );
+    if (age.to) payload = "direct-v1:" + age.to + ":" + payload;
     if (age.expires) payload = "until-v1:" + age.expires + ":" + payload;
     const signature = await sender.sign(
       text(
@@ -4517,11 +4525,11 @@ test("federated custody survives restart and fences prior policy and membership"
       revision,
       network: scope,
     });
-  const envelope = async () => {
+  const envelope = async (sender = phone) => {
     const body = crypto.getRandomValues(new Uint8Array(540));
     const fields = new Uint8Array(108 + body.length);
     fields.set(bytes(mailbox, 32));
-    fields.set(bytes(phone.device, 32), 32);
+    fields.set(bytes(sender.device, 32), 32);
     fields.set(body.subarray(0, 8), 64);
     new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
     fields.set(body, 108);
@@ -4531,13 +4539,65 @@ test("federated custody survives restart and fences prior policy and membership"
       id,
       fields,
       Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
-      bytes(await phone.sign(join(domain, id)), 64),
+      bytes(await sender.sign(join(domain, id)), 64),
     );
   };
   try {
     await post("grant", { account, role: "account" });
     await post("grant", { account: scope, role: "account" }, 403);
     await request(relay, "directory", { transit: 1 }, 403);
+    // Different admitted accounts share an office with no bridge or LAN.
+    await post("grant", { account: recipient.account, role: "account" });
+    const address = async (id, device) =>
+      hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
+    const to = await address(recipient.account, recipient.device);
+    const { mailRequest, mailProof } = await import("../../packages/web-protocol/office-request.js");
+    const fetch = t.mock.method(globalThis, "fetch", (url, init) => {
+      assert.equal(url.origin, "https://office.test");
+      return worker.dispatchFetch(url.href, init);
+    });
+    const browser = async (sender, peer) => {
+      const target = await address(peer.account ?? account, peer.device);
+      const office = {
+        url: "https://office.test",
+        key: account,
+        recipient: {
+          account: target.slice(0, 32),
+          public: { ed25519_pub: bytes(peer.device, 32) },
+        },
+      };
+      const device = { signing: sender.keys, certificate: { signature: bytes(sender.certificate, 64) } };
+      const args = [office, device, sender.account ?? account, mailbox];
+      return {
+        deposit: value => mailRequest(...args, "deposit", value),
+        read: () => mailRequest(...args, "read", 0),
+        proof: value => mailProof(...args, "deposit", value),
+      };
+    };
+    try {
+      const origin = await browser(phone, recipient);
+      const destination = await browser(recipient, phone);
+      const direct = await envelope();
+      const proof = await origin.proof(direct);
+      assert.equal(proof.to, to);
+      await post("deposit", { ...proof, to: await address(recipient.account, sibling.device) }, 403);
+      assert.deepEqual((await destination.read()).items, []);
+      const acceptedDirect = await origin.deposit(direct);
+      assert.equal((await origin.deposit(direct)).cursor, acceptedDirect.cursor);
+      const delivered = await destination.read();
+      assert.deepEqual(delivered.items.map(row => row.event), [hex(direct)]);
+      assert.equal(delivered.items[0].id, acceptedDirect.id);
+      const reply = await envelope(recipient);
+      await destination.deposit(reply);
+      assert.equal((await origin.read()).items.at(-1).event, hex(reply));
+    } finally {
+      fetch.mock.restore();
+    }
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    await post("revoke", { account: recipient.account, role: "account" });
+    await request(phone, "deposit", await envelope(), 201, { to });
+    await post("grant", { account: recipient.account, role: "account" });
+    assert.equal((await request(recipient, "read")).items.length, 2);
     const old = await envelope();
     await request(phone, "deposit", old, 201);
     assert.deepEqual((await inventory(relay)).mailboxes, []);

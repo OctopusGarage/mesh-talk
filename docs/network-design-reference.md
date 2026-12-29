@@ -740,6 +740,13 @@ waits. No new producer, durable queue, timer or independent deadline is added;
 actual connections retain their permits until retirement. These are concurrency
 bounds, not guarantees of progress while unrelated owners exhaust capacity.
 
+A desktop may include a preferred public transfer in the two active
+custody slots. A successful LAN transfer leaves at most three seconds
+for the already running public transfer within the parent deadline.
+[Same-office delivery](network/post-office-federation.md#address-mail-within-one-public-office)
+binds a destination to a certified deposit. It adds neither a discovery route
+nor evidence that a recipient is online.
+
 ### Runtime delivery observations
 
 The delivery runtime can attach an optional local observation to the existing

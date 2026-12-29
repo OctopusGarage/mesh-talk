@@ -1,3 +1,24 @@
+import { fingerprint, unhex } from "../../packages/web-protocol/wire.js";
+
+// Operators name both ends. This list admits partitions only. Each account
+// must also have an independent, current account grant on this office.
+export function directAccounts(env) {
+  const keys = (env.DIRECT_ACCOUNTS ?? "").split(",");
+  const reserved = (env.TRANSIT_NETWORK ?? "").split(",");
+  return keys.length >= 2 && keys.length <= 8 && new Set(keys).size === keys.length &&
+    keys.every(k => /^[a-f0-9]{64}$/.test(k) && !reserved.includes(k)) ? keys : [];
+}
+
+export async function directTarget(env, sender, to) {
+  const accounts = directAccounts(env);
+  if (!accounts.includes(sender) || typeof to !== "string" || !/^[a-f0-9]{96}$/.test(to)) return;
+  const ids = await Promise.all(accounts.map(key =>
+    fingerprint("mesh-talk-account-v1", unhex(key, 32))));
+  const index = ids.indexOf(to.slice(0, 32));
+  if (index >= 0 && ids.lastIndexOf(ids[index]) === index && accounts[index] !== sender)
+    return accounts[index];
+}
+
 // A network is an operator-pinned principal, disjoint from every account.
 // The proxy owns only one-use challenges and hibernating notification sockets.
 // Account objects remain the sole owners of consent, custody and expiry.
@@ -12,7 +33,7 @@ export function transitNetwork(env) {
 }
 
 export function admittedPartition(env, id) {
-  return (env.ACCOUNT_KEYS ?? "").split(",").includes(id) ||
+  return (env.ACCOUNT_KEYS ?? "").split(",").includes(id) || directAccounts(env).includes(id) ||
     (!!id && transitNetwork(env)?.id === id);
 }
 

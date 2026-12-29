@@ -1130,6 +1130,12 @@ impl NodeRuntime {
                     node.configure_privacy(&directory, &password, &own, visibility)?;
                     if let Ok(settings) = std::env::var("MESH_TALK_DESKTOP_OFFICES") {
                         node.configure_public_mailboxes(&settings, None)?;
+                    } else if let Some(settings) = directory
+                        .parent()
+                        .and_then(std::path::Path::parent)
+                        .and_then(super::public_mailbox::local_settings)
+                    {
+                        let _ = node.configure_public_mailboxes(&settings, None);
                     }
                     Ok::<_, std::io::Error>(())
                 })
