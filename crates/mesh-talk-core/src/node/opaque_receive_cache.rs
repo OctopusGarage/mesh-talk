@@ -93,6 +93,7 @@ pub(super) struct OpaqueReceiveCache {
     confirmed_progress: HashSet<(ConversationId, EventId, Option<EventId>)>,
     checkpoints_ready: bool,
     publication_reserve_ready: bool,
+    publication_prefixes_ready: bool,
     // Append-only SQL keys, scoped to this open owner. This only suppresses
     // duplicate inserts, never a retention check, a relay probe or delivery.
     recorded: RecordedHints,
@@ -131,6 +132,7 @@ impl OpaqueReceiveCache {
             confirmed_progress: HashSet::new(),
             checkpoints_ready: false,
             publication_reserve_ready: false,
+            publication_prefixes_ready: false,
             recorded: RecordedHints::default(),
             #[cfg(test)]
             retained_preflights: 0,
@@ -163,6 +165,8 @@ impl OpaqueReceiveCache {
                     owner.checkpoints_ready = true;
                     owner.publication_reserve_ready =
                         checkpoints::initialize_reserve(source.profile()).is_ok();
+                    owner.publication_prefixes_ready =
+                        checkpoints::initialize_prefixes(source.profile()).is_ok();
                 }
                 Err(error) => log::debug!("opaque checkpoint cache unavailable: {error}"),
             }

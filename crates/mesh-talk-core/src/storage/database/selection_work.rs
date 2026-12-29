@@ -43,6 +43,7 @@ impl Purpose {
             Self::TransportHint => &[
                 b"opaque_checkpoints",
                 b"opaque_publication_reserve",
+                b"opaque_publication_prefixes",
                 b"opaque_wrapper_ids",
                 b"opaque_checkpoint_usage",
             ],

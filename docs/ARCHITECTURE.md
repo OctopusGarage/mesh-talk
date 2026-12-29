@@ -3372,7 +3372,8 @@ preserving a publication when the reserve has room. After a primary refusal,
 `publication_reserved` counts completed outgoing receipts admitted by the
 [bounded reserve](network-design-reference.md). They retain no key or identity.
 For interrupted group publications, `partial_saved` counts accepted hints
-and `partial_declined` counts unavailable or insufficient spare space.
+and `partial_declined` counts unavailable storage or a changed legacy
+hint during migration. A write error counts under `publication_write_error`.
 `partial_loaded` counts locally validated hints before checking the remote
 binding and selection. It cannot establish how many probes were avoided.
 Only these aggregate counts appear in the existing desktop work window.

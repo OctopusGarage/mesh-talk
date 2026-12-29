@@ -1759,7 +1759,10 @@ actual protocol responses. See
 
 When recovery regularly spans multiple budgets, test a full close and
 reopen after a successful prefix. In-memory retries alone can hide a
-restart that spends the next allowance on the same prefix. Keep partial
+restart that spends the next allowance on the same prefix. Fill competing
+receipt stores before the interruption. A restart hint that requires a
+free completion slot can stop working exactly when backlog is largest.
+Keep partial
 acknowledgements separate from completion and exercise cache pressure,
 source rollback and outstanding work. See
 `control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion`

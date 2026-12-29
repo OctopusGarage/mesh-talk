@@ -4274,8 +4274,24 @@ enum HistoryRetry {
 async fn assert_history_budget_continuation(retry: HistoryRetry) {
     use crate::eventlog::sync::network::NetworkSyncStore;
 
+    // Fill the completed-publication reserve through its normal writer. These
+    // opaque fixtures have distinct keys outside the real exchange's scope.
+    let reserved = || {
+        (0u64..128).map(|slot| {
+            let value = slot.to_be_bytes();
+            let mut key = value.to_vec();
+            key.extend_from_slice(incremental::HISTORY_PUBLICATION_KEY_SUFFIX);
+            (key, value)
+        })
+    };
     let limit = ControlHistoryBudget::LIMIT;
     let (directory, mut node, remote, conversation, last) = cold_history((limit + 7) as u64);
+    if matches!(retry, HistoryRetry::ReopenAfterUpload) {
+        let cache = node.opaque_receive_cache.lock().unwrap();
+        for (key, value) in reserved() {
+            assert!(cache.reserve_completed_publication(&key, &value).unwrap());
+        }
+    }
     let root = tempfile::tempdir().unwrap();
     let mut office = IndexedPostOffice::open_with_lease(
         ProfileStorageLease::acquire(root.path()).unwrap(),
@@ -4396,6 +4412,17 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
                     &proof,
                 );
                 node.set_bridge_discovery_enabled(true);
+                // Check before the next stream can finish this publication.
+                // A partial prefix must not displace any completed receipt.
+                if matches!(retry, HistoryRetry::ReopenAfterUpload) {
+                    let cache = node.opaque_receive_cache.lock().unwrap();
+                    for (key, value) in reserved() {
+                        assert_eq!(
+                            cache.get_checkpoint(&key).unwrap().as_deref(),
+                            Some(value.as_slice())
+                        );
+                    }
+                }
             }
             if matches!(retry, HistoryRetry::RelayRotation) {
                 // Retire all hot entries, then publish the very same history

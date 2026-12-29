@@ -1045,6 +1045,7 @@ pub(super) struct State {
     // Index probe only. Never persisted with the receipt or used as proof.
     retained_scope_hint: Option<ConversationId>,
     retained_origin: RetainedOrigin,
+    legacy_prefix: Option<Box<[u8]>>,
     remote_done: bool,
     retry: Option<VecDeque<EventId>>,
     // This stream alone can reuse an early upload. Neither value is a
@@ -3052,6 +3053,7 @@ impl Node {
                 (entry.receipt.clone(), entry.repair_reset_epoch)
             };
             let checkpoints::LoadedReceipt {
+                legacy_prefix,
                 receipt,
                 prior_dispatch,
                 retained_origin,
@@ -3103,6 +3105,7 @@ impl Node {
                 incoming: VecDeque::new(),
                 retained_scope_hint: None,
                 retained_origin,
+                legacy_prefix,
                 remote_done: false,
                 retry: None,
                 priority_target: None,

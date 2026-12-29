@@ -88,8 +88,8 @@ the existing bounded cache until replaced or evicted. Revalidate the
 selection and relay before reusing any acknowledged rank on each retry.
 
 Long initial group publications can outlive the process even when each
-turn makes progress. At a budget stop, let the existing signed mailbox
-cache preserve acknowledged ranks in spare publication space. A restart
+turn makes progress. Keep acknowledged ranks in an independent bounded
+FIFO. A full completed receipt cache cannot block restart progress. A restart
 still needs a live selection and authenticated relay evidence. Keep this
 hint independent of completion and exact delivery confirmation. See the
 [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).

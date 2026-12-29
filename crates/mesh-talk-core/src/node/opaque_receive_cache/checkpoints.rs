@@ -228,8 +228,7 @@ const CHECKPOINTS: Bucket = Bucket {
     bytes: 8 * 1024 * 1024,
     value_limit: 16 * 1024,
 };
-// Completed send-only receipts declined by the primary bucket own this
-// FIFO. Interrupted dispatch may borrow spare space without eviction.
+// Completed send-only receipts declined by the primary bucket own this FIFO.
 const PUBLICATIONS: Bucket = Bucket {
     table: "opaque_publication_reserve",
     entries: 128,
@@ -240,22 +239,46 @@ const RESERVE_SCHEMA: &str = "
 CREATE TABLE opaque_publication_reserve(sequence INTEGER PRIMARY KEY,key BLOB NOT NULL UNIQUE CHECK(length(key) BETWEEN 1 AND 256),value BLOB NOT NULL CHECK(length(value)<=16384));
 ";
 
+// Recovery can be interrupted most often when the completed FIFO is full.
+// Keep just the signed ranks in a separate, independently optional FIFO.
+const PREFIXES: Bucket = Bucket {
+    table: "opaque_publication_prefixes",
+    entries: 64,
+    bytes: 128 * 1024,
+    value_limit: 2 * 1024,
+};
+const PREFIX_SCHEMA: &str = "
+CREATE TABLE opaque_publication_prefixes(sequence INTEGER PRIMARY KEY,key BLOB NOT NULL UNIQUE CHECK(length(key) BETWEEN 1 AND 256),value BLOB NOT NULL CHECK(length(value)<=2048));
+";
+
 pub(super) fn initialize_reserve(profile: &ProfileStorage) -> Result<(), LogError> {
+    initialize_optional(profile, &PUBLICATIONS, RESERVE_SCHEMA)
+}
+
+pub(super) fn initialize_prefixes(profile: &ProfileStorage) -> Result<(), LogError> {
+    initialize_optional(profile, &PREFIXES, PREFIX_SCHEMA)
+}
+
+fn initialize_optional(
+    profile: &ProfileStorage,
+    bucket: &Bucket,
+    schema: &str,
+) -> Result<(), LogError> {
     profile.database().transaction(|c| {
         let exists: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='opaque_publication_reserve')",
-            [],
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1)",
+            [bucket.table],
             |r| r.get(0),
         )?;
         if !exists {
-            c.execute_batch(RESERVE_SCHEMA)?;
+            c.execute_batch(schema)?;
             c.execute(
                 "INSERT INTO opaque_checkpoint_usage VALUES(?1,0,0)",
-                [PUBLICATIONS.table],
+                [bucket.table],
             )?;
         }
-        crate::storage::profile::manifest::validate_ddl(c, RESERVE_SCHEMA)?;
-        PUBLICATIONS.usage(c)?;
+        crate::storage::profile::manifest::validate_ddl(c, schema)?;
+        bucket.usage(c)?;
         Ok(())
     })
 }
@@ -280,10 +303,10 @@ struct Bucket {
 }
 
 #[derive(Clone, Copy)]
-enum Admission {
+enum Admission<'a> {
     Fifo,
     PreferReserve,
-    SpareOnly,
+    MoveLegacyPrefix(&'a [u8]),
 }
 
 pub(super) fn initialize(profile: &ProfileStorage) -> Result<(), LogError> {
@@ -384,7 +407,7 @@ impl Bucket {
         profile: &ProfileStorage,
         key: &[u8],
         value: &[u8],
-        admission: Admission,
+        admission: Admission<'_>,
     ) -> Result<Option<bool>, LogError> {
         profile.database().read(|c| {
             let existing: Option<(i64, bool)> = c
@@ -394,13 +417,10 @@ impl Bucket {
                 ))?
                 .query_row(params![key, value], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
-            if matches!(existing, Some((_, true))) {
-                return Ok(Some(true));
-            }
-            if matches!(admission, Admission::SpareOnly)
-                && !self.fits_without_eviction(c, key, (key.len() + value.len()) as i64)?
+            if matches!(existing, Some((_, true)))
+                && !matches!(admission, Admission::MoveLegacyPrefix(_))
             {
-                return Ok(Some(false));
+                return Ok(Some(true));
             }
             if self.table == CHECKPOINTS.table && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 let (records, bytes) = self.usage(c)?;
@@ -441,7 +461,7 @@ impl Bucket {
         cache: &OpaqueReceiveCache,
         key: &[u8],
         value: &[u8],
-        admission: Admission,
+        admission: Admission<'_>,
     ) -> Result<bool, LogError> {
         self.key(key)?;
         if value.len() > self.value_limit {
@@ -458,7 +478,7 @@ impl Bucket {
         profile.database().transport_hint_transaction(|c| {
             let existing: Option<(i64,bool)> = c.query_row(&format!("SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",self.table), params![key,value], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
             // A warmed poll is read-only, including FIFO metadata.
-            if matches!(existing,Some((_,true))) { return Ok(true); }
+            if matches!(existing,Some((_,true))) && !matches!(admission, Admission::MoveLegacyPrefix(_)) { return Ok(true); }
             let original = self.usage(c)?;
             let (mut records,mut bytes) = original;
             let charge = (key.len()+value.len()) as i64;
@@ -466,9 +486,13 @@ impl Bucket {
             if previous < 0 || previous > bytes { return Err(invalid("invalid opaque cache record charge")); }
             bytes -= previous;
             let added = i64::from(existing.is_none());
-            if matches!(admission, Admission::SpareOnly) &&
-                (records+added > self.entries || bytes+charge > self.bytes) {
-                return Ok(false);
+            // Migrate an old signed MTIP1 only on later progress. Never
+            // remove a completed receipt which replaced it in the meantime.
+            if let Admission::MoveLegacyPrefix(old) = admission {
+                if PUBLICATIONS.get_on(c, key)?.as_deref() != Some(old) {
+                    return Ok(false);
+                }
+                PUBLICATIONS.remove_on(c, key)?;
             }
             if self.table == CHECKPOINTS.table && (records+added > self.entries || bytes+charge > self.bytes) {
                 let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
@@ -529,27 +553,20 @@ impl Bucket {
                 && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 PUBLICATIONS.remove_on(c, key)?;
             }
+            if cache.publication_prefixes_ready
+                && (self.table == PUBLICATIONS.table || self.table == CHECKPOINTS.table)
+                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                PREFIXES.remove_on(c, key)?;
+            }
             Ok(true)
         })
     }
-    fn remove(&self, cache: &OpaqueReceiveCache, key: &[u8]) -> Result<(), LogError> {
-        self.key(key)?;
-        let profile = cache.checkpoint_profile()?;
-        let exists = profile.database().read(|c| {
-            c.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE key=?1)", self.table),
-                [key],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(LogError::from)
-        })?;
-        if !exists {
-            return Ok(());
-        }
-        cache.checkpoint_source()?.check_write()?;
-        profile
-            .database()
-            .transport_hint_transaction(|c| self.remove_on(c, key))
+    fn contains_on(&self, c: &Connection, key: &[u8]) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM {} WHERE key=?1)",
+            self.table
+        ))?
+        .query_row([key], |row| row.get(0))?)
     }
     fn remove_on(&self, c: &Connection, key: &[u8]) -> Result<(), LogError> {
         let charge: Option<i64> = c
@@ -592,18 +609,30 @@ impl OpaqueReceiveCache {
         Ok(source.profile())
     }
     pub(in crate::node) fn get_checkpoint(&self, key: &[u8]) -> Result<Option<Vec<u8>>, LogError> {
+        Ok(self.checkpoint_with_origin(key)?.0)
+    }
+    // The origin bit identifies a reserve hit. Older releases could keep
+    // partially dispatched ranks there. All lookups share the same guard.
+    pub(in crate::node) fn checkpoint_with_origin(
+        &self,
+        key: &[u8],
+    ) -> Result<(Option<Vec<u8>>, bool), LogError> {
         CHECKPOINTS.key(key)?;
         // Both tables belong to this published profile. A primary error
         // must not fall through to potentially stale reserve data.
         self.checkpoint_profile()?.database().read(|c| {
             let primary = CHECKPOINTS.get_on(c, key)?;
-            if primary.is_none()
-                && self.publication_reserve_ready
-                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX)
-            {
-                return PUBLICATIONS.get_on(c, key);
+            if primary.is_none() && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                if self.publication_reserve_ready
+                    && let Some(bytes) = PUBLICATIONS.get_on(c, key)?
+                {
+                    return Ok((Some(bytes), true));
+                }
+                if self.publication_prefixes_ready {
+                    return Ok((PREFIXES.get_on(c, key)?, false));
+                }
             }
-            Ok(primary)
+            Ok((primary, false))
         })
     }
     #[track_caller]
@@ -633,10 +662,31 @@ impl OpaqueReceiveCache {
         CHECKPOINTS.put(self, key, value, admission)
     }
     pub(in crate::node) fn remove_checkpoint(&self, key: &[u8]) -> Result<(), LogError> {
-        if self.publication_reserve_ready && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
-            PUBLICATIONS.remove(self, key)?;
+        CHECKPOINTS.key(key)?;
+        let profile = self.checkpoint_profile()?;
+        let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
+        let buckets = [
+            Some(&CHECKPOINTS),
+            (publication && self.publication_reserve_ready).then_some(&PUBLICATIONS),
+            (publication && self.publication_prefixes_ready).then_some(&PREFIXES),
+        ];
+        if !profile.database().read(|c| {
+            for bucket in buckets.into_iter().flatten() {
+                if bucket.contains_on(c, key)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })? {
+            return Ok(());
         }
-        CHECKPOINTS.remove(self, key)
+        self.checkpoint_source()?.check_write()?;
+        profile.database().transport_hint_transaction(|c| {
+            for bucket in buckets.into_iter().flatten() {
+                bucket.remove_on(c, key)?;
+            }
+            Ok(())
+        })
     }
     pub(in crate::node) fn reserve_completed_publication(
         &self,
@@ -652,11 +702,17 @@ impl OpaqueReceiveCache {
         &self,
         key: &[u8],
         value: &[u8],
+        legacy: Option<&[u8]>,
     ) -> Result<bool, LogError> {
-        if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+        if !self.publication_prefixes_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
             return Ok(false);
         }
-        PUBLICATIONS.put(self, key, value, Admission::SpareOnly)
+        PREFIXES.put(
+            self,
+            key,
+            value,
+            legacy.map_or(Admission::Fifo, Admission::MoveLegacyPrefix),
+        )
     }
     pub(in crate::node) fn get_wrapper_hint(
         &self,
@@ -1783,15 +1839,18 @@ mod tests {
             cache.get_checkpoint(&primary).unwrap(),
             Some(b"old".to_vec())
         );
-        // If neither bucket has spare capacity, the primary may still
-        // replace a publication. No receive cursor can be its victim.
+        // Both completed buckets are full. Interrupted work must leave
+        // them untouched until a completion can replace a publication.
         let next = publication_key(129);
         assert!(
-            !cache
-                .reserve_interrupted_publication(&next, b"partial")
+            cache
+                .reserve_interrupted_publication(&next, b"partial", None)
                 .unwrap()
         );
-        assert_eq!(cache.get_checkpoint(&next).unwrap(), None);
+        assert_eq!(
+            cache.get_checkpoint(&next).unwrap(),
+            Some(b"partial".to_vec())
+        );
         assert!(cache.get_checkpoint(&primary).unwrap().is_some());
         assert!(
             cache
@@ -1799,6 +1858,14 @@ mod tests {
                 .unwrap()
         );
         assert!(cache.get_checkpoint(&primary).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&next).unwrap(),
+            Some(b"third".to_vec())
+        );
+        assert_eq!(
+            profile.database().read(|c| PREFIXES.usage(c)).unwrap(),
+            (0, 0)
+        );
         assert_eq!(
             cache.get_checkpoint(&incoming).unwrap(),
             Some(b"new".to_vec())
@@ -1893,6 +1960,131 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_publications_evict_only_prefixes_and_promote_atomically() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let db = profile.database();
+        let receipt = publication_key(1000);
+        assert!(
+            cache
+                .reserve_completed_publication(&receipt, b"done")
+                .unwrap()
+        );
+        assert!(
+            !cache
+                .reserve_interrupted_publication(b"receive", b"bad", None)
+                .unwrap()
+        );
+        for n in 0..=64 {
+            assert!(
+                cache
+                    .reserve_interrupted_publication(&publication_key(n), b"prefix", None)
+                    .unwrap()
+            );
+        }
+        assert_eq!(db.read(|c| PREFIXES.usage(c)).unwrap().0, 64);
+        assert_eq!(cache.get_checkpoint(&publication_key(0)).unwrap(), None);
+        assert_eq!(
+            cache.get_checkpoint(&receipt).unwrap(),
+            Some(b"done".to_vec())
+        );
+        let key = publication_key(1);
+        assert_eq!(
+            cache.get_checkpoint(&key).unwrap(),
+            Some(b"prefix".to_vec())
+        );
+        let warmed = || {
+            db.read(|c| {
+            let mut s = c.prepare_cached("SELECT records FROM opaque_checkpoint_usage WHERE bucket='opaque_publication_prefixes'")?;
+            let _: i64 = s.query_row([], |r| r.get(0))?;
+            Ok(s.reset_status(rusqlite::StatementStatus::RePrepare))
+        }).unwrap()
+        };
+        warmed();
+        let commits = db.successful_write_commits();
+        assert!(
+            cache
+                .reserve_interrupted_publication(&key, b"prefix", None)
+                .unwrap()
+        );
+        assert_eq!(db.successful_write_commits(), commits);
+        assert_eq!(warmed(), 0);
+        db.transaction(|c| {
+            c.execute_batch("CREATE TEMP TRIGGER fail_promotion BEFORE DELETE ON opaque_publication_prefixes BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+            Ok(())
+        }).unwrap();
+        assert!(
+            cache
+                .reserve_completed_publication(&key, b"finished")
+                .is_err()
+        );
+        assert_eq!(
+            cache.get_checkpoint(&key).unwrap(),
+            Some(b"prefix".to_vec())
+        );
+        assert_eq!(db.read(|c| PUBLICATIONS.usage(c)).unwrap().0, 1);
+        db.transaction(|c| {
+            c.execute_batch("DROP TRIGGER fail_promotion")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            cache
+                .reserve_completed_publication(&key, b"finished")
+                .unwrap()
+        );
+        assert_eq!(db.read(|c| PREFIXES.usage(c)).unwrap().0, 63);
+        cache.remove_checkpoint(&key).unwrap();
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), None);
+        cache.publication_prefixes_ready = false;
+        assert!(
+            !cache
+                .reserve_interrupted_publication(&key, b"disabled", None)
+                .unwrap()
+        );
+        assert_eq!(
+            cache.get_checkpoint(&receipt).unwrap(),
+            Some(b"done".to_vec())
+        );
+    }
+
+    #[test]
+    fn legacy_prefix_moves_only_if_the_validated_bytes_still_match() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let key = publication_key(3);
+        assert!(
+            cache
+                .reserve_completed_publication(&key, b"legacy")
+                .unwrap()
+        );
+        let (legacy, from_reserve) = cache.checkpoint_with_origin(&key).unwrap();
+        assert!(from_reserve);
+        assert!(
+            !cache
+                .reserve_interrupted_publication(&key, b"next", Some(b"different"))
+                .unwrap()
+        );
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), legacy);
+        assert!(
+            cache
+                .reserve_interrupted_publication(&key, b"next", legacy.as_deref())
+                .unwrap()
+        );
+        assert_eq!(
+            profile.database().read(|c| PUBLICATIONS.usage(c)).unwrap(),
+            (0, 0)
+        );
+        assert_eq!(
+            cache.checkpoint_with_origin(&key).unwrap(),
+            (Some(b"next".to_vec()), false)
+        );
+        cache.remove_checkpoint(&key).unwrap();
+        assert_eq!(
+            profile.database().read(|c| PREFIXES.usage(c)).unwrap(),
+            (0, 0)
+        );
+    }
+
+    #[test]
     fn publication_lookup_uses_one_guard_for_both_buckets() {
         use crate::storage::database::observations::READ_GUARDS;
         let (_root, _profile, _device, _account, cache) = fixture();
@@ -1904,6 +2096,12 @@ mod tests {
             result
         };
         assert_eq!(read(), None);
+        assert!(
+            cache
+                .reserve_interrupted_publication(&key, b"partial", None)
+                .unwrap()
+        );
+        assert_eq!(read(), Some(b"partial".to_vec()));
         assert!(cache.reserve_completed_publication(&key, b"proof").unwrap());
         assert_eq!(read(), Some(b"proof".to_vec()));
         assert!(cache.put_checkpoint(&key, b"primary").unwrap());

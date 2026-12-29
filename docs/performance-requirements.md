@@ -3218,13 +3218,20 @@ Exercise source and epoch rollback, session and scope mismatch in
 `publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
 
 For initial account and group control publications, keep at most one
-optional partial hint per mailbox in the existing 128-entry, 2 MiB
-publication reserve. Attempt one save only on budget refusal after at
+optional partial hint per mailbox in a separate FIFO of 64 entries,
+128 KiB total keys and values and 2 KiB per sealed value. Keep the
+128-entry, 2 MiB completion reserve intact. Attempt one save only on budget refusal after at
 least 16 acknowledged history rows in that stream on an established mailbox.
 Use three sparse counters in the existing host work summary. Add no timer, startup
-scan or per-row writes. A full reserve can decline new partial work.
+scan or per-row writes. Use one read guard across all three buckets
+and one transaction for each promotion or removal. An identical save
+must leave warmed SQL statements reusable. Exercise isolated eviction,
+rollback and recovery in
+`interrupted_publications_evict_only_prefixes_and_promote_atomically`
+and `legacy_prefix_moves_only_if_the_validated_bytes_still_match`.
 In `control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion`,
-stop at 64 of 71 rows and reopen the sender's profile. Require seven
+stop at 64 of 71 rows and reopen the sender's profile. Fill all 128 reserve
+slots in the upload case and check each one after reopening. Require seven
 remaining probes, then zero on the completed retry. Check gaps, rollback
 and cache pressure in
 `interrupted_dispatch_cannot_certify_a_receipt_or_bridge_unacknowledged_ranks`

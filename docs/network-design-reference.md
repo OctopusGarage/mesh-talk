@@ -3939,7 +3939,8 @@ Pager setup completes before connection publication and restores TEMP-MEMORY
 before opaque hint initialization. Connection close discards query progress;
 reopen rebuilds it from current authority. MAIN FULL durability, canonical ordering,
 policy and mailbox recovery checkpoints are unchanged. Optional transport-hint work owns
-`opaque_checkpoints`, `opaque_publication_reserve`, `opaque_wrapper_ids` and
+`opaque_checkpoints`, `opaque_publication_reserve`, `opaque_publication_prefixes`,
+`opaque_wrapper_ids` and
 `opaque_checkpoint_usage`, plus insert-only retained hints and their usage
 columns. Only the session progress purpose may write the TEMP
 `opaque_runtime_session_hints` and `opaque_runtime_session_usage` tables
@@ -4167,12 +4168,19 @@ unchanged sealed envelope in a separate FIFO of 128 entries and 2 MiB total
 key and value bytes. Each envelope remains at most 16 KiB. This reserve cannot
 take a receive slot. Opening validates its additive table and scalar usage
 without scanning history. Failure to open it leaves the primary path available.
-A cold publication checks the primary key first, then the reserve on a miss.
+A cold publication checks the primary key first, then the reserve and
+finally the prefix table, all under the same read guard. An error at
+any level stops lookup. The optional prefix table has its own schema
+and usage checks. Failure to open it leaves both completed paths usable.
 At a control or account history budget stop, an initial send-only publication
-without a completion can use spare reserve space for a signed `MTIP1` hint.
+without a completion can retain a signed `MTIP1` hint in that table.
 Use the existing publication key and store only the local epoch and source
-floor, remote binding and floors, and acknowledged order ranks. Do not
-evict another key for partial work. Check capacity again inside the write.
+floor, remote binding and floors, and acknowledged order ranks. Recheck
+capacity in the write transaction. Evict only other prefixes, in FIFO
+order, at 64 entries or 128 KiB of keys and values. Limit each value to
+2 KiB. Move an authenticated old reserve hint only on subsequent progress
+and only if the original bytes still match. A completion removes its
+prefix in the same transaction. No migration scan runs at open.
 Only a current selection on the same order job, with matching remote
 incarnation and nonregressing floors, may skip those ranks. Until the
 office has reported a creation time, a new mailbox has no reusable hint.

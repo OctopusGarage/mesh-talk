@@ -1204,7 +1204,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let db = selection_fixture(&directory);
         db.transaction(|c| {
-            c.execute_batch("CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_checkpoint_usage(bucket TEXT PRIMARY KEY,records INTEGER,bytes INTEGER)")?;
+            c.execute_batch("CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_checkpoint_usage(bucket TEXT PRIMARY KEY,records INTEGER,bytes INTEGER); CREATE TABLE opaque_publication_prefixes(key TEXT PRIMARY KEY,value TEXT)")?;
             Ok(())
         }).unwrap();
         let before = db.work_hint_stamp().unwrap().unwrap();
@@ -1216,6 +1216,10 @@ mod tests {
             )?;
             c.execute("INSERT INTO opaque_wrapper_ids VALUES('inner','outer')", [])?;
             c.execute(
+                "INSERT INTO opaque_publication_prefixes VALUES('mailbox','ranks')",
+                [],
+            )?;
+            c.execute(
                 "INSERT INTO opaque_checkpoint_usage VALUES('checkpoint',1,12)",
                 [],
             )?;
@@ -1225,6 +1229,13 @@ mod tests {
         assert!(!raw.unchanged_since(&db.main_write_stamp().unwrap().unwrap()));
         assert_eq!(db.work_hint_stamp().unwrap(), Some(before));
         // Neither closed purpose may acquire the other's table authority.
+        assert!(
+            db.selection_work_transaction(|c| {
+                c.execute("DELETE FROM opaque_publication_prefixes", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(
             db.selection_work_transaction(|c| {
                 c.execute("DELETE FROM opaque_checkpoints", [])?;

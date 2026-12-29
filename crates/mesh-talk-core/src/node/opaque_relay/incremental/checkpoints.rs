@@ -124,6 +124,7 @@ impl InterruptedDispatch {
 const SESSION_RECHECK_MARKER: &[u8] = b"MTRC1";
 
 pub(super) struct LoadedReceipt {
+    pub(super) legacy_prefix: Option<Box<[u8]>>,
     pub(super) receipt: Receipt,
     pub(super) prior_dispatch: Option<Box<PriorDispatch>>,
     pub(super) retained_origin: RetainedOrigin,
@@ -137,6 +138,7 @@ fn loaded_receipt(receipt: Receipt) -> LoadedReceipt {
         Some(_) => RetainedOrigin::Delta,
     };
     LoadedReceipt {
+        legacy_prefix: None,
         receipt,
         prior_dispatch: None,
         retained_origin: origin,
@@ -730,10 +732,10 @@ impl Node {
             .opaque_receive_cache
             .lock()
             .expect("opaque cache")
-            .get_checkpoint(key);
+            .checkpoint_with_origin(key);
         let warm = bytes.is_ok();
         let origin;
-        if let Ok(Some(bytes)) = bytes {
+        if let Ok((Some(bytes), from_reserve)) = bytes {
             let body = self.open_receipt_hint(key, &bytes);
             if intent == MailboxIntent::HistoryPublication
                 && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX)
@@ -747,14 +749,18 @@ impl Node {
                 // rank. Do not warm a blank receipt over this evidence.
                 activity(Activity::PartialPublicationLoaded);
                 self.observe_mailbox_work(reason::RECEIPT_DURABLE, None);
-                return Ok(LoadedReceipt::empty(
+                let mut loaded = LoadedReceipt::empty(
                     epoch,
                     source,
                     runtime,
                     RetainedOrigin::NoCursor,
                     Some(Box::new(interrupted.ranks)),
                     false,
-                ));
+                );
+                if from_reserve {
+                    loaded.legacy_prefix = Some(bytes.into_boxed_slice());
+                }
+                return Ok(loaded);
             }
             let rejection = match checked_receipt(body, conv, epoch, source, runtime) {
                 Ok(mut receipt) => {
@@ -869,6 +875,7 @@ impl LoadedReceipt {
                 repair: None,
             },
             warm: warm && prior_dispatch.is_none(),
+            legacy_prefix: None,
             prior_dispatch,
             retained_origin: origin,
         }
@@ -930,7 +937,11 @@ impl Node {
                 .opaque_receive_cache
                 .lock()
                 .expect("opaque cache")
-                .reserve_interrupted_publication(&active.key, &bytes);
+                .reserve_interrupted_publication(
+                    &active.key,
+                    &bytes,
+                    active.legacy_prefix.as_deref(),
+                );
             activity(match result {
                 Ok(true) => Activity::PartialPublicationSaved,
                 Ok(false) => Activity::PartialPublicationDeclined,
@@ -1667,6 +1678,17 @@ mod tests {
         hint.ranks.sparse.as_mut().unwrap().job = [3; 16];
         hint.ranks.sparse.as_mut().unwrap().runs.push((12, 17));
         assert!(!hint.qualifies(mailbox, 2, 7));
+        hint.ranks.sparse.as_mut().unwrap().runs = (0..SparseDispatch::LIMIT as i64)
+            .map(|n| (10 + n * 2, 10 + n * 2))
+            .collect();
+        assert!(hint.qualifies(mailbox, 2, 7));
+        let mut body = INTERRUPTED_MARKER.to_vec();
+        bincode::serialize_into(&mut body, &hint).unwrap();
+        let max = Sealed {
+            body,
+            signature: vec![0; 64],
+        };
+        assert!(bincode::serialized_size(&max).unwrap() <= 2048);
         hint.ranks.sparse = None;
         hint.ranks.dense = None;
         assert!(!hint.qualifies(mailbox, 2, 7));
