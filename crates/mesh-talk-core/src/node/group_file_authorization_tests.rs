@@ -1734,6 +1734,35 @@ async fn group_file_admission_reads_one_signed_decision_per_new_recipient() {
     assert_eq!(reads() - before, 1);
 }
 
+#[test]
+fn group_file_discovery_distinguishes_early_restarts_from_due_repairs() {
+    use crate::storage::work_summary::GroupPageReason as Reason;
+    let input = ([0; 32], false, 1, 2);
+    let source = (3, 4);
+    let mut scan = GroupFileScan::default();
+    assert_eq!(scan.page_reason(input, source), Reason::First);
+    scan.source = Some(source);
+    scan.input = Some(input);
+    assert_eq!(scan.page_reason(input, source), Reason::Retry);
+    scan.cursor = Some(7);
+    assert_eq!(scan.page_reason(input, (4, 4)), Reason::Resume);
+    assert_eq!(scan.page_reason(input, (4, 5)), Reason::Transcript);
+    scan.cursor = None;
+    scan.repair_after = Some(std::time::Instant::now());
+    assert_eq!(scan.page_reason(input, source), Reason::Repair);
+    assert_eq!(scan.page_reason(input, (4, 4)), Reason::Transcript);
+    for (changed, expected) in [
+        (([1; 32], false, 1, 2), Reason::Authority),
+        (([0; 32], true, 1, 2), Reason::Sharing),
+        (([0; 32], false, 1, 3), Reason::Policy),
+        (([1; 32], false, 2, 3), Reason::Files),
+    ] {
+        assert_eq!(scan.page_reason(changed, source), expected);
+    }
+    scan.rescan_requested = true;
+    assert_eq!(scan.page_reason(input, source), Reason::Overflow);
+}
+
 #[tokio::test]
 async fn group_file_stable_refill_eof_skips_unchanged_rows() {
     use crate::node::transcript_repository::take_header_reads_for_test as take_reads;

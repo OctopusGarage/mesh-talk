@@ -3446,6 +3446,14 @@ and failed pages are excluded. The static caller separates the two page
 paths. Page observations follow guard release and can cross a window or
 be dropped. No keys, mapping values or message identifiers are recorded.
 
+Optional `group_page_*` counts one reason per successful group file discovery
+page read, including empty pages. When changes overlap, report the first match
+in this order. Queue overflow precedes first use, file generation, attachment
+policy, sharing pause, authority, transcript restart, due repair, continuation
+and retry from the beginning. A page can contain multiple offers. A quiet
+wake that reads no transcript page adds nothing. The observation runs after
+the transcript lock is released and carries no revision or file identifiers.
+
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,

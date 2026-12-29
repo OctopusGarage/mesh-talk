@@ -253,14 +253,54 @@ impl WrapperPages {
     }
 }
 
-pub(crate) fn wrapper_page(semantic: bool, lookup: WrapperLookup, deferred: bool) {
-    if let Some(collector) = COLLECTOR.get()
-        && collector
+fn detail_collector() -> Option<&'static Collector> {
+    COLLECTOR.get().filter(|collector| {
+        collector
             .detail_windows
             .is_some_and(|n| n.load(Ordering::Relaxed) != 0)
-    {
+    })
+}
+
+pub(crate) fn wrapper_page(semantic: bool, lookup: WrapperLookup, deferred: bool) {
+    if let Some(collector) = detail_collector() {
         collector.update(|window| {
             window.pager.wrappers[usize::from(semantic)].record(lookup, deferred);
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GroupPageReason {
+    Overflow,
+    First,
+    Files,
+    Policy,
+    Sharing,
+    Authority,
+    Transcript,
+    Repair,
+    Resume,
+    Retry,
+}
+
+const GROUP_PAGE_LABELS: [&str; 10] = [
+    "overflow",
+    "first",
+    "files",
+    "policy",
+    "sharing",
+    "authority",
+    "transcript",
+    "repair",
+    "resume",
+    "retry",
+];
+
+pub(crate) fn group_discovery_page(reason: GroupPageReason) {
+    if let Some(collector) = detail_collector() {
+        collector.update(|window| {
+            let pages = &mut window.pager.group_pages[reason as usize];
+            *pages = pages.saturating_add(1);
         });
     }
 }
@@ -268,6 +308,7 @@ pub(crate) fn wrapper_page(semantic: bool, lookup: WrapperLookup, deferred: bool
 #[derive(Default)]
 struct PagerActivity {
     wrappers: [WrapperPages; 2],
+    group_pages: [u64; GROUP_PAGE_LABELS.len()],
     measured: u64,
     quiet: u64,
     hits: u64,
@@ -398,6 +439,11 @@ impl Summary {
                     " wrapper_{name}={} wrapper_{name}_sql={} wrapper_{name}_invalidated={} wrapper_{name}_deferred={}",
                     counts.pages, counts.sql, counts.invalidated, counts.deferred
                 ).expect("string write");
+            }
+        }
+        for (label, pages) in GROUP_PAGE_LABELS.into_iter().zip(p.group_pages) {
+            if pages != 0 {
+                write!(out, " group_page_{label}={pages}").expect("string write");
             }
         }
         if let Some((hits, misses)) = self.window.slow_hold.as_ref().and_then(|h| h.cache) {
@@ -1707,6 +1753,25 @@ mod tests {
         assert!(m.releasing().1.is_none());
         m.cpu_start = None;
         assert!(m.releasing().1.is_none());
+    }
+
+    #[test]
+    fn group_page_reasons_are_sparse_and_expire_with_site_details() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.pager.group_pages[GroupPageReason::Files as usize] = 2;
+        w.pager.group_pages[GroupPageReason::Repair as usize] = 1;
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let details = summary.pager_details();
+        assert!(details.contains(" group_page_files=2 group_page_repair=1"));
+        assert_eq!(details.matches(" group_page_").count(), 2);
+        assert!(!summary.to_string().contains("group_page_"));
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .pager_details()
+                .contains("group_page_")
+        );
     }
 
     #[test]

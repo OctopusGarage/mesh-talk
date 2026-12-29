@@ -4134,7 +4134,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Completed group-file discovery parks for 300 seconds only with unchanged pre/post source and semantic inputs. Retiring a private file destination publishes sender progress without invalidating group discovery. Fresh eligibility changes and exact receiver demand remain prompt; finite preparation is distinct from blocked discovery, actual checkpoint/authorization readiness reaches discovery before job admission and survives concurrent failures, expired waits cannot leave zero-delay source-error loops, and errors or overflow never acknowledge EOF.",
+            "name": "Completed group-file discovery parks for 300 seconds only with unchanged pre/post source and semantic inputs. Opt-in site details distinguish successful transcript page reads by trigger after releasing storage. Retiring a private file destination publishes sender progress without invalidating group discovery. Fresh eligibility changes and exact receiver demand remain prompt; finite preparation is distinct from blocked discovery, actual checkpoint/authorization readiness reaches discovery before job admission and survives concurrent failures, expired waits cannot leave zero-delay source-error loops, and errors or overflow never acknowledge EOF.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {

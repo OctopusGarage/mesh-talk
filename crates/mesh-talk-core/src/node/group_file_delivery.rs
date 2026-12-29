@@ -602,6 +602,41 @@ struct GroupFileScan {
     rescan_requested: bool,
 }
 
+impl GroupFileScan {
+    // Classify only a page actually read. Compare the retained inputs before
+    // a reset, without consulting any storage or advancing the deadline.
+    fn page_reason(
+        self,
+        input: GroupFileDiscoveryInput,
+        source: (u64, u64),
+    ) -> crate::storage::work_summary::GroupPageReason {
+        use crate::storage::work_summary::GroupPageReason as Reason;
+        if self.rescan_requested {
+            return Reason::Overflow;
+        }
+        let (Some(old), Some(prior)) = (self.input, self.source) else {
+            return Reason::First;
+        };
+        if old.2 != input.2 {
+            Reason::Files
+        } else if old.3 != input.3 {
+            Reason::Policy
+        } else if old.1 != input.1 {
+            Reason::Sharing
+        } else if old.0 != input.0 {
+            Reason::Authority
+        } else if prior.1 != source.1 || (self.repair_after.is_some() && prior != source) {
+            Reason::Transcript
+        } else if self.repair_after.is_some() {
+            Reason::Repair
+        } else if self.cursor.is_some() {
+            Reason::Resume
+        } else {
+            Reason::Retry
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct GroupFileDelivery {
     // Only a scheduling hint. Fallback and all live transfer checks remain independent.
@@ -1111,12 +1146,13 @@ impl Node {
             }
         }
         let input = self.group_file_discovery_input()?;
-        let mut scan = {
+        let (mut scan, previous) = {
             let mut scan = self
                 .group_file_delivery
                 .scan
                 .lock()
                 .expect("group file scan lock");
+            let previous = *scan;
             if scan.rescan_requested {
                 scan.cursor = None;
                 scan.source = None;
@@ -1124,7 +1160,7 @@ impl Node {
                 scan.rescan_requested = false;
                 scan.deferred = None;
             }
-            *scan
+            (*scan, previous)
         };
         let page = {
             let rows = self.received_files.lock().expect("file rows lock");
@@ -1168,6 +1204,9 @@ impl Node {
                 super::transcript_repository::TranscriptPageLimit::default(),
             )?
         };
+        crate::storage::work_summary::group_discovery_page(
+            previous.page_reason(input, scan.source.expect("captured source")),
+        );
         // Fetch only the next bounded set of scheduling hints. A failed
         // batch falls back to point reads in transcript order so a later
         // retired channel cannot strand the prefix. Never retain hints
