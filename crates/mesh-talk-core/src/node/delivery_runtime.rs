@@ -694,12 +694,14 @@ impl Drop for ObservationAttempt {
 #[path = "delivery_file.rs"]
 mod delivery_file;
 
-/// Keep the ranked leader. A fresh zero-hop introduction can move only
-/// within this turn's already selected alternatives, never across batches.
+/// Keep the ranked leader when both slots are available for LAN offices.
+/// With a public transfer in flight, reserve the single initial LAN slot
+/// for the fresh zero-hop route, never reaching outside the selected batch.
 fn upload_origin(
     recipient: &crate::discovery::roster::PeerRecord,
     candidates: &mut [crate::discovery::roster::PeerRecord],
     now: std::time::Instant,
+    public_slot: bool,
 ) -> Option<usize> {
     use crate::discovery::roster::RouteSource;
     if recipient.has_direct_route() || candidates.len() < 2 {
@@ -712,10 +714,9 @@ fn upload_origin(
                 && route.origin_hops == Some(0)
         })
     })?;
-    if index > 1 {
-        candidates[1..=index].rotate_right(1);
-    }
-    Some(index.min(1))
+    let slot = index.min(usize::from(!public_slot));
+    candidates[slot..=index].rotate_right(1);
+    Some(slot)
 }
 
 fn origin_grace(cost: Option<std::time::Duration>) -> std::time::Duration {
@@ -2468,10 +2469,18 @@ impl Node {
         };
         let scope = format!("upload:{}", destination.device.user_id());
         let mut candidates = self.relay_candidate_batch(&scope, candidates);
+        let prefer_public = self.prefers_public_mail(destination);
         let origin = recipient
             .as_ref()
             .filter(|_| self.bridge_directory_allowed())
-            .and_then(|peer| upload_origin(peer, &mut candidates, std::time::Instant::now()));
+            .and_then(|peer| {
+                upload_origin(
+                    peer,
+                    &mut candidates,
+                    std::time::Instant::now(),
+                    prefer_public,
+                )
+            });
         let origin_cost = origin.and_then(|index| {
             let office = &candidates[index];
             self.sessions
@@ -2570,7 +2579,7 @@ impl Node {
         // An explicitly preferred public office can be the recipient's
         // only route. Give it one of the two existing slots, and retain
         // the same bounded grace when a LAN office wins custody first.
-        let held = if self.prefers_public_mail(destination) {
+        let held = if prefer_public {
             use futures_util::future::Either;
             // Map after once so the iterator holds only the public future's
             // pointer. An inline Either would reserve room for a full LAN
@@ -3424,8 +3433,18 @@ impl Node {
                             let (failed, advanced) = if progress {
                                 let mut store =
                                     node.delivery.lock().expect("delivery lock not poisoned");
-                                let failed = store.completed_work(id).is_some()
-                                    && store.retire_destination(id, destination.event.id).is_err();
+                                // A sibling's receipt can complete the account while
+                                // this upload is in flight. A relay can settle its
+                                // upload, but cannot retire the recipient's reference.
+                                let failed = if !direct_hold && destination.receipt_eligible {
+                                    store.mailbox_held(destination.event.id);
+                                    false
+                                } else {
+                                    store.completed_work(id).is_some()
+                                        && store
+                                            .retire_destination(id, destination.event.id)
+                                            .is_err()
+                                };
                                 // An unchanged positive remote-have proof is storage
                                 // evidence, not new queue progress. Keep awaiting the
                                 // recipient's receipt with the existing bounded backoff.
@@ -5411,13 +5430,22 @@ mod diagnostic_tests {
         batch.insert(1, other);
         let now = std::time::Instant::now();
         assert_eq!(
-            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20)),
+            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20), true),
             None
         );
         assert_eq!(batch[2].public, near.public());
-        assert_eq!(super::upload_origin(recipient, &mut batch, now), Some(1));
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now, false),
+            Some(1)
+        );
         assert_eq!(batch[0].public, far.public());
         assert_eq!(batch[1].public, near.public());
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now, true),
+            Some(0)
+        );
+        assert_eq!(batch[0].public, near.public());
+        assert_eq!(batch[1].public, far.public());
         let first = || {
             node.post_office_candidates_for(&roster, &peer.public())[0]
                 .public

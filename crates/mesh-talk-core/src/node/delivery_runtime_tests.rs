@@ -11144,6 +11144,94 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 }
 
 #[tokio::test]
+async fn account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms() {
+    use crate::postoffice::opaque::RelayMailbox;
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let desktop = DeviceIdentity::generate();
+    let phone = DeviceIdentity::generate();
+    let offline = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = offline.local_addr().unwrap().port();
+    drop(offline);
+    let (sender, _) = node(
+        root.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &Announce::new_with_account(&desktop, &account, "desktop", port),
+    );
+    let office = DeviceIdentity::generate();
+    let (ed, x) = office.secret_bytes();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = Announce::new_post_office(&office, "office", listener.local_addr().unwrap().port());
+    let mailbox = RelayMailbox::new(&sender.identity, &phone.public(), &relay.public()).unwrap();
+    let storage = Arc::new(Mutex::new(
+        crate::postoffice::PostOffice::open(&root.path().join("office"), "pw", office).unwrap(),
+    ));
+    for proof in [
+        Announce::new_with_account(&phone, &account, "phone", port),
+        relay,
+    ] {
+        sender.roster.lock().unwrap().update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
+    }
+    let id = sender
+        .enqueue_to_account(&account.account_id(), b"one logical message", None)
+        .await
+        .unwrap();
+    let (original, wrapped) = {
+        let mut store = sender.delivery.lock().unwrap();
+        let copies = &store.message(id).unwrap().destinations;
+        let event = |device| &copies.iter().find(|d| d.device == device).unwrap().event;
+        let original = event(phone.public()).id;
+        let wrapped = mailbox.wrap(event(phone.public())).unwrap().id;
+        let first = event(desktop.public()).id;
+        store.mark_delivered_for(id, first).unwrap();
+        assert!(store.contains_destination(id, original));
+        (original, wrapped)
+    };
+    let mut tasks = tokio::task::JoinSet::new();
+    let serving = storage.clone();
+    tasks.spawn(async move {
+        super::postbox::run_relay_accept_loop(
+            DeviceIdentity::from_secret_bytes(ed, x),
+            listener,
+            serving,
+        )
+        .await;
+    });
+    tasks.spawn(sender.clone().run_delivery_loop());
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if storage.lock().unwrap().has(&wrapped)
+                && sender
+                    .delivery
+                    .lock()
+                    .unwrap()
+                    .mailbox_retry_deadline()
+                    .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the relay must hold the phone copy and stop redundant uploads");
+    tasks.shutdown().await;
+    let mut store = sender.delivery.lock().unwrap();
+    assert!(
+        store.contains_destination(id, original),
+        "relay custody discarded the phone receipt target"
+    );
+    store.mark_delivered_for(id, original).unwrap();
+    assert!(store.completed_work(id).is_none());
+}
+
+#[tokio::test]
 async fn account_reply_keeps_established_mailbox_after_office_presence_expires() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();

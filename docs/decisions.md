@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Preserve each receiving device after account confirmation
+
+A relay hold ends the upload retry for that envelope. Keep the device
+reference eligible for a late confirmation when another recipient device
+has already confirmed. With one public upload in flight, use the remaining
+initial LAN slot for a fresh zero-hop introduction. Reuse existing limits
+and the [delivery owner](network-design-reference.md#delivery-clocks).
+
 ## Address eligible mail within one public office
 
 Two certified clients on the same office can exchange opaque pairwise mail

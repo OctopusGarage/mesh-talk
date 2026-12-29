@@ -563,9 +563,12 @@ retry changes zero rows. Exercise
 Count guard entries, SQL row changes and physical writes separately. A guard
 can execute several statements and a row change does not predict disk bytes.
 
-Targeted delivery races at most two uploads. A fast custody result allows
-only the recipient's already scheduled origin upload to finish. Allow 750 ms
-unless a recent successful route measurement warrants up to three seconds.
+Targeted delivery races at most two uploads. With a preferred public transfer,
+a fresh zero-hop introduction takes the remaining initial LAN slot. Keep the
+other candidates in ranked fallback order. After custody, allow only the
+already scheduled priority transfer to finish. Allow up to three seconds
+for the preferred public upload. Otherwise allow the introducing office
+750 ms unless a recent successful measurement warrants up to three seconds.
 The delivery task owns that timeout and drops it on cancellation. Startup and
 idle require no new work. With paused time,
 `relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
@@ -574,6 +577,11 @@ origins ending at 760 ms and 3,010 ms, and zero new uploads after success.
 `origin_grace_ignores_failures_and_stale_observations` excludes penalties
 and expired samples. This bounds scheduling overhead
 under the test clock and gives no physical-network latency guarantee.
+After account confirmation a relay hold cancels the retry deadline for that
+copy. Preserve its existing bounded completion reference for the device's
+own receipt. Add no timer or new persisted record type. Exercise
+`account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms`
+and `targeted_relay_rank_balances_origin_distance_and_responsiveness`.
 
 For a cold federated publication, check at most one explicit target against
 the ready selection before dispatching older rows. Reuse the same connection

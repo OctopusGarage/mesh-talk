@@ -1077,6 +1077,15 @@ with translated flows and return packets on both sides. A route in the client
 and a listening TURN process do not prove that an internal bridge passes
 traffic. Compare the zero-flow direct attempt with the relay-only call.
 
+### Separate account completion from per-device evidence
+
+When one device confirms during fanout, evaluate each in-flight result
+against its exact destination and evidence source. The delivery worker may
+stop redundant relay uploads on custody. Only the recipient can supply its
+own confirmation. Exercise the actual worker after the first confirmation
+in `account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms`.
+A store-only test misses retirement performed by the worker.
+
 ### Share a writer between live mail and catch-up
 
 A changed mailbox can preempt a backlog only if the next ordinary turn

@@ -983,7 +983,7 @@ sequenceDiagram
 2. Account-addressed work can include multiple per-device destinations and own-device copies. A single account conversation in the UI does not collapse their delivery obligations.
 3. When permitted routes exist, direct transfer and post-office custody run concurrently; recipient presence is not a prerequisite for relay upload. Immediate best-effort delivery reuses the background worker's bounded exchange rules, with one maximum control deadline across its entire network fanout. Expiry drops unfinished channels and leaves the immutable destinations queued for recovery; synchronous local recovery and lookup are outside this network deadline. A completed TCP/sync exchange or relay copy is not sufficient to mark the recipient delivered.
 4. The recipient validates cryptographic and conversation authority, installs its receive transition and produces eligible confirmation. The sender validates and durably applies it.
-5. Retries retain immutable event identity. A stale work snapshot must recheck outstanding state before opening another relay connection. A confirmed destination does not retire another device's work.
+5. Retries retain immutable event identity. A stale work snapshot must recheck outstanding state before opening another relay connection. A confirmed destination does not retire another device's work. When a relay accepts another copy after account confirmation, stop retransmitting that upload and keep the exact device reference for a later receipt. Direct durable storage at the addressed device remains independent evidence.
 
 The useful conceptual states are **accepted locally**, **held somewhere**, **recipient confirmed** and **read**. These are distinct evidence types; they are not a requirement that the UI expose four enum values or that every message pass through a relay-held state. Read status requires its own supported user/protocol action.
 
@@ -1068,9 +1068,13 @@ remain independent; no per-message path UI is added.
 
 For a relay-only device with bridge discovery enabled, an unexpired zero-hop
 introduction can move its reporting office into the second upload slot within
-the chosen batch. Keep the ranked leader and all permission and cooldown
-checks. After the first positive custody result, only an outstanding attempt
-to this origin may continue under the original deadline. Use 750 ms for
+the chosen batch. Keep the ranked leader when both slots are available to
+LAN offices. If the destination has a preferred public upload, use the other
+initial slot for the zero-hop office and retain the ranked leader as fallback.
+Keep all permission and cooldown checks. After the first positive custody
+result, only the already admitted priority transfer may continue under the
+original deadline. This is the preferred public upload when configured for
+the destination and otherwise the recipient's introducing office. Use 750 ms for
 cold routes and routes with outstanding timeout penalties. A successful
 route estimate less than 120 seconds old can extend that window to at
 most three seconds. A timeout penalty alone can never extend it.
