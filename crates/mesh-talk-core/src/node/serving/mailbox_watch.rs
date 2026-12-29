@@ -101,7 +101,7 @@ fn selected_turns(
 enum Completion {
     Drain {
         result: Option<bool>,
-        watch: Option<Watch>,
+        watch: Option<Box<Watch>>,
         retry_watch: Option<Duration>,
         fallback_completed: Option<tokio::time::Instant>,
     },
@@ -404,7 +404,7 @@ impl Node {
         self.observe_mailbox_work(work::RECEIVE_DRAIN_SUCCESS, None);
         Completion::Drain {
             result: Some(true),
-            watch,
+            watch: watch.map(Box::new),
             retry_watch,
             fallback_completed,
         }
@@ -513,7 +513,8 @@ impl Node {
                                         retry_watch.retain(|(k,_)| k != &key);
                                         retry_watch.push((key.clone(), tokio::time::Instant::now()+delay));
                                     }
-                                    if let Some((mut channel, mut state)) = watch {
+                                    if let Some(watch) = watch {
+                                        let (mut channel, mut state) = *watch;
                                         watching.push(key.clone());
                                         let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                                         cancellations.push(DrainCancellation {

@@ -2572,7 +2572,12 @@ impl Node {
         // the same bounded grace when a LAN office wins custody first.
         let held = if self.prefers_public_mail(destination) {
             use futures_util::future::Either;
-            let routes = std::iter::once(Either::Left(public)).chain(attempts.map(Either::Right));
+            // Map after once so the iterator holds only the public future's
+            // pointer. An inline Either would reserve room for a full LAN
+            // transfer even before the first attempt is admitted.
+            let routes = std::iter::once(Box::pin(public))
+                .map(Either::Left)
+                .chain(attempts.map(Either::Right));
             race_custody(routes, Some(0), Some(std::time::Duration::from_secs(3))).await
         } else {
             race_custody(attempts, origin, origin_cost).await || public.await
@@ -3648,7 +3653,7 @@ impl Node {
                     );
                     messages.combine(receipts)
                 },
-                self.pull_delivery_scope(peer, dm, Some(conv))
+                Box::pin(self.pull_delivery_scope(peer, dm, Some(conv)))
             );
             direct.combine(relay)
         })
@@ -5215,7 +5220,7 @@ mod diagnostic_tests {
         // The next attempt reaches the real socket immediately. An EOF during
         // authentication, unlike local pressure, must cool down the relay.
         let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(pull(), async {
+            tokio::join!(Box::pin(pull()), async {
                 drop(listener.accept().await.unwrap());
             })
         })

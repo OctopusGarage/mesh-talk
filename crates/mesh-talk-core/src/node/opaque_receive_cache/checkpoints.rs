@@ -1023,7 +1023,10 @@ mod tests {
         let expected = Some(b"p".to_vec());
         let before = cache.wrapper_reads.borrow().queries;
         for _ in 0..2 {
-            assert_eq!(cache.get_semantic_hints(&keys).unwrap(), [expected.clone()]);
+            assert_eq!(
+                cache.get_semantic_hints(&keys).unwrap(),
+                std::slice::from_ref(&expected)
+            );
         }
         assert_eq!(cache.wrapper_reads.borrow().queries, before + 1);
         profile

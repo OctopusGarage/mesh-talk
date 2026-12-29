@@ -9758,11 +9758,11 @@ mod fanout_tests {
                 "channel_recovery_history_entered" => {
                     history.fetch_add(1, Ordering::SeqCst);
                 }
-                "channel_recovery_targets_begin count=1" => {
-                    if targets.fetch_add(1, Ordering::SeqCst) == 0 {
-                        // The owner has already taken the first batch.
-                        changes.send(group).unwrap();
-                    }
+                "channel_recovery_targets_begin count=1"
+                    if targets.fetch_add(1, Ordering::SeqCst) == 0 =>
+                {
+                    // The owner has already taken the first batch.
+                    changes.send(group).unwrap();
                 }
                 _ => {}
             }

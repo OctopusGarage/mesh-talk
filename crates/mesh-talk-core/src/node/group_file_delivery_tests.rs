@@ -512,7 +512,7 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
 
 #[tokio::test]
 async fn group_attachments_in_both_modes_complete_without_a_post_office() {
-    tokio::time::timeout(Duration::from_secs(60), async {
+    Box::pin(tokio::time::timeout(Duration::from_secs(60), async {
         for plain in [false, true] {
             // The encrypted case replaces Bob's endpoint. Neither mode should
             // inherit the other's roster, pooled sessions or retained controls.
@@ -741,7 +741,7 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 "missing verified completion for plain={plain}"
             );
         }
-    })
+    }))
     .await
     .expect("ordinary group attachments must transfer over LAN without relay custody");
 }
