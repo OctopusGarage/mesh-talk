@@ -294,6 +294,7 @@ type BlockingTestHook = Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>;
 /// received DMs. Construct with [`Node::open`]; share as `Arc<Node>`.
 pub struct Node {
     pub(super) forum_store: super::forum_store::ForumStore,
+    pub(super) archive_changed: tokio::sync::Notify,
     pub(super) forum_saved_changed: tokio::sync::Notify,
     pub(super) forum_catalog: super::forum_catalog::ForumCatalog,
     pub(super) moment_grants: Mutex<std::collections::BTreeMap<(String, String), String>>,
@@ -647,6 +648,14 @@ pub use super::feature_registry::OptionalFeature;
 impl Node {
     pub fn set_optional_feature(&self, feature: OptionalFeature, enabled: bool) {
         let changed = self.optional_features.set(feature, enabled);
+        if changed
+            && matches!(
+                feature,
+                OptionalFeature::Drive | OptionalFeature::DriveSharing
+            )
+        {
+            self.archive_changed.notify_one();
+        }
         if changed && matches!(feature, OptionalFeature::Forum) {
             self.forum_saved_changed.notify_one();
             if !enabled {
@@ -1414,6 +1423,7 @@ impl Node {
                 account.public().ed25519_pub,
                 identity.public().ed25519_pub,
             ),
+            archive_changed: Default::default(),
             forum_saved_changed: Default::default(),
             forum_catalog: Default::default(),
             moment_grants: Default::default(),

@@ -105,5 +105,6 @@ impl Node {
             guard,
         )
         .await
+        .map(|_| ())
     }
 }

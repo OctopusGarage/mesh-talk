@@ -687,26 +687,29 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     assert_eq!(copy.access_mask, 8);
     // The contributor is offline. Only Alice's independently authorized group
     // publication can satisfy this request, under its own object ID.
-    bob.drive_fetch(
-        DriveSource {
-            source: charlie.account_id(),
-            device: charlie.user_id(),
-            id: contributor.id,
-            revision: 1,
-        },
-        vec![DriveSource {
-            source: source.clone(),
-            device: device.clone(),
-            id: archived.clone(),
-            revision: 1,
-        }],
-        copy.sha256.clone(),
-        &target,
-        |commit| commit(),
-    )
-    .await
-    .unwrap();
+    let actual = bob
+        .drive_fetch_source(
+            DriveSource {
+                source: charlie.account_id(),
+                device: charlie.user_id(),
+                id: contributor.id,
+                revision: 1,
+            },
+            vec![DriveSource {
+                source: source.clone(),
+                device: device.clone(),
+                id: archived.clone(),
+                revision: 1,
+            }],
+            copy.sha256.clone(),
+            &target,
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"offline contribution");
+    assert_eq!(actual.id, archived);
+    assert_eq!(actual.device, device);
     std::fs::remove_file(&target).unwrap();
     alice
         .remove_channel_account_members_if(group, &bob.account_id(), |commit| commit())

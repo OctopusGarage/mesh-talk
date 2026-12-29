@@ -3,7 +3,7 @@
 use super::*;
 
 impl Node {
-    fn require_drive_group(&self, group: &str) -> Result<(), NodeError> {
+    pub(super) fn require_drive_group(&self, group: &str) -> Result<(), NodeError> {
         let channel = super::super::favorites::conversation(group)
             .filter(|id| hex::encode(id.as_bytes()) == group)
             .ok_or_else(|| invalid("Invalid group"))?;
@@ -17,6 +17,7 @@ impl Node {
         &self,
         group: &str,
         path: &Path,
+        source: Option<&DriveSource>,
         guard: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<DrivePage, NodeError> {
         self.require_drive_group(group)?;
@@ -45,6 +46,10 @@ impl Node {
                     let now=super::super::node::now_millis() as i64;
                     let args=params![owner,id,group,name,data.size as i64,data.key.as_bytes(),data.digest,now];
                     c.execute(sql,args)?;
+                    if let Some(origin) = source {
+                        c.execute("INSERT INTO drive_origin_v1(owner,id,source,device,remote) VALUES(?,?,?,?,?)",
+                            params![owner,id,origin.source,origin.device,origin.id])?;
+                    }
                     catalog::finish_reservation(c,&owner,&id)?;
                     Ok(())
                 })?;
@@ -78,27 +83,12 @@ impl Node {
             let more = crate::node::catalog::take_page(&mut entries, 100);
             let bytes=c.query_row("SELECT coalesce(sum(size),0) FROM drive_archive_v1
                 WHERE owner=?1 AND (?2='' OR space=?2)",params![owner,group],|r|nonnegative(r,0))?;
-            Ok(DrivePage{entries,more,bytes,..Default::default()})
+            let mut page = DrivePage{entries,more,bytes,..Default::default()};
+            withdrawal::inventory(c,owner,group,&mut page)?;
+            Ok(page)
         })
     }
 
-    pub(super) fn archive_remove(&self, group: &str, id: &str) -> Result<(), NodeError> {
-        self.drive_read(|_, _| Ok(()))?;
-        self.storage.database().transaction(|c| {
-            self.storage.check_participant_account_on(c)?;
-            let owner = self.account_id();
-            let sql = "DELETE FROM drive_archive_v1 WHERE owner=? AND id=? AND space=?";
-            if c.execute(sql, params![owner, id, group])? != 1 {
-                return Err(LogError::StaleCursor);
-            }
-            c.execute(
-                "INSERT INTO drive_pending_v1 VALUES(?,?,'')",
-                params![owner, id],
-            )?;
-            Ok(())
-        })?;
-        Ok(())
-    }
     pub(super) fn archive_object(&self, id: &str, group: &str) -> Result<Object, NodeError> {
         let uuid = Uuid::parse_str(id).map_err(|_| invalid("Invalid archive identifier"))?;
         self.drive_read(|c,owner|{

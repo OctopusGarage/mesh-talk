@@ -536,7 +536,8 @@ test("Browse group files and manage storage nodes from the file library", async 
     ).__TAURI_INTERNALS__;
     const original = bridge.invoke;
     let pin = "",
-      group = "";
+      group = "",
+      withdrawn = false;
     bridge.invoke = async (cmd, args) => {
       if (cmd === "plugin:dialog|open" || cmd === "plugin:dialog|save")
         return "/fixture/agenda.pdf";
@@ -563,6 +564,16 @@ test("Browse group files and manage storage nodes from the file library", async 
           };
         case "archiveList":
           return {
+            archive_hosts: withdrawn
+              ? [
+                  {
+                    id: "agenda",
+                    device: "offline",
+                    withdrawn: true,
+                    confirmed: false,
+                  },
+                ]
+              : [],
             entries: group
               ? [
                   {
@@ -578,6 +589,12 @@ test("Browse group files and manage storage nodes from the file library", async 
           };
         case "archiveImport":
           group = action.group;
+          return {};
+        case "archiveWithdraw":
+          if (action.group !== group || !group)
+            throw Error("Wrong withdrawal group");
+          withdrawn = true;
+          group = "";
           return {};
         case "archiveExport":
         case "archiveRemove":
@@ -622,12 +639,22 @@ test("Browse group files and manage storage nodes from the file library", async 
   await button("Export to device").click();
   await expect(dialog.getByRole("status")).toContainText("/fixture/agenda.pdf");
   await file.click();
-  await button("Delete forever").click();
+  await button("Delete local copy").click();
   await button("Cancel").click();
   await expect(file).toBeVisible();
-  await button("Delete forever").click();
-  await button("Delete forever").click();
+  await button("Delete local copy").click();
+  await button("Delete local copy").click();
   await expect(file).toHaveCount(0);
+  await button("Publish file to group").click();
+  await file.click();
+  await button("Withdraw from group").click();
+  await expect(
+    dialog.getByText(/Offline devices may still share/),
+  ).toBeVisible();
+  await button("Withdraw from group").click();
+  await expect(file).toHaveCount(0);
+  await dialog.getByText("Withdrawal receipts").click();
+  await expect(dialog.getByText(/offline · Unconfirmed/)).toBeVisible();
 });
 
 for (const [width, height, theme] of [

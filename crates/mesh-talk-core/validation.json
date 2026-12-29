@@ -289,7 +289,11 @@
     },
     {
       "id": "core-drive",
+      "escalation": [
+        "For group hosting changes, run cargo test -p mesh-talk-core --test drive_withdrawal to verify offline removal across a real host restart."
+      ],
       "paths": [
+        "crates/mesh-talk-core/tests/drive_withdrawal.rs",
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/direct_service.rs",
         "crates/mesh-talk-core/src/node/feature_registry.rs",
@@ -311,6 +315,10 @@
         "summary": "Store private files and serve selected direct shares and office publications.",
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
+          {
+            "name": "Only the authenticated source of a linked group copy may withdraw it. Match account, device, group, object and digest. Preserve independent copies, withhold unregistered copies and retry unconfirmed removal after reconnect.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
           {
             "name": "Two different devices can retain concurrently. A single device owns its quota scan and cleanup exclusively. Count both suffix reservations and release them on cancellation. Only explicit pre-body contention permits a bounded upload retry.",
             "reference": "docs/features/mesh-drive.md#standalone-storage"

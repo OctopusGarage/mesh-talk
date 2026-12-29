@@ -505,8 +505,10 @@ separate routes and clients with their own acceptance evidence.
 
 [Group files](features/mesh-drive.md#group-files) supports explicit replication between
 members. A current member can retain and serve a separate copy while the
-uploader is offline. A unified cross-host catalog, coordinated deletion
-and delegated group hosting without a member device remain open.
+uploader is offline. Publishers can also withdraw linked group copies and
+inspect direct host acknowledgements. Independent saves remain under their
+owners' control. A unified cross-host catalog and delegated group hosting
+without a member device remain open.
 
 ## Music playback on Mesh Drive
 

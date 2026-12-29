@@ -407,9 +407,49 @@ it("publishes to the selected group and exports and removes from the owning grou
   await click("export");
   local("archiveExport", { group, id: ref.id, path: "/out" });
   await pick();
-  await click("purge");
-  await click("purge");
+  await click("localOnly");
+  expect(document.body.textContent).toContain(key("localWarning"));
+  await click("localOnly");
   local("archiveRemove", { group, id: ref.id });
+});
+it("confirms group withdrawal separately and addresses the selected publication in all groups", async () => {
+  await click("archive");
+  await pick();
+  await click("withdraw");
+  expect(document.body.textContent).toContain(key("withdrawWarning"));
+  await click("cancel");
+  expect(
+    bridge.invoke.mock.calls.some(
+      ([, args]) => args?.action?.op === "archiveWithdraw",
+    ),
+  ).toBe(false);
+  await click("withdraw");
+  await click("withdraw");
+  local("archiveWithdraw", { group, id: ref.id });
+});
+it("shows outstanding and confirmed devices but never offers a host the publisher action", async () => {
+  bridge.invoke.mockResolvedValue({
+    entries: [{ ...file, parent: group }],
+    bytes: 42,
+    archive_links: [file.id],
+    archive_waiting: [file.id],
+    archive_hosts: [
+      { id: file.id, device: "active", withdrawn: false, confirmed: false },
+      { id: "old", device: "waiting", withdrawn: true, confirmed: false },
+      { id: "old", device: "done", withdrawn: true, confirmed: true },
+    ],
+  });
+  await click("archive");
+  await pick();
+  expect(document.body.textContent).toContain(key("registrationPending"));
+  expect(document.body.textContent).toContain(key("withdrawPending"));
+  expect(document.body.textContent).toContain(key("withdrawConfirmed"));
+  expect(document.body.textContent).toContain("active");
+  expect(
+    Array.from(document.querySelectorAll("button")).some(
+      (el) => el.textContent === key("withdraw"),
+    ),
+  ).toBe(false);
 });
 it("registers a trimmed pin and keeps storage device IDs separate from office downloads", async () => {
   await act(async () => document.querySelector("summary")!.click());

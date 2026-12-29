@@ -1083,7 +1083,19 @@ Hide and minimize cancel the deadline. Recompute absolute expiry on activation
 before reading. The synthetic-clock regression checks 32 reviews sharing one
 WebView timer, zero while hidden and zero after retirement.
 
-Drive creates no reader at startup. In Network resources, render the first
+Drive creates no reader at startup. When Drive sharing is enabled, the
+participant service checks for an existing Drive directory on a tracked
+blocking task and loads outstanding [group file notices](features/mesh-drive.md#group-files)
+only for an existing store. The durable bounds are 4,096 local origins and
+8,192 host registrations. One coalesced wake covers commits, feature changes
+and first-page visits. Watch roster changes only with pending work. Compare
+destination routes before dialing. Send serially with a three-second attempt
+budget and defer a failed device until a new trigger. Retire outstanding work
+on feature or runtime cancellation. No idle timer or WebView state is needed.
+The Drive loopback exercises disconnect and return. Measure native startup,
+memory under a full queue and return to idle separately.
+
+In Network resources, render the first
 page immediately and batch subsequent changes behind one fixed 80 ms deadline.
 Flush the last change on completion. Park queued reads and automatic placement
 between files while hidden. Retire waits on navigation without freeing an

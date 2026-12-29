@@ -324,6 +324,10 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
+            "name": "Distinguish local deletion from publisher withdrawal. Confirm the exact group and publication and report direct host receipts separately.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
             "name": "Network search walks unseen pages without transmitting terms, preserves overlapping access scopes and groups only matching digest and size.",
             "reference": "docs/features/mesh-drive.md#network-resources"
           },

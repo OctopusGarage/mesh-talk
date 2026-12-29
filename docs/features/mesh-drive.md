@@ -178,19 +178,48 @@ Interrupted direct downloads must be restarted.
 In **Group files**, select a current account group and publish a regular
 file. Each participating host owns a separate encrypted copy for the group.
 In **Network shares**, choose the online contributor and filter by group.
-**Keep a copy for this group** downloads, verifies and republishes a new copy
-on your own device. Once that finishes, other members can retrieve the file
-from your device while the contributor is offline. Each transfer needs a
-reachable host. There is no automatic upload to another member.
+**Keep a copy for this group** downloads and verifies a separate encrypted
+copy. For a group publication, the device registers as a host with the
+device that actually supplied the bytes. This tells the source which device
+is keeping a copy. Until registration succeeds the copy stays local. Both
+devices need Drive sharing enabled and compatible clients. After registration,
+members can download the copy while the original source is offline. Keeping a
+file from a personal group grant creates a separate publication once the
+source confirms the grant.
 
-A host serves these copies while both the host and reader are accepted group
-members according to the host's current group state. An invitation alone
-grants no access. New members can read retained files. The archive has no
-personal expiry or inherited grants. Hosts can inspect and erase their local
-copies even after leaving. Removing one copy leaves other hosts' copies intact.
+A host checks current accepted membership for both ends. An invitation alone
+grants no access. New members can read retained files. Group files have no
+personal expiry or inherited grants.
+
+- **Delete local copy** permanently removes this device's publication. Other
+  devices keep their copies. This also ends this device's role in forwarding
+  future withdrawals for this file. Local deletion still works after leaving.
+- **Withdraw from group** is available to the member who published the file,
+  on that device, while still a member. It removes this copy immediately and
+  queues requests to registered devices. A linked host removes the matching
+  group copy automatically and queues requests to its own registered hosts.
+  To keep a private copy, use **Save to My drive** or **Export to device**
+  before withdrawal.
+- **Refresh status** reloads the local inventory. Opening the first page
+  also retries outstanding notices. **Withdrawal receipts** shows up to 100
+  direct device records, unconfirmed first, by file and device ID suffix.
+  Registration records past participation. A confirmation means that the
+  replying device has no matching group copy in its catalog. It cannot
+  certify physical erasure or deletion on subsequent hosts.
+
+An offline device can continue sharing until the notice reaches it. Pending
+work survives restart and retries when the route returns. A missing intermediate
+host, paused sharing, changed membership or old client can prevent delivery.
+Pre-upgrade copies have no source link. Independent publications, exports and
+private saves are outside withdrawal, even when names and contents match.
+
 Each account can host up to 4,096 files per device. Names are unique per
 group on each host. The combined feed checks up to 128 group scopes.
-Select a specific group to query it independently.
+Select a specific group to query it independently. Each publication accepts
+up to 128 registered devices, within 8,192 device records and 8,192 withdrawal
+records per local account. A new withdrawal reclaims settled records older
+than 90 days. Outstanding notices are retained. A full history rejects a new
+withdrawal without deleting the local copy.
 
 ## Post office library
 

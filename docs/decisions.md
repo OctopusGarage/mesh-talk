@@ -1276,6 +1276,12 @@ publisher. Sending an independent copy uses ordinary attachment admission.
 Members can explicitly retain a separately encrypted group file. Each host
 checks membership per read and can remove its own copy. This permits offline
 handoff without assigning group membership authority to the post office.
+For [group file withdrawal](features/mesh-drive.md#group-files), native Drive
+records the serving account, device, group, publication ID and verified digest
+when a member keeps a copy. Only an authenticated matching source may withdraw
+that copy. Removal, pending cleanup and downstream notices commit together.
+A tombstone answers late registration. Ordinary downloads, exports and legacy
+copies have no inferred relationship. Receipts apply to one direct host.
 An office publication has its own explicit reader list and no mailbox
 lifetime. Standalone storage uses explicit device pins without mailbox
 discovery. Placement is opt-in per object and runs on page access.

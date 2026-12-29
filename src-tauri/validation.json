@@ -195,6 +195,10 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
+            "name": "Only a local owner action requests group withdrawal. Link a retained copy to the verified winning source even after fallback.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
             "name": "Remote downloads carry source-specific revisions and a pinned digest for alternate sources.",
             "reference": "docs/features/mesh-drive.md#network-resources"
           },

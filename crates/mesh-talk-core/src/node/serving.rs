@@ -825,6 +825,7 @@ impl Node {
             _ = DbOwner::Delivery.scope(Arc::clone(&self).run_delivery_loop()) => {}
             _ = DbOwner::Recovery.scope(Arc::clone(&self).run_channel_recovery_loop(changes)) => {}
             _ = DbOwner::Account.scope(account_history) => {}
+            _ = self.run_archive_sync() => {}
             _ = self.run_forum_saved_sync() => {}
             _ = self.run_forum_catalog_notifications() => {}
             _ = DbOwner::Account.scope(account_wake) => {}

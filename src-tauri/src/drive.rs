@@ -188,16 +188,16 @@ pub async fn owner_drive_remote(
         } else {
             None
         };
-        let (dir, path, permit) = admission
+        let (dir, path, permit, origin) = admission
             .clone()
             .detached(move |runtime, session| {
                 Box::pin(async move {
                     let dir =
                         tempfile::tempdir().map_err(|e| CommandError::Internal(e.to_string()))?;
                     let path = dir.path().join(name);
-                    runtime
+                    let origin = runtime
                         .handle()
-                        .drive_fetch(
+                        .drive_fetch_source(
                             DriveSource {
                                 source,
                                 device,
@@ -210,7 +210,7 @@ pub async fn owner_drive_remote(
                             session.commit_guard(runtime, lock),
                         )
                         .await?;
-                    Ok((dir, path, permit))
+                    Ok((dir, path, permit, origin))
                 })
             })
             .await?;
@@ -227,16 +227,18 @@ pub async fn owner_drive_remote(
                     )?;
                     return session.checked_at_lock_revision(runtime, lock, || Ok(page));
                 }
-                let page = runtime.handle().drive(
-                    match group {
-                        Some(group) => DriveAction::ArchiveImport { group, path },
-                        None => DriveAction::Import {
+                let handle = runtime.handle();
+                let guard = session.commit_guard(runtime, lock);
+                let page = match group {
+                    Some(group) => handle.drive_archive_retain(&group, &path, &origin, guard)?,
+                    None => handle.drive(
+                        DriveAction::Import {
                             parent: String::new(),
                             path,
                         },
-                    },
-                    session.commit_guard(runtime, lock),
-                )?;
+                        guard,
+                    )?,
+                };
                 session.checked_at_lock_revision(runtime, lock, || Ok(page))
             })
             .await;
@@ -337,6 +339,12 @@ mod tests {
         assert!(
             matches!(serde_json::from_value::<RemoteAction>(download),Ok(RemoteAction::Download{sha256:Some(_),alternatives,..}) if alternatives[0].revision==9)
         );
+        let withdraw = serde_json::json!({"op":"archiveWithdraw","id":"entry","group":"group"});
+        assert!(serde_json::from_value::<RemoteAction>(withdraw.clone()).is_err());
+        assert!(matches!(
+            serde_json::from_value::<DriveAction>(withdraw),
+            Ok(DriveAction::ArchiveWithdraw { .. })
+        ));
         let action = serde_json::json!({"op":"trash","id":"entry","revision":1});
         assert!(serde_json::from_value::<RemoteAction>(action.clone()).is_err());
         assert!(serde_json::from_value::<DriveAction>(action).is_ok());
