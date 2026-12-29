@@ -14,7 +14,9 @@ mod export;
 mod metadata;
 mod preparation;
 mod recent_history;
-pub(crate) use preparation::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, SelectionRow};
+pub(crate) use preparation::{
+    AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, RankPrefix, SelectionRow,
+};
 pub(crate) use recent_history::RecentCursor;
 
 const STEP: usize = 512;

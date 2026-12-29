@@ -441,33 +441,48 @@ impl EventRepository {
         }
         self.database.read(|c| {
             let rowid = self.visible_event_rowid_on(c, &header.id)?;
-            // The codec's fixed-int prefix is 140 bytes plus its parent IDs.
-            // sqlite3_blob_read reads only this bounded slice; SQL substr would
-            // first materialize the complete overflow BLOB in SQLite's VM.
-            let offset = header
-                .parent_count
-                .checked_mul(32)
-                .and_then(|n| n.checked_add(140))
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            let body = c.blob_open("main", "retained_events", "body", rowid, true)?;
             let mut prefix = vec![0; length.min(header.ciphertext_bytes)];
-            if body.len() == header.stored_bytes {
-                body.read_at_exact(&mut prefix, offset)?;
-            } else {
-                if body
-                    .len()
-                    .checked_sub(8)
-                    .and_then(|n| n.checked_add(header.ciphertext_bytes))
-                    != Some(header.stored_bytes)
-                {
-                    return Err(corrupt("stored event length disagrees with body"));
-                }
-                let mut extent = [0; 8];
-                body.read_at_exact(&mut extent, offset)?;
-                self.read_extent(c, header, u64::from_le_bytes(extent), &mut prefix)?;
-            }
+            self.read_ciphertext_prefix_on(c, header, rowid, &mut prefix)?;
             Ok(prefix)
         })
+    }
+
+    // The caller resolved this exact event's scope and rowid under this guard.
+    pub(super) fn read_ciphertext_prefix_on(
+        &self,
+        c: &Connection,
+        header: &EventHeader,
+        rowid: i64,
+        prefix: &mut [u8],
+    ) -> Result<(), LogError> {
+        if prefix.len() > 64 || prefix.len() > header.ciphertext_bytes {
+            return Err(LogError::InvalidPageBudget);
+        }
+        // The codec's fixed-int prefix is 140 bytes plus its parent IDs.
+        // sqlite3_blob_read reads only this bounded slice; SQL substr would
+        // first materialize the complete overflow BLOB in SQLite's VM.
+        let offset = header
+            .parent_count
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(140))
+            .ok_or(LogError::RepositoryCounterExhausted)?;
+        let body = c.blob_open("main", "retained_events", "body", rowid, true)?;
+        if body.len() == header.stored_bytes {
+            body.read_at_exact(prefix, offset)?;
+        } else {
+            if body
+                .len()
+                .checked_sub(8)
+                .and_then(|n| n.checked_add(header.ciphertext_bytes))
+                != Some(header.stored_bytes)
+            {
+                return Err(corrupt("stored event length disagrees with body"));
+            }
+            let mut extent = [0; 8];
+            body.read_at_exact(&mut extent, offset)?;
+            self.read_extent(c, header, u64::from_le_bytes(extent), prefix)?;
+        }
+        Ok(())
     }
 }
 

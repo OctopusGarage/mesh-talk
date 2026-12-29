@@ -31,12 +31,53 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "SELECT {columns},e.commit_ordinal,r.rank FROM event_order_rows r LEFT JOIN retained_events e ON e.domain=CAST(?1 AS BLOB) AND e.id=r.id WHERE r.job=CAST(?2 AS BLOB) AND r.rank>=CAST(?3 AS INTEGER) AND r.rank<=CAST(?4 AS INTEGER) ORDER BY r.rank"
+        "SELECT {columns},e.commit_ordinal,r.rank,e.rowid FROM event_order_rows r LEFT JOIN retained_events e ON e.domain=CAST(?1 AS BLOB) AND e.id=r.id WHERE r.job=CAST(?2 AS BLOB) AND r.rank>=CAST(?3 AS INTEGER) AND r.rank<=CAST(?4 AS INTEGER) ORDER BY r.rank"
     )
 });
 
 pub(crate) const MAX_RANK_RUN: usize = 32;
 pub(crate) const MAX_MESSAGE_RUN: usize = 16;
+
+/// A single bounded read of the current row. The rank cache retains
+/// neither SQLite locations nor body bytes.
+pub(crate) struct RankPrefix<'a> {
+    repo: &'a EventRepository,
+    connection: &'a Connection,
+    header: &'a EventHeader,
+    rowid: Option<i64>,
+    committed: Option<CommittedSource>,
+    excluded: &'a mut Option<(CommittedSource, &'static [u8])>,
+}
+
+impl RankPrefix<'_> {
+    /// The marker is a protocol constant. A previous mismatch is reusable
+    /// only on this validated job, rank and exact committed database version.
+    pub(crate) fn matches(self, marker: &'static [u8]) -> Result<bool, LogError> {
+        if marker.is_empty() || marker.len() > 64 || marker.len() > self.header.ciphertext_bytes {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if let Some(version) = self.committed
+            && *self.excluded == Some((version, marker))
+        {
+            return Ok(false);
+        }
+        let rowid = match self.rowid {
+            Some(rowid) => rowid,
+            None => self
+                .repo
+                .visible_event_rowid_on(self.connection, &self.header.id)?,
+        };
+        let mut buffer = [0; 64];
+        let output = &mut buffer[..marker.len()];
+        self.repo
+            .read_ciphertext_prefix_on(self.connection, self.header, rowid, output)?;
+        if output == marker {
+            return Ok(true);
+        }
+        *self.excluded = self.committed.map(|version| (version, marker));
+        Ok(false)
+    }
+}
 
 impl EventHeader {
     /// Only content rows that cannot change the selection reducer for
@@ -255,13 +296,13 @@ impl EventRepository {
         require_finite_prefix: bool,
     ) -> Result<Option<EventHeader>, LogError> {
         Ok(self
-            .selection_rank_run(view, job, rank, 1, require_finite_prefix, |_| false)?
+            .selection_rank_run(view, job, rank, 1, require_finite_prefix, |_, _| Ok(false))?
             .1)
     }
 
-    /// Consume a bounded run of raw headers. The visitor may only classify
-    /// immutable fields and collect headers. Keep policy and storage calls
-    /// outside the guard. Return the count and first unconsumed header.
+    /// The visitor may classify immutable fields and read one bounded prefix
+    /// through the supplied handle. It must not acquire locks or reenter storage.
+    /// Return the count and first unconsumed header.
     pub(crate) fn selection_rank_run(
         &self,
         view: &NetworkView,
@@ -269,7 +310,7 @@ impl EventRepository {
         start: i64,
         limit: usize,
         require_finite_prefix: bool,
-        consume: impl FnMut(EventHeader) -> bool,
+        consume: impl FnMut(EventHeader, RankPrefix<'_>) -> Result<bool, LogError>,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
         self.database.read(|c| {
             self.rank_run_on(c, view, job, (start, limit), require_finite_prefix, consume)
@@ -287,34 +328,37 @@ impl EventRepository {
         (rank, finite, limit): (i64, bool, usize),
         selection: &Selection,
         (pending, edges): (&[SelectionRow], usize),
-        defer_parents: impl Fn(&EventHeader) -> bool,
+        mut defer_parents: impl FnMut(&EventHeader, RankPrefix<'_>) -> Result<bool, LogError>,
     ) -> Result<Vec<(EventHeader, Option<ParentStep>)>, LogError> {
         if !(1..=MAX_MESSAGE_RUN).contains(&limit) || limit > edges {
             return Err(LogError::InvalidPageBudget);
         }
         self.database.read(|c| {
             let mut run = Vec::new();
+            let mut deferred = false;
             let (_, boundary) =
-                self.rank_run_on(c, view, job, (rank, limit), finite, |header| {
-                    if limit == 1
-                        || !header.is_batchable_content()
-                        || header.parent_count > 1
-                        || defer_parents(&header)
-                    {
-                        return false;
+                self.rank_run_on(c, view, job, (rank, limit), finite, |header, prefix| {
+                    let batchable =
+                        limit > 1 && header.is_batchable_content() && header.parent_count <= 1;
+                    if !batchable && !run.is_empty() {
+                        return Ok(false);
+                    }
+                    deferred = defer_parents(&header, prefix)?;
+                    if !batchable || deferred {
+                        return Ok(false);
                     }
                     if run.is_empty() {
                         run.reserve_exact(limit);
                     }
                     run.push((header, None));
-                    true
+                    Ok(true)
                 })?;
             if run.len() < limit && boundary.is_none() {
                 return Err(LogError::StaleCursor);
             }
             if run.is_empty() {
                 let header = boundary.ok_or(LogError::StaleCursor)?;
-                let parents = if defer_parents(&header) {
+                let parents = if deferred {
                     None
                 } else {
                     let limit = crate::eventlog::sync::network::scan_limit(edges)?;
@@ -410,7 +454,7 @@ impl EventRepository {
         job: [u8; 16],
         (start, limit): (i64, usize),
         require_finite_prefix: bool,
-        mut skip: impl FnMut(EventHeader) -> bool,
+        mut skip: impl FnMut(EventHeader, RankPrefix<'_>) -> Result<bool, LogError>,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
         if start < 0 || !(1..=MAX_RANK_RUN).contains(&limit) {
             return Err(LogError::InvalidPageBudget);
@@ -421,7 +465,7 @@ impl EventRepository {
         #[cfg(test)]
         self.rank_header_reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.validate_committed_view_on(c, view, Some(job))?;
+        let (committed, _) = self.validated_view_source_on(c, view, Some(job))?;
         const SLOTS: usize = 256;
         let epoch = self.database.source_epoch();
         // The run is shorter than the slot ring, so filling a miss cannot
@@ -429,24 +473,45 @@ impl EventRepository {
         let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
         let cached = |slots: &[Option<RankedHeader>], offset: usize| {
             let rank = start + offset as i64;
-            slots.get(slot(rank)).copied().flatten().filter(|entry| {
-                entry.job == job && entry.rank == rank && entry.source_epoch == epoch
-            })
+            let index = slot(rank);
+            slots
+                .get(index)?
+                .as_ref()
+                .filter(|entry| {
+                    entry.job == job && entry.rank == rank && entry.source_epoch == epoch
+                })
+                .map(|_| index)
         };
-        let mut skipped = |entry: RankedHeader| -> Result<bool, LogError> {
+        let mut skipped = |entry: &mut RankedHeader, rowid| -> Result<bool, LogError> {
             if require_finite_prefix && entry.commit >= view.binding.cutoff {
                 return Err(LogError::StaleCursor);
             }
-            Ok(skip(entry.header))
+            // The joined row was just read for this domain. Only the exact
+            // conversation validated above can use its rowid directly.
+            if entry.header.conversation != view.binding.conversation {
+                return Err(LogError::StaleCursor);
+            }
+            skip(
+                entry.header,
+                RankPrefix {
+                    repo: self,
+                    connection: c,
+                    header: &entry.header,
+                    rowid,
+                    committed,
+                    excluded: &mut entry.excluded_prefix,
+                },
+            )
         };
         let mut offset = 0;
         let mut slots = self.rank_headers.try_lock().ok();
         let mut scan_end = limit;
-        if let Some(slots) = slots.as_deref() {
+        if let Some(slots) = slots.as_deref_mut() {
             while offset < limit
-                && let Some(entry) = cached(slots, offset)
+                && let Some(index) = cached(slots, offset)
             {
-                if !skipped(entry)? {
+                let entry = slots[index].as_mut().ok_or(LogError::StaleCursor)?;
+                if !skipped(entry, None)? {
                     return Ok((offset, Some(entry.header)));
                 }
                 offset += 1;
@@ -482,28 +547,31 @@ impl EventRepository {
             #[cfg(test)]
             self.network_header_fetches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let entry = RankedHeader {
+            let mut entry = RankedHeader {
                 job,
                 rank,
                 source_epoch: epoch,
                 commit: nonnegative(row.get(12)?)?,
                 header: read_header(row)?,
+                excluded_prefix: None,
             };
+            let consumed = skipped(&mut entry, Some(row.get(14)?))?;
             if let Some(slots) = slots.as_mut() {
                 if slots.is_empty() {
                     slots.resize(SLOTS, None);
                 }
                 slots[slot(rank)] = Some(entry);
             }
-            if !skipped(entry)? {
+            if !consumed {
                 return Ok((offset, Some(entry.header)));
             }
             offset += 1;
         }
-        if let Some(slots) = slots.as_deref() {
+        if let Some(mut slots) = slots {
             for offset in scan_end..limit {
-                let entry = cached(slots, offset).ok_or(LogError::StaleCursor)?;
-                if !skipped(entry)? {
+                let index = cached(&slots, offset).ok_or(LogError::StaleCursor)?;
+                let entry = slots[index].as_mut().ok_or(LogError::StaleCursor)?;
+                if !skipped(entry, None)? {
                     return Ok((offset, Some(entry.header)));
                 }
             }
@@ -1153,7 +1221,7 @@ fn selection_lookup_plans_reuse_indexed_statements() {
             (0, true, width),
             &selection,
             (pending, width),
-            |_| false,
+            |_, _| Ok(false),
         )
     };
     let runs = || {

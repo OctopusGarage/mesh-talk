@@ -33,7 +33,7 @@ const MAX_PARENTS: usize = 1024;
 /// Legacy sealed-box decoders see a fixed 32-byte ephemeral key followed
 /// by an empty ciphertext vector. Strict parsers reject the trailing body;
 /// permissive parsers fail AEAD on empty ciphertext without allocating it.
-const RECEIPT_FRAME: [u8; 40] = {
+pub(super) const RECEIPT_FRAME: [u8; 40] = {
     let mut marker = [0; 40];
     let mut index = 0;
     while index < DOMAIN.len() {

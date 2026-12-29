@@ -340,6 +340,15 @@ ID. Release the guard before checking live policy, reading the body or
 restoring a projection. Keep batch parent lookup for full pages. See the
 [offer and profile read budgets](performance-requirements.md).
 
+## Separate media inventory from consent invalidation
+
+Publishing encrypted bytes changes filename discovery. It leaves signed
+attachment decisions, group membership and transcript identities unchanged.
+Keep the source wake and restrict the work clock exemption to direct
+[locator writes](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+Reserve the destination and part together so capacity refusal cannot strand
+a new locator. Complete both after the durable rename.
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a
@@ -954,6 +963,9 @@ that need each channel identity or to event-only progress drivers.
 For a bounded receipt prefix, resolve the rowid with the stored conversation
 and use it only after a live retirement check under that guard. A supplied
 header can describe the slice but cannot authorize a stored row.
+Ranked selection can use the joined BLOB location for that same read.
+The bounded header cache may exclude a static receipt marker for the same
+committed source. A matching marker still requires the full parser.
 
 For account-group evidence, reuse an active scope only while the profile
 connection excludes retirement. Recheck it on the next page. For direct
@@ -1380,7 +1392,7 @@ prepass. The participant selects which kinds require individual work. Stop
 before processing the first such event and preserve the later authorization pass.
 In the subsequent pass, group single-parent message lookups under one guard
 but resolve dependencies in rank order after release. Seeing a parent header
-does not establish that policy admitted it. Keep receipt classification and
+does not establish that policy admitted it. Keep full receipt decoding and
 multi-parent continuation on their existing path.
 Within one participant validation, read the repository binding, captured
 history order and authority revisions under one connection guard. Keep

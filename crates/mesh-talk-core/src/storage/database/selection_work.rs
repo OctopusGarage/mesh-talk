@@ -9,6 +9,7 @@ pub(super) enum Purpose {
     Selection,
     TransportHint,
     OfferScan,
+    MediaLocator,
     SessionProgress,
     ChannelScheduling,
     ReactionQuery,
@@ -31,7 +32,7 @@ impl Purpose {
                 b"participant_sync_receipts",
                 b"participant_sync_export_work",
             ],
-            Self::ProfileScan | Self::SessionProgress | Self::OfferScan => &[], // Exact actions are checked below.
+            Self::ProfileScan | Self::SessionProgress | Self::OfferScan | Self::MediaLocator => &[], // Exact actions are checked below.
             Self::ReactionQuery => &[
                 b"reaction_query_state",
                 b"reaction_query_targets",
@@ -84,6 +85,33 @@ unsafe extern "C" fn authorize(
                     CStr::from_ptr(database).to_bytes(),
                 )
             };
+            if matches!(purpose, Purpose::MediaLocator) {
+                // Never let a trigger, a namespace change, or a different
+                // attached database inherit the locator's narrow exemption.
+                if !origin.is_null() || database != b"main" {
+                    return ffi::SQLITE_DENY;
+                }
+                let allowed = match action {
+                    ffi::SQLITE_INSERT | ffi::SQLITE_DELETE => table == b"media_files",
+                    ffi::SQLITE_UPDATE if !column.is_null() => {
+                        // SAFETY: SQLite supplies a live column name for UPDATE.
+                        let column = unsafe { CStr::from_ptr(column).to_bytes() };
+                        match table {
+                            b"media_files" => {
+                                matches!(column, b"file" | b"legacy" | b"partial" | b"revision")
+                            }
+                            b"media_namespaces" => matches!(column, b"entries" | b"revision"),
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                return if allowed {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
+            }
             if matches!(purpose, Purpose::OfferScan) {
                 // Only the discovery owner creates the cursor and advances
                 // its ordinal. Never permit a trigger to write on its behalf.
@@ -190,6 +218,7 @@ impl Guard {
     pub(super) fn install(connection: &Connection, purpose: Purpose) -> Result<Self, LogError> {
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static MEDIA_LOCATOR: Purpose = Purpose::MediaLocator;
         static OFFER_SCAN: Purpose = Purpose::OfferScan;
         static SESSION_PROGRESS: Purpose = Purpose::SessionProgress;
         static REACTION_QUERY: Purpose = Purpose::ReactionQuery;
@@ -198,6 +227,7 @@ impl Guard {
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::MediaLocator => &MEDIA_LOCATOR,
             Purpose::OfferScan => &OFFER_SCAN,
             Purpose::SessionProgress => &SESSION_PROGRESS,
             Purpose::ReactionQuery => &REACTION_QUERY,

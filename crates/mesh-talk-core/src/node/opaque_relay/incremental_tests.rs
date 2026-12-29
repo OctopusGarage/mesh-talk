@@ -687,6 +687,23 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             node.age_quiet_consent_hints_for_test(std::time::Duration::from_secs(75)),
             expected.len()
         );
+        // Publishing unrelated encrypted bytes changes the locator inventory,
+        // but no policy, offer, completion or signed control in this mailbox.
+        let database = node.storage.participant_database().unwrap();
+        let stamp = database.work_hint_stamp().unwrap().unwrap();
+        let writes = database.successful_write_commits();
+        let changes = database.subscribe_source_changes();
+        node.media
+            .store_bytes(
+                ConversationId::new([0xd3; 32]),
+                "unrelated.png",
+                b"unrelated",
+            )
+            .unwrap();
+        let published = database.successful_write_commits() - writes;
+        assert!(changes.has_changed().unwrap());
+        let unchanged = database.work_hint_stamp().unwrap() == Some(stamp);
+        let reads = crate::storage::database::observations::READ_GUARDS.get();
         super::super::file_consent::offered_observations::reset();
         let (_, custody, _) = counted_scope_exchange(
             &node,
@@ -698,11 +715,17 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             None,
         )
         .await;
-        assert_eq!(
-            super::super::file_consent::offered_observations::count(),
-            0,
-            "unchanged confirmed consent controls must stay quiet at 75 seconds"
+        let selections = super::super::file_consent::offered_observations::count();
+        let guards = crate::storage::database::observations::READ_GUARDS.get() - reads;
+        eprintln!(
+            "unrelated media commits={published} unchanged={unchanged} guards={guards} selections={selections} custody={custody}"
         );
+        assert_eq!(
+            selections, 0,
+            "confirmed controls must stay quiet at 75 seconds"
+        );
+        assert!(unchanged);
+        assert_eq!(published, 2);
         assert_eq!(
             custody, 0,
             "unchanged confirmed controls must not repeat HAVE before sparse repair"
@@ -4942,7 +4965,43 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         DeviceIdentity::generate(),
     )
     .unwrap();
-    for (store, present) in [(office, true), (empty, false)] {
+    // Populate a separate relay with alternating gaps in real envelopes.
+    let partial_root = tempfile::tempdir().unwrap();
+    let mut partial = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(partial_root.path()).unwrap(),
+        &partial_root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let scope = RelayMailbox::federated(&node.identity, &remote.public())
+        .unwrap()
+        .id();
+    let page = office.mailbox_delta_page(&scope, None, 64).unwrap();
+    let wrappers: Vec<_> = expected
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(|&(_, outer)| outer)
+        .collect();
+    for ids in wrappers.chunks(1) {
+        for event in office
+            .mailbox_delta_events(&scope, &page.cursor, ids, crate::transport::MAX_PLAINTEXT)
+            .unwrap()
+        {
+            crate::eventlog::sync::network::NetworkSyncStore::ingest(&mut partial, event).unwrap();
+        }
+    }
+    for (store, stored) in [(office, 32), (empty, 0), (partial, 16)] {
+        let present = stored == 32;
+        assert_eq!(
+            store
+                .mailbox_delta_page(&scope, None, 64)
+                .unwrap()
+                .ids
+                .len(),
+            stored
+        );
         let relay = DeviceIdentity::generate();
         let public = relay.public();
         #[derive(Clone, Copy, PartialEq, Eq)]
@@ -5114,7 +5173,12 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         node.guard_channel(&mut channel, node.privacy.generation.load(Ordering::SeqCst));
         let trace = std::sync::Arc::new(Mutex::new(Vec::new()));
         let observed = trace.clone();
+        let queries = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let sent_ids = queries.clone();
         channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+            if sent && let Some((_, id)) = durable_have_query_for_test(bytes) {
+                sent_ids.lock().unwrap().push(id);
+            }
             if (sent && durable_have_query_for_test(bytes).is_some())
                 || (!sent && durable_have_response_for_test(bytes).is_some())
             {
@@ -5122,9 +5186,9 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             }
         }));
         let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
-        let scope = mailbox.id();
         incremental::HISTORY_PROBE_CHECKS.set(0);
         incremental::PROBE_WINDOW_LOOKUPS.set(0);
+        let before = crate::storage::database::observations::READ_GUARDS.get();
         let selected = node
             .opaque_mailbox_round_confirmed(
                 &mut channel,
@@ -5153,7 +5217,26 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .map(|run| run.len())
             .filter(|n| *n > 0)
             .collect::<Vec<_>>();
-        eprintln!("present={present} probe windows={windows:?}");
+        let reads = crate::storage::database::observations::READ_GUARDS.get() - before;
+        let queries = queries.lock().unwrap();
+        eprintln!(
+            "stored={stored} probe windows={windows:?} queries={} checks={} guards={reads}",
+            queries.len(),
+            incremental::HISTORY_PROBE_CHECKS.get()
+        );
+        for &(_, id) in &expected {
+            let n = queries.iter().filter(|&&seen| seen == id).count();
+            if stored == 32 {
+                assert_eq!(n, 1);
+            } else if !wrappers.contains(&id) || stored == 0 {
+                assert_eq!(
+                    n, 2,
+                    "a miss must receive a fresh confirmation after upload"
+                );
+            } else {
+                assert!((1..=2).contains(&n), "one recheck at most after a gap");
+            }
+        }
         assert!(windows.iter().all(|&n| n <= 8));
         assert_eq!(
             incremental::PROBE_WINDOW_LOOKUPS.get(),

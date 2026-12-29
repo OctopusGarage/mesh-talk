@@ -164,36 +164,122 @@ impl MediaIndex {
         partial: bool,
         legacy: Option<bool>,
     ) -> std::io::Result<()> {
-        validate_locator(name, file, partial).map_err(io)?;
-        self.profile.database().transaction(|c|{
-   let old:Option<bool>=c.query_row("SELECT legacy FROM media_files WHERE namespace=?1 AND name=?2",params![self.namespace,name],|r|r.get(0)).optional()?;
-   if old.is_none(){
-    let limit=i64::try_from(self.limit.unwrap_or(i64::MAX as usize)).map_err(|_|LogError::InvalidPageBudget)?;
-    if c.execute("UPDATE media_namespaces SET entries=entries+1 WHERE id=?1 AND entries<?2",params![self.namespace,limit])?!=1{return Err(LogError::AdmissionRejected("media directory entry limit".into()));}
-   }
-   let revision=self.increment_on(c)?;
-   c.execute("INSERT INTO media_files VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(namespace,name) DO UPDATE SET file=excluded.file,legacy=excluded.legacy,partial=excluded.partial,revision=excluded.revision",params![self.namespace,name,file.as_bytes().as_slice(),legacy.unwrap_or(old.unwrap_or(false)),partial,revision])?;
-   Ok(())
-  }).map_err(io)
-    }
-    pub(super) fn complete(&self, name: &str) -> std::io::Result<()> {
         self.profile
             .database()
-            .transaction(|c| {
-                c.execute(
-                    "UPDATE media_files SET legacy=0 WHERE namespace=?1 AND name=?2",
-                    params![self.namespace, name],
-                )?;
-                Ok(())
+            .media_locator_transaction(|c| self.register_on(c, name, file, partial, legacy))
+            .map_err(io)
+    }
+
+    /// A streamed publication needs both locators before opening the part.
+    /// Rejecting the second reservation must also release the first one.
+    pub(super) fn reserve_stream(
+        &self,
+        name: &str,
+        part: &str,
+        file: ConversationId,
+    ) -> std::io::Result<()> {
+        self.profile
+            .database()
+            .media_locator_transaction(|c| {
+                self.register_on(c, name, file, false, None)?;
+                self.register_on(c, part, file, true, Some(false))
             })
             .map_err(io)
     }
+
+    fn register_on(
+        &self,
+        c: &Connection,
+        name: &str,
+        file: ConversationId,
+        partial: bool,
+        legacy: Option<bool>,
+    ) -> Result<(), LogError> {
+        validate_locator(name, file, partial)?;
+        let old: Option<bool> = c
+            .query_row(
+                "SELECT legacy FROM media_files WHERE namespace=?1 AND name=?2",
+                params![self.namespace, name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if old.is_none() {
+            let limit = i64::try_from(self.limit.unwrap_or(i64::MAX as usize))
+                .map_err(|_| LogError::InvalidPageBudget)?;
+            if c.execute(
+                "UPDATE media_namespaces SET entries=entries+1 WHERE id=?1 AND entries<?2",
+                params![self.namespace, limit],
+            )? != 1
+            {
+                return Err(LogError::AdmissionRejected(
+                    "media directory entry limit".into(),
+                ));
+            }
+        }
+        let revision = self.increment_on(c)?;
+        c.execute(
+            "INSERT INTO media_files VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(namespace,name) DO UPDATE SET file=excluded.file,legacy=excluded.legacy,
+             partial=excluded.partial,revision=excluded.revision",
+            params![
+                self.namespace,
+                name,
+                file.as_bytes().as_slice(),
+                legacy.or(old).unwrap_or(false),
+                partial,
+                revision
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn complete(&self, name: &str) -> std::io::Result<()> {
+        self.profile
+            .database()
+            .media_locator_transaction(|c| self.complete_on(c, name))
+            .map_err(io)
+    }
+
+    /// Only after the rename and parent sync. On failure the two locators
+    /// remain recoverable together, including legacy migration state.
+    pub(super) fn complete_stream(&self, name: &str, part: &str) -> std::io::Result<()> {
+        self.profile
+            .database()
+            .media_locator_transaction(|c| {
+                self.complete_on(c, name)?;
+                self.remove_on(c, part, None)
+            })
+            .map_err(io)
+    }
+
+    fn complete_on(&self, c: &Connection, name: &str) -> Result<(), LogError> {
+        c.execute(
+            "UPDATE media_files SET legacy=0 WHERE namespace=?1 AND name=?2 AND legacy=1",
+            params![self.namespace, name],
+        )?;
+        Ok(())
+    }
+
     pub(super) fn remove(&self, name: &str, expected: Option<i64>) -> std::io::Result<()> {
-        self.profile.database().transaction(|c|{
-   let count=c.execute("DELETE FROM media_files WHERE namespace=?1 AND name=?2 AND (?3 IS NULL OR revision=?3)",params![self.namespace,name,expected])?;
-   if count!=0{self.increment_on(c)?;c.execute("UPDATE media_namespaces SET entries=entries-?2 WHERE id=?1",params![self.namespace,count as i64])?;}
-   Ok(())
-  }).map_err(io)
+        self.profile
+            .database()
+            .media_locator_transaction(|c| self.remove_on(c, name, expected))
+            .map_err(io)
+    }
+
+    fn remove_on(&self, c: &Connection, name: &str, expected: Option<i64>) -> Result<(), LogError> {
+        let count = c.execute(
+            "DELETE FROM media_files WHERE namespace=?1 AND name=?2 AND (?3 IS NULL OR revision=?3)",
+            params![self.namespace, name, expected],
+        )?;
+        if count != 0 {
+            self.increment_on(c)?;
+            c.execute(
+                "UPDATE media_namespaces SET entries=entries-?2 WHERE id=?1",
+                params![self.namespace, count as i64],
+            )?;
+        }
+        Ok(())
     }
     #[track_caller]
     pub(super) fn exact(

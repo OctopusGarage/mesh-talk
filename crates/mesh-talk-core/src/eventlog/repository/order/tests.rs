@@ -308,7 +308,9 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     assert!(!old.closed);
     let before = READ_GUARDS.get();
     let (header, parents) = repo
-        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| {
+            Ok(false)
+        })
         .unwrap()
         .pop()
         .unwrap();
@@ -337,21 +339,23 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
             (1, true, 1),
             &selection,
             (&[accepted], 1),
-            |_| false,
+            |_, _| Ok(false),
         )
         .unwrap()
         .pop()
         .unwrap();
     assert!(page.unwrap().closed);
     let (_, page) = repo
-        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| true)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| {
+            Ok(true)
+        })
         .unwrap()
         .pop()
         .unwrap();
     assert!(page.is_none());
     let prefix = repo
-        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h| {
-            h.id == child.id
+        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h, _| {
+            Ok(h.id == child.id)
         })
         .unwrap();
     assert_eq!(prefix.len(), 1);
@@ -359,11 +363,15 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     assert!(prefix[0].1.as_ref().unwrap().closed);
     repo.begin_retirement(&conv).unwrap();
     assert!(matches!(
-        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_| false),
+        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_, _| Ok(
+            false
+        )),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
     assert!(matches!(
-        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false),
+        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| Ok(
+            false
+        )),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
 }
@@ -402,8 +410,8 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
         .job;
     let view = repo.open_view(&conv).unwrap();
     let run = |start, limit| {
-        repo.selection_rank_run(&view, job, start, limit, true, |header| {
-            header.kind == EventKind::Message
+        repo.selection_rank_run(&view, job, start, limit, true, |header, _| {
+            Ok(header.kind == EventKind::Message)
         })
     };
     let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
@@ -530,7 +538,7 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
     // A safe append can share the job but cannot expand the earlier finite view.
     for _ in 0..2 {
         assert!(matches!(
-            repo.selection_rank_run(&old_view, job, 0, 2, true, |_| true),
+            repo.selection_rank_run(&old_view, job, 0, 2, true, |_, _| Ok(true)),
             Err(LogError::StaleCursor)
         ));
     }

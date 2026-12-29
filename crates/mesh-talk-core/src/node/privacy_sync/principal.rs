@@ -1,6 +1,7 @@
 //! Incremental principal authorization over immutable headers. The current
 //! policy/reducer state is bounded by current identities; historical membership,
 //! departures, ancestry and selected IDs live in the existing selection owner.
+use super::super::delivery_receipt::{RECEIPT_FRAME, possible_sealed_wire_length};
 use super::network::ParticipantView;
 use super::*;
 use crate::{
@@ -10,7 +11,10 @@ use crate::{
         repository::{
             EventHeader,
             order::{CausalOrder, OrderGeneration, OrderReadiness, OrderWorkBudget},
-            selection::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, Selection, SelectionRow},
+            selection::{
+                AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, RankPrefix, Selection,
+                SelectionRow,
+            },
         },
         sync::network::{NetworkSyncStore, PreparationBudget, PreparationStep, SyncMetadata},
     },
@@ -1056,6 +1060,58 @@ fn skip_future_kind(kind: EventKind) -> bool {
     )
 }
 
+/// A probe can only exclude a receipt. Stop at the first matching marker
+/// and hand it to the existing full-body check outside the rank read.
+struct ReceiptScan {
+    remaining: usize,
+    probes: usize,
+    bytes: usize,
+    marker: Option<EventHeader>,
+}
+
+impl ReceiptScan {
+    fn defer(
+        &mut self,
+        header: &EventHeader,
+        prefix: RankPrefix<'_>,
+        row_cost: usize,
+    ) -> Result<bool, LogError> {
+        let Some(remaining) = self.remaining.checked_sub(row_cost) else {
+            return Ok(true);
+        };
+        self.remaining = remaining;
+        if !possible_sealed_wire_length(header.ciphertext_bytes) {
+            return Ok(false);
+        }
+        // Wider graphs and tiny budgets retain the scalar path. Never hold
+        // the database for more than eight separate BLOB reads in one turn.
+        if self.probes == 8 || header.parent_count > 1 || !header.is_batchable_content() {
+            return Ok(true);
+        }
+        let charge = RECEIPT_FRAME.len() + 32 * header.parent_count;
+        let Some(remaining) = self.remaining.checked_sub(charge) else {
+            return Ok(true);
+        };
+        self.remaining = remaining;
+        self.probes += 1;
+        self.bytes += charge;
+        if prefix.matches(&RECEIPT_FRAME)? {
+            self.marker = Some(*header);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn candidate(&self) -> Option<Active> {
+        self.marker.map(|header| {
+            let mut active = Active::new(header);
+            active.receipt_checked = true;
+            active.receipt_candidate = true;
+            active
+        })
+    }
+}
+
 impl Preparation {
     fn advance(&mut self) -> PreparationStep {
         self.active = None;
@@ -1105,6 +1161,12 @@ impl Preparation {
             let limit = allowance
                 .min(MAX_RANK_RUN)
                 .min((count - self.rank as u64) as usize);
+            let mut scan = ReceiptScan {
+                remaining: budget.bytes,
+                bytes: 0,
+                probes: 0,
+                marker: None,
+            };
             let mut public_rows = Vec::new();
             let mut batch = None;
             // A departure can suppress a long suffix. The reducer cannot
@@ -1137,18 +1199,25 @@ impl Preparation {
                         (self.rank, self.history_only, rows),
                         self.selection.as_ref().expect("selection"),
                         (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
-                        |header| {
-                            // An early skip, body read or receipt check can leave
-                            // this step before it consumes the first parent page.
-                            (receipt_filter
-                                && super::super::delivery_receipt::possible_sealed_wire_length(
-                                    header.ciphertext_bytes,
-                                ))
-                                || matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
+                        |header, prefix| {
+                            if matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
                                     if legacy.skip(header.kind) || legacy_needs_body(header.kind))
+                            {
+                                return Ok(true);
+                            }
+                            if !receipt_filter {
+                                return Ok(false);
+                            }
+                            if rows == 1 {
+                                return Ok(possible_sealed_wire_length(header.ciphertext_bytes));
+                            }
+                            scan.defer(header, prefix, row_bytes + 64)
                         },
                     )?;
-                    if page.len() > 1 {
+                    if page.len() > 1
+                        || (scan.bytes > 0
+                            && page.first().is_some_and(|(_, parents)| parents.is_some()))
+                    {
                         batch = Some(page);
                         (0, None)
                     } else {
@@ -1163,25 +1232,20 @@ impl Preparation {
                         self.rank,
                         limit,
                         self.history_only,
-                        |header| {
+                        |header, prefix| {
                             if future {
-                                return skip_future_kind(header.kind);
+                                return Ok(skip_future_kind(header.kind));
                             }
                             if let Some(legacy) = excluded {
-                                return legacy.skip(header.kind);
+                                return Ok(legacy.skip(header.kind));
                             }
-                            // Public rows need no parent closure unless they are
-                            // receipts. Leave controls and possible receipts to
-                            // the resumable path, including the first boundary.
                             if !header.is_batchable_content()
-                                || super::super::delivery_receipt::possible_sealed_wire_length(
-                                    header.ciphertext_bytes,
-                                )
+                                || scan.defer(&header, prefix, row_bytes)?
                             {
-                                return false;
+                                return Ok(false);
                             }
                             public_rows.push(header);
-                            true
+                            Ok(true)
                         },
                     )?
                 }
@@ -1231,6 +1295,8 @@ impl Preparation {
                     work.rows += step.rows;
                     work.bytes += step.bytes;
                 }
+                work.bytes += scan.bytes;
+                self.active = scan.candidate();
                 return Ok(work);
             }
             if header.is_none() && skipped != limit {
@@ -1247,11 +1313,11 @@ impl Preparation {
                     self.finish_row(store, pending, false, None)?;
                 }
             }
-            self.active = header.map(Active::new);
-            if skipped > 0 {
+            self.active = scan.candidate().or_else(|| header.map(Active::new));
+            if skipped > 0 || scan.bytes > 0 {
                 return Ok(PreparationStep {
                     rows: skipped,
-                    bytes: skipped * row_bytes,
+                    bytes: skipped * row_bytes + scan.bytes,
                     ..Default::default()
                 });
             }
@@ -1269,13 +1335,11 @@ impl Preparation {
         let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
         let legacy_body = is_legacy && legacy_needs_body(header.kind);
         if receipt_filter && !active.receipt_checked {
-            let required = if super::super::delivery_receipt::possible_sealed_wire_length(
-                header.ciphertext_bytes,
-            ) {
+            let required = if possible_sealed_wire_length(header.ciphertext_bytes) {
                 header
                     .parent_count
                     .checked_mul(32)
-                    .and_then(|n| n.checked_add(40))
+                    .and_then(|n| n.checked_add(RECEIPT_FRAME.len()))
                     .ok_or(LogError::RepositoryCounterExhausted)?
             } else {
                 0
@@ -1290,7 +1354,7 @@ impl Preparation {
                     .lock()
                     .expect("log lock")
                     .repository()?
-                    .ciphertext_prefix(&header, 40)?;
+                    .ciphertext_prefix(&header, RECEIPT_FRAME.len())?;
                 super::super::delivery_receipt::possible_sealed_wire(
                     header.ciphertext_bytes,
                     &prefix,
@@ -1799,14 +1863,22 @@ mod parking_tests {
                 seq,
                 0,
                 kind,
-                vec![
-                    7;
-                    match seq {
-                        9..=23 => 95,
-                        24..=38 => 609,
-                        _ => 128,
+                match seq {
+                    9..=23 => vec![7; 95],
+                    24..=38 => vec![7; 609],
+                    40 => {
+                        let mut wire = RECEIPT_FRAME.to_vec();
+                        wire.extend(
+                            bincode::serialize(&crate::dm::SealedEnvelope {
+                                ephemeral_pub: [1; 32],
+                                ciphertext: vec![2; 48],
+                            })
+                            .unwrap(),
+                        );
+                        wire
                     }
-                ],
+                    _ => vec![7; 128],
+                },
             );
             parent = Some(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -1841,6 +1913,54 @@ mod parking_tests {
         };
         let mut pending = Vec::new();
         let unit = std::mem::size_of::<SelectionRow>();
+        // Same rank budget, eight short ordinary rows vs eight longer ones.
+        // Include every prefix in the work budget even when it is a miss.
+        for start in [8, 0, 0] {
+            let mut probe = Preparation {
+                generation: Some(generation),
+                phase: Phase::Rows,
+                rank: start,
+                principal: Some(Principal::Public),
+                ..Default::default()
+            };
+            let seek_runs = || {
+                node.storage
+                    .database()
+                    .read(|c| {
+                        Ok(c.prepare_cached(
+                    "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+                )?.reset_status(rusqlite::StatementStatus::Run))
+                    })
+                    .unwrap()
+            };
+            let _ = seek_runs();
+            let before = READ_GUARDS.get();
+            let step = probe
+                .row_step(
+                    &store,
+                    &view,
+                    PreparationBudget {
+                        rows: 8,
+                        edges: 8,
+                        bytes: 8 * (unit + 72),
+                    },
+                    &mut pending,
+                )
+                .unwrap();
+            let bytes = step.bytes;
+            assert_eq!(step.rows, 8);
+            let guards = READ_GUARDS.get() - before;
+            let seeks = seek_runs();
+            eprintln!(
+                "public start={start} rows={} guards={guards} rowid_seeks={seeks} charged={bytes}",
+                pending.len()
+            );
+            assert_eq!(pending.len(), 8);
+            assert_eq!(bytes, 8 * unit + if start == 0 { 40 + 7 * 72 } else { 0 });
+            assert_eq!(guards, 1);
+            assert_eq!(seeks, 0);
+            pending.clear();
+        }
         for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
             let budget = PreparationBudget {
                 rows,
@@ -1880,7 +2000,7 @@ mod parking_tests {
         };
         use crate::storage::database::observations::READ_GUARDS;
         // Public selection can admit ordinary headers without reading parents,
-        // but the next possible receipt still needs its own prefix check.
+        // but a tight budget leaves the next prefix for its own step.
         let mut public = Preparation {
             generation: Some(generation),
             phase: Phase::Rows,
@@ -1889,7 +2009,7 @@ mod parking_tests {
             ..Default::default()
         };
         let before = READ_GUARDS.get();
-        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 32, 25)] {
+        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 26, 25)] {
             let budget = PreparationBudget {
                 rows,
                 edges: 1,
@@ -1919,6 +2039,43 @@ mod parking_tests {
             .unwrap();
         assert_eq!((prefix.rows, prefix.bytes, pending.len()), (0, 72, 30));
         assert_eq!(READ_GUARDS.get() - before, 4);
+        pending.clear();
+
+        // A full marker after an ordinary short message is a hard stop.
+        // It pays for the prefix once. Only the next step may read the body.
+        let mut mixed = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            rank: 38,
+            principal: Some(Principal::Public),
+            ..Default::default()
+        };
+        let bodies = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let before = bodies();
+        let step = mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((step.rows, step.bytes, mixed.rank), (1, unit + 2 * 72, 39));
+        assert_eq!(bodies(), before);
+        let active = mixed.active.as_ref().unwrap();
+        assert!(active.receipt_checked && active.receipt_candidate && active.body.is_none());
+        let body = mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!(body.rows, 0);
+        assert!(mixed.active.as_ref().unwrap().receipt);
+        // The sender has no active delivery binding for this signed envelope.
+        mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((pending.len(), mixed.rank), (1, 40));
         pending.clear();
         let before = READ_GUARDS.get();
         let charged = direct

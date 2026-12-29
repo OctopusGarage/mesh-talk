@@ -3994,6 +3994,13 @@ columns. Only the session progress purpose may write the TEMP
 among derived writers. It cannot write MAIN or other scratch tables. Its
 commit generation and the source epoch qualify duplicate-write suppression
 independently of durable cursor progress.
+Media locator transactions may insert or delete `media_files` rows,
+update their file, legacy flag, partial flag or revision, and change only
+entries and revision in `media_namespaces`. They cannot run indirect writes.
+Changed commits still advance the database source epoch and notify media
+observers. The scheduling clock for consent, covered groups and empty
+file identity scans excludes those writes. Offer bindings, completion
+records and local policy changes keep their normal invalidation.
 Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
 statements, are rejected and rolled back. Schema/kind backfill, events, controls, receipts and other business facts
 retain the default fence. A transport checkpoint is not an authoritative delivery

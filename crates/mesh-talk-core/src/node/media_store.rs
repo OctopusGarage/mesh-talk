@@ -903,15 +903,13 @@ impl MediaStore {
         }
         let part = part_path(dest);
         if let Some(index) = &self.index {
-            index.register(self.indexed_name(dest)?, conv, false, None)?;
-            index.register(self.indexed_name(&part)?, conv, true, Some(false))?;
+            index.reserve_stream(self.indexed_name(dest)?, self.indexed_name(&part)?, conv)?;
         }
         self.encrypt_stream(conv, &part, reader, total, &mut || Ok(()))?;
         std::fs::rename(&part, dest)?;
         sync_parent(dest)?;
         if let Some(index) = &self.index {
-            index.complete(self.indexed_name(dest)?)?;
-            index.remove(self.indexed_name(&part)?, None)?;
+            index.complete_stream(self.indexed_name(dest)?, self.indexed_name(&part)?)?;
         }
         if let Ok(mut legacy) = self.legacy_unmigrated.lock() {
             legacy.remove(&conv);
@@ -1515,6 +1513,45 @@ mod tests {
         let mut id = [0; 32];
         id[..8].copy_from_slice(&number.to_be_bytes());
         ConversationId::new(id)
+    }
+
+    #[test]
+    fn indexed_media_stream_reservations_roll_back_together_at_capacity() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = indexed_profile(directory.path());
+        let open = |limit| {
+            MediaStore::open_profile(
+                profile.clone(),
+                directory.path(),
+                "password",
+                "owner",
+                Some(limit),
+            )
+            .unwrap()
+        };
+        let id = indexed_id(1);
+        let original = open(1);
+        let db = profile.database();
+        let counts = || {
+            db.read(|c| Ok(c.query_row(
+            "SELECT COALESCE(sum(entries),0),(SELECT COUNT(*) FROM media_files) FROM media_namespaces",
+            [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        )?)).unwrap()
+        };
+        let before = counts();
+        let epoch = db.source_epoch();
+        assert!(original.store_bytes(id, "image.png", b"rejected").is_err());
+        assert_eq!(counts(), before);
+        assert_eq!(db.source_epoch(), epoch);
+        drop(original);
+        let store = open(2);
+        for value in [b"first", b"again"] {
+            let commits = db.successful_write_commits();
+            store.store_bytes(id, "image.png", value).unwrap();
+            assert_eq!(db.successful_write_commits() - commits, 2);
+            assert_eq!(counts(), (before.0 + 1, before.1 + 1));
+            assert_eq!(store.read(id).unwrap(), value.as_slice());
+        }
     }
 
     #[test]

@@ -365,17 +365,28 @@ required control. The same regression covers 40 excluded rows in four guards
 with constrained budgets, without parent reads, and retains acceptance.
 Public selection can read up to 32 consecutive content headers per guard
 within the same rank, row and byte limits. Content includes messages, edits,
-deletions, reactions, read markers, profiles and file manifests. Stop before a
-possible sealed receipt or any other kind. Only lengths 96 through 608 can
-pass the existing strict decoder. Verify this with
+deletions, reactions, read markers, profiles and file manifests. Only lengths
+96 through 608 can pass the strict receipt decoder. Verify this with
 `receipt_wire_length_prefilter_covers_every_strict_envelope_size`.
-The participant regression above checks
-30 ordinary rows in three guards under changing budgets, then one independent
-prefix check. Preserve the original policy and size checks for each row.
+For either public or private selection, inspect at most eight candidate
+prefixes per guard. Charge 40 bytes plus 32 bytes per parent even on reuse.
+Stop before a matching marker, any other kind, a wider candidate or an
+insufficient budget. Resume the marker through full authenticated body and
+receipt checks. Never advance a parent or admit the marker on length alone.
+The existing 256 ranked slots may each exclude one static marker on the
+same committed database version, job and rank. The additional bounded
+metadata costs at most 8 KiB on 64-bit hosts. Never retain body bytes or
+SQLite row locations. Live policy, retirement and cutoff checks still apply.
+In `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`,
+eight ordinary short records previously took 16 read guards and eight row
+lookups. Require one guard and zero separate row lookups on a fresh rank
+scan and an unchanged repeat. A header cached without classification may
+need a fresh row lookup. Also check 30 ordinary rows in three guards under
+changing budgets, a deferred prefix and a marker after a negative prefix.
 Outside the legacy prepass, non-public selection reads up to 16 consecutive
 content rows with at most one parent each under one guard. Reserve one
 edge and its 64 bytes per row before admission. Charge actual edges and all
-examined rows, including rejections. Stop before potential receipts, skipped
+examined rows, including rejections. Stop before matching receipt markers, skipped
 legacy rows, other kinds and wider graphs. A single row keeps the resumable
 first-parent page path. Apply order, cutoff and selection ownership checks on
 every run. Release the guard before applying policy in rank order. A child may
@@ -773,8 +784,10 @@ database view on the eighth. Require retry from the first uncommitted row.
 An empty office still receives every body. When either of the first two
 rows requires individual handling, skip the window allocation and shared
 wrapper cache lock. Count window lookups on an empty office as well as a
-full one. These counts
-measure wire ordering on loopback. Actual peer latency depends on the
+full one. On a relay holding alternate IDs, count write confirmations
+separately from initial probes and the rechecks after gaps. A single
+wrapper must receive at most two HAVE requests during this exchange.
+These counts measure wire ordering on loopback. Actual peer latency depends on the
 route, remote work and contention. No startup or idle task is added.
 
 A completed mailbox receipt that still covers the captured source and remote
@@ -3830,6 +3843,20 @@ files in the same account. Include absent events, NULL and changed demands.
 A repeated settlement needs one owner check. A changed settlement needs a
 second check inside its write transaction.
 
+Writing encrypted media must not force a rescan of settled consent offers.
+Reserve both streamed locators in one commit, then finish the destination
+and retire the temporary locator in one commit after durable replacement.
+No database guard spans encryption or filesystem sync. At capacity, failure
+to admit the part must roll back the destination reservation. Exercise
+`indexed_media_stream_reservations_roll_back_together_at_capacity` and
+`indexed_media_failed_completion_flag_never_exposes_ciphertext_as_plaintext`.
+In `incremental_mailbox_revalidates_only_the_selected_consent_offer`,
+one unrelated media write followed by a settled eight-offer round previously
+cost four index commits, eight selections and eight HAVE requests. Require
+two commits and zero repeat selections or HAVE requests at 75 seconds.
+Preserve source notifications, real policy changes and five-minute repair.
+These counts cover one fixture. Measure disk activity independently.
+
 For a page of at most eight consent controls, restore a repeated group's
 projection once per unchanged source. At most four groups can repeat.
 Release the projections at page exit, including errors. Recheck each manifest's
@@ -3868,9 +3895,10 @@ must add zero scope queries and zero kind statement steps. Exercise busy
 hints, uncommitted appends, rollback and retirement in
 `kind_probe_reuses_only_committed_scope_and_kind`.
 
-When classifying potential delivery receipts, resolve the retained event's
+When classifying a scalar receipt candidate, resolve the retained event's
 conversation and BLOB rowid in one cached statement before checking the
-conversation lifecycle. Keep both facts within the same read guard.
+conversation lifecycle. A ranked scan can use its own joined rowid only
+for the same validated conversation under the current guard. Keep both facts within the same read guard.
 Require one lookup per prefix, no separate scope query and no full event
 decode in `participant_ciphertext_prefix_resolves_the_live_scope_and_rowid_once`.
 Keep the 64-byte limit and large-parent and attachment extent coverage.

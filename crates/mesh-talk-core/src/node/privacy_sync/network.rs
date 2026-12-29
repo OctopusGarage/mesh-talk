@@ -6990,7 +6990,9 @@ mod control_publication_tests {
                 seq,
                 0,
                 EventKind::Message,
-                vec![7; 2048],
+                // Exercise both short prefix checks and header-only rows
+                // on the private serving path, including requalification.
+                vec![7; if seq % 16 < 10 { 128 } else { 2048 }],
             );
             let id = event.id;
             node.log.lock().unwrap().append_durable(event).unwrap();

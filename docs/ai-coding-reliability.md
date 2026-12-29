@@ -3820,6 +3820,11 @@ cursor's earlier metadata. A read path that installs a write authorizer
 can expire unrelated statements even with zero changed rows. Test a
 retained statement's reprepare count with a positive control, as in
 `empty_selection_cleanup_preserves_cached_read_plans`.
+When a length prefilter overlaps common content, exercise short ordinary
+rows, mixed markers and tight budgets. Count both guards and separate
+row lookups on cold and warm runs. A marker mismatch cannot supply
+permission or prove a different marker absent. Exercise
+`participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
 Share immutable membership facts only within one bounded selection step.
 Check parent acceptance in order even if a child's fact is already available.
 Test a rejected parent and a changed source with
@@ -4180,6 +4185,13 @@ check receiver retention and atomic refusal under count/byte pressure; the signe
 cold-receipt loopback regression checks recovery without new writes. Reject
 impossible optional cache admission before entering a guarded write transaction:
 changing a SQLite authorizer expires prepared queries even when no rows change.
+Distinguish the data that wakes a reader from the data that invalidates a
+specific scheduling decision. A media locator publication must still wake
+source readers without restarting settled attachment checks. Check allowed
+actions and columns, rejected trigger and cached writes, prior business
+writes and rollback in
+`media_locator_guard_preserves_source_wakes_and_rejects_unrelated_writes`.
+Measure the next real mailbox round as well as the original transaction.
 Give derived TEMP receive progress its own guarded write purpose. Ordinary
 `total_changes` notifications would wake the source consumer for its own
 cache updates. Sharing a generation with durable checkpoints would discard

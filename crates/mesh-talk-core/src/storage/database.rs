@@ -778,6 +778,16 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::OfferScan), operation)
     }
+    /// The encrypted filename inventory can change independently of consent,
+    /// transcript identity and membership. Media observers still get a fresh
+    /// source epoch and notification after each changed commit.
+    #[track_caller]
+    pub(crate) fn media_locator_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::MediaLocator), operation)
+    }
     /// Only derived reaction pages and decoded facts. Reaction events, account
     /// ownership and schema changes must still publish ordinary source changes.
     #[track_caller]
@@ -857,17 +867,15 @@ impl EncryptedDatabase {
                         self.session_progress_epoch
                             .store(epoch.saturating_add(1), Ordering::Release);
                     }
-                    if purpose.is_some() {
-                        let stamp =
-                            match self.checked_operation(Self::main_write_stamp_on(&connection)) {
-                                Ok(stamp) => stamp,
-                                Err(error) => {
-                                    connection.acknowledge_derived(None);
-                                    return Err(error);
-                                }
-                            };
-                        connection.acknowledge_derived(stamp);
-                    }
+                    // A failed post-commit observation disables reuse. Deliver
+                    // any required source notification before reporting it.
+                    let observation_error = if purpose.is_some() {
+                        let stamp = self.checked_operation(Self::main_write_stamp_on(&connection));
+                        connection.acknowledge_derived(stamp.as_ref().ok().copied().flatten());
+                        stamp.err()
+                    } else {
+                        None
+                    };
                     // Restore unrestricted default authority BEFORE unlocking or logging.
                     drop(work_guard);
 
@@ -881,7 +889,8 @@ impl EncryptedDatabase {
                         let after = Self::pager_writes(&connection).ok()??;
                         u64::try_from(after.checked_sub(before)?).ok()
                     });
-                    let source_changed = purpose.is_none() && rows != 0;
+                    let source_changed = rows != 0
+                        && matches!(purpose, None | Some(selection_work::Purpose::MediaLocator));
                     if source_changed {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
@@ -897,6 +906,9 @@ impl EncryptedDatabase {
                     }
                     if let (Some(measurement), Some(release)) = (measurement, release) {
                         measurement.finish(rows, pages, commit, release, cache, source_changed);
+                    }
+                    if let Some(error) = observation_error {
+                        return Err(error);
                     }
                     if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(
@@ -1520,6 +1532,81 @@ mod tests {
         .unwrap();
         db.channel_scheduling_transaction(|_| Ok(())).unwrap();
         assert_ne!(db.work_hint_stamp().unwrap(), prior);
+    }
+
+    #[test]
+    fn media_locator_guard_preserves_source_wakes_and_rejects_unrelated_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE media_namespaces(id INTEGER PRIMARY KEY,owner TEXT,entries INTEGER,revision INTEGER);
+                 INSERT INTO media_namespaces VALUES(1,'owner',0,0);
+                 CREATE TABLE media_files(id INTEGER PRIMARY KEY,legacy INTEGER);
+                 CREATE TRIGGER mutate AFTER INSERT ON media_files
+                 BEGIN UPDATE media_namespaces SET revision=100; END;
+                 CREATE TEMP TABLE unrelated(id INTEGER);",
+            )?;
+            c.prepare_cached("UPDATE messages SET body=?1")?.execute([SECRET])?;
+            Ok(())
+        }).unwrap();
+        let baseline = db.work_hint_stamp().unwrap().unwrap();
+        let epoch = db.source_epoch();
+        let changes = db.subscribe_source_changes();
+        for sql in [
+            "INSERT INTO media_files VALUES(1,0)",
+            "UPDATE media_namespaces SET owner='other'",
+            "DELETE FROM media_namespaces",
+            "INSERT INTO participant_sync_progress VALUES(1,'forbidden')",
+            "INSERT INTO temp.unrelated VALUES(1)",
+        ] {
+            assert!(
+                db.media_locator_transaction(|c| {
+                    c.execute("UPDATE media_namespaces SET entries=1", [])?;
+                    c.execute(sql, [])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        assert!(
+            db.media_locator_transaction(|c| {
+                c.prepare_cached("UPDATE messages SET body=?1")?
+                    .execute(["forbidden"])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(body(&db), SECRET);
+        assert!(!changes.has_changed().unwrap());
+        assert_eq!(db.source_epoch(), epoch);
+        db.media_locator_transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "UPDATE media_namespaces SET revision=1 WHERE entries=0 AND revision=0",
+                    []
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(changes.has_changed().unwrap());
+        assert_eq!(db.source_epoch(), epoch + 1);
+        assert_eq!(db.work_hint_stamp().unwrap(), Some(baseline));
+        // A subsequent locator update cannot absorb a preceding business change.
+        db.transaction(|c| {
+            c.execute("UPDATE messages SET body='changed'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        db.media_locator_transaction(|c| {
+            c.execute("UPDATE media_namespaces SET revision=2", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(db.work_hint_stamp().unwrap(), Some(baseline));
     }
 
     #[test]
