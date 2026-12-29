@@ -1676,6 +1676,10 @@ hide a previously armed full repair. The control metadata tests cover both
 outcomes and receiver lag.
 When scoping a route wake, follow each destination selected by the sender.
 Test an unrelated device, a real recipient and a shared relay separately.
+When two workers share a roster, test the same endpoint change against both
+workers. In `channel_custody_relay_endpoint_changes_leave_member_repair_settled`,
+control publication observes the route and member repair skips the scan.
+Changing the signed role must still admit fresh work.
 A transport retry must leave healthy groups parked and preserve pending work.
 
 Local admission pressure is a deferral, not remote failure or successful

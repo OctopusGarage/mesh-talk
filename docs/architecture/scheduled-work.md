@@ -219,9 +219,12 @@ deadline for the same relay binding even when a source hint arrives during
 the pass. A new endpoint remains independently eligible. Exercise
 `post_office_drain_schedule_tests`.
 
-For channel custody, compare canonical routes, lease transitions, signed
+For channel custody, compare ordinary device routes and leases, signed
 roster metadata epoch, custody revision and sharing state before requesting
-a blocking projection read on a roster wake. Keep one pre-read hint after
+a blocking projection read on a roster wake. An existing post office's live
+endpoint cannot serve as a member or sibling. Keep role changes visible via
+signed metadata and leave control publication and the independent claim
+recheck on their own schedules. Keep one pre-read hint after
 success and replace the lease map on every observation. Never skip a due
 deadline, a failed observation retry or another subscription. An unchanged
 heartbeat cannot postpone repair. Scheduling hints grant no authorization.

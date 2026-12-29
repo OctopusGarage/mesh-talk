@@ -1520,6 +1520,10 @@ and post-office counts together, then discard the page. Repeated IDs must
 observe current storage and membership. For background repair, stop before
 prefetching a key that the current sweep already checked. Retain the fair
 cursor when the input generation changes.
+Compare live routes only for possible destinations. An office cannot be a
+member or sibling repair target. A change to its live endpoint alone must
+not reopen a settled member sweep. Keep the signed roster and private route
+checks and verify current witnesses again on every admitted repair turn.
 A missing relay witness leaves a positive verified member count usable
 while the post-office count remains unknown. See the
 [group custody contract](network-design-reference.md#d-group-creation-distribution-and-member-recovery).

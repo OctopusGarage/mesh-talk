@@ -3595,7 +3595,11 @@ Private proof and route writers each keep at most 32 changed device key pairs
 in memory, 4 KiB of keys in total. Record them after successful commits only.
 Retire old keys on overflow, shared invalidation or owner drop. A control
 observation examines at most 64 changes and does no additional database I/O.
-Keep custody's complete route observation independent. Exercise
+Keep custody's private route observation independent. For live roster changes,
+exercise `channel_custody_relay_endpoint_changes_leave_member_repair_settled`.
+Eight endpoint changes for one unchanged office must cost zero extra member
+repair turns and zero blocking projection reads. Control publication still
+observes each route change. A signed role change must reopen repair. Exercise
 `direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.

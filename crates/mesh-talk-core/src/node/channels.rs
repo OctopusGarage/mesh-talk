@@ -2474,6 +2474,10 @@ impl Node {
         let metadata_epoch = roster.metadata_epoch();
         let mut peers: Vec<_> = roster
             .peer_records()
+            // Only control publication can target an office. The member
+            // repair loop selects ordinary members and certified siblings.
+            // Signed role and binding changes still invalidate its metadata.
+            .filter(|peer| direct.is_some() || !peer.post_office)
             .map(|peer| {
                 let endpoints = peer.scheduling_endpoints();
                 let identity = (peer.public.ed25519_pub, peer.public.x25519_pub);
@@ -2504,8 +2508,8 @@ impl Node {
             })
             .collect();
         drop(roster);
-        // Custody still observes every peer. For controls, only post offices
-        // are shared destinations. Ordinary routes belong to exact recipients.
+        // For controls only post offices are shared destinations. Ordinary
+        // routes belong to exact recipients. Custody keeps its own route set.
         if let Some(observation) = direct.as_deref_mut() {
             let previous = &mut observation.roster;
             let mut current = DirectControlRoutes::new();
@@ -11014,6 +11018,79 @@ mod fanout_tests {
                 state.scans > after_route && state.waiting
             })
             .await;
+        };
+        use futures_util::FutureExt;
+        let outcome = std::panic::AssertUnwindSafe(result).catch_unwind().await;
+        stop_custody_owner(&node, worker).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn channel_custody_relay_endpoint_changes_leave_member_repair_settled() {
+        use crate::{identity::account::Account, node::test_support::node_with_files};
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let office = Announce::new_post_office_with_account(&peer, &account, "Relay", 12345);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &office,
+        );
+        let group = node.create_channel("Local", Vec::new()).await.unwrap();
+        node.send_channel_message(group, b"one retained message")
+            .await
+            .unwrap();
+        let update = |proof: &Announce, ip| {
+            node.roster.lock().unwrap().update(
+                proof,
+                std::net::Ipv4Addr::new(127, 0, 0, ip).into(),
+                &node.user_id(),
+            );
+        };
+        update(&office, 1);
+        let observed = observe_custody_owner(&node);
+        let worker = tokio::spawn(node.clone().run_channel_custody_recovery_loop(true));
+        let result = async {
+            let initial = await_custody_observation(&observed, |s| s.scans > 0 && s.waiting).await;
+            let mut deadlines = ChannelRouteDeadlines::new();
+            let mut direct = ControlRouteObservation::default();
+            let mut digest = node
+                .channel_route_input(&mut deadlines, Some(&mut direct))
+                .digest;
+            let mut last = initial.clone();
+            // No elapsed retry deadline or new signed metadata. Only the relay endpoint changes.
+            for ip in 2..=9 {
+                update(&office, ip);
+                let current = node
+                    .channel_route_input(&mut deadlines, Some(&mut direct))
+                    .digest;
+                assert_ne!(
+                    current, digest,
+                    "control publication still needs relay routes"
+                );
+                digest = current;
+                last =
+                    await_custody_observation(&observed, |s| s.cycles > last.cycles && s.waiting)
+                        .await;
+            }
+            assert_eq!(
+                last.scans - initial.scans,
+                0,
+                "no extra member repair turns"
+            );
+            assert_eq!(
+                last.entered, initial.entered,
+                "no projection reads for relay endpoints"
+            );
+
+            // A signed role transition still reopens the settled group.
+            let ordinary = Announce::new_with_account(&peer, &account, "Device", 12345);
+            update(&ordinary, 9);
+            await_custody_observation(&observed, |s| s.scans > last.scans && s.waiting).await;
         };
         use futures_util::FutureExt;
         let outcome = std::panic::AssertUnwindSafe(result).catch_unwind().await;
