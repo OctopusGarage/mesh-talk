@@ -4400,6 +4400,12 @@ order. Gate projection on the declared and stored byte lengths. A malformed
 body must surface as corruption even when a later alias is valid. Test SQL
 execution counts as well as guard entries in
 `exact_offer_manifest_checks_one_owner_before_reading_the_body`.
+When an attachment decision already traverses every signed offer, collect
+one routing candidate during the traversal. Keep the ordering rule specific
+to the caller. Finish checking the entire page sequence before using the
+result. Re-evaluate after dialing, including the authenticated peer's full
+identity. Exercise `download_admission_checks_every_equivalent_offer_before_routing`
+and `download_admission_selects_the_source_once_and_rechecks_after_dial`.
 For file consent, the publication owner reads the signed body and action marker
 together under one database guard. Only a matching marker makes a sequence
 authoritative. A missing sequence under that marker must fail closed. Keep

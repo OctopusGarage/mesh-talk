@@ -102,6 +102,15 @@ struct ActiveDownload {
     abort: futures_util::future::AbortHandle,
 }
 
+struct EncryptedDownload {
+    work: super::filebook::FileDownload,
+    offer: EventId,
+    source: crate::identity::device::PublicIdentity,
+    short_custody: bool,
+    admission: super::session_pool::AuthenticationAdmission,
+    repair: Option<RepairEpoch>,
+}
+
 const SIGNED_PULL_AVAILABILITY_LIMIT: u32 = 32;
 const SIGNED_PULL_WINDOWS_PER_TURN: usize = 4;
 const SIGNED_PULL_MULTI_SOURCE_WINDOW: u32 = 4;
@@ -2444,12 +2453,10 @@ impl Node {
             .await
             .map_err(|_| NodeError::File("download admission closed".into()))?;
         let work = job.work;
-        if self.attachment_consent_status(work.file)?
-            != Some(super::attachment_consent::ReceiveDecision::Accepted)
-        {
+        let Some((offer, source)) = self.accepted_download_source(work.file)? else {
             book.finish_download(work)?;
             return Ok(());
-        }
+        };
         let status = match job.manifest? {
             Some(manifest) if !manifest.transfer_mode().is_encrypted() => {
                 self.pull_native_attachment(&manifest, cursor).await?
@@ -2462,16 +2469,21 @@ impl Node {
                     })
                 });
                 self.pull_encrypted_attachment(
-                    work,
+                    EncryptedDownload {
+                        work,
+                        offer,
+                        source,
+                        short_custody: manifest
+                            .is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
+                        admission: if job.short {
+                            super::session_pool::AuthenticationAdmission::Receive
+                        } else {
+                            super::session_pool::AuthenticationAdmission::Backpressure
+                        },
+                        repair,
+                    },
                     cursor,
                     inventory_limit,
-                    manifest.is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
-                    if job.short {
-                        super::session_pool::AuthenticationAdmission::Receive
-                    } else {
-                        super::session_pool::AuthenticationAdmission::Backpressure
-                    },
-                    repair,
                 )
                 .await?
             }
@@ -2589,14 +2601,19 @@ impl Node {
 
     async fn pull_encrypted_attachment(
         &self,
-        work: super::filebook::FileDownload,
+        download: EncryptedDownload,
         cursor: usize,
         inventory_limit: usize,
-        short_custody: bool,
-        admission: super::session_pool::AuthenticationAdmission,
-        repair: Option<RepairEpoch>,
     ) -> Result<AttachmentPullStatus, NodeError> {
         use futures_util::stream::{self, StreamExt};
+        let EncryptedDownload {
+            work,
+            offer,
+            source,
+            short_custody,
+            admission,
+            repair,
+        } = download;
         let fc = work.file;
         if self.local_media_recovery_complete(fc)? {
             let progressed = match self.complete_sticker_aliases(fc) {
@@ -2622,9 +2639,7 @@ impl Node {
         if initial.is_none_or(|p| p.done < p.total)
             && self.encrypted_attachment_receive_available(fc)?
         {
-            let offer = self.incoming_offer(fc, None, None)?;
-            let original = offer.as_ref().map(|(_, _, _, original)| original);
-            let mut candidates = match self.file_recovery_sources(fc, cursor, original) {
+            let mut candidates = match self.file_recovery_sources(fc, cursor, Some(&source)) {
                 Ok(candidates) => candidates,
                 Err(error) => {
                     log::warn!("file recovery deferred: {error}");
@@ -2649,9 +2664,7 @@ impl Node {
             let mut received = initial.map(|progress| progress.done);
             // A replica can hold the original author's signed
             // blocks even though it did not issue its own offer.
-            let signed_author = offer
-                .as_ref()
-                .map(|(_, _, _, source)| Author::from_ed25519(source.ed25519_pub));
+            let signed_author = Author::from_ed25519(source.ed25519_pub);
             let source_count = candidates.len() as u32;
             let round = ChunkRound::default();
             let round = &round;
@@ -2689,7 +2702,6 @@ impl Node {
                 log::debug!("staged signed chunks deferred: {error}");
             }
             if short_custody
-                && let Some((_, _, offer, source)) = offer
                 && self
                     .encrypted_receive_progress(fc)?
                     .is_some_and(|p| p.done < p.total)
@@ -2740,7 +2752,7 @@ impl Node {
         &self,
         peer: PeerRecord,
         fc: ConversationId,
-        signed_author: Option<Author>,
+        signed_author: Author,
         lane: (u32, &ChunkRound),
         range_required: bool,
         admission: super::session_pool::AuthenticationAdmission,
@@ -2756,43 +2768,17 @@ impl Node {
         let Ok(mut channel) = dial().await else {
             return;
         };
-        if match self.attachment_consent_status(fc) {
-            Ok(status) => status,
+        use super::attachment_consent::AttachmentPeerRole;
+        let offered_manifest = match self.attachment_peer_role(fc, channel.peer_identity()) {
+            Ok(AttachmentPeerRole::Blocked) => return,
+            Ok(AttachmentPeerRole::Replica) => None,
+            Ok(AttachmentPeerRole::Sender(manifest)) => Some(manifest),
             Err(error) => {
                 log::warn!("attachment consent lookup deferred: {error}");
                 return;
             }
-        } != Some(super::attachment_consent::ReceiveDecision::Accepted)
-        {
-            return;
-        }
+        };
         let store = self.sync_store(channel.peer_identity());
-        let manifests = self
-            .files
-            .lock()
-            .expect("files lock")
-            .offers(Some(fc), None);
-        let mut offered_manifest = None;
-        for offer in manifests {
-            let manifest = match offer {
-                Ok(offer) => offer.event,
-                Err(error) => {
-                    log::warn!("file offer lookup deferred: {error}");
-                    return;
-                }
-            };
-            match self.incoming_offer(fc, Some(manifest), Some(&peer.public)) {
-                Ok(Some(_)) => {
-                    offered_manifest = Some(manifest);
-                    break;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    log::warn!("file offer lookup deferred: {error}");
-                    return;
-                }
-            }
-        }
         if let Some(manifest) = offered_manifest
             && self
                 .exchange_file_message_identities(&mut channel, vec![(fc, manifest)], vec![])
@@ -2911,12 +2897,9 @@ impl Node {
         channel: &mut SecureChannel<TcpStream>,
         store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
-        author: Option<Author>,
+        author: Author,
         lane: (u32, &ChunkRound),
     ) -> Result<bool, SessionError> {
-        let Some(author) = author else {
-            return Ok(false);
-        };
         let (sources, round) = lane;
         let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
         let mut window = if sources == 1 {
@@ -5916,6 +5899,84 @@ mod file_recovery_tests {
     }
 
     #[tokio::test]
+    async fn download_admission_selects_the_source_once_and_rechecks_after_dial() {
+        use crate::node::filebook::indexed::{MANIFEST_BODY_READS, OFFER_PAGE_QUERIES};
+        use crate::node::{attachment_consent::AttachmentPeerRole, test_support::node_with_files};
+        use crate::storage::database::observations::READ_GUARDS;
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        let path = source.path().join("offer.bin");
+        std::fs::write(&path, [0x53; 64]).unwrap();
+        let (card, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        let offer = a
+            .delivery
+            .lock()
+            .unwrap()
+            .message(card)
+            .unwrap()
+            .destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        b.set_attachment_global_auto(false).unwrap();
+        assert!(b.accepted_download_source(file).unwrap().is_none());
+        b.decide_attachment(file, true).unwrap();
+        let peer = ap.public();
+        let expected = (offer.id, peer.clone());
+        assert_eq!(
+            b.accepted_download_source(file).unwrap(),
+            Some(expected.clone())
+        );
+        let start = READ_GUARDS.get();
+        assert_eq!(
+            b.attachment_consent_status(file).unwrap(),
+            Some(crate::node::ReceiveDecision::Accepted)
+        );
+        let one_pass = READ_GUARDS.get() - start;
+        let pages = OFFER_PAGE_QUERIES.get();
+        let bodies = MANIFEST_BODY_READS.get();
+        let commits = b.storage.database().successful_write_commits();
+        let start = READ_GUARDS.get();
+        assert_eq!(b.accepted_download_source(file).unwrap(), Some(expected));
+        let selection = READ_GUARDS.get() - start;
+        let start = READ_GUARDS.get();
+        assert_eq!(
+            b.attachment_peer_role(file, &peer).unwrap(),
+            AttachmentPeerRole::Sender(offer.id)
+        );
+        let after_dial = READ_GUARDS.get() - start;
+        assert!(one_pass > 0);
+        assert_eq!((selection, after_dial), (one_pass, one_pass));
+        assert_eq!(OFFER_PAGE_QUERIES.get() - pages, 2);
+        assert_eq!(MANIFEST_BODY_READS.get() - bodies, 2);
+        assert_eq!(b.storage.database().successful_write_commits(), commits);
+        let mut other = peer.clone();
+        other.x25519_pub = bp.public().x25519_pub;
+        assert_eq!(
+            b.attachment_peer_role(file, &other).unwrap(),
+            AttachmentPeerRole::Replica
+        );
+        b.decide_attachment(file, false).unwrap();
+        assert_eq!(
+            b.attachment_peer_role(file, &peer).unwrap(),
+            AttachmentPeerRole::Blocked
+        );
+        assert!(b.accepted_download_source(file).unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn encrypted_signed_pull_commits_a_window_in_one_transaction() {
         use super::{ChunkRound, TcpListener};
         use crate::eventlog::{Author, sync::network::NetworkSyncStore};
@@ -6015,7 +6076,7 @@ mod file_recovery_tests {
                 &mut channel,
                 &store,
                 file,
-                Some(author),
+                author,
                 (1, &ChunkRound::default()),
             )
             .await

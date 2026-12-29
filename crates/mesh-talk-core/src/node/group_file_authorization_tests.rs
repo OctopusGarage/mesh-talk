@@ -2757,11 +2757,8 @@ async fn group_file_control_decision_reads_authenticated_manifest_once() {
     );
 }
 
-#[tokio::test]
-async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure() {
-    let fixture = queued_fixture().await;
+fn install_equivalent_offer(fixture: &QueuedFixture, signer: &DeviceIdentity) -> Event {
     let node = &fixture.node;
-    let signer = &fixture.peers[0];
     let peer = signer.public();
     // Install a peer-signed equivalent offer in the same retained transcript,
     // using the existing immutable transfer so the actual control owner runs.
@@ -2801,6 +2798,52 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .record_file_with_reception(&row, Some(&event), None)
         .unwrap();
     crate::node::test_support::settle_group_metadata(node, fixture.channel);
+    event
+}
+
+#[tokio::test]
+async fn download_admission_checks_every_equivalent_offer_before_routing() {
+    use crate::node::attachment_consent::AttachmentPeerRole;
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let file = fixture.file;
+    let peer = fixture.peers[0].public();
+    let first = install_equivalent_offer(&fixture, &fixture.peers[0]);
+    let second = install_equivalent_offer(&fixture, &fixture.peers[1]);
+    let third = install_equivalent_offer(&fixture, &fixture.peers[0]);
+    node.decide_attachment(file, true).unwrap();
+    let selected = node.incoming_offer(file, None, None).unwrap().unwrap();
+    assert_eq!(selected.2, first.id.min(second.id).min(third.id));
+    assert_eq!(
+        node.accepted_download_source(file).unwrap(),
+        Some((selected.2, selected.3))
+    );
+    assert_eq!(
+        node.attachment_peer_role(file, &peer).unwrap(),
+        AttachmentPeerRole::Sender(first.id)
+    );
+    assert_eq!(
+        node.attachment_peer_role(file, &fixture.peers[1].public())
+            .unwrap(),
+        AttachmentPeerRole::Sender(second.id)
+    );
+    // A match cannot authorize an exchange before the remaining offers pass.
+    node.log.lock().unwrap().fail_read_for(Some(third.id));
+    assert!(node.attachment_peer_role(file, &peer).is_err());
+    assert!(node.accepted_download_source(file).is_err());
+    node.log.lock().unwrap().fail_read_for(None);
+    assert_eq!(
+        node.attachment_peer_role(file, &peer).unwrap(),
+        AttachmentPeerRole::Sender(first.id)
+    );
+}
+
+#[tokio::test]
+async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let peer = fixture.peers[0].public();
+    let event = install_equivalent_offer(&fixture, &fixture.peers[0]);
     let offers = [(fixture.file, event.id)];
     let first = node.file_consent_controls(&peer, &offers, true).unwrap();
     assert_eq!(first.len(), 1);

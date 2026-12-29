@@ -216,6 +216,13 @@ impl ReceiveClass {
 
 type IncomingOffer = (ReceiveClass, String, EventId, PublicIdentity);
 
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum AttachmentPeerRole {
+    Blocked,
+    Replica,
+    Sender(EventId),
+}
+
 impl Node {
     pub(in crate::node) fn queue_approved_incomplete_files(&self) {
         let schedule = (|| -> Result<(), LogError> {
@@ -387,6 +394,16 @@ impl Node {
         &self,
         file: ConversationId,
     ) -> Result<Option<ReceiveDecision>, LogError> {
+        self.check_attachment_offers(file, |_, _| {})
+    }
+
+    /// Collect routing hints while resolving each exact offer. A match does
+    /// not end the scan: a later pending decision or read error must win.
+    fn check_attachment_offers(
+        &self,
+        file: ConversationId,
+        mut observe: impl FnMut(EventId, PublicIdentity),
+    ) -> Result<Option<ReceiveDecision>, LogError> {
         let explicit = self.equivalent_offer_decision(file)?;
         let offers = self
             .files
@@ -397,11 +414,12 @@ impl Node {
         let mut pending = false;
         let mut accepted = false;
         for offer in offers {
-            let Some((class, account, _, _)) =
+            let Some((class, account, manifest, sender)) =
                 self.incoming_offer(file, Some(offer?.event), None)?
             else {
                 continue;
             };
+            observe(manifest, sender);
             found = true;
             match if class == ReceiveClass::Automatic {
                 ReceiveDecision::Accepted
@@ -421,6 +439,42 @@ impl Node {
             ReceiveDecision::Declined
         }))
     }
+
+    /// Match incoming_offer's deterministic source across equivalent offers.
+    /// This is a routing hint only. Dial completion requires a fresh decision.
+    pub(super) fn accepted_download_source(
+        &self,
+        file: ConversationId,
+    ) -> Result<Option<(EventId, PublicIdentity)>, LogError> {
+        let mut source = None;
+        let decision = self.check_attachment_offers(file, |id, sender| {
+            if source.as_ref().is_none_or(|(previous, _)| id < *previous) {
+                source = Some((id, sender));
+            }
+        })?;
+        Ok(source.filter(|_| decision == Some(ReceiveDecision::Accepted)))
+    }
+
+    /// Only the first exact sender match in offer order can identify the
+    /// message to exchange with this authenticated peer. A replica has none.
+    pub(super) fn attachment_peer_role(
+        &self,
+        file: ConversationId,
+        peer: &PublicIdentity,
+    ) -> Result<AttachmentPeerRole, LogError> {
+        let mut role = AttachmentPeerRole::Replica;
+        let decision = self.check_attachment_offers(file, |id, sender| {
+            if role == AttachmentPeerRole::Replica && sender == *peer {
+                role = AttachmentPeerRole::Sender(id);
+            }
+        })?;
+        Ok(if decision == Some(ReceiveDecision::Accepted) {
+            role
+        } else {
+            AttachmentPeerRole::Blocked
+        })
+    }
+
     pub(in crate::node) fn attachment_chunk_author_allowed(
         &self,
         file: ConversationId,

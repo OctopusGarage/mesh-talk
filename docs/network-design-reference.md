@@ -1453,6 +1453,13 @@ controls and subsequent completion queries use the same manifest-bound proof
 selection. Attachment progress and save readiness share the retained-byte
 observation while leaving each payload reader in charge of its durable evidence.
 
+Select the signed download source during the queue's consent scan. Use the
+lowest eligible manifest event ID across equivalent offers for routing.
+After dialing, repeat the full decision and use the first exact sender
+match in offer order for identity exchange. An eligible replica without
+a matching offer skips that exchange. A pending offer or a read failure
+blocks the attempt even after a match. Check again before chunk admission.
+
 Direct attachment recovery assigns bounded, disjoint signed sequence attempts
 or plaintext range pages to authorized device sources. An exact response must match the requested file,
 signed author and sequence before normal event admission. A relay continues to

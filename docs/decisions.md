@@ -404,6 +404,11 @@ slot. A second source observation at release cannot qualify a future
 request. Keep the post-send authority check and require exact, live
 validation on checkout. A late reply cannot replace a newer selection.
 
+For downloads, select the source during the full receive decision. Keep
+the stable routing choice separate from the first exact offer of the
+authenticated peer. Re-evaluate all offers after the dial before exchanging
+identities. See [ordinary file custody](network-design-reference.md#ordinary-file-custody).
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a

@@ -2662,6 +2662,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    page of at most 128 offers. Keep manifest bodies and network work outside
    this transaction. Exercise `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`
    and `durable_download_work_is_bounded_fair_and_survives_reopen`.
+   Select a signed download source within one complete consent scan before
+   dialing and one fresh scan afterward. Each scan keeps one candidate and
+   a page of at most 128 offers. The warm single-offer fixture takes five
+   connection reads per stage (down from nine), one metadata page and one
+   manifest body. No additional writes, timers or retained decisions.
+   Exercise `download_admission_selects_the_source_once_and_rechecks_after_dial`
+   and `download_admission_checks_every_equivalent_offer_before_routing`.
    On a queued encrypted receive, count retained chunks even if a restored
    group copy makes UI progress complete. Recognize a concurrent verified
    save after chunk reclamation. Avoid reloading export rows to decide
