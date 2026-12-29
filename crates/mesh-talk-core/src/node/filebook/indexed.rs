@@ -200,6 +200,25 @@ impl IndexedFileBook {
             Ok(())
         })
     }
+    /// Sent scopes also require a live offer. A presence check needs only
+    /// the first validated metadata row, never a full page or a manifest.
+    pub(in crate::node) fn has_offer(&self, file: ConversationId) -> Result<bool, LogError> {
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            self.has_offer_on(c, file)
+        })
+    }
+
+    pub(super) fn has_offer_on(
+        &self,
+        c: &Connection,
+        file: ConversationId,
+    ) -> Result<bool, LogError> {
+        Ok(!self
+            .scan_offers_on(c, Some(file), None, 0, 1, false)?
+            .is_empty())
+    }
+
     pub(crate) fn contains_file(&self, file: ConversationId) -> Result<bool, LogError> {
         self.profile.database().read(|c| {self.check(c)?;Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_book_bindings WHERE account=?1 AND file=?2 AND offers>0)",params![self.account.as_slice(),file.as_bytes().as_slice()],|r|r.get(0))?)})
     }

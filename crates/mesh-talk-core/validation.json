@@ -4889,6 +4889,7 @@
             "independent_custody_refreshes_retained_range_cut_after_incoming_append",
             "chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement",
             "participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check",
+            "participant_network_chunk_export_checks_live_offers_and_fails_closed",
             "ready_file_export_shares_only_the_final_checkout_stamp",
             "signed_availability_loopback_reuses_the_export_on_fresh_stores",
             "postoffice::storage::role::delta::tests::",

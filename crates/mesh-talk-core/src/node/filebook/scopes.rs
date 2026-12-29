@@ -33,6 +33,12 @@ pub(super) struct ScopeRevisions {
     revisions: (u64, u64),
 }
 
+/// Request-local, never part of the cached revision pair or a parked view.
+pub(in crate::node) struct OfferProbe {
+    pub file: ConversationId,
+    pub present: bool,
+}
+
 const SCHEMA: &str = "
 CREATE TABLE sent_file_scope_revision(account BLOB PRIMARY KEY CHECK(length(account)=32),revision INTEGER NOT NULL CHECK(revision>=0)) WITHOUT ROWID;
 CREATE TABLE sent_file_scopes(account BLOB NOT NULL CHECK(length(account)=32),file BLOB NOT NULL CHECK(length(file)=32),event BLOB NOT NULL CHECK(length(event)=32),parent BLOB NOT NULL CHECK(length(parent)=32),author BLOB NOT NULL CHECK(length(author)=32),PRIMARY KEY(account,file,event)) WITHOUT ROWID;
@@ -177,12 +183,27 @@ impl IndexedManifestScopes {
         book: &super::indexed::IndexedFileBook,
     ) -> Result<(u64, u64), LogError> {
         let database = self.source.profile().database();
-        database.read(|c| {
-            self.revisions_with_offers_on(book, database, c, database.committed_source_on(c)?)
-        })
+        database.read(|c| self.revisions_on(book, database, c, database.committed_source_on(c)?))
     }
 
     pub(in crate::node) fn revisions_with_offers_on(
+        &self,
+        book: &super::indexed::IndexedFileBook,
+        database: &EncryptedDatabase,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+        probe: Option<&mut OfferProbe>,
+    ) -> Result<(u64, u64), LogError> {
+        let revisions = self.revisions_on(book, database, c, committed)?;
+        // A cached pair still only qualifies this owner and connection.
+        // Always check the requested file under the same lease.
+        if let Some(probe) = probe {
+            probe.present = book.has_offer_on(c, probe.file)?;
+        }
+        Ok(revisions)
+    }
+
+    fn revisions_on(
         &self,
         book: &super::indexed::IndexedFileBook,
         database: &EncryptedDatabase,

@@ -328,7 +328,7 @@ store lease as independent checkout. Its final stamp supplies the two
 observations for export reuse. Keep both live participant checks. An
 unchanged node-owned selection takes seven connection reads through plan
 qualification, including activation. The fresh-store availability loopback
-requires 15 reads, three stamps and five live checks per warm request,
+requires 14 reads, three stamps and five live checks per warm request,
 including admission, the answer and post-send retention. Keep the work local
 to the request and release the view normally on failure. Exercise
 `ready_file_export_shares_only_the_final_checkout_stamp` and
@@ -338,7 +338,12 @@ slots in one repository read, preserving gaps and per-event outgoing
 authority. Check the participant once before selection. Release the storage
 and store guards before the session performs the final live check, including
 an absent result. Keep the separate checks on actual chunk export.
-Exercise `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,
+For a prepared participant, read at most one offer row for scope presence
+under the same authority guard. A cached revision still requires the live
+probe. Selection takes two reads for the bitmap and four for a chunk body
+including its own final check. No answer survives the request. Exercise
+`participant_network_chunk_export_checks_live_offers_and_fails_closed`,
+`participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,
 `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
 and `exact_chunk_lookup_requires_outgoing_authority`.
 During ranked history preparation, a stable committed source and logical

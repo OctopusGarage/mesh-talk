@@ -20,6 +20,7 @@ use crate::eventlog::{
     },
 };
 use crate::node::channel_projection_cache::{PagedProjectionScope, PullComparisonScope};
+use crate::node::filebook::scopes::OfferProbe;
 use crate::node::work_observation::reason as query_reason;
 use crate::storage::work_summary::{Activity, activity};
 use std::sync::{Mutex, atomic::Ordering};
@@ -1299,7 +1300,7 @@ impl GuardedSyncStore<'_> {
             return Err(LogError::StaleCursor);
         }
         let generation = upload.history_generation();
-        self.validate_participant_view(&upload.view, generation)?;
+        self.validate_participant_view(&upload.view, generation, None)?;
         // Never hold preparation across log or database acquisition. A concurrent
         // replacement cannot inherit a check against the old order.
         if upload.history_generation() != generation {
@@ -1524,7 +1525,7 @@ impl GuardedSyncStore<'_> {
         HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
         let policy = self.network_policy(conversation)?;
         let (mut observation, Some(binding)) =
-            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+            self.observe_network_state(conversation, AuthorityRead::History(conversation), None)?
         else {
             // A cold control index cannot certify unchanged history.
             return Ok(None);
@@ -1536,7 +1537,7 @@ impl GuardedSyncStore<'_> {
         // Reacquire all owners independently. Only facts from the same
         // observation share a connection guard, never the two observations.
         let (mut after, Some(current_binding)) =
-            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+            self.observe_network_state(conversation, AuthorityRead::History(conversation), None)?
         else {
             return Ok(None);
         };
@@ -1620,11 +1621,31 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    fn validate_file_view(&self, view: &ParticipantView) -> Result<bool, LogError> {
+        let mut offer = OfferProbe {
+            file: view.conversation,
+            present: false,
+        };
+        self.validate_participant_view(view, None, Some(&mut offer))?;
+        #[cfg(test)]
+        if self
+            .node
+            .withheld_file_scopes
+            .lock()
+            .unwrap()
+            .contains(&offer.file)
+        {
+            return Ok(false);
+        }
+        Ok(offer.present)
+    }
+
     #[track_caller]
     fn validate_participant_view(
         &self,
         view: &ParticipantView,
         generation: Option<OrderGeneration>,
+        offer: Option<&mut OfferProbe>,
     ) -> Result<(), LogError> {
         #[cfg(test)]
         VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
@@ -1632,6 +1653,7 @@ impl GuardedSyncStore<'_> {
             .observe_network_state(
                 &view.conversation,
                 AuthorityRead::View(&view.repository, generation),
+                offer,
             )
             .inspect_err(|_error| {
                 self.node
@@ -1702,7 +1724,7 @@ impl GuardedSyncStore<'_> {
     }
 
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
-        self.observe_network_state(conversation, AuthorityRead::Current)
+        self.observe_network_state(conversation, AuthorityRead::Current, None)
             .map(|(observation, _)| observation)
     }
 
@@ -1711,6 +1733,7 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
         read: AuthorityRead<'_>,
+        offer: Option<&mut OfferProbe>,
     ) -> Result<(Observation, Option<HistorySyncBinding>), LogError> {
         let established = self
             .node
@@ -1735,7 +1758,7 @@ impl GuardedSyncStore<'_> {
             .network_authority_revisions_with(read, |database, c, committed| {
                 self.node
                     .manifest_scopes
-                    .revisions_with_offers_on(&book, database, c, committed)
+                    .revisions_with_offers_on(&book, database, c, committed, offer)
             })?;
         let roster = self
             .node
@@ -2235,7 +2258,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         self.prepare_validated_view_step(view, budget)
     }
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError> {
-        self.validate_participant_view(view, None)
+        self.validate_participant_view(view, None, None)
     }
     fn supports_file_chunk_scope(&self, file: &ConversationId) -> Result<bool, LogError> {
         self.node.has_file_scope(*file)
@@ -2248,8 +2271,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         start: u32,
         count: u32,
     ) -> Result<Option<Vec<bool>>, LogError> {
-        self.validate_view(view)?;
-        if !self.node.has_file_scope(view.conversation)? {
+        if !self.validate_file_view(view)? {
             return Ok(None);
         }
         if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
@@ -2287,8 +2309,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         index: u32,
         encoded_limit: usize,
     ) -> Result<Option<Event>, LogError> {
-        self.validate_view(view)?;
-        if !self.node.has_file_scope(view.conversation)? {
+        if !self.validate_file_view(view)? {
             return Ok(None);
         }
         let event = {
@@ -4774,7 +4795,7 @@ mod tests {
                             validated - checks,
                             READ_GUARDS.get() - before
                         ),
-                        (3, 5, 15),
+                        (3, 5, 14),
                         "include final authority and post-send retention on each request"
                     );
                 }
@@ -4841,6 +4862,8 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check() {
+        use crate::storage::database::observations::READ_GUARDS;
+
         let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
         let owner = node.sync_store(&peer.public());
         let store = owner.lock().unwrap();
@@ -4850,9 +4873,15 @@ mod tests {
         prepare_export(&store, view, &HashSet::new());
         let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
         let (_, before) = store.qualification_counts();
+        let guards = READ_GUARDS.get();
         let answer = store.available_file_chunks(view, author, 0, 2).unwrap();
         assert_eq!(answer, Some(vec![true, false]));
         assert_eq!(store.qualification_counts().1, before + 1);
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            2,
+            "admission plus selected headers"
+        );
         drop(store);
 
         // As in the serving session, reacquire the store after selection.
@@ -4866,6 +4895,67 @@ mod tests {
         assert_eq!(store.qualification_counts().1, before + 2);
         assert!(matches!(
             store.available_file_chunks(view, author, 0, 2),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
+    async fn participant_network_chunk_export_checks_live_offers_and_fails_closed() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = open_prepared(&store, &file);
+        prepare_export(&store, &view, &HashSet::new());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let export = || store.export_file_chunk(&view, author, 0, usize::MAX);
+        assert!(!node.has_file_scope(parent).unwrap());
+        assert!(node.has_file_scope(file).unwrap());
+        let guards = READ_GUARDS.get();
+        let before = store.qualification_counts().1;
+        assert!(export().unwrap().is_some());
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            4,
+            "admission, header, body and final check"
+        );
+        assert_eq!(store.qualification_counts().1 - before, 2);
+
+        // Even a warm, prepared view has to read the requested file again.
+        let database = node.storage.database();
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE file_book_offers RENAME TO offline_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(export().is_err());
+        assert!(store.available_file_chunks(&view, author, 0, 1).is_err());
+        assert!(node.has_file_scope(file).is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE offline_offers RENAME TO file_book_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(export().unwrap().is_some());
+        database
+            .transaction(|c| {
+                assert!(
+                    c.execute(
+                        "DELETE FROM file_book_offers WHERE file=?1",
+                        [file.as_bytes().as_slice()]
+                    )? > 0
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(!node.has_file_scope(file).unwrap());
+        assert!(matches!(export(), Err(LogError::StaleCursor)));
+        assert!(matches!(
+            store.available_file_chunks(&view, author, 0, 1),
             Err(LogError::StaleCursor)
         ));
     }

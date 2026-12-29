@@ -2244,6 +2244,11 @@ or I/O. A cached stamp alone may suppress redundant admission only if
 the caller validates and returns its own finite result independently.
 The `participant_probe_metadata_` regressions check the read budget,
 changed authorization, appends and fresh transport sessions.
+When checking for a file scope, read one validated offer under the same
+account lease as the revisions. Check presence even when revisions are
+cached. Preserve errors and keep the full authorization traversal separate.
+Exercise removal and recovery in
+`participant_network_chunk_export_checks_live_offers_and_fails_closed`.
 Treat a selected availability bitmap as provisional until the session checks
 the participant after releasing the store lock. Exercise the policy race in
 `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`.

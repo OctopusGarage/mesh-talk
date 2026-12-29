@@ -365,6 +365,14 @@ Keep the source wake and restrict the work clock exemption to direct
 Reserve the destination and part together so capacity refusal cannot strand
 a new locator. Complete both after the durable rename.
 
+## Check an attachment offer during chunk admission
+
+Use the first live offer for the account and file to check scope presence.
+Sent references alone cannot supply a scope. Check again after preparing
+the view, under its existing authority read, even on a revision cache hit.
+Keep the full parent traversal for authorization and the final live check
+before sending. See the [signed file read limits](performance-requirements.md).
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a
