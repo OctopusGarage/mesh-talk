@@ -414,10 +414,7 @@ impl Node {
                 {
                     return Err(crate::eventlog::LogError::InvalidPageBudget.into());
                 }
-                selected_ids = ids
-                    .iter()
-                    .map(|id| self.file_message_logical_id(conversation, *id))
-                    .collect::<Result<_, _>>()?;
+                selected_ids = self.file_message_logical_ids(conversation, ids)?;
                 HistorySelection::Selected(&selected_ids)
             }
             HistorySelection::Context(id) => {

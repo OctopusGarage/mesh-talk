@@ -45,6 +45,14 @@ four-page allowance. This trades slower traversal of already held history
 for fewer checks during quiet periods. Preserve live requests, whole
 batches and existing progress. See the [limits](performance-requirements.md).
 
+## Resolve selected file aliases a page at a time
+
+History selections and direct reaction continuations can ask about the same
+visible messages repeatedly. Resolve exact manifest keys in bounded pages
+under the identity owner. Release its lock between pages and discard both hits
+and misses after use so a late import is visible on the next call. Verified
+recall evidence and delivery permissions remain independent checks.
+
 ## Keep exact group file requests local to their delivery job
 
 A fresh relay acceptance identifies a durable request. Once the bounded

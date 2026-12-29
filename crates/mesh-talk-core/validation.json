@@ -4605,6 +4605,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::reactions::selected::tests::",
+            "selected_logical_ids_batch_each_page_and_see_late_alias_imports",
             "reaction_account_reduction::"
           ]
         }

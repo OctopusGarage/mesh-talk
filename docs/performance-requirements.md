@@ -163,6 +163,15 @@ sides of a batch boundary with
 `empty_reaction_targets_share_bounded_turns_and_preserve_account_documents`.
 The empty channel fixture retains its ten-call ceiling.
 
+Selected history and direct reaction continuations resolve file aliases once
+per page of up to 64 requested IDs. Count zero binding reads for empty input,
+one for 64 IDs and three for 129. Preserve input order, repeated targets and
+foreign-conversation misses. Load no identity bodies for this translation.
+A new request must see a late identity import. Exercise
+`selected_logical_ids_batch_each_page_and_see_late_alias_imports`.
+This bounds metadata reads per call. The number of IPC requests, verified
+recall checks and background synchronization have separate budgets.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 four immediate sends, two mailbox retrievals and two inbound admissions without
