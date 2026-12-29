@@ -2326,6 +2326,14 @@ domain. Old unscoped preference journals are preserved rather than guessed to
 belong to an adopted account. Explicit source preparation republishes its saved
 portable choices; a joining device cannot seed unrelated local defaults.
 
+On a first history page with no known digest, send mutually enabled Appearance
+and Contacts preferences after the device certificates and before selecting
+the archive. Recheck the exact sibling, policy revision and recall state on
+every frame. The receiver still checks the author and local policy at commit.
+If the archive changes, retain accepted preferences and fail the page without
+advancing history. A known digest still requires comparison before sending
+preferences. Continuations never repeat them.
+
 The device dialog names the enrollment direction before either action: the code
 issuer keeps its account, and the code submitter adopts it. The submitter sees the
 selected device, current/target account IDs, and explicit consent to replace this

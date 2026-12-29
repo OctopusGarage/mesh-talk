@@ -34,6 +34,12 @@ change restores the allowance. Bulk history keeps immediate peer denial.
 The `preference_only_history_` tests cover release and saturation without
 an extra worker, socket or idle timer.
 
+For a mixed first page with no known digest, use the existing connection
+to send each enabled preference once before archive selection. Keep one
+snapshot for the combined digest. Preserve the unchanged-digest shortcut,
+continuation rules, page deadline and history backoff. A failed archive
+must not schedule an additional preference pull.
+
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful

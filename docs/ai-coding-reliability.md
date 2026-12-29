@@ -1848,6 +1848,12 @@ checks real admission contention, retained work and the unchanged history backof
 When only preferences can transfer on that lane, cover one short local retry,
 sustained pressure and reset on progress with
 `preference_only_admission_has_one_short_retry_until_progress`.
+When independently committed records share a response, interrupt the
+dependent selection and check both results. In
+[`fresh_preferences_survive_an_invalidated_history_export`](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs),
+a local suppression changes the archive during export. The opted-in theme
+must arrive, the history page must fail and the retry must respect the erasure.
+
 When a local reservation can consume an entire delivery window, test transient
 and sustained pressure separately. The
 `directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in

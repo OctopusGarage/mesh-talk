@@ -181,6 +181,12 @@ cooldowns independent for that sibling.
 
 ## Keep preference admission within the policy change window
 
+A policy change clears the receiver's history cursor and digest. On that
+fresh request, a concurrent archive invalidation could delay an independently
+authorized preference through successive history retries. Send the
+[preference frames](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+before archive selection and keep the history retry budget unchanged.
+
 When Appearance is enabled with History off, one local capacity rejection
 could consume the entire five-second observation window. Give that peer one
 500 ms retry on the existing history scheduler. Repeated pressure retains
