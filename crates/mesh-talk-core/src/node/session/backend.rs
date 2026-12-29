@@ -92,6 +92,9 @@ pub(super) trait SessionBackend {
     fn retain_custody_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         Ok(Some(view))
     }
+    fn retain_file_export(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
+        self.retain_custody_view(view)
+    }
     fn retain_limited_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.retain_custody_view(view)
     }
@@ -534,6 +537,12 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .retain_custody_view(view)
+    }
+    fn retain_file_export(&self, view: S::View) -> Result<Option<S::View>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .retain_file_export(view)
     }
     fn prepare_view_step(
         &self,

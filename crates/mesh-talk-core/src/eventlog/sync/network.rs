@@ -248,6 +248,12 @@ pub trait NetworkSyncStore {
         let ready = self.reusable_export(&view, &HashSet::new())?;
         Ok(Some((view, ready)))
     }
+    /// Return an independent export after sending its signed file response.
+    /// Only preparation can survive. The next checkout must qualify the
+    /// current source and permissions before using the selection.
+    fn retain_file_export(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
+        self.retain_custody_view(view)
+    }
     /// Only the legacy preparation owner may resume this partial selection.
     fn take_legacy_view(
         &mut self,

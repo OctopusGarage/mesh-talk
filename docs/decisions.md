@@ -399,6 +399,11 @@ the view, under its existing authority read, even on a revision cache hit.
 Keep the full parent traversal for authorization and the final live check
 before sending. See the [signed file read limits](performance-requirements.md).
 
+After a signed file reply, retain the original selection only in a vacant
+slot. A second source observation at release cannot qualify a future
+request. Keep the post-send authority check and require exact, live
+validation on checkout. A late reply cannot replace a newer selection.
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a

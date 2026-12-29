@@ -3431,6 +3431,11 @@ requalifies ownership and authority without certifying readiness. Partial
 range work and ordered repair continue the captured prefix under a fresh
 lease and live view validation. They need no comparison with the latest
 append position. Completed independent answers still require exact stamps.
+After a signed chunk or availability reply, validate the participant again.
+A node-owned independent file selection can return to a vacant slot with
+its original cutoff. The next independent checkout compares that cutoff
+after activation and again after validating the live view. A mismatch
+requires fresh preparation. Never keep a bitmap or a grant across requests.
 A late ordinary return may yield to a parked complete source only for the
 same scope, nonempty metadata stamp and repository binding, with no returning
 snapshot or repair checkpoint. An in-progress receiver also requires a

@@ -39,6 +39,11 @@ enum CustodyCheckout {
     RequireReady,
 }
 
+enum PreparedReturn {
+    Qualified(Purpose),
+    FileCandidate,
+}
+
 /// Only the synchronous checkout may use this observation. Never park it
 /// with the selection or carry it through preparation or a network wait.
 struct CheckedOutSelection {
@@ -955,8 +960,12 @@ impl GuardedSyncStore<'_> {
     fn cache_prepared_view(
         &self,
         mut view: ParticipantView,
-        purpose: Purpose,
+        admission: PreparedReturn,
     ) -> Result<Option<ParticipantView>, LogError> {
+        let purpose = match admission {
+            PreparedReturn::Qualified(purpose) => purpose,
+            PreparedReturn::FileCandidate => Purpose::Ordinary,
+        };
         // Pending uninvited ancestry remains operation-owned, never node-wide.
         let history = purpose.is_history()
             || view
@@ -1013,7 +1022,12 @@ impl GuardedSyncStore<'_> {
                 .lock()
                 .expect("prepared sync cache lock");
             // Retirement closes commit authority before draining the cache.
-            if self.node.runtime_work.is_closed() {
+            // A request can finish after a sibling has returned a newer plan.
+            // Never displace it with an unchecked candidate from before the send.
+            if self.node.runtime_work.is_closed()
+                || (matches!(admission, PreparedReturn::FileCandidate)
+                    && cache.contains_scope(&scope))
+            {
                 return Ok(Some(view));
             }
             // Owned mutable access takes no preparation mutex or DB lock here.
@@ -1042,6 +1056,10 @@ impl GuardedSyncStore<'_> {
         };
         drop(retired);
         drop(compaction_lease);
+        if purpose == Purpose::Ordinary {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_VIEW_RETAINED, None);
+        }
         Ok(None)
     }
     pub(in crate::node) fn history_upload_id_page(
@@ -1303,7 +1321,7 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         }
         let purpose = resume.map_or(Purpose::History, Purpose::HistoryResume);
-        drop(self.cache_prepared_view(upload.view, purpose)?);
+        drop(self.cache_prepared_view(upload.view, PreparedReturn::Qualified(purpose))?);
         Ok(())
     }
 
@@ -2158,6 +2176,22 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let ready = self.bind_ready_export(&view, &HashSet::new())?;
         Ok(Some((view, ready)))
     }
+    fn retain_file_export(&mut self, mut view: Self::View) -> Result<Option<Self::View>, LogError> {
+        if !self.use_node_preparation || view.continues_range() {
+            return self.retain_custody_view(view);
+        }
+        if self.node.runtime_work.is_closed() {
+            return Ok(Some(view));
+        }
+        // Validate after the send, but keep only the original selection and
+        // its original cutoff. Independent checkout re-reads the exact stamp
+        // after activation and again after checking live authority.
+        self.validate_view(&view)?;
+        if view.metadata_stamp.is_none() {
+            return Ok(Some(view));
+        }
+        self.cache_prepared_view(view, PreparedReturn::FileCandidate)
+    }
     fn range_reverse_required(&self) -> bool {
         !self.pull_only
     }
@@ -2238,12 +2272,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
             {
                 if self.use_node_preparation {
-                    let result = self.cache_prepared_view(view, Purpose::Ordinary)?;
-                    if result.is_none() {
-                        self.node
-                            .observe_mailbox_work(query_reason::QUERY_VIEW_RETAINED, None);
-                    }
-                    return Ok(result);
+                    return self
+                        .cache_prepared_view(view, PreparedReturn::Qualified(Purpose::Ordinary));
                 }
                 let compaction_lease = view.compaction_lease.take();
                 self.custody_view = Some(RetainedSelection {
@@ -4815,8 +4845,8 @@ mod tests {
                             validated - checks,
                             READ_GUARDS.get() - before
                         ),
-                        (3, 5, 14),
-                        "include final authority and post-send retention on each request"
+                        (2, 5, 12),
+                        "keep both checkout stamps and all live checks, including after send"
                     );
                 }
             }
@@ -4826,16 +4856,74 @@ mod tests {
             let mut channel = SecureChannel::connect(socket, &peer, Some(&local))
                 .await
                 .unwrap();
-            for _ in 0..4 {
+            for start in [0, 1, 1, 0] {
                 assert_eq!(
-                    request_signed_chunk_availability(&mut channel, file, author, 0, 2)
+                    request_signed_chunk_availability(&mut channel, file, author, start, 2)
                         .await
                         .unwrap(),
-                    Some(vec![true, false])
+                    Some(vec![start == 0, false])
                 );
             }
         };
         tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn returned_file_export_rechecks_appends_and_preserves_a_newer_checkout() {
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let prepare = |store: &GuardedSyncStore<'_>| {
+            let view = open_prepared(store, &file);
+            prepare_export(store, &view, &HashSet::new());
+            view
+        };
+        drop(prepare(&store)); // Complete any first-use metadata preparation.
+        let old = prepare(&store);
+        let late = prepare(&store);
+        assert_eq!(
+            store.available_file_chunks(&old, author, 1, 1).unwrap(),
+            Some(vec![false])
+        );
+        // A new signed row arrives while two independent replies are in flight.
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(Event::new(
+                &node.identity,
+                file,
+                2,
+                vec![],
+                2,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            ))
+            .unwrap();
+        assert!(store.retain_file_export(old).unwrap().is_none());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+
+        let fresh = prepare(&store);
+        assert_eq!(
+            store.available_file_chunks(&fresh, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        assert!(store.retain_file_export(fresh).unwrap().is_none());
+        assert!(store.retain_file_export(late).unwrap().is_some());
+        let (current, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(ready);
+        assert_eq!(
+            store.available_file_chunks(&current, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.retain_file_export(current),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
     }
 
     #[tokio::test]

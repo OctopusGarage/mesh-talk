@@ -550,7 +550,7 @@ async fn serve_wire_backend<B: SessionBackend>(
                 work_summary::activity(reply);
             }
             if let Some(view) = view {
-                drop(backend.retain_custody_view(view)?);
+                drop(backend.retain_file_export(view)?);
             }
             Ok(Served::Handled(file))
         }
@@ -585,7 +585,7 @@ async fn serve_wire_backend<B: SessionBackend>(
             if fits {
                 meter.sent();
             }
-            drop(backend.retain_custody_view(view)?);
+            drop(backend.retain_file_export(view)?);
             Ok(Served::Handled(file))
         }
 

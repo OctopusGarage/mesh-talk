@@ -340,11 +340,13 @@ store lease as independent checkout. Its final stamp supplies the two
 observations for export reuse. Keep both live participant checks. An
 unchanged node-owned selection takes seven connection reads through plan
 qualification, including activation. The fresh-store availability loopback
-requires 14 reads, three stamps and five live checks per warm request,
-including admission, the answer and post-send retention. Keep the work local
-to the request and release the view normally on failure. Exercise
-`ready_file_export_shares_only_the_final_checkout_stamp` and
-`signed_availability_loopback_reuses_the_export_on_fresh_stores`.
+requires 12 connection reads (down from 14), two exact stamps and five live
+checks per warm request for both empty and populated bitmaps. Keep the
+post-send live check. Return only the original selection to a vacant slot
+within the existing cache limits. Never cache the answer or schedule a
+refresh. Exercise `ready_file_export_shares_only_the_final_checkout_stamp`,
+`signed_availability_loopback_reuses_the_export_on_fresh_stores` and
+`returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
 A signed file availability request reads up to 32 consecutive sequence
 slots in one repository read, preserving gaps and per-event outgoing
 authority. Check the participant once before selection. Release the storage

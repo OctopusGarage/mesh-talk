@@ -3419,7 +3419,12 @@ existing owner can finish both under one synchronous lease. A ready view
 does not imply that it has an export plan for this request. Exercise an
 absent plan, a repeated request from a fresh store and a policy change while
 parked. Keep live checks at disclosure and after network waits. See
-`ready_file_export_shares_only_the_final_checkout_stamp`.
+`ready_file_export_shares_only_the_final_checkout_stamp`. A file response can
+finish after a new append or a sibling checkout. Skip the release fingerprint
+only when checkout independently verifies the original cutoff. Check vacancy
+and insert under the same cache lock. Test an intervening append, a late
+return and revocation in
+`returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
 
 For a capability reply that carries no history, let the role owner check
 availability once. A disposable view can become stale between creation and

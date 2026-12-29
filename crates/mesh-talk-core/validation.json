@@ -4914,6 +4914,7 @@
             "participant_network_chunk_export_checks_live_offers_and_fails_closed",
             "ready_file_export_shares_only_the_final_checkout_stamp",
             "signed_availability_loopback_reuses_the_export_on_fresh_stores",
+            "returned_file_export_rechecks_appends_and_preserves_a_newer_checkout",
             "postoffice::storage::role::delta::tests::",
             "short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed",
             "network_validation_reads_arrival_once_without_weakening_current_checks",
