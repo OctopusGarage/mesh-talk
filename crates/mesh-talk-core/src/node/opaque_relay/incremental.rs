@@ -3014,7 +3014,7 @@ impl Node {
         if matches!(p.incremental, Mode::Legacy) {
             return Ok(None);
         }
-        if let RoundObservation::Drain(budget) = observe {
+        if let Some(budget) = observe.drain_budget() {
             budget.begin_turn();
         }
         // Cold metadata turns may perform no socket I/O. Give other runtime

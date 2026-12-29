@@ -4355,7 +4355,7 @@ impl Node {
                 if peer.history_only {
                     budget.set_phase(DrainPhase::History);
                     return self
-                        .receive_sibling_history(channel.as_mut().unwrap(), &peer.public)
+                        .receive_sibling_history(channel.as_mut().unwrap(), &peer.public, &budget)
                         .await;
                 }
                 if background {
@@ -4394,11 +4394,13 @@ impl Node {
                     // Inspect it before the failure path discards the stream.
                     activity(if channel.is_none() {
                         Activity::TimeoutDial
-                    } else if peer.history_only {
-                        Activity::TimeoutHistory
                     } else {
                         drain_phase(DrainFailure::Stall, budget.phase());
-                        Activity::TimeoutExchange
+                        if peer.history_only {
+                            Activity::TimeoutHistory
+                        } else {
+                            Activity::TimeoutExchange
+                        }
                     });
                     Some(super::work_observation::reason::DRAIN_TIMEOUT)
                 }

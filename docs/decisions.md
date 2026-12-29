@@ -2781,6 +2781,10 @@ See [account channel invalidations](performance-requirements.md#account-channel-
 
 ## Check network deadlines before resuming a suspended turn
 
+Sibling history shares the mailbox drain's deadline checks while keeping
+its fixed allowance. A local overrun before a body request supplies no
+evidence about relay health. See the [receive rules](network-design-reference.md).
+
 Slow TCP establishment can return a host or network unreachable error
 before the outer deadline. Count it in the existing [speculative route
 pause](network-design-reference.md) only for current background routes.

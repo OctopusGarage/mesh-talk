@@ -3546,7 +3546,9 @@ entry at processing time, before another request can suspend the turn.
 Negotiation, retries and empty pages do not renew it. Both mailbox forms
 share a cap of three allowances, at most sixty seconds. Expiry during progress
 drops the stream without penalizing relay health. Foreground pulls and
-sibling-only history cannot renew the idle allowance.
+sibling-only history cannot renew the idle allowance. Pass the original
+drain deadline through sibling history so a local yield or preparation
+overrun defers locally. Preserve the history timeout for stalled I/O.
 After successful negotiation, share the remaining deadline across lease
 admission, plan retirement and checkpoint loading. Check it before starting
 the read and before advancing to the first delta. Apply the same local

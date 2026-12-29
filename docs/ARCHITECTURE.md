@@ -3586,9 +3586,11 @@ Sparse `drain_timeout_dial`, `drain_timeout_history` and `drain_timeout_exchange
 locate stalls before an authenticated channel is available, during sibling
 history, or during a mailbox exchange. They include local waits in that phase.
 The stage and total are best-effort observations and can straddle a window.
-For mailbox exchange stalls and unavailable resources, sparse
+For mailbox exchange and sibling history stalls and unavailable resources, sparse
 `drain_stall_*` and `drain_resource_*` counters identify the last phase
-entered by the owning attempt. Background phases cover the scheduler turn,
+entered by the owning attempt. The phase counters overlap the timeout
+categories above. Older builds lack stall phases for sibling history.
+Background phases cover the scheduler turn,
 negotiation, lease acquisition, receipt work, delta, incoming entry, pending
 retry, control work and legacy fallback. Within background control work,
 `control_have_send` covers encoding and sending a durable custody query,

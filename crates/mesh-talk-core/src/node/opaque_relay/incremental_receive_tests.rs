@@ -127,13 +127,55 @@ async fn phone_mailbox_without_presence_imports_once_after_restart() {
     let pc = open();
     assert!(pc.historical_author(&other.ed25519_pub).is_none());
     assert!(pc.certified_sibling(&other));
+    // A local overrun before the GET must leave the entry for the next
+    // connection, without doing network work on an expired turn.
+    pc.set_device_sync_category(SyncCategory::History, true)
+        .unwrap();
+    let before = office.state.body_read_counts();
+    let (mut stalled, task) = connect(&pc, &relay, office.clone()).await;
+    let allowance = std::time::Duration::from_secs(5);
+    // The first incremental turn yields before any bytes leave the socket.
+    // Expiring while parked here must not cool down the relay.
+    {
+        let budget = DrainBudget::new(allowance);
+        budget.set_phase(DrainPhase::History);
+        let mut attempt =
+            std::pin::pin!(budget.run(pc.receive_sibling_history(&mut stalled, &other, &budget)));
+        assert!(futures_util::poll!(&mut attempt).is_pending());
+        assert_eq!(budget.phase(), DrainPhase::Turn);
+        tokio::time::pause();
+        tokio::time::advance(allowance).await;
+        tokio::time::resume();
+        assert!(matches!(attempt.await, Err(DrainExpiry::LocalTurn)));
+    }
+    let budget = DrainBudget::new(allowance);
+    incremental::EXPIRE_PREPARATION.set(Some(DrainPhase::Entry));
+    let result = pc
+        .receive_sibling_history(&mut stalled, &other, &budget)
+        .await;
+    drop(stalled);
+    join(task).await;
+    assert_eq!(incremental::EXPIRE_PREPARATION.get(), None);
+    assert_eq!(budget.phase(), DrainPhase::Entry);
+    assert_eq!(
+        office.state.body_read_counts(),
+        before,
+        "expired sibling GET"
+    );
+    assert!(matches!(
+        result,
+        Err(crate::node::session::SessionError::ResourceUnavailable)
+    ));
     let (mut client, server) = connect(&pc, &relay, office).await;
     for enabled in [false, true, true] {
         pc.set_device_sync_category(SyncCategory::History, enabled)
             .unwrap();
-        pc.receive_sibling_history(&mut client, &other)
+        let budget = DrainBudget::new(allowance);
+        let initial = *budget.idle.lock().unwrap();
+        pc.receive_sibling_history(&mut client, &other, &budget)
             .await
             .unwrap();
+        assert_eq!(*budget.idle.lock().unwrap(), initial);
         let history = pc.account_history(&contact, 10).unwrap();
         assert_eq!(history.len(), usize::from(enabled));
     }

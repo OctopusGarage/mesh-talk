@@ -439,16 +439,24 @@ pub(in crate::node) enum RoundObservation<'a> {
     ),
     ControlReplay(&'a super::channels::ControlReplayTargets),
     Drain(&'a DrainBudget),
+    // Observe the same local work and waits as a duplex drain. Only
+    // Drain may renew its idle allowance on admitted incoming entries.
+    SiblingHistory(&'a DrainBudget),
 }
 
-impl RoundObservation<'_> {
+impl<'a> RoundObservation<'a> {
+    fn drain_budget(self) -> Option<&'a DrainBudget> {
+        match self {
+            Self::Drain(budget) | Self::SiblingHistory(budget) => Some(budget),
+            Self::None | Self::Publication(..) | Self::ControlReplay(_) => None,
+        }
+    }
+
     // Capture only a live idle deadline. An already overdue network step
     // or an earlier fairness cap cannot be blamed on local preparation.
     fn start_preparation(self, phase: DrainPhase) -> Option<tokio::time::Instant> {
         self.phase(phase);
-        let Self::Drain(budget) = self else {
-            return None;
-        };
+        let budget = self.drain_budget()?;
         let idle = *budget.idle.lock().expect("drain deadline");
         (idle <= budget.hard && tokio::time::Instant::now() < idle).then_some(idle)
     }
@@ -466,7 +474,7 @@ impl RoundObservation<'_> {
     }
 
     fn phase(self, phase: DrainPhase) {
-        if let Self::Drain(budget) = self {
+        if let Some(budget) = self.drain_budget() {
             budget.set_phase(phase);
         }
     }
@@ -802,6 +810,7 @@ impl Node {
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
         sibling: &PublicIdentity,
+        budget: &DrainBudget,
     ) -> Result<(), super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -816,7 +825,12 @@ impl Node {
             && self.certified_sibling(sibling)
         {
             if self
-                .advance_opaque_mailbox_if(channel, &mut progress, &|| false)
+                .advance_opaque_mailbox_observing(
+                    channel,
+                    &mut progress,
+                    &|| false,
+                    RoundObservation::SiblingHistory(budget),
+                )
                 .await?
             {
                 break;

@@ -615,6 +615,10 @@ multiple exchanges. Report accepted progress at its owner before any later
 await, including when a batch replaces individual reads. Exercise both
 deadlines with `drain_budget_tests` and contrast an entirely retained page
 with an empty delta in `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
+Keep deadline observation separate from permission to extend it. Pass
+the same deadline through receive-only variants so local preparation
+can stop before network I/O. Exercise expiry and successful retry in
+`phone_mailbox_without_presence_imports_once_after_restart`.
 
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A

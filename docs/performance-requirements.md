@@ -761,6 +761,10 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
+Sibling history shares the local deadline checks with duplex receive
+and cannot renew its allowance. Require zero body GETs after local expiry,
+one import on recovery and no extension on success in
+`phone_mailbox_without_presence_imports_once_after_restart`.
 After a full 16-ID retained prefix, leave two or more remaining IDs for
 the next bounded step. A 32-ID retained page needs no individual receives.
 Adding one missing tail needs one individual receive and one body GET.
