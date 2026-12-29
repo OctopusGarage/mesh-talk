@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectionScope {
     Display,
+    Publication,
     AccountChannelMaintenance,
     AccountChannelWake,
     FileAuthority,
@@ -573,6 +574,10 @@ impl Node {
         self.group_projection_work_revision(ProjectionScope::Display)
     }
 
+    pub(in crate::node) fn group_publication_revision(&self) -> Result<[u8; 32], LogError> {
+        self.group_projection_work_revision(ProjectionScope::Publication)
+    }
+
     pub(in crate::node) fn channel_custody_projection_revision(
         &self,
     ) -> Result<[u8; 32], LogError> {
@@ -593,6 +598,7 @@ impl Node {
             if matches!(
                 scope,
                 ProjectionScope::Display
+                    | ProjectionScope::Publication
                     | ProjectionScope::AccountChannelMaintenance
                     | ProjectionScope::AccountChannelWake
             ) {
@@ -626,7 +632,10 @@ impl Node {
                 (controls.is_none().then_some(source), controls, destructive)
             }
         };
-        let display = if scope == ProjectionScope::Display {
+        let display = if matches!(
+            scope,
+            ProjectionScope::Display | ProjectionScope::Publication
+        ) {
             Some((
                 self.profiles.lock().expect("profiles mutex").revision()?,
                 self.account_profiles.revision()?,
@@ -649,15 +658,18 @@ impl Node {
         let policy = self.device_sync_policy_snapshot().1;
         let documents = match scope {
             ProjectionScope::Display => *self.account_document_updates.borrow(),
-            // Holder reports change live custody, but cannot supply a
-            // missing event scope or restore a member's identity proof.
-            ProjectionScope::FileAuthority | ProjectionScope::CustodyMigration => self
-                .group_file_delivery
-                .document_revision
+            ProjectionScope::Publication => self
+                .group_publication_document_revision
                 .load(Ordering::Acquire),
+            // Early wakes and the full turn must agree about which documents
+            // affect membership. A due turn still rechecks current storage.
             ProjectionScope::AccountChannelMaintenance
             | ProjectionScope::AccountChannelWake
-            | ProjectionScope::ChannelCustody => self
+            | ProjectionScope::FileAuthority
+            | ProjectionScope::CustodyMigration => self
+                .group_authority_document_revision
+                .load(Ordering::Acquire),
+            ProjectionScope::ChannelCustody => self
                 .channel_custody_document_revision
                 .load(Ordering::Acquire),
         };

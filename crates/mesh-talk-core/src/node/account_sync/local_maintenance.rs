@@ -31,7 +31,7 @@ pub(super) struct LocalMaintenance {
 struct PublicationInput([u8; 32]);
 impl PublicationInput {
     fn capture(node: &Node) -> Result<Self, crate::eventlog::LogError> {
-        node.group_projection_revision().map(Self)
+        node.group_publication_revision().map(Self)
     }
 }
 
@@ -1062,6 +1062,10 @@ mod tests {
                 ),
                 before
             );
+            let turn = state.run(node.clone(), 0, false);
+            assert_eq!(bodies(), before.0, "holder report reopened group documents");
+            assert!(!turn.more_inventory);
+            state = turn.state;
         }
         // A repeated live confirmation still verifies its own body.
         let before = bodies();

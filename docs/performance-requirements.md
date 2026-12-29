@@ -3708,6 +3708,17 @@ holder reports alone cannot supply missing history. Restart still checks
 the journal and each repeated live confirmation checks the actual payload.
 Exercise `published_custody_updates_refresh_live_readers_without_restarting_migration` and
 `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+Run the full local maintenance turn after each of the 16 changes. After
+settlement it must read zero extra group document bodies and schedule no
+follow-up inventory pass. A single holder change previously reopened three
+bodies in this fixture. The publication owner adds one node-local 64-bit
+revision. It retains no documents and creates no timer.
+In `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`,
+eight holder notifications previously caused eight extra group listings.
+Require zero and preserve the parked deadline. Early wakes and due decisions
+share the membership revision. Group inventory, control and unclassified
+changes still invalidate it. A due repair still lists current groups.
+Measure live report frequency separately before estimating disk savings.
 After cold migration settles, compare `custody_live_changes` with
 `custody_migration_pages` in complete desktop windows. Live changes alone
 must produce zero new migration pages. Keep gap and periodic repair pages

@@ -53,6 +53,12 @@ After qualifying candidates, a fresh matching observation can preserve
 the original deadline. Due work, missing evidence and candidate overflow still
 run through the normal maintenance turn.
 
+A signed holder report wakes live message custody and display observers.
+It leaves the account channel membership and local directory publication
+inputs unchanged. Both early and due membership checks use the same
+document revision. Keep the independently scheduled repair and the
+current visibility check for imported groups.
+
 For an incomplete local rotation, retain only the ordered IDs and scheduling
 input for at most one pass or 30 seconds, whichever comes first. Skip retention
 above 4,096 IDs (128 KiB of ID data). A matching input can select the next

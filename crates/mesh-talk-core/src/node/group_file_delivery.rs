@@ -674,8 +674,6 @@ impl GroupFileScan {
 
 #[derive(Default)]
 pub(super) struct GroupFileDelivery {
-    // Only a scheduling hint. Fallback and all live transfer checks remain independent.
-    pub(in crate::node) document_revision: std::sync::atomic::AtomicU64,
     gate: tokio::sync::Mutex<()>,
     scan: Mutex<GroupFileScan>,
     cursor: Mutex<Option<UploadKey>>,

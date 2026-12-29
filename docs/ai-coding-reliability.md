@@ -4012,6 +4012,13 @@ for unknown inputs. Actual document/status producer controls, the native recepti
 gate and chat/document consumers must prove both quiet unrelated reads and prompt
 mixed changes; preserving legacy observers is a separate compatibility obligation.
 
+Check both the wake predicate and the work selected by its owner. A quiet
+migration can still cause a neighboring publisher to reopen unchanged bodies.
+Deliver a classified change through the real owner and count its downstream
+reads, listings and follow-up work. Check the positive consumer, an unknown
+change and the original repair deadline in the same regression. See the
+[account custody and publication checks](performance-requirements.md).
+
 Filter lightweight metadata before cloning large payloads. An empty final result
 does not prove that a query avoided full-record reads. Persistent indexes of
 authoritative records must migrate and update in the same transaction as those

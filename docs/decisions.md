@@ -581,6 +581,10 @@ The online writer publishes the signed observation before recording the
 same event, holder and role in the compatibility journal. Its revision
 invalidates live readers. Only changes lacking a signed publication can
 restart migration. A holder report cannot fill a missing historical scope.
+A holder report also leaves group membership, access publication and
+directory contents unchanged. Track their scheduling inputs separately
+from the live custody and display revisions. Unknown document changes
+still wake all affected owners.
 See [performance requirements](performance-requirements.md).
 
 ## Keep document locator batches private to account open

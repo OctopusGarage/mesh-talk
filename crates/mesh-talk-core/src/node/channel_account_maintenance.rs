@@ -2905,7 +2905,28 @@ mod tests {
             hydrations,
             "measure all published projection hydration, not only commit calls"
         );
+        use crate::node::account_documents::AccountDocumentDomain;
         let lists = work.local_list_reads;
+        let parked = work.deadline();
+        let custody = node.observe_channel_custody_revision().await.unwrap();
+        let display = node.group_projection_revision().unwrap();
+        for _ in 0..8 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            node.maintain_account_channels_after_wake(&mut work, true)
+                .await;
+        }
+        assert_eq!(
+            work.local_list_reads, lists,
+            "holder reports relisted groups"
+        );
+        assert_eq!(work.deadline(), parked);
+        assert_eq!(work.input(node).await.unwrap(), scheduled);
+        assert_ne!(
+            node.observe_channel_custody_revision().await.unwrap(),
+            custody
+        );
+        assert_ne!(node.group_projection_revision().unwrap(), display);
+
         add_route(node, &group.nodes[3]);
         node.maintain_account_channels(&mut work).await;
         assert_eq!(work.local_list_reads, lists);
@@ -2923,6 +2944,19 @@ mod tests {
             work.projection_reads > before.0,
             "source changes must invalidate scheduling evidence"
         );
+        for domain in [
+            Some(AccountDocumentDomain::GroupInventory),
+            Some(AccountDocumentDomain::GroupControl),
+            None,
+        ] {
+            let prior = work.input(node).await.unwrap();
+            node.documents_changed_domain(domain);
+            assert_ne!(work.input(node).await.unwrap(), prior);
+            assert_eq!(
+                node.observe_account_channel_wake_revision().await.unwrap(),
+                node.observe_account_channel_revision().await.unwrap()
+            );
+        }
     }
 
     #[tokio::test]

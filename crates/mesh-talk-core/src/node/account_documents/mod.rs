@@ -612,8 +612,14 @@ impl Node {
             self.public_profile_document_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        // Both custody owners depend on membership and unknown documents.
-        // Only message custody consumes holder reports.
+        // A holder report changes live custody and display, but cannot change
+        // group membership, the directory we publish or its access controls.
+        // Keep unknown changes broad, including when repairing damaged storage.
+        let holder_report = domain == Some(AccountDocumentDomain::ChannelCustody);
+        if !holder_report {
+            self.group_publication_document_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         if !matches!(
             domain,
             Some(
@@ -630,9 +636,8 @@ impl Node {
         ) {
             self.channel_custody_document_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
-            if domain != Some(AccountDocumentDomain::ChannelCustody) {
-                self.group_file_delivery
-                    .document_revision
+            if !holder_report {
+                self.group_authority_document_revision
                     .fetch_add(1, std::sync::atomic::Ordering::Release);
             }
         }
