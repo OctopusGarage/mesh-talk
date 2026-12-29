@@ -238,8 +238,10 @@ Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
 For a scalar fingerprint probe, copy the candidate from the existing
-128-entry projection cache by full principal and direction. Release the
-lock before calculating one complete current stamp. A mismatch, missing
+128-entry projection cache by full principal and direction. With no candidate,
+eight probes require zero stamps and zero database guards. The fallback
+qualifies a view independently. For a candidate, release the lock before
+calculating one complete current stamp. A mismatch, missing
 binding or cold index cannot authorize a hit. Eight warm probes require
 eight stamps and 16 database reads, with no new timer or stored state.
 When returning metadata from the ready finite view itself, validate the

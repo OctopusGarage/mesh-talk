@@ -858,7 +858,8 @@ Keep the final verified deletion atomic.
 ## Check parked range progress on checkout
 
 For a scalar fingerprint response, the existing projection cache can
-select one candidate per principal, conversation and direction. Test its
+select one candidate per principal, conversation and direction. Return a
+miss immediately when that scope has no candidate. Test a candidate's
 stamp after releasing the cache lock. Only a matching live stamp can
 return that answer. A validated finite view returns its own metadata. Its
 captured stamp can skip redundant admission when the cache already has

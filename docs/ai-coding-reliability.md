@@ -2121,8 +2121,9 @@ Node-owned indexes are checked out exclusively under complete version
 and authority qualification; parked indexes have a separate bounded budget and
 cannot consume or bypass active query admission.
 For cached scalar answers, copy a candidate by principal and direction
-before observing the authoritative version. Release the cache lock before
-checking every live dependency. Keep both observations inside the exact
+before observing the authoritative version. An empty slot cannot provide
+an answer. Leave qualification to the fallback in that case. Release the
+cache lock before checking every live dependency. Keep both observations inside the exact
 stamp. This shortcut cannot qualify a leased selection across validation
 or I/O. A cached stamp alone may suppress redundant admission only if
 the caller validates and returns its own finite result independently.

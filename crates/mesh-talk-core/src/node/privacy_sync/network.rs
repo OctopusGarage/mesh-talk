@@ -1973,12 +1973,19 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             .lock()
             .expect("projection cache lock not poisoned")
             .paged_candidate(&scope);
+        // A miss cannot answer the probe. The prepared-view fallback owns
+        // its own admission, including repository errors and retirement.
+        let Some((stored, value)) = candidate else {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_META_MISS, None);
+            return Ok(None);
+        };
         let Some(stamp) = self.history_sync_stamp(conversation)? else {
             self.node
                 .observe_mailbox_work(query_reason::QUERY_STAMP_UNKNOWN, None);
             return Ok(None);
         };
-        let metadata = candidate.and_then(|(stored, value)| (stored == stamp).then_some(value));
+        let metadata = (stored == stamp).then_some(value);
         self.node.observe_mailbox_work(
             if metadata.is_some() {
                 query_reason::QUERY_META_HIT
@@ -6105,6 +6112,17 @@ mod control_publication_tests {
             .unwrap();
         let owner = node.sync_store(&peer.public());
         let store = owner.lock().unwrap();
+        let before = READ_GUARDS.get();
+        let stamps = HISTORY_STAMPS.get();
+        for _ in 0..8 {
+            assert!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(READ_GUARDS.get(), before);
+        assert_eq!(HISTORY_STAMPS.get(), stamps);
         let cold = open_prepared(&store, &conversation);
         assert!(
             cold.metadata_stamp.is_none(),
@@ -6222,6 +6240,7 @@ mod control_publication_tests {
         );
         let mut other_transport = peer.public();
         other_transport.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
+        let prior = HISTORY_STAMPS.get();
         for other in [other_transport, DeviceIdentity::generate().public()] {
             assert!(
                 NetworkSyncStore::probe_metadata(
@@ -6244,6 +6263,7 @@ mod control_publication_tests {
                 "inbound and pull-only stores have separate authority"
             );
         }
+        assert_eq!(HISTORY_STAMPS.get(), prior, "no candidate in those scopes");
         let control = Event::new(
             &node.identity,
             ConversationId::new([217; 32]),
