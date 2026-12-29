@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   improvedGroupPath,
   measureGroupPath,
-  monitorGroupVoiceQuality,
+  monitorCallQuality,
   selectRouteCandidates,
 } from "./quality";
 
@@ -128,8 +128,9 @@ it("ignores idle intervals and trials a persistently slow route with no packet l
   vi.useFakeTimers();
   const getStats = vi.fn(async () => stats(0, 0, 0.45));
   const trial = vi.fn();
-  const stop = monitorGroupVoiceQuality(
+  const stop = monitorCallQuality(
     { getStats } as unknown as RTCPeerConnection,
+    "owner",
     trial,
   );
   try {
@@ -153,8 +154,9 @@ it("resets the loss sequence after an unavailable stats read and ignores late sa
     return stats(step * 100, step * 13, 0.2);
   });
   const trial = vi.fn();
-  const stop = monitorGroupVoiceQuality(
+  const stop = monitorCallQuality(
     { getStats } as unknown as RTCPeerConnection,
+    "owner",
     trial,
   );
   await vi.advanceTimersByTimeAsync(28000);

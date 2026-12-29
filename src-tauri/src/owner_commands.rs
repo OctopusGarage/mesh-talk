@@ -1588,6 +1588,7 @@ mod tests {
                     crate::chat_commands::react_channel,
                     crate::chat_commands::send_dm,
                     crate::chat_commands::call_ice_servers,
+                    crate::chat_commands::report_call_pressure,
                     crate::chat_commands::send_call_signal,
                     crate::chat_commands::group_voice_fanout_status,
                     crate::chat_commands::group_voice_fanout_candidates,
@@ -2152,6 +2153,24 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn registered_call_pressure_requires_the_current_unlocked_owner() {
+        use tauri::Manager;
+        let fixture = call_command_fixture(true, false);
+        let report = |owner: &str, congested: bool| {
+            fixture.invoke(
+                "report_call_pressure",
+                serde_json::json!({ "owner": owner, "congested": congested }),
+            )
+        };
+        report("alice", true).unwrap();
+        assert!(report("bob", false).is_err());
+        report("alice", false).unwrap();
+        let handle = fixture.webview.app_handle();
+        crate::app_lock::lock_app(handle.state(), handle.state()).unwrap();
+        assert_eq!(report("alice", true).unwrap_err()["kind"], "authorization");
     }
 
     #[test]

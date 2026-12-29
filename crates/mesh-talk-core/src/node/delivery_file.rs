@@ -705,14 +705,10 @@ impl Node {
                         None => transfer.ordinary_signed_push_unavailable = true,
                     }
                 }
+                let window = super::session::FileRound::Push.window(channel).await;
                 let complete = transfer
                     .sync
-                    .step_burst_paged(
-                        channel,
-                        &store,
-                        file.file_conversation,
-                        super::session::FILE_FOLLOWUP_BURST,
-                    )
+                    .step_burst_paged(channel, &store, file.file_conversation, window)
                     .await?;
                 if let Some(confirmed) = transfer.sync.remote_have_count() {
                     let confirmed = confirmed.min(file.chunk_count as usize) as u32;
@@ -1461,6 +1457,7 @@ impl Node {
                     &mut channel,
                     &store,
                     file.file_conversation,
+                    super::session::FileRound::Push,
                 )
                 .await
                 .is_err()

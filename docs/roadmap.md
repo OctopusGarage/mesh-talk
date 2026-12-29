@@ -400,8 +400,9 @@ distributed audio for larger groups. Keep the one-call override available.
 
 ## Calls and file transfers on shared networks
 
-**Status:** Long-term evaluation. Start by measuring whether a large transfer
-on a shared uplink disrupts a call or delays chat. Preserve the separate
+**Status:** Desktop WebRTC calls have [sender-side file pacing](performance-requirements.md#call-and-file-upload-contention)
+and a deterministic queue regression. Validate the effect on real shared
+uplinks, including relay and cross-site traffic. Preserve the separate
 [delivery requirements](architecture/communication-channels.md#choose-by-delivery-requirements)
 for messages, attachments, signaling and live media.
 

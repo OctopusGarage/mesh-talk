@@ -374,6 +374,90 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
     relay_task.await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn call_pressure_paces_file_push_and_preserves_loopback_bytes() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let alice_account = Account::generate();
+    let bob_account = Account::generate();
+    let left = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let right = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let alice_roster = seed_roster(
+        &bob,
+        &bob_account,
+        "Bob",
+        right.local_addr().unwrap().port(),
+        &alice.public().user_id(),
+    );
+    let bob_roster = seed_roster(
+        &alice,
+        &alice_account,
+        "Alice",
+        left.local_addr().unwrap().port(),
+        &bob.public().user_id(),
+    );
+    let sender = open_profile(
+        alice,
+        alice_account,
+        alice_roster,
+        &root.path().join("sender"),
+    );
+    let recipient = open_profile(bob, bob_account, bob_roster, &root.path().join("recipient"));
+    recipient.set_attachment_global_auto(true).unwrap();
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(sender.clone().run_accept_loop(left));
+    workers.spawn(recipient.clone().run_accept_loop(right));
+    for (index, plain) in [false, true].into_iter().enumerate() {
+        let source = root.path().join(format!("source-{index}"));
+        let export = root.path().join(format!("export-{index}"));
+        let bytes: Vec<_> = (0..3 * mesh_talk_core::file::CHUNK_SIZE + 123)
+            .map(|n| ((n + index) % 251) as u8)
+            .collect();
+        std::fs::write(&source, &bytes).unwrap();
+        sender.report_call_pressure(true);
+        let start = Instant::now();
+        let file = if plain {
+            sender
+                .enqueue_plain_file_to_account_progress_expiring_if(
+                    &recipient.account_id(),
+                    &source,
+                    FileKind::File,
+                    |_| {},
+                    None,
+                    |accept| accept(),
+                )
+                .await
+                .unwrap()
+                .1
+        } else {
+            sender
+                .send_file_dm(&recipient.user_id(), &source, FileKind::File)
+                .await
+                .unwrap()
+        };
+        await_private_manifest(&recipient, &sender.user_id(), file).await;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !recipient.file_ready_to_save(file).unwrap() {
+                recipient.pull_pending_files().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        sender.report_call_pressure(false);
+        // Four chunks require at least three 250 ms dispatch intervals.
+        assert!(
+            start.elapsed() >= Duration::from_millis(750),
+            "unpaced upload, plain={plain}"
+        );
+        recipient.save_file(file, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), bytes);
+    }
+    workers.shutdown().await;
+}
+
 #[tokio::test]
 #[ignore = "raw file transfer loopback — run separately"]
 async fn plain_tcp_and_encrypted_16mib_loopback() {

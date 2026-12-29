@@ -5,6 +5,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
  * device (peer user_id). Device-addressed + ephemeral; inbound signals arrive as the
  * `call-signal` Tauri event (see store/calls.ts). */
 export const calls = {
+  pressure: (owner: string, congested: boolean) =>
+    invoke<void>("report_call_pressure", { owner, congested }),
   iceServers: (owner: string) =>
     invoke<RTCIceServer[]>("call_ice_servers", { owner }),
   signal: (target: string, payload: string) =>

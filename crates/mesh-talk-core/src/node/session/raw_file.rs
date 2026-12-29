@@ -949,10 +949,11 @@ async fn send_ranges(
                     // Bound each native admission turn even when the signed
                     // integrity chunk is larger than a normal wire payload.
                     for sent in (0..len).step_by(crate::file::CHUNK_SIZE) {
+                        let bytes = (len - sent).min(crate::file::CHUNK_SIZE);
+                        channel.pace_upload(bytes).await;
                         if !live() {
                             return Err(SessionError::UnexpectedMessage);
                         }
-                        let bytes = (len - sent).min(crate::file::CHUNK_SIZE);
                         channel
                             .send_plain_file_chunk(files.body, offset + sent as u64, bytes)
                             .await?;

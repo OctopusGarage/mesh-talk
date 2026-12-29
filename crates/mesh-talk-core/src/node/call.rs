@@ -60,6 +60,12 @@ pub struct ReceivedCallSignal {
 }
 
 impl Node {
+    /// A local WebRTC quality observation. No call metadata or peer signal
+    /// can set this lease, and a lost desktop release expires on its own.
+    pub fn report_call_pressure(&self, congested: bool) {
+        self.bulk_upload.report(congested);
+    }
+
     /// Resolve an authenticated device to an accepted account in one exact group.
     /// Unpublished or stale checkpoints never grant meeting access.
     pub fn group_voice_member(

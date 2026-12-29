@@ -3212,6 +3212,30 @@ pub(super) async fn authorized_thumbnail<S: NetworkSyncStore>(
     Some(bytes)
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::node) enum FileRound {
+    Push,
+    Pull,
+}
+
+impl FileRound {
+    /// Older peers use ordinary reconciliation. Limit a push to one file
+    /// frame under pressure, before the SDK opens and validates its view.
+    pub(in crate::node) async fn window<IO>(self, channel: &mut SecureChannel<IO>) -> usize {
+        if matches!(self, Self::Push)
+            && channel
+                .bulk_upload
+                .as_ref()
+                .is_some_and(|budget| budget.active())
+        {
+            channel.pace_upload(crate::file::CHUNK_SIZE).await;
+            1
+        } else {
+            FILE_FOLLOWUP_BURST
+        }
+    }
+}
+
 pub(in crate::node) async fn request_file_round_paged<
     S: NetworkSyncStore,
     IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -3219,12 +3243,18 @@ pub(in crate::node) async fn request_file_round_paged<
     channel: &mut SecureChannel<IO>,
     store: &Mutex<S>,
     conversation: ConversationId,
+    direction: FileRound,
 ) -> Result<ApplyReport, SessionError> {
     let mut progress = SyncProgress::default();
-    while !progress
-        .step_burst_paged(channel, store, conversation, FILE_FOLLOWUP_BURST)
-        .await?
-    {}
+    loop {
+        let window = direction.window(channel).await;
+        if progress
+            .step_burst_paged(channel, store, conversation, window)
+            .await?
+        {
+            break;
+        }
+    }
     Ok(progress.0.total)
 }
 /// Serve one frame using the direct bounded store contract.
@@ -3249,6 +3279,11 @@ pub async fn serve_wire_bytes_paged<
     store: &Mutex<S>,
     bytes: &[u8],
 ) -> Result<Served, SessionError> {
+    // The first frozen attachment tag requests a single signed chunk.
+    // Wait before opening the authorized view, never on availability or receipts.
+    if attachment_variant(bytes) == Some(0) {
+        channel.pace_upload(crate::file::CHUNK_SIZE).await;
+    }
     serve_wire_backend(channel, &PagedNetworkBackend(store, None), bytes).await
 }
 

@@ -2700,3 +2700,147 @@ describe("call history write boundaries", () => {
     );
   });
 });
+
+describe("shared file bandwidth during a call", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function feedback(
+    sent: number,
+    report: number,
+    fractionLost: number,
+    roundTripTime = 0.1,
+  ) {
+    return new Map<string, unknown>([
+      ["local", { packetsSent: sent }],
+      [
+        "remote",
+        {
+          id: "remote",
+          type: "remote-inbound-rtp",
+          localId: "local",
+          reportsReceived: report,
+          fractionLost,
+          roundTripTime,
+        },
+      ],
+    ]) as unknown as RTCStatsReport;
+  }
+  const reports = () =>
+    invoke.mock.calls.filter(([cmd]) => cmd === "report_call_pressure");
+
+  it("samples only a connected call, ignores stale feedback and releases on disconnect and hangup", async () => {
+    const peer = new FakePc();
+    let counter = 0;
+    const getStats = vi.fn(async () => feedback(++counter * 90, counter, 0.12));
+    Object.assign(peer, { getStats });
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class {
+        constructor() {
+          return peer;
+        }
+      },
+    );
+    useCalls.getState().onSignal(offer("bob", "pressure-call"));
+    await useCalls.getState().accept();
+    vi.useFakeTimers();
+    const connect = () => {
+      peer.connectionState = "connected";
+      peer.onconnectionstatechange?.();
+      peer.onconnectionstatechange?.();
+    };
+    connect();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(reports()).toEqual([]);
+    getStats
+      .mockResolvedValueOnce(feedback(250, counter, 0.9))
+      .mockResolvedValueOnce(feedback(269, counter, 0.9));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(reports()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reports()).toEqual([
+      ["report_call_pressure", { owner: "alice", congested: true }],
+    ]);
+    peer.connectionState = "disconnected";
+    peer.onconnectionstatechange?.();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(getStats).toHaveBeenCalledTimes(5);
+    connect();
+    await vi.advanceTimersByTimeAsync(6000);
+    useCalls.getState().teardown();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(getStats).toHaveBeenCalledTimes(8);
+    expect(reports().map(([, body]) => body.congested)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it("counts fresh six-second audio reports, ignores duplicate polls and forgets stale pressure", async () => {
+    vi.useFakeTimers();
+    const { callPressure } = await import("./callPressure");
+    const leg = callPressure("alice");
+    for (let i = 0; i <= 11; i++) {
+      const index = Math.min(2, Math.floor(i / 3));
+      const stats = feedback(i * 100, index, 0.12);
+      const row = stats.get("remote");
+      delete row.reportsReceived;
+      row.timestamp = index * 6000;
+      row.roundTripTimeMeasurements = 0;
+      leg.sample(stats);
+      if (i < 6) expect(reports()).toEqual([]);
+      if (i === 6) expect(reports()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(reports().map(([, body]) => body.congested)).toEqual([true, false]);
+  });
+
+  it("renews sustained pressure after a failed hint, then releases on missing data", async () => {
+    vi.useFakeTimers();
+    const { callPressure } = await import("./callPressure");
+    const leg = callPressure("alice");
+    invoke.mockRejectedValueOnce(new Error("temporarily locked"));
+    for (let i = 1; i <= 5; i++) {
+      leg.sample(feedback(i * 100, i, 0.08));
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    leg.sample();
+    leg.sample();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reports().map(([, body]) => body.congested)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it("shares pressure across legs, distinguishes a slow route from rising RTT and coalesces recovery", async () => {
+    const { callPressure } = await import("./callPressure");
+    const first = callPressure("alice");
+    const second = callPressure("alice");
+    for (let i = 1; i <= 3; i++) {
+      first.sample(feedback(i * 90, i, 0, 0.5));
+      second.sample(feedback(10, i, 0.4));
+    }
+    expect(reports()).toEqual([]);
+    let done!: () => void;
+    invoke.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+    );
+    for (let i = 4; i <= 6; i++) {
+      first.sample(feedback(i * 90, i, 0, 0.7));
+      second.sample(feedback(i * 90, i, 0.15));
+    }
+    first.release();
+    second.sample(feedback(630, 7, 0));
+    second.sample(feedback(720, 8, 0));
+    expect(reports()).toHaveLength(1);
+    done();
+    await flush();
+    expect(reports().map(([, body]) => body.congested)).toEqual([true, false]);
+  });
+});

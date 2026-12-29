@@ -1134,6 +1134,36 @@ plus 1,024 short-lived duplicate markers. The byte budget excludes database
 overhead. Exercise expiry, duplicate collection, quota refusal, restart and
 three-party loopback. Track physical LAN wakeups and battery cost separately.
 
+### Call and file upload contention
+
+Only a connected desktop WebRTC leg reads outbound quality. Reuse the group
+quality read every four seconds, or sample every two seconds for a direct call.
+Allow one read per leg at a time. Require two successive bad intervals with
+fresh remote feedback and at least 20 new outgoing packets. Count 8% reported
+loss or RTT at least 300 ms and 150 ms above that stream's observed minimum.
+Repeated reads of one RTCP report neither count as new evidence nor reset
+the loss sequence. Forget stale feedback after ten seconds. Release after two
+clear or unavailable intervals, on disconnect or on teardown.
+Keep raw statistics local. Serialize one aggregate owner-checked hint, refresh
+at most once every three seconds under continuing pressure and expire it after
+ten seconds without renewal. No persistent state, idle polling or relay work.
+
+For original-author pages, legacy pushes, requested signed chunks, file range batches,
+plaintext ranges and live direct uploads, pace payload dispatch against one node-wide target of 192 KiB/s.
+Keep native direct writes at 32 KiB while active. Allow at most one second of
+extra wait per write, even if concurrency pushes throughput above target.
+Queue producers only, before authorization, with no additional payload buffer.
+Control, chat and media bypass this budget. Release wakes sleeping producers.
+The hint approximates a shared uplink and can slow unrelated local transfers.
+
+Run `transport::bulk::tests` with paused time. Replay 20 eight-chunk pages
+on a 4 Mbit/s FIFO with a 50 ms ACK delay, 20 ms audio, chat every 233 ms
+and background sync each second. In both start orders require p95 queue
+delay below 110 ms and at least a fourfold improvement during protection.
+Check actual file contents on loopback. This model isolates dispatch bursts.
+Measure real WebRTC dropouts, retransmissions, hardware load, asymmetric
+routes and relay distribution separately before extending the policy.
+
 ### Distributed group audio
 
 Allocate a worker only for an admitted live track. Use one upstream subscription
