@@ -3236,7 +3236,12 @@ parked owner reloads the committed capsule before extending its finite source cu
 Failed saves remain unready and follow the existing fail-closed reload path.
 
 Group inventory and name-only UI lookups read the descriptive header installed
-by signed profile admission. Publishing a member name loads zero profile bodies
+by signed profile admission. The desktop nickname repair reads one header
+when both local names agree. Eight unchanged checks require eight connection
+reads and zero profile bodies, with no new cache, timer or startup work. A
+changed value must pass body verification before projection. Check
+`own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes`.
+Publishing a member name loads zero profile bodies
 regardless of avatar size. Bindings for those members and a known custody holder
 use exact identity lookups, preserving conflict and role checks as unrelated
 discovery history grows. Mailbox watch setup derives only the locator; file

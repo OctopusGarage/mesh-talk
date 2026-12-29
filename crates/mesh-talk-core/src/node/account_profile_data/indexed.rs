@@ -219,12 +219,36 @@ impl IndexedAccountProfileStore {
     }
     /// Read only the descriptive header installed by signed profile admission.
     pub(crate) fn display_name(&self, account: &str) -> Result<Option<String>, LogError> {
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::display_name_on(c, account))
+    }
+
+    fn display_name_on(c: &Connection, account: &str) -> Result<Option<String>, LogError> {
+        Ok(
+            c.prepare_cached("SELECT name FROM current_account_profile_headers WHERE account=?1")?
+                .query_row([account], |row| row.get(0))
+                .optional()?,
+        )
+    }
+
+    /// The descriptive header can only suppress a no-op. Never return it
+    /// as a new credential value, even if it differs from the local name.
+    pub(crate) fn name_for_projection(
+        &self,
+        account: &str,
+        projected: Option<&str>,
+    ) -> Result<Option<String>, LogError> {
         self.source.profile().database().read(|c| {
-            Ok(c.prepare_cached(
-                "SELECT name FROM current_account_profile_headers WHERE account=?1",
-            )?
-            .query_row([account], |row| row.get(0))
-            .optional()?)
+            if let Some(current) = projected
+                && Self::display_name_on(c, account)?
+                    .as_deref()
+                    .is_none_or(|name| name == current)
+            {
+                return Ok(None);
+            }
+            Ok(Self::read_on(c, account)?.map(|profile| profile.display_name))
         })
     }
     /// Current revision metadata; no avatar or signed body is fetched.

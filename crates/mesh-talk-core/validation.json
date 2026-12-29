@@ -4290,7 +4290,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Node authenticates all legacy sources before publication and resumes only exact pending current-value projections. Unrelated successful writes cannot acknowledge a failed avatar projection; unchanged warm opens fetch no peer payloads.",
+            "name": "Node authenticates all legacy sources before publication and resumes only exact pending current-value projections. Unrelated successful writes cannot acknowledge a failed avatar projection. Unchanged warm opens fetch no peer payloads. An unchanged nickname repair reads the header only, and a different projection requires the authenticated account body.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }
         ]

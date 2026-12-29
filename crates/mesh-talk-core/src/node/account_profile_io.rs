@@ -96,6 +96,19 @@ impl Node {
             .display_name(account_id)
     }
 
+    /// Return the signed nickname for the current account. During periodic
+    /// repair, pass the name only if both local projections already agree.
+    /// None means the card is missing or no projection change is needed.
+    pub fn own_profile_name_for_projection(
+        &self,
+        projected: Option<&str>,
+    ) -> Result<Option<String>, LogError> {
+        self.profiles
+            .lock()
+            .expect("profiles mutex not poisoned")
+            .name_for_projection(&self.account_id(), projected)
+    }
+
     pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
         self.profiles
             .lock()

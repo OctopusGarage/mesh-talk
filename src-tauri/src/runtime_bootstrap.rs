@@ -361,17 +361,22 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
     const REPAIR: Duration = Duration::from_secs(300);
     const RETRY: Duration = Duration::from_millis(500);
     let mut next = Instant::now();
+    let mut periodic = false;
     loop {
-        tokio::select! {
+        let repair = tokio::select! {
             biased;
             _ = &mut stopping => return,
-            changed = changes.changed() => if changed.is_err() { return; },
-            _ = sleep_until(next) => {},
-        }
+            changed = changes.changed() => {
+                if changed.is_err() { return; }
+                false
+            },
+            _ = sleep_until(next) => periodic,
+        };
         // Reconcile the latest committed value after a burst. Arrivals during
         // the read or the owned credential write retain a follow-up wake.
         changes.borrow_and_update();
         next = Instant::now() + REPAIR;
+        periodic = true;
         let auth = tokio::select! {
             _ = &mut stopping => return,
             auth = state.auth_operation.clone().lock_owned() => auth,
@@ -380,18 +385,32 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
         let Some(runtime) = guard.as_ref() else {
             return;
         };
-        let card = match runtime.handle().account_profile(runtime.account_id()) {
-            Ok(Some(card)) => card,
+        // On a repair only, a matching header is sufficient to do nothing.
+        // A drift in either projection requires the verified signed card.
+        let projected = if repair {
+            let name = runtime.display_name();
+            let Ok(aligned) = authority.current(|info| info.user.display_name == name) else {
+                return;
+            };
+            aligned.then_some(name)
+        } else {
+            None
+        };
+        let name = match runtime
+            .handle()
+            .own_profile_name_for_projection(projected.as_deref())
+        {
+            Ok(Some(name)) => name,
             Ok(None) => continue,
             Err(error) => {
                 log::warn!(
                     "Account profile reconciliation deferred after storage failure: {error}"
                 );
                 next = Instant::now() + RETRY;
+                periodic = false;
                 continue;
             }
         };
-        let name = card.display_name;
         if mesh_talk_core::identity::user::User::validate_display_name(&name).as_ref()
             != Some(&name)
         {
@@ -433,6 +452,7 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
             });
         } else {
             next = Instant::now() + RETRY;
+            periodic = false;
         }
     }
 }

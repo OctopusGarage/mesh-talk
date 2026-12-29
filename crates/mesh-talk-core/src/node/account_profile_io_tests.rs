@@ -454,6 +454,57 @@ fn account_display_name_prefers_signed_profile_and_retains_offline_discovery_nam
 }
 
 #[test]
+fn own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes() {
+    use super::super::account_profile_data::{indexed_body_reads, reset_indexed_body_reads};
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let node = open(dir.path(), &account);
+    node.set_profile_display_name("Alice").unwrap();
+    reset_indexed_body_reads();
+    let before = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert_eq!(
+            node.own_profile_name_for_projection(Some("Alice")).unwrap(),
+            None
+        );
+    }
+    assert_eq!(READ_GUARDS.get() - before, 8);
+    assert_eq!(indexed_body_reads(), 0);
+    for local in [None, Some("stale")] {
+        assert_eq!(
+            node.own_profile_name_for_projection(local)
+                .unwrap()
+                .as_deref(),
+            Some("Alice")
+        );
+    }
+    assert_eq!(indexed_body_reads(), 2);
+    node.set_profile_display_name("Bob").unwrap();
+    assert_eq!(
+        node.own_profile_name_for_projection(Some("Alice"))
+            .unwrap()
+            .as_deref(),
+        Some("Bob")
+    );
+    node.storage
+        .database()
+        .transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "UPDATE current_account_profile_headers SET name='invalid' WHERE account=?1",
+                    [account.account_id()]
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(node.own_profile_name_for_projection(Some("Bob")).is_err());
+    assert!(node.own_profile_name_for_projection(None).is_err());
+}
+
+#[test]
 fn indexed_profiles_warm_node_keeps_peer_payloads_on_disk() {
     let dir = tempfile::tempdir().unwrap();
     let owner = Account::generate();

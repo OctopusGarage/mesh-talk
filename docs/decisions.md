@@ -1625,6 +1625,14 @@ reports its own installation. A phone reports through a certified gateway under
 its current grant. Omit uncertain versions and derive the PWA channel from the
 build. Preserve names and ordinary sync with older installations.
 
+## Verify account nicknames before changing desktop state
+
+The [existing repair deadline](architecture/scheduled-work.md) compares
+the runtime and session names with the stored header. Agreement suppresses
+a redundant body read. Only the verified account card can supply a new
+name. Keep installation, commit notifications and retries on the complete
+verification path.
+
 ## Keep device names independent of attachment settings
 
 The current account installation owns its [device name](help/topics/link-devices.md#name-this-device).

@@ -1137,7 +1137,7 @@
             "reference": "docs/help/topics/first-run.md#keep-access-to-your-account"
           },
           {
-            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session; old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
+            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session. Only a periodic repair with aligned runtime and session names may skip the unchanged profile body. Old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

@@ -3105,7 +3105,12 @@ truncated or unreadable files and repair in
 `unreadable_account_settings_retire_login_and_preserve_recoverable_file`.
 The same [JSON reader](../src-tauri/src/config_store.rs) protects favorites,
 trust, and login transitions. A failed read must precede nickname publication,
-credential application or marker replacement. Optional notification display
+credential application or marker replacement. A descriptive field may
+suppress a no-op only if the consumers already agree. Require the verified
+source before changing either credential or runtime state. Check
+`own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes`
+and `signed_account_nickname_persists_emits_and_rejects_retired_owner`.
+Optional notification display
 can omit an unavailable alias. The `corrupt_favorites_survive_local_and_linked_edits_with_notification_fallback`
 and `corrupt_login_markers_prevent_credential_and_sync_policy_application` tests
 exercise these boundaries.
