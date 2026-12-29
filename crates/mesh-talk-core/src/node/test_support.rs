@@ -132,6 +132,29 @@ pub(super) fn terminal_document_scope(phase: &str) -> Option<&str> {
         .find_map(|part| part.strip_prefix("scope="))
 }
 
+// One peer's first successful mandatory pages. The opposite direction owns
+// separate cursors, so a repeated completion here cannot qualify that peer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StartupDocumentPages {
+    control: bool,
+    directory: bool,
+}
+
+impl StartupDocumentPages {
+    pub(super) fn observe(&mut self, phase: &str) -> bool {
+        let completed = match terminal_document_scope(phase) {
+            Some("Control") => &mut self.control,
+            Some("Directory") => &mut self.directory,
+            _ => return false,
+        };
+        !std::mem::replace(completed, true)
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.control && self.directory
+    }
+}
+
 // Each simulated remote host owns its reactor and retirement independently.
 pub(super) struct IndependentPeerRuntime {
     launch: Option<tokio::sync::oneshot::Sender<()>>,

@@ -101,9 +101,12 @@ The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
 An unsuccessful startup Wake can also leave the same route cooling down
-across a later measurement. The [held-peer and single-executor fixtures](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
-order the existing publisher around setup without changing production
-cooldowns or retrying measured operations.
+across a later measurement. The held-History custody and held-peer inventory
+fixtures share the same startup rule. Both directions must finish their
+mandatory pages before the first source Wake. Custody also requires its
+own signed report. Keep the [publisher ordering](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+specific to each fixture, including the single-executor setup. Preserve
+production cooldowns and never retry a measured operation.
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication

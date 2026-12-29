@@ -884,6 +884,7 @@
             "cold_inbound_control_proves_capabilities_before_the_warm_role_clock",
             "cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack",
             "external_custody_reaches_sibling_while_authenticated_history_is_held",
+            "held_history_wake_requires_the_report_and_both_mandatory_directions",
             "held_history_setup_requires_a_current_custody_comparison",
             "account_fixture_health_snapshot_precedes_real_peer_shutdown",
             "recovered_group_beyond_publication_slice_refreshes_before_exact_network_fanout",
@@ -1013,7 +1014,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires both startup Wake acknowledgements before the explicit signed-role pull, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup. Gate only the source Wake publisher on the first signed report for the event and sibling. Require a current acknowledgement, identical report metadata on both devices, committed History and the terminal Optional pass with a matching custody digest before the hold. Keep the external route cold and require real propagation during the hold and recovery after release within the original eight seconds each.",
+            "name": "Configured peers advertise the listener's actual signed proof on first discovery, same-source renewal and fresh File retry. The simultaneous File case requires both startup Wake acknowledgements before the explicit signed-role pull, both File receipts and reverse child retirement within cold setup. Deliberately gated publishers retain their original start conditions. Held-History custody caches only the two siblings before startup. Within the existing cold setup deadline, wait for the source's first signed report for the event and sibling and for successful terminal Control and Directory pages in both directions. Gate only the source Wake publisher on these conditions. Require a current acknowledgement, identical report metadata on both devices, committed History and the terminal Optional pass with a matching custody digest before the hold. Keep the external route cold and require real propagation during the hold and recovery after release within the original eight seconds each.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {

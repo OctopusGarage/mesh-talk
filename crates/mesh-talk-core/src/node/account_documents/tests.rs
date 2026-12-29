@@ -5335,25 +5335,20 @@ async fn channel_custody_refreshes_holder_certificates_and_deduplicates_explicit
 #[derive(Default, Debug)]
 struct InventorySetup {
     // Source and target each pull their own Control and Directory scopes.
-    terminal: [[bool; 2]; 2],
+    terminal: [crate::node::test_support::StartupDocumentPages; 2],
     source_ack: bool,
 }
 
 impl InventorySetup {
     fn documents_ready(&self) -> bool {
-        self.terminal == [[true; 2]; 2]
+        self.terminal.iter().all(|pages| pages.ready())
     }
 
     fn observe(&mut self, direction: usize, phase: &str) -> bool {
         if direction == 0 && phase.starts_with("wake_send_ack ") && self.documents_ready() {
             return !std::mem::replace(&mut self.source_ack, true);
         }
-        let lane = match crate::node::test_support::terminal_document_scope(phase) {
-            Some("Control") => 0,
-            Some("Directory") => 1,
-            _ => return false,
-        };
-        !std::mem::replace(&mut self.terminal[direction][lane], true)
+        self.terminal[direction].observe(phase)
     }
 }
 

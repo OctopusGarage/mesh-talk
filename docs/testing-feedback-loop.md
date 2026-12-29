@@ -1276,7 +1276,9 @@ In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for
 all three hosts. Start both siblings together, gating only the source's
 outgoing Wake publisher until its first signed report for this event and
-sibling exists. A probe can report absence or possession. Both observations
+sibling exists and each peer has completed its first successful terminal
+Control and Directory pages. These exchanges share the original 30-second
+setup deadline. A probe can report absence or possession. Both observations
 count as zero external holders. Require the exact same signed metadata on
 both devices, an authenticated acknowledgement at or above the revision
 observed when opening the gate, the outgoing copy and a committed History
