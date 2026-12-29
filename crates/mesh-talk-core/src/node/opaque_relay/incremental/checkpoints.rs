@@ -1108,6 +1108,25 @@ mod tests {
             node.semantic_transport_seen(mailbox, outer, &remote.public())
                 .unwrap()
         );
+        // Unlike malformed sealed bytes, TEXT fails the SQLite pair read.
+        // The independent lookup must still recover the valid consent.
+        node.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "UPDATE opaque_wrapper_ids SET value='invalid' WHERE key=?1",
+                        [profile.as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         node.opaque_receive_cache
             .lock()
             .unwrap()
