@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 fn desktop_office_settings_are_optional_bounded_and_never_follow_links() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("desktop-offices.json");
-    let load = || super::public_mailbox::local_settings(dir.path());
+    let load = || crate::node::public_mailbox::local_settings(dir.path());
     assert!(load().is_none());
     std::fs::write(&config, vec![b' '; 65537]).unwrap();
     assert!(load().is_none());
