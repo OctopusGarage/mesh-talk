@@ -346,6 +346,27 @@ fn bind_account_profile(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProfileCheck {
+    Verify,
+    Repair,
+}
+
+async fn wait_for_profile_check(
+    changes: &mut tokio::sync::watch::Receiver<()>,
+    stopping: &mut tokio::sync::oneshot::Receiver<()>,
+    deadline: (tokio::time::Instant, ProfileCheck),
+) -> Option<ProfileCheck> {
+    tokio::select! {
+        biased;
+        _ = stopping => None,
+        // changed() marks the selected revision seen. A timer must never
+        // mark a later commit seen on behalf of a header-only repair.
+        changed = changes.changed() => changed.ok().map(|()| ProfileCheck::Verify),
+        _ = tokio::time::sleep_until(deadline.0) => Some(deadline.1),
+    }
+}
+
 /// The authenticated account profile is authoritative across device linking and restarts.
 /// Only nickname needs projection into host credentials; bio/avatar remain core-owned.
 async fn reconcile_account_profile<R: tauri::Runtime>(
@@ -356,27 +377,13 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
     mut changes: tokio::sync::watch::Receiver<()>,
     mut stopping: tokio::sync::oneshot::Receiver<()>,
 ) {
-    use tokio::time::{Duration, Instant, sleep_until};
+    use tokio::time::{Duration, Instant};
 
     const REPAIR: Duration = Duration::from_secs(300);
     const RETRY: Duration = Duration::from_millis(500);
-    let mut next = Instant::now();
-    let mut periodic = false;
-    loop {
-        let repair = tokio::select! {
-            biased;
-            _ = &mut stopping => return,
-            changed = changes.changed() => {
-                if changed.is_err() { return; }
-                false
-            },
-            _ = sleep_until(next) => periodic,
-        };
-        // Reconcile the latest committed value after a burst. Arrivals during
-        // the read or the owned credential write retain a follow-up wake.
-        changes.borrow_and_update();
-        next = Instant::now() + REPAIR;
-        periodic = true;
+    let mut deadline = (Instant::now(), ProfileCheck::Verify);
+    while let Some(check) = wait_for_profile_check(&mut changes, &mut stopping, deadline).await {
+        deadline = (Instant::now() + REPAIR, ProfileCheck::Repair);
         let auth = tokio::select! {
             _ = &mut stopping => return,
             auth = state.auth_operation.clone().lock_owned() => auth,
@@ -387,7 +394,7 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
         };
         // On a repair only, a matching header is sufficient to do nothing.
         // A drift in either projection requires the verified signed card.
-        let projected = if repair {
+        let projected = if check == ProfileCheck::Repair {
             let name = runtime.display_name();
             let Ok(aligned) = authority.current(|info| info.user.display_name == name) else {
                 return;
@@ -406,8 +413,7 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
                 log::warn!(
                     "Account profile reconciliation deferred after storage failure: {error}"
                 );
-                next = Instant::now() + RETRY;
-                periodic = false;
+                deadline = (Instant::now() + RETRY, ProfileCheck::Verify);
                 continue;
             }
         };
@@ -451,8 +457,7 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
                 );
             });
         } else {
-            next = Instant::now() + RETRY;
-            periodic = false;
+            deadline = (Instant::now() + RETRY, ProfileCheck::Verify);
         }
     }
 }
@@ -1146,6 +1151,42 @@ mod tests {
         assert!(node.0.read().await.is_none());
         assert_eq!(reception.scope(), Some(existing));
         assert!(wakes.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn profile_repair_leaves_a_racing_commit_for_full_verification() {
+        use tokio::time::{Duration, Instant};
+        let (commit, mut changes) = tokio::sync::watch::channel(());
+        let (stop, mut stopping) = tokio::sync::oneshot::channel();
+        let repair = (Instant::now(), ProfileCheck::Repair);
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            Some(ProfileCheck::Repair)
+        );
+        // The repair already owns its turn. A later commit must survive it,
+        // even if another repair is also due when the owner returns.
+        commit.send(()).unwrap();
+        commit.send(()).unwrap();
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            Some(ProfileCheck::Verify)
+        );
+        assert!(!changes.has_changed().unwrap());
+        let retry = (
+            Instant::now() + Duration::from_millis(500),
+            ProfileCheck::Verify,
+        );
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, retry).await,
+            Some(ProfileCheck::Verify)
+        );
+        assert!(Instant::now() >= retry.0);
+        commit.send(()).unwrap();
+        stop.send(()).unwrap();
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            None
+        );
     }
 
     #[tokio::test]

@@ -3110,6 +3110,9 @@ suppress a no-op only if the consumers already agree. Require the verified
 source before changing either credential or runtime state. Check
 `own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes`
 and `signed_account_nickname_persists_emits_and_rejects_retired_owner`.
+A repair timer cannot consume a racing commit notification. Let the
+watch receiver mark the selected revision seen in its own change branch.
+Exercise `profile_repair_leaves_a_racing_commit_for_full_verification`.
 Optional notification display
 can omit an unavailable alias. The `corrupt_favorites_survive_local_and_linked_edits_with_notification_fallback`
 and `corrupt_login_markers_prevent_credential_and_sync_policy_application` tests
