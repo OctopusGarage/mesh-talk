@@ -684,8 +684,19 @@ sequential metadata probes separately from concurrent seeks. WKWebView can
 issue many small requests for one chunk before decoding the first frame.
 On Linux, verify actual playback through the registered scheme even when
 the decoder advertises codec support. WebKitGTK 2.52.6 with GStreamer
-rejected `meshvideo` in a headless playback probe. A working save fallback
-does not establish native playback support.
+rejected direct `meshvideo` playback. Exercise the Linux MediaSource adapter
+with MP4 metadata at both ends, audio and video tracks, WebM, repeated seeks,
+retry and playback to the end. A save fallback alone cannot establish playback.
+
+Load the adapter only for a visible Linux video reader. Each input has
+a 1 MiB source cache and rejects individual parser reads above 4 MiB.
+Limit pending encoded packets to 8 MiB and 4096 packets between output
+callbacks. These bounds exclude decoder memory. Pause after buffering the
+requested position until play. While playing, stop adding fragments above
+six seconds of lead. Once more than sixteen seconds trail the playhead,
+trim to the previous eight seconds. Media events resume work. Closing a
+reader aborts pending appends, releases input state and revokes its URL.
+Measure native memory separately with concurrent active rows.
 
 Keep synchronous plaintext storage operations inside the owning transfer turn
 and outside the range allocation lock. On the multi-thread runtime, isolate

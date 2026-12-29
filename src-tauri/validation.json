@@ -2120,7 +2120,7 @@
         "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
-            "name": "Bound speculative startup reads to the first chunk boundary without increasing the reader budget. Verify exact window-bound video ranges after local receipt. Independently verify authenticated partial reads before completion, without advancing receipt or retaining access after revocation.",
+            "name": "Bound speculative startup reads to the first chunk boundary without increasing the reader budget. Verify exact window-bound video ranges through both the custom scheme and binary IPC after local receipt. Reject empty, overflowing and closed-reader IPC requests. Independently verify authenticated partial reads before completion, without advancing receipt or retaining access after revocation.",
             "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
           },
           {

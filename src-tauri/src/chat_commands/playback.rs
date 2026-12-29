@@ -272,6 +272,32 @@ async fn serve(
         .await
 }
 
+// WebKitGTK's media backend cannot load a custom URI. Feed MediaSource
+// through the very same window, authorization, range and budget checks.
+#[tauri::command]
+pub async fn read_video_range<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    token: String,
+    start: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let end = start
+        .checked_add(length.checked_sub(1).ok_or_else(unavailable)?)
+        .ok_or_else(unavailable)?;
+    let request = Request::builder()
+        .header(header::RANGE, format!("bytes={start}-{end}"))
+        .body(Vec::new())
+        .map_err(|_| unavailable())?;
+    let _permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
+    let app = webview.state::<AppState>();
+    let admission = RuntimeAdmission::capture_current(&app, &webview.state::<NodeState>())?;
+    let response = serve(admission, &app, token, webview.label().to_owned(), request).await?;
+    if response.status() != 206 {
+        return Err(unavailable());
+    }
+    Ok(tauri::ipc::Response::new(response.into_body()))
+}
+
 pub(crate) fn video_protocol<R: tauri::Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,

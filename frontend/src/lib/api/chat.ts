@@ -864,6 +864,12 @@ export const chat = {
     ),
   openVideoReader: (fileConv: string) =>
     invoke<string>("open_video_reader", { fileConv }),
+  readVideoRange: (token: string, start: number, length: number) =>
+    invoke<ArrayBuffer | number[]>("read_video_range", {
+      token,
+      start,
+      length,
+    }).then(mediaBytes),
   activateVideoReader: (token: string) =>
     invoke<void>("activate_video_reader", { token }),
   closeVideoReader: (token: string) =>

@@ -3917,6 +3917,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+A WebView's codec support does not prove its native media backend can
+open an application URL. Exercise the deployed origin and input method
+with actual decoded frames, seek and reader release. For partial video,
+pair the portable `video-player-layout.spec.ts` regression with the
+[native playback checks](performance-requirements.md#outgoing-file-preparation).
+A successful download fallback alone does not exercise decoding.
+
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The
 [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs) pauses device key

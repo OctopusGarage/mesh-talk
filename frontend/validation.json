@@ -3351,6 +3351,9 @@
         "frontend/src/features/chat/earlyThumbnail.ts",
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/ProgressiveMedia.test.ts",
+        "frontend/src/features/chat/linuxVideo.ts",
+        "frontend/src/features/chat/linuxVideoSegments.ts",
+        "frontend/src/features/chat/linuxVideo.test.ts",
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
@@ -3395,6 +3398,7 @@
       "frontend": [
         "src/lib/savedDownloads.test.ts",
         "src/features/chat/ProgressiveMedia.test.ts",
+        "src/features/chat/linuxVideo.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/features/chat/ReplyPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
@@ -3425,7 +3429,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback.",
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. Linux WebKit uses a disposable MediaSource over bounded IPC reads. A seek replaces pending packets and releasing the reader stops further reads.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {

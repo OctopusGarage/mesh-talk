@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { requestEarlyThumbnail } from "./earlyThumbnail";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
+import { isLinuxDesktop } from "@/lib/platform";
+import type { linuxVideo } from "./linuxVideo";
 import { chat } from "@/lib/api";
 import { captureChatOwnership } from "@/store/chat";
 import { captureRuntimeOwner } from "@/store/ownership";
@@ -11,6 +13,7 @@ import { captureRuntimeOwner } from "@/store/ownership";
 export function ProgressiveMedia({
   fileConv,
   video,
+  videoSize,
   children,
   onPlaying,
   inlineThumbnail,
@@ -18,6 +21,7 @@ export function ProgressiveMedia({
 }: {
   fileConv: string;
   video: boolean;
+  videoSize?: number;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
   receivingVideo?: boolean;
@@ -31,6 +35,11 @@ export function ProgressiveMedia({
   const thumbnail = useRef<ReturnType<typeof requestEarlyThumbnail> | null>(
     null,
   );
+  const onPlayingRef = useRef(onPlaying);
+  useEffect(() => {
+    onPlayingRef.current = onPlaying;
+  }, [onPlaying]);
+  const linux = useRef<ReturnType<typeof linuxVideo> | undefined>(undefined);
   const reader = useRef<string | undefined>(undefined);
   // A paused row can outlive its reader. Keep just the playhead for this
   // mounted offer, never a URL, media bytes or an old reader capability.
@@ -122,18 +131,41 @@ export function ProgressiveMedia({
     let release: (() => void) | undefined;
     const load = async () => {
       const token = await chat.openVideoReader(fileConv);
+      if (disposed) {
+        void chat.closeVideoReader(token).catch(() => {});
+        return;
+      }
+      let stream: ReturnType<typeof linuxVideo> | undefined;
       release = () => {
+        stream?.close();
+        if (linux.current === stream) linux.current = undefined;
         if (reader.current === token) reader.current = undefined;
         void chat.closeVideoReader(token).catch(() => {});
       };
-      if (!disposed) reader.current = token;
+      reader.current = token;
       const url = convertFileSrc(token, "meshvideo");
+      const bridge =
+        videoSize &&
+        isLinuxDesktop() &&
+        url.startsWith("meshvideo:") &&
+        typeof MediaSource !== "undefined"
+          ? await import("./linuxVideo")
+          : undefined;
       if (disposed || !lease.current()) {
-        release();
+        if (!disposed) release?.();
         release = undefined;
         return;
       }
-      setSource(url);
+      if (bridge && videoSize) {
+        stream = bridge.linuxVideo(token, videoSize, (reason) => {
+          if (disposed || !lease.current()) return;
+          setPlaying(false);
+          setFailed(reason);
+          onPlayingRef.current?.(false);
+        });
+        linux.current = stream;
+      }
+      setSource(stream?.url ?? url);
     };
     void load().catch(() => {
       if (!disposed && lease.current()) setFailed("route");
@@ -143,7 +175,7 @@ export function ProgressiveMedia({
       release?.();
       setSource(undefined);
     };
-  }, [active, fileConv, video]);
+  }, [active, fileConv, video, videoSize]);
   // A first verified chunk can arrive without a roster change. Only wake
   // an existing demand on the transition, never on each progress update.
   const receiving = !!inlineThumbnail?.receiving;
@@ -200,19 +232,31 @@ export function ProgressiveMedia({
               onPlaying?.(true);
               const token = reader.current;
               if (token)
-                void chat.activateVideoReader(token).catch(() => {
-                  if (reader.current !== token) return;
-                  setPlaying(false);
-                  setFailed("manual");
-                  onPlaying?.(false);
-                });
+                void chat
+                  .activateVideoReader(token)
+                  .then(() => {
+                    if (reader.current === token) linux.current?.advance(clip);
+                  })
+                  .catch(() => {
+                    if (reader.current !== token) return;
+                    setPlaying(false);
+                    setFailed("manual");
+                    onPlaying?.(false);
+                  });
             }}
-            onTimeUpdate={({ currentTarget: clip }) => rememberPosition(clip)}
+            onSeeking={({ currentTarget: clip }) =>
+              linux.current?.advance(clip, true)
+            }
+            onTimeUpdate={({ currentTarget: clip }) => {
+              rememberPosition(clip);
+              linux.current?.advance(clip);
+            }}
             onSeeked={({ currentTarget: clip }) => rememberPosition(clip, true)}
             onEnded={() => {
               resume.current = null;
             }}
             onPause={({ currentTarget: clip }) => {
+              linux.current?.advance(clip);
               rememberPosition(clip);
               setPlaying(false);
               onPlaying?.(false);

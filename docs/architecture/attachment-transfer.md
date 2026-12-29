@@ -240,6 +240,15 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   provider for this range. Sequential reads keep the successful connection.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
+- When Linux WebKitGTK would hand a custom URI to GStreamer, the player
+  instead requests binary ranges using `read_video_range`. This command
+  forwards the token and the invoking WebView label to the same range
+  handler used by the URI scheme. Honor short responses, including the
+  first signed chunk boundary. On Linux the lazy MediaSource adapter
+  repackages the primary encoded video and optional audio tracks into
+  fragmented MP4 or WebM. It seeks to a keyframe, releases earlier packets
+  and retains the normal save path for unsupported streams. A new reader
+  starts with a fresh input and object URL.
 - The opaque reader token is scoped to the window, node and app-lock revision.
   Each read checks the live offer and the result is withheld after closure or
   authority loss. Reader data is never written to a preview cache. A missing

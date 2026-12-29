@@ -2944,6 +2944,9 @@ ephemeral. Only the original author supplies an independent image derivative.
 Video decoders can seek using original-author signed chunks from permitted
 replicas. Coalesce overlapping requests only for the same signed ciphertext
 and provider. Each reader checks its own authority and decrypts independently.
+Linux WebKitGTK feeds MediaSource from the existing window-bound reader over
+binary IPC because the native decoder cannot open the custom URI. Repackage
+encoded packets in memory without an HTTP listener or a temporary media file.
 No preview can establish custody, completion or a verified export.
 
 Group relay dispatch settles the captured request on the first verified custody

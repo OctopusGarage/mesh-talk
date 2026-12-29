@@ -213,6 +213,121 @@ for (const { width, height, viewport } of [
   });
 }
 
+async function openPartialVideo(
+  page: import("@playwright/test").Page,
+  clip?: number[],
+) {
+  await enterChat(page);
+  await page.evaluate(
+    ({ account, device, clip }) => {
+      if (clip)
+        Object.defineProperty(navigator, "userAgent", {
+          value:
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 Safari/605.1.15",
+        });
+      const win = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+          convertFileSrc: (path: string, protocol: string) => string;
+        };
+        fullReads: number;
+        reads: number;
+      };
+      const api = win.__TAURI_INTERNALS__;
+      const original = api.invoke;
+      win.fullReads = 0;
+      win.reads = 0;
+      api.convertFileSrc = () =>
+        clip
+          ? "meshvideo://localhost/token"
+          : location.origin + "/progressive-clip.webm";
+      api.invoke = async (cmd, args) => {
+        if (clip && cmd === "read_video_range") {
+          if (args.token !== "token") throw Error("unexpected reader");
+          win.reads++;
+          const start = Number(args.start);
+          return clip.slice(start, start + Math.min(Number(args.length), 1024));
+        }
+        if (cmd === "open_video_reader" && args.fileConv === "partial")
+          return "token";
+        if (cmd === "close_video_reader" || cmd === "activate_video_reader")
+          return;
+        if (
+          ["read_file", "read_media"].includes(cmd) &&
+          args.fileConv === "partial"
+        )
+          win.fullReads++;
+        if (cmd === "file_statuses")
+          return (args.fileConvs as string[]).map((file_conv) => ({
+            file_conv,
+            ready: false,
+            done: 1,
+            total: 4096,
+            consent: "accepted",
+            transfer_mode: "encrypted",
+          }));
+        const result = await original(cmd, args);
+        if (cmd === "owner_account_history" && args.account === account)
+          return [
+            ...(result as unknown[]),
+            {
+              id: "partial-video",
+              from_me: false,
+              who: device,
+              text: "",
+              wall_clock: Date.now(),
+              reply_to: null,
+              file: {
+                file_conv: "partial",
+                name: "clip.webm",
+                size: clip?.length ?? 180 * 1024 * 1024,
+                media: false,
+                mime: "video/webm",
+              },
+            },
+          ];
+        return result;
+      };
+    },
+    { ...BOB, clip },
+  );
+  await openBobDm(page);
+}
+
+test("Linux MediaSource decodes an incomplete WebM through bounded IPC", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Portable MediaSource regression uses Chromium WebM support",
+  );
+  await openPartialVideo(
+    page,
+    Array.from(Buffer.from(clips[0].base64, "base64")),
+  );
+  const video = page.locator('[data-video-reader] video[src^="blob:"]');
+  await expect(video).toHaveJSProperty("videoWidth", clips[0].width);
+  await expect(video).toHaveJSProperty("paused", true);
+  await video.evaluate(async (el: HTMLVideoElement) => {
+    el.muted = true;
+    await el.play();
+  });
+  await expect(video).toHaveJSProperty("ended", true);
+  const reads = await page.evaluate(() => {
+    const { reads, fullReads } = window as unknown as {
+      reads: number;
+      fullReads: number;
+    };
+    return { reads, fullReads };
+  });
+  expect(reads.reads).toBeGreaterThan(1);
+  expect(reads.fullReads).toBe(0);
+});
+
 test("accepted incomplete video decodes a frame from ranges without a full read", async ({
   page,
 }) => {
@@ -241,65 +356,7 @@ test("accepted incomplete video decodes a frame from ranges without a full read"
       body: bytes.subarray(first, last + 1),
     });
   });
-  await enterChat(page);
-  await page.evaluate(({ account, device }) => {
-    const win = window as unknown as {
-      __TAURI_INTERNALS__: {
-        invoke: (
-          cmd: string,
-          args: Record<string, unknown>,
-        ) => Promise<unknown>;
-        convertFileSrc: (path: string, protocol: string) => string;
-      };
-      fullReads: number;
-    };
-    const api = win.__TAURI_INTERNALS__;
-    const original = api.invoke;
-    win.fullReads = 0;
-    api.convertFileSrc = () => location.origin + "/progressive-clip.webm";
-    api.invoke = async (cmd, args) => {
-      if (cmd === "open_video_reader" && args.fileConv === "partial")
-        return "token";
-      if (cmd === "close_video_reader" || cmd === "activate_video_reader")
-        return;
-      if (
-        ["read_file", "read_media"].includes(cmd) &&
-        args.fileConv === "partial"
-      )
-        win.fullReads++;
-      if (cmd === "file_statuses")
-        return (args.fileConvs as string[]).map((file_conv) => ({
-          file_conv,
-          ready: false,
-          done: 1,
-          total: 4096,
-          consent: "accepted",
-          transfer_mode: "encrypted",
-        }));
-      const result = await original(cmd, args);
-      if (cmd === "owner_account_history" && args.account === account)
-        return [
-          ...(result as unknown[]),
-          {
-            id: "partial-video",
-            from_me: false,
-            who: device,
-            text: "",
-            wall_clock: Date.now(),
-            reply_to: null,
-            file: {
-              file_conv: "partial",
-              name: "clip.webm",
-              size: 180 * 1024 * 1024,
-              media: false,
-              mime: "video/webm",
-            },
-          },
-        ];
-      return result;
-    };
-  }, BOB);
-  await openBobDm(page);
+  await openPartialVideo(page);
   const video = page.locator('video[src*="progressive-clip"]');
   await expect(video).toBeVisible();
   await expect

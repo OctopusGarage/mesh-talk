@@ -1537,6 +1537,7 @@ mod tests {
                     crate::chat_commands::read_media_preview,
                     crate::chat_commands::early_thumbnail,
                     crate::chat_commands::open_video_reader,
+                    crate::chat_commands::read_video_range,
                     crate::chat_commands::activate_video_reader,
                     crate::chat_commands::close_video_reader,
                     crate::trust::mark_verified,
@@ -3348,6 +3349,20 @@ mod tests {
         assert_eq!(read.headers()["content-range"], "bytes 11-33/65536");
         assert_eq!(read.headers()["cache-control"], "no-store");
         assert_eq!(read.body().as_slice(), &bytes[11..34]);
+        let ipc = |start: u64, length: u64| {
+            receiver.invoke(
+                "read_video_range",
+                serde_json::json!({"token":token,"start":start,"length":length}),
+            )
+        };
+        assert_eq!(ipc(11, 23).unwrap(), serde_json::json!(&bytes[11..34]));
+        assert!(ipc(0, 0).is_err());
+        assert!(ipc(u64::MAX, 2).is_err());
+        assert!(ipc(65536, 1).is_err());
+        assert_eq!(
+            ipc(0, 65536).unwrap().as_array().unwrap().len(),
+            mesh_talk_core::file::CHUNK_SIZE
+        );
         let args = serde_json::json!({"token":token});
         receiver
             .invoke("activate_video_reader", args.clone())
@@ -3360,6 +3375,7 @@ mod tests {
             &bytes[65528..]
         );
         receiver.invoke("close_video_reader", args.clone()).unwrap();
+        assert!(ipc(0, 4).is_err());
         assert!(request("main", "GET", "bytes=0-3").is_err());
         assert!(receiver.invoke("activate_video_reader", args).is_err());
         crate::app_lock::lock_app(
