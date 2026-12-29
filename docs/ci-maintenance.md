@@ -36,10 +36,13 @@ with a different cached stable release. Keep the manifest compiler comparison
 and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
 The PR first-failure workflow inspects completed first attempts of CI and
-Sanitizers from this repository. Runner allocation failures remain eligible under
+Sanitizers, including forks with a branch named main. The source event must
+be a pull request. Forks receive job links and manual guidance in the read-only
+summary. They can never emit a recovery output or start the write job.
+Same-repository runner allocation failures remain eligible under
 the existing platform rules. The step links carry the same advisory operation
 labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
-These use existing step metadata with no extra workflow requests or jobs.
+These use existing step metadata without reading logs or artifacts.
 They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
 failing at its upstream guard. For an unallocated macOS archive require
@@ -65,9 +68,17 @@ sanitizer finding, completed test failure or UI timeout through this path.
 The read-only inspector uses trusted default-branch code. The write job only
 receives a numeric job ID and never executes candidate code or artifacts.
 
+For an otherwise eligible interruption, fetch all check runs on that head.
+Verify the failed job IDs and conclusions. An incomplete inventory, independent
+failure or pending check stops recovery. A test reporting socket capacity or
+an unexpected EOF remains an executed failure, even alongside an unallocated
+host. No log substring can grant a retry.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
-again and match its current head to the failed source. A delayed recovery must
+again and match its current head and repository to the failed source. Recheck
+the PR workflow inventory on the same SHA. A truncated page, retry, unfinished
+workflow or unsuccessful peer stops the request. A delayed recovery must
 never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
