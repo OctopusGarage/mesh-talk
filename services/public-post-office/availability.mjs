@@ -174,10 +174,15 @@ export class Availability {
     if (participant && grants.length && active() && federated) {
       lookups.push(
         federated({ lease, signature, grants })
-          .then((peers) => {
-            if (peers) result.peers = peers;
+          .then((page) => {
+            // Transport coverage is independent of the number of published
+            // peers. Only a live, verified announcement can establish presence.
+            result.coverage = page?.coverage ?? "unavailable";
+            if (page?.peers) result.peers = page.peers;
           })
-          .catch(() => {}),
+          .catch(() => {
+            result.coverage = "unavailable";
+          }),
       );
     }
     await Promise.all(lookups);
@@ -243,8 +248,12 @@ export class DirectoryInterests {
         }
       }
     }
-    if (last && last.started + 3 > now)
-      return last.responded ? peers : undefined;
+    const answered =
+      last?.through === through &&
+      [...last.responders].some((source) => bridges.has(source));
+    const page = answered ? { coverage: "answered", peers } : undefined;
+    if (!bridges.size) return { coverage: "disconnected" };
+    if (last && last.started + 3 > now) return page ?? { coverage: "pending" };
     const ticket = Array.from(
       crypto.getRandomValues(new Uint8Array(32)),
       (byte) => byte.toString(16).padStart(2, "0"),
@@ -273,9 +282,9 @@ export class DirectoryInterests {
         audience,
         sent,
         found: new Map(),
-        responded: false,
+        responders: new Set(),
       });
-    return last?.responded ? peers : undefined;
+    return page ?? { coverage: sent.size ? "pending" : "disconnected" };
   }
   accept(source, ticket, peers) {
     const now = Math.floor(Date.now() / 1000);
@@ -317,7 +326,7 @@ export class DirectoryInterests {
       });
     }
     job.sent.delete(source);
-    job.responded = true;
+    job.responders.add(source);
     for (const [tag, match] of matches)
       if (
         (job.found.get(tag)?.peer.expires_at_secs ?? 0) <

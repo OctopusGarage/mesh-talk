@@ -642,7 +642,7 @@ export function accountClass(Base, checks) {
     }
     async federatedParticipants(owner, data) {
       const pins = directoryPins(this.config);
-      if (!pins) return;
+      if (!pins) return {coverage: "disabled"};
       const target = owner === pins.source ? this : this.config.MAIL.getByName(pins.source);
       return target.queryParticipants(pins.source, data);
     }

@@ -22,6 +22,7 @@ import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
+import { DirectoryInterests } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
 import { checks } from "./node-office-verifier.mjs";
@@ -4245,4 +4246,33 @@ test("only native watch sets reconnect on a directory membership change", async 
   assert.deepEqual(sockets.map(s => s.readyState), [1,3,1,1]);
   await sync(2, "replacement");
   assert.deepEqual(sockets.map(s => s.readyState), [3,3,3,3,1,1,1]);
+});
+
+test("directory coverage requires a current pinned responder even for an empty answer", () => {
+  const directory = new DirectoryInterests({});
+  const end = Math.floor(Date.now() / 1000) + 15;
+  const input = {
+    lease: ["test", "owner", "device", "1", end, "session", 1, end].join("\n"),
+    grants: [["interest", "dps", "proof"]],
+    signature: "signed",
+  };
+  const sources = new Map();
+  const sent = [];
+  const read = () => directory.request(input, sources,
+    (_, frame) => sent.push(frame.split("/")[1]));
+  assert.deepEqual(read(), { coverage: "disconnected" });
+  sources.set("source", {});
+  assert.deepEqual(read(), { coverage: "pending" });
+  assert.equal(directory.accept("other", sent[0], []), false);
+  assert.deepEqual(read(), { coverage: "pending" });
+  assert.equal(directory.accept("source", sent[0], []), true);
+  assert.equal(directory.accept("source", sent[0], []), false);
+  assert.deepEqual(read(), { coverage: "answered", peers: [] });
+  assert.equal(sent.length, 1);
+  sources.clear();
+  assert.deepEqual(read(), { coverage: "disconnected" });
+  sources.set("other", {});
+  assert.deepEqual(read(), { coverage: "pending" });
+  directory.clear();
+  assert.equal(directory.accept("source", sent[0], []), false);
 });

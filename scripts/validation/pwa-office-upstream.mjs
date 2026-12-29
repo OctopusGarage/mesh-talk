@@ -593,11 +593,14 @@ fixture: try {
       }
       await phone.renew({post:localPost});
       await lookup(true);
-      assert.equal((await lookup()).peers,undefined);
+      const initial = await lookup();
+      assert.equal(initial.coverage, "pending");
+      assert.equal(initial.peers, undefined);
       const peers = await awaitValue(async () => {
         await delay(600);
         const result = await lookup();
         assert.deepEqual(result.proofs,[]);
+        assert.equal(result.coverage, result.peers ? "answered" : "pending");
         return result.peers;
       },"Independent federated presence across different bridge accounts");
       assert.equal(peers.length,1);

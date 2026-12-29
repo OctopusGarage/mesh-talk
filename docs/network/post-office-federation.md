@@ -1115,6 +1115,10 @@ announcements without registering the viewer, reading mail or activating
 a route. The authenticated control reply consumes the bridge's ticket.
 The next foreground turn can collect matching unexpired entries. No
 answer and an empty answer both leave unobserved contacts unknown.
+For version 2, the optional `coverage` field distinguishes a disabled
+path, a disconnected carrier, a pending ticket, an answered query and
+an unavailable lookup. An empty answer from a still-authorized source
+confirms the return path. It cannot establish that a contact is offline.
 This exchange reveals device and account public keys and correlatable
 audience references to the selected operators. It contains no mailbox,
 conversation target, private contact fields or directory replica.
