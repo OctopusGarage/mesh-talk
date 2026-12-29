@@ -1693,7 +1693,8 @@ on each target system before claiming improvements.
 
 ## Phone launch and offline updates
 
-Keep the mandatory offline shell within its 1 MiB regression budget and
+Keep each mandatory offline shell, including development icons, within its
+1 MiB regression budget and
 measure uncontrolled and controlled navigation separately (under 2 s and
 500 ms in the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)).
 Report the OS-selected startup image separately. It must not be required

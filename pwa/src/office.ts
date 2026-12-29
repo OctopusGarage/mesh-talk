@@ -4,6 +4,7 @@ export { checkOffice, mailProof, mailRequest } from "./office-request.js";
 import type { Office, SigningDevice, Subscription } from "./office-request.js";
 
 import type { PublicDevice } from "./device.js";
+import type { Permission } from "./availability.js";
 
 // The signed gateway projection has independent configured and live LAN budgets.
 export const officeCandidateLimit = 8 + 8;
@@ -52,6 +53,27 @@ interface Link extends Route {
   retry?: Set<string>;
 }
 
+// Renewal captures this map as its authorization generation. A name,
+// avatar or ordering change must not discard a verified in-flight reply.
+export function presencePermissions(
+  current: ReadonlyMap<string, Permission | undefined>,
+  contacts: readonly { account: string; availability?: Permission }[],
+) {
+  const next = new Map(contacts.map(peer => [peer.account, peer.availability]));
+  if (next.size !== current.size) return next;
+  for (const [id, grant] of next) {
+    const prior = current.get(id);
+    if (
+      !current.has(id) ||
+      prior?.generation !== grant?.generation ||
+      prior?.through !== grant?.through ||
+      prior?.tag !== grant?.tag ||
+      prior?.proof !== grant?.proof
+    ) return next;
+  }
+  return current;
+}
+
 // Keep the shared person presentation window separate from proof validity.
 // Only a verified public announcement can contribute routed tolerance.
 // Derive the deadline from the original lease, never from replay time.
@@ -67,9 +89,14 @@ export class OnlineObservations {
   observe(account: string, until: number, routed = false, now = Date.now()) {
     if (!Number.isFinite(until) || until <= now || until > now + 16000) return;
     const row = this.rows.get(account) ?? { fresh: 0, routed: 0 };
+    const grace = routed ? until - 15000 + 120000 : 0;
+    if (until <= row.fresh && grace <= row.routed) return;
     row.fresh = Math.max(row.fresh, until);
-    if (routed) row.routed = Math.max(row.routed, until - 15000 + 120000);
-    if (!this.rows.has(account) && this.rows.size >= 65)
+    row.routed = Math.max(row.routed, grace);
+    // A repeatedly renewed contact must not be evicted as the oldest
+    // entry when scrolling a full page of presence interests.
+    this.rows.delete(account);
+    if (this.rows.size >= 65)
       this.rows.delete(this.rows.keys().next().value!);
     this.rows.set(account, row);
   }

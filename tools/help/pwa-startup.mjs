@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 
 // Match portrait screen points, not the smaller standalone viewport. The
 // turned screen uses the same device dimensions but swaps the PNG axes.
@@ -80,12 +81,32 @@ function stampVector(svg, maskable) {
     `  <g transform="translate(714 51) scale(6.13)">${developmentCorner(maskable)}</g>\n</svg>`);
 }
 
+// Resvg emits one IDAT between IHDR and IEND. Recompress the filtered
+// scanlines without touching pixels, color values or the launcher mask.
+function compactIcon(png) {
+  const start = 8 + 12 + 13; // signature and IHDR
+  const end = start + 12 + png.readUInt32BE(start);
+  if (
+    png.toString("ascii", start + 4, start + 8) !== "IDAT" ||
+    png.toString("ascii", end + 4, end + 8) !== "IEND" ||
+    end + 12 !== png.length
+  ) throw Error("Unexpected launcher PNG structure");
+  const pixels = inflateSync(png.subarray(start + 8, end - 4));
+  const data = deflateSync(pixels, { level: 9 });
+  const chunk = Buffer.alloc(12 + data.length);
+  chunk.writeUInt32BE(data.length);
+  chunk.write("IDAT", 4);
+  data.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  return Buffer.concat([png.subarray(0, start), chunk, png.subarray(end)]);
+}
+
 async function developmentIcons(pwa, master, Resvg, html) {
   // Render the touch icon from the vector at native resolution. Overlay the
   // existing PNGs one-to-one to preserve the pixels of both published sizes.
-  const touch = new Resvg(stampVector(master, false), {
+  const touch = compactIcon(new Resvg(stampVector(master, false), {
     fitTo: { mode: "width", value: 180 },
-  }).render().asPng();
+  }).render().asPng());
   for (const size of [192, 512]) {
     const path = join(pwa, `icon-${size}.png`);
     const base = await readFile(path, "base64");
@@ -93,7 +114,7 @@ async function developmentIcons(pwa, master, Resvg, html) {
       <image width="${size}" height="${size}" xlink:href="data:image/png;base64,${base}"/>
       <g transform="scale(${size / 100})">${developmentCorner(false)}</g>
     </svg>`;
-    await writeFile(path, new Resvg(svg).render().asPng());
+    await writeFile(path, compactIcon(new Resvg(svg).render().asPng()));
   }
   const maskPath = join(pwa, "maskable.svg");
   await writeFile(maskPath, stampVector(await readFile(maskPath, "utf8"), true));

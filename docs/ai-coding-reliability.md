@@ -900,7 +900,10 @@ clock independently before a delayed timer and check rollback at admission.
 
 For a renewable heartbeat, test silence **before** a message refreshes the
 deadline. Recheck queued actions at dispatch. Accept each pong only once
-for an outstanding ping. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)
+for an outstanding ping. Keep socket liveness separate from request health.
+The [phone diagnostics check](../scripts/validation/pwa-shell.mjs) interleaves
+a service error, a heartbeat and a successful request. Only the last can
+clear the failed request. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)
 advance the monotonic clock ahead of the timer queue and close the listener
 from inside a readiness callback. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
 deliver a recent challenge reply after silence but before the next tick,
@@ -4497,7 +4500,11 @@ scripts in the [phone shell fixture](../scripts/validation/pwa-shell.mjs).
 Then hold identity and directory reads separately in the enrollment fixture.
 Check that the launch view covers private content until local restoration,
 that verified cached rows are usable without a network reply and that an
-unchanged reply preserves row identity. Browser navigation timings exclude
+unchanged reply preserves row identity. Hold a manual refresh too. Verify
+the row accepts input, local search and unread state still work, and leaving
+the view retires its pending response. Exercise an explicit denial separately
+to ensure the stale directory cannot return through an offline fallback.
+Browser navigation timings exclude
 the OS launch screen. Verify that transition on an installed phone. Include
 sequences where the OS first shows a recognizable destination. Check the
 first web frame and the interval before any delayed decoration separately.

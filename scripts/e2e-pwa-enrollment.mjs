@@ -143,6 +143,7 @@ try {
   startReport();
   await buildPublicSite({
     out: join(dir, "site"),
+    developmentPwa: process.env.PWA_TEST_DEV === "1",
   });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");
@@ -1210,26 +1211,36 @@ try {
   await contact.waitFor();
   await capture("contacts-tab");
   await search.fill("rECipi");
-  // Directory refresh can overlap navigation. Keep verified rows visible
-  // until the new result can replace them in one rendering turn.
+  // A delayed manual refresh must leave local search, unread and the
+  // verified row usable. One response must not replace an unchanged row.
   await page.locator("#reload-contacts:enabled").waitFor();
-  const refreshRows = await page.evaluate(() => {
-    const list = document.querySelector("#contacts");
-    const before = list.getElementsByTagName("*").length;
-    document.querySelector("#reload-contacts").click();
-    return {
-      before,
-      during: list.getElementsByTagName("*").length,
-      actionable: list.querySelectorAll("button:enabled").length,
-      busy: list.getAttribute("aria-busy"),
-    };
-  });
-  assert.ok(refreshRows.before > 0);
-  assert.equal(refreshRows.busy, "true");
-  assert.equal(refreshRows.during, refreshRows.before);
-  assert.equal(refreshRows.actionable, 0);
+  const verifiedRow = await contact.elementHandle();
+  directoryGate = Promise.withResolvers();
+  try {
+    const blocked = page.waitForRequest(
+      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+    );
+    await page.locator("#reload-contacts").click();
+    await blocked;
+    assert.ok(await page.locator("#reload-contacts").isDisabled());
+    assert.ok(await contact.isEnabled());
+    await search.fill("not-a-known-contact");
+    assert.ok(await page.locator("#no-results").isVisible());
+    await search.fill("rECipi");
+    await page.locator("#chats-tab").click();
+    await page.locator('[data-scope="unread"]').click();
+    assert.ok(await page.locator("#scope-empty").isVisible());
+    await page.locator('[data-scope="all"]').click();
+    await page.locator("#people-tab").click();
+    await contact.click({ trial: true });
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
   await page.locator("#reload-contacts:enabled").waitFor();
   await contact.waitFor();
+  assert.ok(await contact.evaluate((row, before) => row === before, verifiedRow));
+  await verifiedRow.dispose();
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await page
@@ -1581,8 +1592,20 @@ try {
   const proof = page.waitForRequest(
     (r) => r.url() === recipientUrl && r.method() === "POST",
   );
-  await contact.click();
-  await page.locator("#compose:visible").waitFor();
+  directoryGate = Promise.withResolvers();
+  try {
+    const blocked = page.waitForRequest(
+      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+    );
+    await page.locator("#reload-contacts").click();
+    await blocked;
+    await contact.click();
+    await page.locator("#compose:visible").waitFor();
+    assert.equal(await page.locator("#reload-contacts").getAttribute("aria-busy"), null);
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
   assert.deepEqual(
     await page.evaluate(async () => {
       const { addressScope } = await import("./routes.js");

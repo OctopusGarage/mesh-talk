@@ -1760,6 +1760,16 @@ main[data-view="chat"] #subtitle {
 :is(#refresh, #reload-contacts)[data-automatic]:disabled {
   opacity: 1;
 }
+@media (prefers-reduced-motion: no-preference) {
+  #reload-contacts[aria-busy="true"]:not([data-automatic]) svg {
+    animation: directory-refresh 1s linear 150ms 6;
+  }
+  @keyframes directory-refresh {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+}
 @media (max-width: 359px) {
   main[data-view="chat"] header {
     padding-inline: 2px;

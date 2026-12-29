@@ -1555,19 +1555,25 @@ Preserve restricted deployments
 and the pending application path. See
 [LAN office setup](network/post-office-federation.md#serve-a-local-office-over-https).
 
-## Keep page scale fixed only in the installed mobile client
+## Preserve deliberate zoom in installed and browser views
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
-mode changes. Preserve browser zoom in tabs. Respect the browser’s default font size
+mode changes. Use touch manipulation on the installed surface to prevent accidental
+double-tap zoom. Leave pinch, trackpad and keyboard zoom to the browser,
+including on the independent repair page. Respect the browser’s default font size
 without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
 editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
 Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
 verified directory and keep search and scroll state in memory per tab.
-Switching tabs must not start directory requests or chat timers. Hide the
-bottom navigation during pairing and conversation entry to leave room for the
-keyboard. Keep route selection scoped to the open conversation.
+Switching tabs must not start directory requests or chat timers. Restore the
+verified local directory on return. Manual refresh owns the refresh control,
+while existing rows, search and unread filters remain usable. A desktop denial
+blocks cached restoration. Renewals keep their authorization generation across
+unchanged grants. A short suspension cannot extend observation deadlines.
+Hide the bottom navigation during pairing and conversation entry to leave
+room for the keyboard. Keep route selection scoped to the open conversation.
 
 ## Read technical guides on the project site
 

@@ -3,7 +3,7 @@ interface Lookup {
   (id: "chat-search" | "query"): HTMLInputElement;
   (id: "selection"): HTMLTextAreaElement;
   (id: "message-actions"): HTMLDialogElement;
-  (id: "older" | "newer" | "reload-contacts"): HTMLButtonElement;
+  (id: "older" | "newer"): HTMLButtonElement;
   (id: string): HTMLElement;
 }
 type ChatKey = string | null | undefined;
@@ -228,11 +228,7 @@ export function chatTools(
           (directory || active !== "all" || !!key || !!term)));
     $("clear-search").hidden = !term;
     $("no-results").hidden =
-      !ready ||
-      !term ||
-      !missing ||
-      !$("recent").hidden ||
-      $("reload-contacts").disabled;
+      !ready || !term || !missing || !$("recent").hidden;
   }
   search.oninput = filter;
   $("clear-search").onclick = () => {

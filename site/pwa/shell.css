@@ -18,7 +18,8 @@ html[data-standalone],
     a
   ),
 html[data-standalone] {
-  touch-action: pan-x pan-y;
+  /* Avoid accidental double-tap zoom without blocking magnification. */
+  touch-action: manipulation;
   overscroll-behavior: none;
   scrollbar-width: none;
 }
@@ -1228,7 +1229,7 @@ main header #avatar {
   #actions-title {
     display: block;
     padding-block: 6px 10px;
-    touch-action: none;
+    touch-action: pinch-zoom;
     user-select: none;
   }
   #actions-title::before {

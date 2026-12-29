@@ -22,6 +22,7 @@ interface Row {
   status: HTMLElement;
   scope: string;
   connected?: boolean;
+  requestFailed?: boolean;
   active?: boolean;
   rtt?: number;
   time?: number;
@@ -101,7 +102,8 @@ export function routePanel(t: Translate, locale = navigator.language) {
     const dropped = row.connected && !ready;
     row.connected = ready;
     row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
-    if (ready && row.state !== "denied" && row.state !== "invalid") {
+    // A socket heartbeat proves liveness, not recovery of the HTTPS service.
+    if (ready && !row.requestFailed) {
       row.state = "reachable";
       row.time = Date.now();
     } else if (row.state === "unknown" || row.state === "stale") {
@@ -229,6 +231,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     function record(state: Health) {
       if (!row || entries.get(id(office)) !== row || row.token !== token)
         return;
+      row.requestFailed = state !== "reachable";
       row.state = state;
       row.time = Date.now();
       paint(row);
@@ -260,6 +263,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
   function reset() {
     for (const row of entries.values()) {
       row.token = row.time = row.connected = row.rtt = undefined;
+      row.requestFailed = false;
       row.state = "unknown";
     }
     refresh();

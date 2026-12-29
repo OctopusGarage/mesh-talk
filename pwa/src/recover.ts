@@ -1,39 +1,6 @@
 // Network-only entry. Do not depend on the cached shell or open private stores.
 if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) {
   document.documentElement.dataset.installed = "";
-  document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content +=
-    ",minimum-scale=1,maximum-scale=1,user-scalable=no";
-  for (const kind of [
-    "gesturestart",
-    "gesturechange",
-    "gestureend",
-    "wheel",
-    "keydown",
-    "touchmove",
-  ]) {
-    document.addEventListener(
-      kind,
-      (event) => {
-        if (kind === "touchmove" && (event as TouchEvent).touches.length < 2)
-          return;
-        if (
-          event instanceof KeyboardEvent &&
-          (event.isComposing ||
-            event.altKey ||
-            !["+", "=", "-", "0"].includes(event.key))
-        )
-          return;
-        if (
-          (event instanceof WheelEvent || event instanceof KeyboardEvent) &&
-          !event.ctrlKey &&
-          !event.metaKey
-        )
-          return;
-        if (event.cancelable) event.preventDefault();
-      },
-      { passive: false },
-    );
-  }
 }
 const home = new URL("./", location.href).href;
 let lang =

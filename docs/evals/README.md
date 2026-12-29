@@ -290,7 +290,9 @@ node scripts/evals/product.mjs native
 
 Rebuild on the candidate and repeat with a fresh `tmp/evals/candidate.json`.
 Run `node scripts/evals/product.mjs compare tmp/evals/base.json tmp/evals/candidate.json`.
-Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Compare only runs
+Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Set `PWA_TEST_DEV=1`
+to exercise the installed development build, including its offline icon budget.
+Compare only runs
 with matching engines, platforms, enrollment settings, capture options and
 registry. Re-run both sides under one harness if the contract changes.
 Use clean, distinct source commits and matching toolchains for release
@@ -791,9 +793,11 @@ latency measurements.
 Each denial requires an actual challenge 403 and a fresh visible warning.
 Use the local Worker for repetition. Keep live grants separate.
 
-- In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
-  minus and reset. Expect scale 1 where the browser allows cancellation.
-  Confirm a regular tab still zooms. Check that legacy text preferences have no effect after reload. Test enlarged default text and rotation.
+- In standalone mode, double-tap a control and check that the page stays at
+  its initial scale. Check that pinch, trackpad zoom and Ctrl/Cmd plus,
+  minus and reset remain available in tabs and installed windows. Include
+  the repair page. Test enlarged default text and rotation, and confirm
+  legacy text preferences have no effect after reload.
 - Long-press headings, icons, buttons, contact rows and bubbles. Expect no
   selection handles or drag preview. Open a message and select its text,
   copy a diagnostic, open a link menu and replace part of an input.

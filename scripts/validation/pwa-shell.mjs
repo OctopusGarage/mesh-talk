@@ -85,6 +85,26 @@ async function verifyFirstFrame(browser, options, home) {
       await loading;
       await page.unroute(pattern, pause);
     }
+    // Exercise the heartbeat race deterministically before closing this
+    // isolated, unpaired page. An HTTPS failure can coexist with live WSS.
+    const states = await page.evaluate(async () => {
+      const { routePanel } = await import("./routes.js");
+      const panel = routePanel((en) => en);
+      panel.configure({ gateway: "https://desktop.test" }, undefined, undefined, undefined, []);
+      const state = () => document.querySelector("#nodes small").dataset.state;
+      panel.live(undefined, true);
+      const results = [state()];
+      await panel.watch(undefined, async () => {
+        throw Object.assign(new Error("Unavailable"), { status: 503 });
+      }).catch(() => {});
+      results.push(state());
+      panel.live(undefined, true, 9);
+      results.push(state());
+      await panel.watch(undefined, async () => ({}));
+      results.push(state());
+      return results;
+    });
+    assert.deepEqual(states, ["reachable", "error", "error", "reachable"]);
   } finally {
     await page.close();
   }
@@ -222,7 +242,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           ],
         };
       });
-      assert.ok(guards.zoom.every((blocked) => blocked === standalone));
+      assert.ok(guards.zoom.every((blocked) => !blocked));
       assert.ok(guards.ordinary.every((blocked) => !blocked));
       const title = page.locator("#link h1:visible");
       await capturePhone(page, standalone ? "installed-home" : "browser-home");
@@ -431,7 +451,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       if (!useWebKit) {
         const scale = await pinch(page);
         assert.ok(
-          standalone ? scale === 1 : scale > 1,
+          scale > 1,
           "unexpected pinch scale " + scale,
         );
         console.log(

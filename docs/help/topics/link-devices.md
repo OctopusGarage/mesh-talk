@@ -256,7 +256,7 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Use browser zoom in a regular tab. The installed app keeps a steady page scale. Tap a message to select or copy its text. **Share app link**
+Pinch with two fingers to zoom in the installed app or a browser tab. You can also use your browser’s zoom controls. Tap a message to select or copy its text. **Share app link**
 shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
 Choose **Settings → Language** to follow the system or use English or

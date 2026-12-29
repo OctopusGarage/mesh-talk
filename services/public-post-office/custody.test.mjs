@@ -3850,6 +3850,32 @@ test("phone message details keep receipt clocks separate and skip missing times"
   assert.equal(describeTimes({ clock: 0, receiptAt: Number.MAX_VALUE }, en), "");
 });
 
+test("phone presence renewal survives equivalent directories but not grant changes", async () => {
+  const { presencePermissions, OnlineObservations } = await import("../../pwa/src/office.ts");
+  const grant = { generation: "1", tag: "tag", through: 10, proof: "a" };
+  const contacts = [{ account: "a", availability: grant }, { account: "b" }];
+  const captured = presencePermissions(new Map(), contacts);
+  assert.equal(presencePermissions(captured, [
+    { account: "b", name: "Updated" },
+    { account: "a", availability: { ...grant } },
+  ]), captured);
+  for (const change of [{ generation: "2" }, { through: 11 }, { tag: "x" }, { proof: "b" }])
+    assert.notEqual(presencePermissions(captured, [
+      { account: "a", availability: { ...grant, ...change } }, contacts[1],
+    ]), captured);
+  assert.notEqual(presencePermissions(captured, [contacts[0]]), captured);
+  assert.notEqual(presencePermissions(captured, [contacts[0], { account: "c" }]), captured);
+
+  const live = new OnlineObservations();
+  for (let i = 0; i < 65; i++) live.observe(String(i), 10000, false, 0);
+  live.observe("0", 15000, false, 5000);
+  live.observe("1", 10000, false, 5000); // A replay must not refresh eviction order.
+  live.observe("65", 15000, false, 5000);
+  assert.equal(live.get("0", 6000).until, 15000);
+  assert.equal(live.get("1", 6000), undefined);
+  assert.equal(live.get("0", 15000), undefined);
+});
+
 test("routed online presentation tolerates gaps without extending proof or replay", async () => {
   const { OnlineObservations } = await import("../../pwa/src/office.ts");
   const peers = new OnlineObservations();

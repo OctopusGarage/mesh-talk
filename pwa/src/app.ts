@@ -44,6 +44,7 @@ import {
   mailProof,
   leaseDelay,
   OnlineObservations,
+  presencePermissions,
   officeListener,
   longPollListener,
 } from "./office.js";
@@ -658,7 +659,12 @@ function show(next: string) {
   $("title").dir = "auto";
   required(document.querySelector("main")).dataset.view = next;
   contactView++;
-  $("contacts").replaceChildren();
+  // A previous view may still be waiting for a gateway response.
+  finishDirectoryRead();
+  visibility.disconnect();
+  visibleAccounts.clear();
+  delete $("contact-hint").dataset.state;
+  contactList.replaceChildren();
   $("recent-suffix").hidden = true;
   $("recent").hidden = !recipient;
   $("recent").removeAttribute("data-listed");
@@ -720,13 +726,14 @@ let presenceTimer: number | undefined;
 function connection(presence?: boolean | number) {
   clearTimeout(presenceTimer);
   panel.refresh();
-  const live = recipient && active() ? onlineUntil.get(recipient.account) : undefined;
-  const direct = typeof presence === "number" ? presence : 0;
-  const remaining = Math.max(direct, live?.until ?? 0) - Date.now();
+  const now = Date.now();
+  const live = recipient && active() ? onlineUntil.get(recipient.account, now) : undefined;
+  const direct = presence === true ? now + 10000 : typeof presence === "number" ? presence : 0;
+  const remaining = Math.max(direct, live?.until ?? 0) - now;
   const label =
     remaining <= 0 && navigator.onLine && presence === false
       ? t("Offline", "离线")
-      : presence === true || direct > Date.now() || (live && !live.slow)
+      : direct > now || (live && !live.slow)
         ? t("Online", "在线")
         : live?.slow
           ? t("Online · slow connection", "在线 · 连接较慢")
@@ -1725,12 +1732,18 @@ function orderContacts() {
   if (rows.some((row, i) => contactList.children[i] !== row))
     contactList.replaceChildren(...rows);
 }
+function finishDirectoryRead() {
+  reloadContacts.disabled = contactList.inert;
+  reloadContacts.removeAttribute("aria-busy");
+  reloadContacts.removeAttribute("data-automatic");
+  contactList.removeAttribute("aria-busy");
+}
 reloadContacts.onclick = () => loadContacts();
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new OnlineObservations();
 type Permission = NonNullable<Contact["availability"]>;
-let permissions = new Map<string,Permission | undefined>();
+let permissions: ReadonlyMap<string, Permission | undefined> = new Map();
 const visibleAccounts = new Set<string>();
 const visibility = new IntersectionObserver(entries => {
   for (const entry of entries) {
@@ -1741,9 +1754,7 @@ const visibility = new IntersectionObserver(entries => {
   }
 },{rootMargin:"120px"});
 function setPermissions(contacts: Contact[]) {
-  permissions = new Map();
-  for (const peer of contacts)
-    permissions.set(peer.account, peer.availability);
+  permissions = presencePermissions(permissions, contacts);
   onlineUntil.forgetMissing(permissions);
 }
 function presenceInterests() {
@@ -1764,7 +1775,10 @@ let expiry: number | undefined;
 function showOnline() {
   clearTimeout(expiry);
   const now = Date.now();
-  if (document.hidden || !navigator.onLine) onlineUntil.clear();
+  // Suspending a page stops renewals and timers. On a short return keep
+  // only observations still valid at their original absolute deadline.
+  if (!navigator.onLine || $("privacy-gate").open) onlineUntil.clear();
+  if (document.hidden) return;
   const next = onlineUntil.nextChange(now);
   if (screen !== "choose") return;
   for (const row of [
@@ -1776,11 +1790,13 @@ function showOnline() {
     if (!icon) continue;
     const state = peer && onlineUntil.get(peer.account, now);
     icon.classList.toggle("online", !!state);
-    if (state)
-      row.setAttribute("aria-description", state.slow
+    if (state) {
+      const label = state.slow
         ? t("Online · slow connection", "在线 · 连接较慢")
-        : t("Online", "在线"));
-    else row.removeAttribute("aria-description");
+        : t("Online", "在线");
+      if (row.getAttribute("aria-description") !== label)
+        row.setAttribute("aria-description", label);
+    } else row.removeAttribute("aria-description");
   }
   if (Number.isFinite(next)) expiry = setTimeout(showOnline, Math.max(1, next - now));
 }
@@ -2265,18 +2281,17 @@ function renderDirectory(
 async function loadContacts(background = false, initial?: Directory) {
   const view = ++contactView;
   const hint = $("contact-hint");
-  const quiet =
-    background && ["ready", "empty"].includes(hint.dataset.state ?? "");
-  reloadContacts.toggleAttribute("data-automatic", quiet);
+  // Loading an initial directory and refreshing a usable one are different
+  // states. A refresh owns the button, never the user's selection or filter.
+  let preserve = hint.dataset.state === "ready" ||
+    (background && hint.dataset.state === "empty");
+  reloadContacts.toggleAttribute("data-automatic", background);
+  reloadContacts.setAttribute("aria-busy", "true");
   reloadContacts.disabled = true;
-  if (!quiet) {
-    // Manual refresh keeps verified rows visible, but waits for the new
-    // directory before letting the user select one.
-    for (const row of contactList.querySelectorAll("button"))
-      row.disabled = true;
+  if (!background) $("recipient-status").textContent = "";
+  if (!preserve) {
     contactList.setAttribute("aria-busy", "true");
     $("clear-search").hidden = $("no-results").hidden = true;
-    $("recipient-status").textContent = "";
     hint.dataset.state = "loading";
     hint.classList.remove("directory-label");
     hint.hidden = false;
@@ -2293,12 +2308,24 @@ async function loadContacts(background = false, initial?: Directory) {
         binding !== linked ||
         view !== contactView ||
         document.hidden ||
-        (quiet && contactList.inert)
+        (preserve && contactList.inert)
       )
         throw new DOMException("Inactive", "AbortError");
     };
     const local = initial ?? (await directoryForRefresh<Directory>(key));
+    guard();
     const previous = local?.contacts ?? [];
+    // Returning from a conversation has the same local-first guarantee as
+    // launch. A rejected directory can only be restored by its desktop.
+    if (!preserve && local && !local.denied && previous.length) {
+      await loadRecents();
+      guard();
+      renderDirectory(previous, true, false, false);
+      preserve = true;
+      contactList.removeAttribute("aria-busy");
+      tools.filter();
+      restoreContactFocus();
+    }
     const nodes = directoryNodes();
     try {
       contacts = await syncDirectory(binding, local, guard);
@@ -2320,7 +2347,7 @@ async function loadContacts(background = false, initial?: Directory) {
       // A bad proof cannot replace the local view or authorize another read.
       if (!temporaryFailure(error)) {
         if (!local) throw error;
-        renderDirectory(previous, true, false, quiet);
+        renderDirectory(previous, true, false, preserve);
         if (!background) $("recipient-status").textContent = describe(error);
         return;
       }
@@ -2360,13 +2387,15 @@ async function loadContacts(background = false, initial?: Directory) {
     guard();
     await loadRecents();
     guard();
-    renderDirectory(contacts, cached, fromOffice, quiet);
+    renderDirectory(contacts, cached, fromOffice, preserve);
   } catch (error) {
     if (view !== contactView) return;
-    if (error instanceof Error && error.name === "AbortError" && quiet) return;
+    if (error instanceof Error && error.name === "AbortError" && preserve) return;
     $("recent").removeAttribute("data-listed");
     contactList.replaceChildren();
     hint.dataset.state = "failed";
+    hint.hidden = false;
+    hint.classList.remove("directory-label");
     hint.textContent = t(
       "Your phone is linked. Check your computer and refresh.",
       "手机已连接。请检查电脑是否在线，然后刷新。",
@@ -2374,29 +2403,30 @@ async function loadContacts(background = false, initial?: Directory) {
     $("recipient-status").textContent = describe(error);
   } finally {
     if (view === contactView) {
-      reloadContacts.disabled = contactList.inert;
-      reloadContacts.removeAttribute("data-automatic");
-      contactList.removeAttribute("aria-busy");
+      finishDirectoryRead();
       tools.filter();
-      if (returnDevice && screen === "choose" && rootIndex !== 2) {
-        if (
-          document.activeElement === document.body ||
-          document.activeElement === $("return")
-        ) {
-          $("choose").scrollTop = offsets[rootIndex];
-          const previous = Array.from(
-            contactList.querySelectorAll<HTMLElement>(":scope > *"),
-          ).find(
-            (row) =>
-              contactPeers.get(row)?.device === returnDevice && !row.hidden,
-          );
-          const destination =
-            previous ?? (!$("recent").hidden ? $("recent") : $("chat-search"));
-          destination.focus({ preventScroll: true });
-        }
-        returnDevice = undefined;
-      }
+      restoreContactFocus();
     }
+  }
+}
+function restoreContactFocus() {
+  if (returnDevice && screen === "choose" && rootIndex !== 2) {
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === $("return")
+    ) {
+      $("choose").scrollTop = offsets[rootIndex];
+      const previous = Array.from(
+        contactList.querySelectorAll<HTMLElement>(":scope > *"),
+      ).find(
+        (row) =>
+          contactPeers.get(row)?.device === returnDevice && !row.hidden,
+      );
+      const destination =
+        previous ?? (!$("recent").hidden ? $("recent") : $("chat-search"));
+      destination.focus({ preventScroll: true });
+    }
+    returnDevice = undefined;
   }
 }
 async function selectRecipient(id: string, expected?: Contact) {
@@ -2446,10 +2476,8 @@ async function withRecipientSelection(open: () => Promise<void>) {
     info.textContent = describe(error);
   } finally {
     contactList.inert = false;
-    reloadContacts.disabled =
-      $("recent").disabled =
-      $("settings").disabled =
-        false;
+    reloadContacts.disabled = reloadContacts.hasAttribute("aria-busy");
+    $("recent").disabled = $("settings").disabled = false;
   }
 }
 // Only the current editor writes. Serialize changes with local queue commits.
