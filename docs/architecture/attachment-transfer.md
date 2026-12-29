@@ -544,7 +544,14 @@ See
 and [relay metadata privacy](../network/post-office-metadata-privacy.md).
 
 Recall withdraws sender-owned availability and stops further eligible transfer
-as the withdrawal reaches the responsible source. For PlainTcp custody, a durable
+as the withdrawal reaches the responsible source. Once the receiver projects
+an authenticated recall, exclude that message and its device aliases from
+receive consent, even after explicit approval. Recheck before requests and
+at chunk admission, including late signed windows and legacy pushes. Retire
+the claimed download revision when no eligible offer remains. A fresh scan
+cannot revive a withdrawn offer. Other messages sharing the same sticker
+retain their own authority. Bytes already in transit may still reach the
+socket. For PlainTcp custody, a durable
 withdrawal is retried when known relays reconnect and prevents grant replay during
 its lifetime. Files already saved by recipients are under their ownership. See
 [the recall decision](../decisions.md#recall-ordinary-file-messages). Offline delivery

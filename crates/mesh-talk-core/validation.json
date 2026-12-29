@@ -4331,6 +4331,8 @@
             "account_history_open_and_append_batch_candidate_writes",
             "node::filebook::indexed::tests::",
             "node::attachment_consent::",
+            "recall_stops_accepted_download_and_rejects_in_flight_chunks",
+            "v2_sticker_media_delivers_label_after_source_removal_without_receiver_installation",
             "direct_file_approval_shares_signed_revision_with_relay_delivery",
             "deleting_one_file_alias_keeps_other_host_live_then_bulk_clear_removes_last_key",
             "node::recovered_sent_ids::tests::",
@@ -4514,7 +4516,7 @@
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
           {
-            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers reject recalled offers on admission and after pending reads, including export-backed reads. They never advance receipts, recover after cancellation and reconsider sparse sources after verified progress. Recent reads bound same-file background pull bursts until inactivity or reader release.",
+            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers reject recalled offers on admission and after pending reads, including export-backed reads. Background downloads retire withdrawn offers and reject late single and batched chunks without revoking independent sends of shared content. They never advance receipts, recover after cancellation and reconsider sparse sources after verified progress. Recent reads bound same-file background pull bursts until inactivity or reader release.",
             "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
           },
           {

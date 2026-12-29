@@ -2167,6 +2167,9 @@ used by history and check authenticated withdrawal again after a blocking
 read. Exercise a signed recall during an outstanding read and after export
 in the [progressive playback tests](../crates/mesh-talk-core/src/node/serving/progressive.rs).
 Keep a positive read before withdrawal so a missing source cannot pass the test.
+For downloads, hold valid signed chunks across withdrawal. Check both batch
+and single admission, then exercise a fresh queue scan. A denied preview
+alone cannot demonstrate that the background transfer stopped.
 
 Check whether a streaming request still owns its target on rejection as
 well as success. A late range error can tear down the reader serving a newer

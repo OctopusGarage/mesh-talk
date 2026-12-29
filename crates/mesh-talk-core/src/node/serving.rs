@@ -2388,7 +2388,12 @@ impl Node {
                 .await?
             }
         };
-        if status.complete {
+        // Consent can disappear during a network turn. Retire only the
+        // revision we claimed, leaving a newer offer or decision queued.
+        if status.complete
+            || self.attachment_consent_status(work.file)?
+                != Some(super::attachment_consent::ReceiveDecision::Accepted)
+        {
             book.finish_download(work)?;
         }
         if status.notify {
@@ -2556,12 +2561,20 @@ impl Node {
         admission: super::session_pool::AuthenticationAdmission,
     ) {
         let dial = || async {
+            // An in-flight rejection must not start a fallback connection.
+            if !matches!(
+                self.attachment_consent_status(fc),
+                Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
+            ) {
+                return None;
+            }
             self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                 .await
+                .ok()
                 .map(|(channel, _)| channel)
         };
         let (source_count, _) = lane;
-        let Ok(mut channel) = dial().await else {
+        let Some(mut channel) = dial().await else {
             return;
         };
         if match self.attachment_consent_status(fc) {
@@ -2608,7 +2621,7 @@ impl Node {
                 .is_err()
         {
             drop(channel);
-            let Ok(reconnected) = dial().await else {
+            let Some(reconnected) = dial().await else {
                 return;
             };
             channel = reconnected;
@@ -2649,7 +2662,7 @@ impl Node {
                 Ok(None) => {}
                 Err(_) => {
                     drop(channel);
-                    let Ok(reconnected) = dial().await else {
+                    let Some(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -2675,7 +2688,7 @@ impl Node {
                 Err(error) => {
                     log::debug!("signed chunk request deferred: {error}");
                     drop(channel);
-                    let Ok(reconnected) = dial().await else {
+                    let Some(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -2815,7 +2828,7 @@ impl Node {
             .total
             .saturating_sub(base)
             .min((source_count * window).min(SIGNED_PULL_AVAILABILITY_LIMIT));
-        if count == 0 {
+        if count == 0 || !self.attachment_chunk_author_allowed(file, author.ed25519_pub())? {
             return Ok(false);
         }
         let Some(availability) =
@@ -2864,17 +2877,17 @@ impl Node {
             {
                 continue;
             }
+            requested.push(claim);
+        }
+        // Check at dispatch, including after a blocked send. Drop the channel
+        // on withdrawal because earlier requests can have unread responses.
+        for claim in &requested {
             if !matches!(
                 self.attachment_consent_status(file)?,
                 Some(super::attachment_consent::ReceiveDecision::Accepted)
             ) {
-                break;
+                return Err(SessionError::UnexpectedMessage);
             }
-            requested.push(claim);
-        }
-        // A bounded window uses the existing per-chunk frames but sends the
-        // requests together, so a large transfer does not pay an RTT per chunk.
-        for claim in &requested {
             super::session::send_signed_chunk_request(channel, file, author, claim.key.1).await?;
         }
         let peer = channel.peer_identity().clone();
@@ -2882,6 +2895,9 @@ impl Node {
         let mut buffered = Vec::with_capacity(batch);
         let mut flush_at = None;
         for claim in &requested {
+            if !self.attachment_chunk_author_allowed(file, author.ed25519_pub())? {
+                return Err(SessionError::UnexpectedMessage);
+            }
             let mut read = std::pin::pin!(super::session::read_signed_chunk_response(
                 channel,
                 file,

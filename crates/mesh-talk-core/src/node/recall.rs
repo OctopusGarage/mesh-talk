@@ -13,7 +13,6 @@
 mod indexed;
 pub(in crate::node) mod policy;
 use super::node::{Node, now_millis};
-#[cfg(test)]
 use crate::eventlog::LogError;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::NodeError;
@@ -531,7 +530,7 @@ impl Node {
         id: EventId,
         account: Option<&str>,
         author_account: Option<&str>,
-    ) -> Result<bool, NodeError> {
+    ) -> Result<bool, LogError> {
         if account
             .is_some_and(|peer| account_conversation_id(&self.account_id(), peer) != conversation)
         {
@@ -561,7 +560,7 @@ impl Node {
         aliases: impl IntoIterator<Item = EventId>,
         account: Option<&str>,
         author_account: Option<&str>,
-    ) -> Result<bool, NodeError> {
+    ) -> Result<bool, LogError> {
         for target in aliases {
             if self
                 .recalls

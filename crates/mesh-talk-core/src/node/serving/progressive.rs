@@ -457,15 +457,26 @@ mod tests {
 
     #[tokio::test]
     async fn playback_uses_committed_download_when_source_has_disconnected() {
-        disconnected_playback(false).await;
+        disconnected_playback(Withdrawal::AfterExport).await;
     }
 
     #[tokio::test]
     async fn recall_revokes_pending_and_retained_video_ranges() {
-        disconnected_playback(true).await;
+        disconnected_playback(Withdrawal::DuringRead).await;
     }
 
-    async fn disconnected_playback(recall_while_downloading: bool) {
+    #[tokio::test]
+    async fn recall_stops_accepted_download_and_rejects_in_flight_chunks() {
+        disconnected_playback(Withdrawal::DuringDownload).await;
+    }
+
+    enum Withdrawal {
+        DuringDownload,
+        DuringRead,
+        AfterExport,
+    }
+
+    async fn disconnected_playback(withdrawal: Withdrawal) {
         use crate::eventlog::sync::network::NetworkSyncStore;
         let source = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
@@ -481,7 +492,7 @@ mod tests {
         let (b, _, _) = node_with_files(target.path(), bob, bb, &ap);
         b.set_attachment_global_auto(true).unwrap();
         let path = source.path().join("clip.mp4");
-        std::fs::write(&path, vec![42; CHUNK_SIZE * 2]).unwrap();
+        std::fs::write(&path, vec![42; CHUNK_SIZE * 3]).unwrap();
         let (id, file) = a
             .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
             .await
@@ -509,7 +520,11 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let last = crate::node::session::request_signed_chunk(&mut channel, file, author, 1)
+        let second = crate::node::session::request_signed_chunk(&mut channel, file, author, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        let last = crate::node::session::request_signed_chunk(&mut channel, file, author, 2)
             .await
             .unwrap()
             .unwrap();
@@ -523,6 +538,13 @@ mod tests {
         );
         assert_eq!(read.unwrap(), [42; 16]);
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        if matches!(withdrawal, Withdrawal::DuringDownload) {
+            b.decide_attachment(file, true).unwrap();
+            assert!(
+                b.attachment_chunk_author_allowed(file, author.ed25519_pub())
+                    .unwrap()
+            );
+        }
         // Deliver the real signed control only after the reader is open.
         a.recall_account(&b.account_id(), id).await.unwrap();
         let control = a
@@ -541,11 +563,39 @@ mod tests {
             let history = b.account_history(&a.account_id(), 10).unwrap();
             assert!(history.iter().any(|entry| entry.id == id && entry.recalled));
         };
-        if recall_while_downloading {
+        if matches!(withdrawal, Withdrawal::DuringDownload) {
+            let book = b.files.lock().unwrap().clone();
+            assert!(!book.claim_downloads().unwrap().is_empty());
+            withdraw();
+            assert_eq!(b.attachment_consent_status(file).unwrap(), None);
+            assert!(b.decide_attachment(file, true).is_err());
+            // These genuine signed replies left the source before withdrawal.
+            // Neither the batched pull nor a legacy single push may commit.
+            assert!(matches!(
+                store
+                    .lock()
+                    .unwrap()
+                    .try_ingest_file_window(&[second.clone(), last]),
+                Err(LogError::AdmissionRejected(_))
+            ));
+            assert!(matches!(
+                store.lock().unwrap().ingest(second),
+                Err(LogError::AdmissionRejected(_))
+            ));
+            b.pull_pending_files_direct().await;
+            assert!(book.claim_downloads().unwrap().is_empty());
+            b.set_attachment_global_auto(true).unwrap();
+            b.pull_pending_files_direct().await;
+            assert!(book.claim_downloads().unwrap().is_empty());
+            assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+            return;
+        }
+        if matches!(withdrawal, Withdrawal::DuringRead) {
             let flight = b.signed_downloads.track(file, author, 1).unwrap();
             let (pending, ()) = tokio::join!(biased;
                 b.video_range(file, offer.id, CHUNK_SIZE as u64, 16),
                 async {
+                    store.lock().unwrap().ingest(second).unwrap();
                     store.lock().unwrap().ingest(last).unwrap();
                     withdraw();
                     drop(flight);
@@ -561,6 +611,7 @@ mod tests {
             return;
         }
         let reader = b.watch_video_export(file).unwrap();
+        store.lock().unwrap().ingest(second).unwrap();
         store.lock().unwrap().ingest(last).unwrap();
         let downloads = tempfile::tempdir().unwrap();
         let saved = b
@@ -572,7 +623,7 @@ mod tests {
             b.video_range(file, offer.id, offset, 16).await.unwrap(),
             [42; 16]
         );
-        let mut edited = vec![42; CHUNK_SIZE * 2];
+        let mut edited = vec![42; CHUNK_SIZE * 3];
         edited[CHUNK_SIZE + 20] = 33;
         std::fs::write(&saved, &edited).unwrap();
         assert!(b.video_range(file, offer.id, offset, 16).await.is_err());
