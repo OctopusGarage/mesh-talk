@@ -163,8 +163,33 @@ type HistoricalAuthenticationRetries =
 
 // Up to four five-minute cohorts can still inform the twenty-minute pause.
 const HISTORICAL_HINTS: usize = 1024;
+const SLOW_ROUTE_PAUSE: Duration = Duration::from_secs(60);
 const SLOW_ROUTE_MEMORY: Duration = Duration::from_secs(120);
+const SLOW_CONNECT_MAX_PAUSE: Duration = Duration::from_secs(300);
 const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
+
+/// Keep the streak through the scheduled pause and allow a full minute
+/// for the next eligible caller. An observation cannot renew the hint.
+fn recent_slow_failures(
+    retries: &HistoricalAuthenticationRetries,
+    route: &HistoricalRouteKey,
+    generations: &(u64, u64),
+    now: Instant,
+) -> u32 {
+    let Some((failures, last)) = retries.failure_history(route, generations) else {
+        return 0;
+    };
+    let age = now.saturating_duration_since(last);
+    if age < SLOW_ROUTE_MEMORY
+        || retries
+            .remaining(route, generations, last)
+            .is_some_and(|pause| age < pause + SLOW_ROUTE_PAUSE)
+    {
+        failures
+    } else {
+        0
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HistoricalPacing {
@@ -452,7 +477,7 @@ impl Default for SessionPool {
             ),
             slow_routes: Mutex::new(HistoricalAuthenticationRetries::with_failure_bounds(
                 Duration::from_secs(3),
-                Duration::from_secs(60),
+                SLOW_ROUTE_PAUSE,
             )),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
             common: Arc::new(Semaphore::new(SHARED_TCP)),
@@ -582,28 +607,36 @@ impl SessionPool {
         network: u64,
         now: Instant,
     ) -> bool {
-        self.slow_routes
-            .lock()
-            .unwrap()
-            .failure_history(&historical_route_key(key), &(key.generation, network))
-            .is_some_and(|(count, last)| {
-                count >= 2
-                    && !count.is_multiple_of(4)
-                    && now.saturating_duration_since(last) < SLOW_ROUTE_MEMORY
-            })
+        let count = recent_slow_failures(
+            &self.slow_routes.lock().unwrap(),
+            &historical_route_key(key),
+            &(key.generation, network),
+            now,
+        );
+        count >= 2 && !count.is_multiple_of(4)
     }
 
-    pub(super) fn note_slow_route(&self, key: &PeerEndpointKey, network: u64, now: Instant) {
+    pub(super) fn note_slow_route(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        tcp_ready: Option<Duration>,
+        now: Instant,
+    ) {
         let mut retries = self.slow_routes.lock().unwrap();
         let route = historical_route_key(key);
         let generations = (key.generation, network);
-        if retries
-            .failure_history(&route, &generations)
-            .is_some_and(|(_, last)| now.saturating_duration_since(last) >= SLOW_ROUTE_MEMORY)
-        {
+        let prior = recent_slow_failures(&retries, &route, &generations, now);
+        if prior == 0 {
             retries.forget(&route);
         }
-        retries.finished(route, generations, false, now);
+        // Preserve the first seven attempts through the one-minute pause.
+        // A reachable TCP listener keeps the shorter handshake recovery.
+        if tcp_ready.is_none() && prior >= 7 {
+            retries.failed_with_ceiling(route, generations, SLOW_CONNECT_MAX_PAUSE, now);
+        } else {
+            retries.finished(route, generations, false, now);
+        }
     }
 
     pub(super) fn historical_probe_deferred(
@@ -2570,7 +2603,7 @@ mod tests {
         let key = authentication_key(1);
         let mut now = Instant::now();
         for short in [false, true, true, false, true] {
-            pool.note_slow_route(&key, 2, now);
+            pool.note_slow_route(&key, 2, None, now);
             now += Duration::from_secs(20);
             assert_eq!(pool.short_connect_retry(&key, 2, now), short);
             assert!(!pool.short_connect_retry(&key, 3, now));
@@ -2583,9 +2616,9 @@ mod tests {
         }
         now += SLOW_ROUTE_MEMORY;
         assert!(!pool.short_connect_retry(&key, 2, now));
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(!pool.short_connect_retry(&key, 2, now));
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(pool.short_connect_retry(&key, 2, now));
         pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
         assert!(!pool.short_connect_retry(&key, 2, now));
@@ -2602,7 +2635,7 @@ mod tests {
             let now = start + Duration::from_secs(second);
             if !pool.slow_route_paused(&key, 2, now) {
                 attempts.push(second);
-                pool.note_slow_route(&key, 2, now);
+                pool.note_slow_route(&key, 2, Some(Duration::from_millis(10)), now);
             }
         }
         assert!((9..=10).contains(&attempts.len()), "{attempts:?}");
@@ -2615,11 +2648,54 @@ mod tests {
     }
 
     #[test]
+    fn slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let start = Instant::now();
+        let mut next = 0;
+        let mut attempts = Vec::new();
+        // A fresh producer every second, one failed four-second TCP connect
+        // at a time. Only real attempts may advance the failure streak.
+        for second in 0..3600 {
+            let now = start + Duration::from_secs(second);
+            if second < next || pool.slow_route_paused(&key, 2, now) {
+                continue;
+            }
+            attempts.push(second);
+            next = second + 4;
+            pool.note_slow_route(&key, 2, None, start + Duration::from_secs(next));
+        }
+        assert!((18..=21).contains(&attempts.len()), "{attempts:?}");
+        let last = start + Duration::from_secs(next);
+        let forgotten = last + SLOW_CONNECT_MAX_PAUSE + SLOW_ROUTE_PAUSE;
+        assert!(!pool.short_connect_retry(&key, 2, forgotten));
+        assert!(pool.slow_route_paused(&key, 2, last + Duration::from_secs(299)));
+        assert!(!pool.slow_route_paused(&key, 2, last + Duration::from_secs(300)));
+        assert!(!pool.slow_route_paused(&key, 3, last));
+        let mut alternate = key.clone();
+        alternate.address.set_port(2);
+        assert!(!pool.slow_route_paused(&alternate, 2, last));
+        alternate = key.clone();
+        alternate.generation += 1;
+        assert!(!pool.slow_route_paused(&alternate, 2, last));
+        // Even a long streak returns to ordinary pacing after TCP succeeds.
+        let attempt = last + SLOW_CONNECT_MAX_PAUSE;
+        pool.note_slow_route(&key, 2, Some(Duration::from_millis(3)), attempt);
+        assert!(!pool.slow_route_paused(&key, 2, attempt + SLOW_ROUTE_PAUSE));
+        let restarted = forgotten + SLOW_ROUTE_MEMORY;
+        pool.note_slow_route(&key, 2, None, restarted);
+        assert!(!pool.short_connect_retry(&key, 2, restarted));
+        assert!(pool.slow_route_paused(&key, 2, restarted));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(10));
+        assert!(!pool.slow_route_paused(&key, 2, restarted));
+    }
+
+    #[test]
     fn slow_route_pause_is_short_exact_and_cleared_by_success() {
         let pool = SessionPool::default();
         let key = authentication_key(1);
         let now = Instant::now();
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(pool.slow_route_paused(&key, 2, now));
         assert!(!pool.slow_route_paused(&key, 3, now));
         let mut changed = key.clone();

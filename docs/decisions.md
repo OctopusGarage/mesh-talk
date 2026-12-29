@@ -1567,6 +1567,15 @@ exit request. AppKit, the ordinary Tauri exit handler and explicit updater
 restarts share the [desktop retirement fence](ARCHITECTURE.md#desktop-retirement).
 A window hidden to tray keeps its runtime.
 
+## Pace sustained speculative TCP failures
+
+A current endpoint can remain unreachable through many discovery rounds.
+Keep the first seven slow failures on the existing short schedule. Permit
+longer delays only after a failed TCP connect, and retain failure memory
+through the next eligible retry. Keep interactive sends, protected delivery,
+alternate endpoints and historical probes on their existing paths. See the
+[endpoint recovery rules](network-design-reference.md).
+
 ## Protect active traffic from speculative historical dials
 
 An ordinary cached-address probe needs headroom in both TCP budgets. Local

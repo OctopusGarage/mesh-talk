@@ -495,9 +495,11 @@ entries and saved endpoints cannot start a member retry. Local projection
 continues offline. Count local pressure and deferred attempts separately from
 remote failures. For ordinary speculative authentication, a current route
 that fails slowly (at least two seconds before a timeout or selected socket
-error) gets a three to sixty second pause keyed by device keys, endpoint,
-session generation and network. Only sustained failures reach the one-minute
-cap. Scheduled probes skip reservation and launch when every candidate is
+error) gets a pause keyed by device keys, endpoint, session generation
+and network. The first seven slow failures use three to sixty seconds.
+From the eighth, a failed TCP connect can back off to five minutes.
+A failure after TCP establishment keeps the one-minute ceiling.
+Scheduled probes skip reservation and launch when every candidate is
 paused. A skipped attempt never renews the pause. Success clears it. Foreground work and
 alternate endpoints remain eligible under their own admission rules.
 Treat a host or network unreachable error as a slow route failure only
@@ -505,8 +507,9 @@ before TCP connects and after the same two-second threshold. Local admission
 failures and errors on protected delivery paths cannot spend this retry budget.
 After two slow failures on that route, limit only speculative TCP establishment
 to four seconds. Leave the enclosing adaptive authentication deadline intact.
-Every fourth failure allows a full attempt next time. Forget the streak after
-two minutes without another qualifying failure. Keep historical probes on
+Every fourth failure allows a full attempt next time. Forget the streak
+after two minutes or one minute past the scheduled pause, whichever is
+later, without another qualifying failure. Keep historical probes on
 their separate deadline. Count shorter TCP expirations as a subset of slow
 connect failures and never use them to evict a historical address.
 

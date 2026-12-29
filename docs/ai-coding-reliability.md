@@ -1233,7 +1233,10 @@ A remote authentication failure must still trigger the cooldown.
 Classify an unreachable endpoint by connection phase, elapsed time and
 admission class before recording a slow route. Check both sides of the
 threshold in `slow_route_cooldown_` and preserve the separate historical
-probe policy.
+probe policy. When a backoff can outlast failure memory, test the first
+eligible retry after the longest delay. Use the actual scheduled expiry
+to age the streak. Skips cannot extend it. Exercise
+`slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures`.
 
 For a live direct send, occupy every socket for the exact device while
 leaving global capacity available. Release one after the first local

@@ -2710,6 +2710,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    work before launch and recheck at admission without a per-route timer.
    Test host and network unreachable at 1,999 and 2,000 ms, both sides of
    TCP establishment and protected admission in `slow_route_cooldown_`.
+   For one unchanged speculative endpoint with a four-second failed TCP
+   attempt and a producer every second, allow 18 to 21 attempts per
+   simulated hour in `slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures`.
+   Check the successful connection reset, alternate endpoint and network,
+   short handshake ceiling and expiry without new work. Keep the existing
+   256 transient slots, without startup scans, persistence or extra timers.
    Test a stalled scheduled historical TCP connect against its eight-second
    limit within the ten-second round. Preserve the handshake budget on connect,
    and leave fresh, forced and ordinary dials outside this shorter limit.

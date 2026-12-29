@@ -2164,7 +2164,7 @@ impl Node {
                     if let Err(error) = &result
                         && should_pause_slow_route(error, elapsed, tcp_ready, historical, pacing)
                     {
-                        self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
+                        self.sessions.note_slow_route(&authentication_key, probe_epoch.1, tcp_ready, std::time::Instant::now());
                     }
                     if elapsed >= SLOW_AUTHENTICATION {
                         if result.is_err() {

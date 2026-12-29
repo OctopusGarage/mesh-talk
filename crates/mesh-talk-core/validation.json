@@ -1559,6 +1559,7 @@
             "private_probe_connect_stall_finishes_before_round_cancellation",
             "node::privacy_runtime::tests::slow_route_cooldown_",
             "slow_route_sustained_failure_limits_speculative_attempts_without_renewing_on_skip",
+            "slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures",
             "node::privacy_runtime::tests::dial_deadline_",
             "adaptive_exchange_",
             "node::opaque_relay::drain_budget_tests::",

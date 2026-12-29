@@ -862,7 +862,7 @@ mod tests {
         let endpoint = node.peer_endpoint_key(addr, &peer.public());
         let network = *node.network_changes.borrow();
         node.sessions
-            .note_slow_route(&endpoint, network, Instant::now());
+            .note_slow_route(&endpoint, network, None, Instant::now());
         node.probe_private_routes_round(Duration::from_secs(2), false)
             .await;
         let public = peer.public();
