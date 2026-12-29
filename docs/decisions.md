@@ -45,6 +45,11 @@ four-page allowance. This trades slower traversal of already held history
 for fewer checks during quiet periods. Preserve live requests, whole
 batches and existing progress. See the [limits](performance-requirements.md).
 
+An office route update cannot reopen the exhausted control window.
+Merge those updates at its first release before preparing group history.
+Keep uncertainty and direct member changes eligible through the
+[control recovery owner](network-design-reference.md).
+
 ## Resolve selected file aliases a page at a time
 
 History selections and direct reaction continuations can ask about the same

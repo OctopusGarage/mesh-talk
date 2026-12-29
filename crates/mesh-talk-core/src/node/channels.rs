@@ -481,7 +481,15 @@ struct ChannelRouteInput {
     digest: [u8; 32],
     metadata_epoch: u64,
     renewed: bool,
-    shared_cache_changed: bool,
+    cache_change: ControlCacheChange,
+    authority: (u64, u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlCacheChange {
+    Scoped,
+    OfficeRoute,
+    Shared,
 }
 
 #[derive(Default)]
@@ -497,35 +505,41 @@ impl ControlRouteObservation {
         &mut self,
         state: &super::privacy_runtime::PrivacyState,
         changed: &mut HashSet<ControlDevice>,
-    ) -> bool {
+    ) -> ControlCacheChange {
         let proofs = state.proofs.changes();
         let routes = state.routes.changes();
         let now = (proofs.revision(), routes.revision());
         let Some((before_proofs, before_routes)) = self.cached.replace(now) else {
-            return true;
+            return ControlCacheChange::Shared;
         };
         let (Some(proofs), Some(routes)) =
             (proofs.since(before_proofs), routes.since(before_routes))
         else {
-            return true;
+            return ControlCacheChange::Shared;
         };
+        let mut impact = ControlCacheChange::Scoped;
         for device in proofs.chain(routes) {
             let Some(proof) = state.proofs.by_id(&device.user_id()) else {
-                return true;
+                return ControlCacheChange::Shared;
             };
             let (Some(cert), Some(own)) = (&proof.account_cert, &state.own.account_cert) else {
-                return true;
+                return ControlCacheChange::Shared;
             };
             if proof.public() != *device
-                || proof.post_office
                 || proof.tcp_port == 0
                 || cert.account_ed25519_pub == own.account_ed25519_pub
             {
-                return true;
+                return ControlCacheChange::Shared;
+            }
+            // Office proof changes invalidate the suffix above. Keep looking
+            // for a simultaneous member route, which must still wake now.
+            if proof.post_office {
+                impact = ControlCacheChange::OfficeRoute;
+                continue;
             }
             changed.insert((device.ed25519_pub, device.x25519_pub));
         }
-        false
+        impact
     }
 }
 
@@ -1003,6 +1017,9 @@ struct ChannelControlInputs {
     availability: tokio::sync::watch::Receiver<u64>,
     maintenance: tokio::sync::watch::Receiver<u64>,
     roster_wake: ControlRosterWake,
+    history: super::opaque_relay::ControlHistoryBudget,
+    office_at: Option<tokio::time::Instant>,
+    authority: (u64, u64),
     // Bounded by one replay page. Only the owning loop drains these IDs,
     // after an in-flight page has released its cursor and recipient snapshot.
     changed_groups: BTreeSet<[u8; 32]>,
@@ -1011,7 +1028,7 @@ struct ChannelControlInputs {
     direct: ControlRouteObservation,
 }
 impl ChannelControlInputs {
-    fn new(node: &Node) -> Self {
+    fn new(node: &Node, history: super::opaque_relay::ControlHistoryBudget) -> Self {
         let metadata = node.subscribe_channel_changes();
         let roster = node.subscribe_roster_changes();
         let network = node.network_changes.subscribe();
@@ -1019,9 +1036,7 @@ impl ChannelControlInputs {
         let maintenance = node.storage.database().subscribe_maintenance_changes();
         let mut deadlines = HashMap::new();
         let mut direct = ControlRouteObservation::default();
-        let input = node
-            .channel_route_input(&mut deadlines, Some(&mut direct))
-            .digest;
+        let routes = node.channel_route_input(&mut deadlines, Some(&mut direct));
         Self {
             metadata,
             roster,
@@ -1029,14 +1044,18 @@ impl ChannelControlInputs {
             availability,
             maintenance,
             roster_wake: ControlRosterWake::default(),
+            history,
+            office_at: None,
+            authority: routes.authority,
             changed_groups: BTreeSet::new(),
-            input,
+            input: routes.digest,
             deadlines,
             direct,
         }
     }
     fn apply_changes(&mut self, replay: &mut ChannelControlReplay, full: bool) {
         if full {
+            self.office_at = None;
             self.changed_groups.clear();
             replay.invalidate();
             return;
@@ -1097,15 +1116,35 @@ impl ChannelControlInputs {
         true
     }
 
+    fn take_due_office(&mut self, now: tokio::time::Instant) -> bool {
+        if self.office_at.take_if(|at| *at <= now).is_none() {
+            return false;
+        }
+        // The full cut covers the roster suffix collected before release.
+        self.roster_wake.pending = None;
+        true
+    }
+
     async fn changed(&mut self, node: &Node, retrying: bool) -> Option<bool> {
         use super::work_observation::reason;
-        let roster_due = self.roster_wake.deadline();
+        let roster_due = self
+            .roster_wake
+            .deadline()
+            .into_iter()
+            .chain(self.office_at)
+            .min();
         let mut scoped_metadata = false;
         let (force, cause, counter) = tokio::select! {
             _ = async {
                 if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
                 else { std::future::pending::<()>().await }
-            } => return Some(self.roster_wake.release(retrying, tokio::time::Instant::now(), &mut self.changed_groups)),
+            } => {
+                let now = tokio::time::Instant::now();
+                if self.take_due_office(now) {
+                    return Some(true);
+                }
+                return Some(self.roster_wake.release(retrying, now, &mut self.changed_groups));
+            },
 
             change = self.metadata.recv() => {
                 scoped_metadata = match change {
@@ -1128,10 +1167,13 @@ impl ChannelControlInputs {
         let ChannelRouteInput {
             digest: input,
             renewed,
-            shared_cache_changed,
+            cache_change,
+            authority,
             direct_changes,
             ..
         } = node.channel_route_input(&mut self.deadlines, Some(&mut self.direct));
+        let shared_cache_changed = cache_change != ControlCacheChange::Scoped;
+        let authority_changed = std::mem::replace(&mut self.authority, authority) != authority;
         let global = renewed || shared_cache_changed || input != self.input;
         let route_changed = global || !direct_changes.is_empty();
         let changed = force || route_changed;
@@ -1145,6 +1187,22 @@ impl ChannelControlInputs {
         #[cfg(not(test))]
         let _ = cause;
         self.input = input;
+        // A new office address cannot open an exhausted history window.
+        // Keep one full repair at its earliest release. Do not discard
+        // direct progress or reprepare every group on each address change.
+        if global
+            && matches!(
+                counter,
+                reason::REPLAY_ROSTER_INPUT | reason::REPLAY_MAINTENANCE_INPUT
+            )
+            && cache_change != ControlCacheChange::Shared
+            && !authority_changed
+            && direct_changes.is_empty()
+            && let Some(at) = self.history.resume_at()
+        {
+            self.office_at = Some(self.office_at.map_or(at, |old| old.min(at)));
+            return Some(false);
+        }
         // Metadata stays immediately eligible even when it observes a direct
         // route change first. Only the route scope belongs to roster cooldown.
         if scoped_metadata && !global && direct_changes.is_empty() {
@@ -2451,7 +2509,7 @@ impl Node {
             *previous = current;
         }
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-        let mut shared_cache_changed = false;
+        let mut cache_change = ControlCacheChange::Scoped;
         let custody_cache = self
             .privacy
             .state
@@ -2460,28 +2518,28 @@ impl Node {
             .as_ref()
             .and_then(|state| {
                 if let Some(observation) = direct {
-                    shared_cache_changed = observation.observe_cache(state, &mut direct_changes);
+                    cache_change = observation.observe_cache(state, &mut direct_changes);
                     None
                 } else {
                     Some((state.routes.scheduling_digest(), state.proofs.revision()))
                 }
             });
-        let bytes = bincode::serialize(&(
-            peers,
-            custody_cache,
+        let authority = (
             self.privacy
                 .generation
                 .load(std::sync::atomic::Ordering::Acquire),
             self.sibling_availability_revision(),
-        ))
-        .expect("routing scheduling input serializes");
+        );
+        let bytes = bincode::serialize(&(peers, custody_cache, authority.0, authority.1))
+            .expect("routing scheduling input serializes");
         *deadlines = current_deadlines;
         ChannelRouteInput {
             direct_changes,
             digest: Sha256::digest(bytes).into(),
             metadata_epoch,
             renewed,
-            shared_cache_changed,
+            cache_change,
+            authority,
         }
     }
 
@@ -2645,8 +2703,13 @@ impl Node {
 
     async fn run_channel_control_recovery_loop(self: Arc<Self>, periodic: bool) {
         let mut replay = ChannelControlReplay::new();
-        let mut inputs = ChannelControlInputs::new(&self);
+        let mut inputs = ChannelControlInputs::new(&self, replay.history.clone());
         loop {
+            // A pending retry can become due at the same instant. Select the
+            // full cut once before starting either sweep.
+            if inputs.take_due_office(tokio::time::Instant::now()) {
+                inputs.apply_changes(&mut replay, true);
+            }
             if self.channel_recovery_periodic_enabled(periodic) {
                 replay.preserve_full_deadline(tokio::time::Instant::now());
             }
@@ -7296,7 +7359,7 @@ mod fanout_tests {
         assert_eq!(replay.at, now + CHANNEL_RECOVERY_QUIET_INTERVAL);
         assert_eq!(replay.backoff.idle_rounds, 0);
 
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         inputs.changed_groups.insert(*limited.as_bytes());
         inputs.apply_changes(&mut replay, false);
         node.replay_channel_controls_turn(&mut replay).await;
@@ -8656,7 +8719,7 @@ mod fanout_tests {
             node.await_channel_metadata_owned(group).await.unwrap();
         }
         let probe = control_retry_probe(&node);
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         let mut replay = ChannelControlReplay::new();
         let due = tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
         replay.quiet = true;
@@ -8697,7 +8760,7 @@ mod fanout_tests {
     async fn control_metadata_overflow_replaces_backlog_with_one_full_sweep() {
         let dir = tempfile::tempdir().unwrap();
         let node = control_retry_node(dir.path());
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         let mut replay = ChannelControlReplay::new();
         for index in 0..CONTROL_WAKE_GROUPS {
             node.channel_changes
@@ -8729,7 +8792,7 @@ mod fanout_tests {
     async fn control_metadata_keeps_unrelated_retry_and_broadens_on_lag() {
         let dir = tempfile::tempdir().unwrap();
         let node = control_retry_node(dir.path());
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         let mut replay = ChannelControlReplay::new();
         replay.pending.entry([1; 32]).or_default();
         replay.retrying = true;
@@ -8993,7 +9056,7 @@ mod fanout_tests {
         node.create_channel("two", vec![DeviceIdentity::generate().public()])
             .await
             .unwrap();
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         let publish = |peer: &DeviceIdentity, addr: &str| {
             node.roster.lock().unwrap().update(
                 &Announce::new(peer, "peer", 9),
@@ -9092,7 +9155,7 @@ mod fanout_tests {
         node.create_channel("other", vec![DeviceIdentity::generate().public()])
             .await
             .unwrap();
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         let publish = |inputs: &mut ChannelControlInputs, proof: &Announce| {
             node.roster.lock().unwrap().update(
                 proof,
@@ -9184,7 +9247,7 @@ mod fanout_tests {
             inputs.maintenance.mark_unchanged();
             node.channel_changes.send(metadata).unwrap();
         };
-        let mut inputs = ChannelControlInputs::new(&node);
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
         publish(&stranger, "127.0.0.2");
         notify_metadata(&mut inputs);
         assert!(!changed(&mut inputs, &node).await);
@@ -9195,7 +9258,7 @@ mod fanout_tests {
         assert!(inputs.roster_wake.next.is_none());
 
         // Two independent observers see the same change in opposite orders.
-        let mut roster_first = ChannelControlInputs::new(&node);
+        let mut roster_first = ChannelControlInputs::new(&node, Default::default());
         publish(&member, "127.0.0.3");
         roster_first.maintenance.mark_unchanged();
         assert!(!changed(&mut roster_first, &node).await);
@@ -9272,7 +9335,8 @@ mod fanout_tests {
         let stranger_proof = Announce::new_with_account(&stranger, &account, "other", 9);
         let member_account = Account::generate();
         let member_proof = Announce::new_with_account(&member, &member_account, "member", 9);
-        let mut inputs = ChannelControlInputs::new(&node);
+        let replay = ChannelControlReplay::new();
+        let mut inputs = ChannelControlInputs::new(&node, replay.history.clone());
         let mut custody_deadlines = ChannelRouteDeadlines::new();
         let custody = node
             .channel_route_input(&mut custody_deadlines, None)
@@ -9396,6 +9460,68 @@ mod fanout_tests {
                 Some(true)
             );
         }
+
+        // No new direct destination: several private addresses of the
+        // same office are one opportunity at the existing budget deadline.
+        tokio::time::pause();
+        replay.history.exhaust_selection_for_test();
+        let due = replay.history.resume_at().unwrap();
+        inputs.roster_wake.next = None;
+        for last in 8..16 {
+            node.privacy
+                .state
+                .write()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .routes
+                .record(
+                    &office.public(),
+                    std::net::Ipv4Addr::new(127, 0, 0, last).into(),
+                )
+                .unwrap();
+            node.storage.database().maintenance_waker().notify();
+            assert_eq!(inputs.changed(&node, true).await, Some(false));
+            assert!(inputs.changed_groups.is_empty());
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        // A member's new direct endpoint must still reach its own group.
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .routes
+            .record(&member.public(), "127.0.0.22".parse().unwrap())
+            .unwrap();
+        node.storage.database().maintenance_waker().notify();
+        assert_eq!(inputs.changed(&node, true).await, Some(false));
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*group.as_bytes()])
+        );
+        assert!(tokio::time::Instant::now() < due);
+        inputs.roster_wake.queue(ControlRouteScope::Full);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(31), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert!((due..=due + Duration::from_millis(1)).contains(&tokio::time::Instant::now()));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(61), inputs.changed(&node, true))
+                .await
+                .is_err()
+        );
+        // The retry timer can win the same race before changed() is polled.
+        let now = tokio::time::Instant::now();
+        inputs.roster_wake.queue(ControlRouteScope::Full);
+        inputs.office_at = Some(now);
+        assert!(inputs.take_due_office(now));
+        assert!(inputs.roster_wake.pending.is_none());
+        assert!(!inputs.take_due_office(now));
     }
 
     #[tokio::test]

@@ -3330,6 +3330,12 @@ Keep custody's complete route observation independent. Exercise
 `direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.
+During a blocked control history window, eight new cached addresses for
+one office must require zero immediate group preparations and one full
+repair at the original release. A direct member change in between still
+selects its group. Retain one deadline and two revision numbers on the
+existing subscriber. Reuse its timer and clear the deadline on full
+invalidation, release or owner drop.
 
 The control worker retains at most 32 additional group IDs (1 KiB of keys)
 while roster work is delayed. Merge them at the existing deadline and

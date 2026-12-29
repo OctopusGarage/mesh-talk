@@ -1184,6 +1184,13 @@ even for unchanged observations, so a return after the continuity window at
 the same endpoint retains recovery credit. During an active exchange, input observations
 coalesce one follow-up without restarting transport.
 
+When the shared control history allowance is exhausted, retain a single
+full repair for changes confined to post-office routes. Use the earliest
+observed budget release. A later address change cannot postpone it.
+Keep member changes, metadata, network or policy changes, sibling
+availability and incomplete change histories on their existing paths.
+Every resumed sweep still checks live authority and current destinations.
+
 The inbound listener runs as one separately scheduled, parent-owned child of the
 accept-loop host. Synchronous maintenance in the parent's other branches cannot
 prevent an available worker from polling inbound Noise authentication. Connection

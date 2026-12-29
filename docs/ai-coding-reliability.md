@@ -626,6 +626,12 @@ retirement fixture that holds the cache writer must seed a signed peer so it
 exercises real owned work. The relay discovery and runtime retirement tests
 cover these two paths separately.
 
+Charge repeated background wakeups before expensive shared preparation
+when only a blocked destination could benefit. Preserve independent
+member routes, policy changes and uncertainty about the change history.
+Exercise the fixed deadline and a concurrent member change in
+`direct_control_routes_scope_persisted_proofs_and_endpoint_changes`.
+
 Sharing a read must not join unrelated latency dependencies. The roster owner
 shares only peers and people; conditional group metadata runs outside session
 and runtime-slot guards through participant-owned work. The held-metadata and
