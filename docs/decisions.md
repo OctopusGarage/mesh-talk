@@ -107,6 +107,13 @@ mandatory pages before the first source Wake. Custody also requires its
 own signed report. Keep the [publisher ordering](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
 specific to each fixture, including the single-executor setup. Preserve
 production cooldowns and never retry a measured operation.
+
+In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+with the external holder initially offline, the first source Wake follows
+the signed report and the sibling's receipt of the message. Keep automatic
+propagation and explicit replay checks separate so background work cannot
+supply the result attributed to a manual pull.
+
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication

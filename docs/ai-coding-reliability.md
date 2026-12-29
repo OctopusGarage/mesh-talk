@@ -4975,8 +4975,13 @@ peers and corpus; invalidate it before an actual topology withdrawal, rather tha
 discarding a completed comparison after reannouncing the same routes.
 For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
 initially offline holder and withdraw its route from both linked observers
-before starting their workers. Keep automatic signed absence propagation and
-the real holder relaunch within their existing deadlines.
+before starting their workers. A local zero count can predate any signed
+report. Let the source publish its first Wake after observing its signed
+report for the exact event and sibling. Require automatic import within the
+original deadline. After the returning holder confirms, join the sibling's
+workers and withdraw its route before the explicit policy and replay checks.
+Concurrent background pulls can consume the same peer sockets or import the
+asserted version on behalf of the explicit requester.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and

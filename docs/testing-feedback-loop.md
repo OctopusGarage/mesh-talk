@@ -748,6 +748,17 @@ independent holder route. Release that hold only at the offline cut, then requir
 the source's valid signed observation at the captured or newer order under the
 original custody deadline. Independent held document lanes stay held throughout.
 The custody scenario's independent eight-second assertions remain unchanged.
+
+When the external holder starts offline, keep the source's first Wake behind
+the exact outgoing History row on the sibling and the source's signed report
+for that sibling. Charge the report wait to the existing custody window.
+Require automatic import of that report or a newer signed head and zero
+external copies. Preserve both live hosts through the holder's return and
+positive confirmation. Then pause and join the sibling, withdraw its route
+from the source and use the same device as the sole explicit requester for
+the History policy and signed replay checks. Keep the source's recovery
+worker live through the final repair.
+
 The group-forwarding loopback completes profile and signed-membership setup
 under its thirty-second setup watchdog. Each submitted forwarding operation then
 uses the existing functional convergence owner: individual acceptance and exact
