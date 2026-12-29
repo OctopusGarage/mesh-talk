@@ -42,7 +42,13 @@ labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-durin
 These use existing step metadata with no extra workflow requests or jobs.
 They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
-failing at its upstream guard. A capacity notice alone is insufficient.
+failing at its upstream guard. For an unallocated macOS archive require
+successful scope and native Host, one skipped unexpanded matrix with no runner
+or steps, and only the macOS collector failing at that guard. The failed first
+attempt must include GitHub's exact allocation error on `.github`. A capacity
+notice alone is insufficient. Retry the archive and its dependents together.
+The collector still requires all four executed partitions.
+
 Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
 after a hosted runner disconnect.
@@ -96,8 +102,12 @@ on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the
 corresponding collector may also have failed solely at its upstream-result guard
-when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
-and mixed failures leave the original run for operator review.
+when all other prerequisite lanes passed. A manual dispatch can also recover a
+macOS archive that never acquired a runner. The PR and main inspectors share the
+[archive checks](../scripts/ci/runner-recovery.mjs) above. The retry regenerates
+the archive and runs all four partitions and their collector. A push alone
+cannot initiate recovery. Concurrent reruns, ambiguous metadata and mixed
+failures leave the original run for operator review.
 
 UI E2E publishes both frontend reports on main pushes. Check the unit and
 browser uploads independently of the Rust jobs. Linux crash diagnostics
@@ -298,6 +308,12 @@ artifact/reporting overhead in the accounting rather than silently dropping it.
 Where a step mixes compilation and tests, use its logs or Cargo timings and mark
 any unresolved split as unknown. API dispatch timestamps can include `needs`
 waits; they do not by themselves measure runner queue time.
+
+For partial reruns, keep the latest job verdicts for diagnosis and count
+runner time across all attempts. Use the shared
+[attempt accounting](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to exclude copied jobs, report uncertain origins and separate time spent
+waiting for a runner that was never assigned.
 
 For unexplained native-runner variation, retain comparable complete observations
 and collect resource evidence before changing concurrency or compile profiles.
@@ -1147,11 +1163,18 @@ consumer. Linux uses Nextest `count` to alternate runnable cases within each
 binary. Seal the partition method with the schedule and use the same selector
 for both inventories and execution. Windows and macOS retain `hash`.
 
-Windows runs eight parallel shards with serial tests. Order the matrix by
+Keep the required Windows build check active when the upstream scope job
+fails or its runner is cancelled. Reject that result on Ubuntu before
+allocating any Windows runner. Report the upstream outcome even when the
+selection output is empty. Start the eight Windows checks only after the
+build check succeeds, including when it validates a reduced scope or a
+verified main receipt. A failed build still blocks the merge.
+
+Windows runs eight shards with serial tests. Order the matrix by
 descending mean case time summed per shard across comparable full runs.
 This is a scheduling hint. Runner start order is not guaranteed. Keep all
-eight eligible immediately and use the Node installation from scope validation.
-Only verified main receipts use four concurrent slots and rely on the
+eight eligible after the build and use the Node installation from scope validation.
+Verified main receipts use four concurrent slots and rely on the
 producer's explicit scope approval instead of repeating checkout eight times.
 Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.

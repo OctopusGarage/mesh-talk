@@ -2173,6 +2173,112 @@ async fn account_history_capacity_backoff_retains_demand_without_periodic_repair
 }
 
 #[tokio::test]
+async fn fresh_preferences_survive_an_invalidated_history_export() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (_dir, source, receiver) = sibling_nodes();
+    for node in [&source, &receiver] {
+        node.set_device_sync_category(SyncCategory::Appearance, true)
+            .unwrap();
+    }
+    let theme = source
+        .set_account_preference(
+            SyncCategory::Appearance,
+            "theme".into(),
+            Some("light".into()),
+        )
+        .unwrap();
+    source
+        .set_device_sync_category(SyncCategory::Contacts, true)
+        .unwrap();
+    source
+        .set_account_preference(SyncCategory::Contacts, "hidden".into(), Some("true".into()))
+        .unwrap();
+    let own = source.account_id();
+    let conversation = account_conversation_id(&own, &own);
+    let erased = source
+        .enqueue_to_account(&own, b"erase before export", None)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = sibling_peer(&receiver, &source, listener.local_addr().unwrap());
+    let exchange = async || {
+        let serve = async {
+            let (mut io, version, request) = accept_account_test_request(&listener, &source).await;
+            let AccountHistoryFrame::Request {
+                account_id,
+                cursor,
+                known_digest,
+                wanted,
+                ..
+            } = request
+            else {
+                panic!("expected a history request");
+            };
+            assert!(cursor.is_none() && known_digest == [0; 32]);
+            assert!(wanted.history && wanted.appearance && !wanted.contacts);
+            source
+                .serve_account_history(&mut io, version, &account_id, cursor, known_digest, wanted)
+                .await
+        };
+        tokio::join!(
+            receiver.pull_account_history_page(&peer, None, [0; 32]),
+            serve
+        )
+    };
+
+    // Invalidate the actual index between its first snapshot and revalidation.
+    // No timing assumption about concurrent deletion or the next retry is needed.
+    let snapshots = Arc::new(AtomicUsize::new(0));
+    *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let snapshots = snapshots.clone();
+        let source = Arc::downgrade(&source);
+        move |_, phase| {
+            if phase == "archive_policy_snapshot_begin"
+                && snapshots.fetch_add(1, Ordering::Relaxed) == 1
+            {
+                source
+                    .upgrade()
+                    .unwrap()
+                    .account_suppression
+                    .lock()
+                    .unwrap()
+                    .suppress(conversation, erased)
+                    .unwrap();
+            }
+        }
+    }));
+    let (interrupted, served) = tokio::time::timeout(Duration::from_secs(10), exchange())
+        .await
+        .unwrap();
+    *source.account_client_test_hook.lock().unwrap() = None;
+    assert_eq!(snapshots.load(Ordering::Relaxed), 2);
+    assert!(
+        !served
+            && matches!(
+                interrupted,
+                Err(NodeError::Session(SessionError::Transport(_)))
+            )
+    );
+    assert!(receiver.account_history(&own, 10).unwrap().is_empty());
+    assert!(
+        receiver
+            .account_preferences(SyncCategory::Contacts)
+            .is_empty()
+    );
+    assert!(
+        receiver.account_preferences(SyncCategory::Appearance) == [theme],
+        "authorized preferences must arrive before the interrupted archive retries"
+    );
+
+    let (retried, served) = tokio::time::timeout(Duration::from_secs(10), exchange())
+        .await
+        .unwrap();
+    assert!(served && retried.unwrap().0.is_none());
+    assert!(receiver.account_history(&own, 10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn preference_only_history_reclaims_one_peer_slot_before_writing() {
     let (_dir, source, receiver) = sibling_nodes();
     for node in [&source, &receiver] {

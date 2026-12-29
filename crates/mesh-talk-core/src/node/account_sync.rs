@@ -966,6 +966,27 @@ impl Node {
         result.unwrap_or(false)
     }
 
+    async fn send_account_preferences(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        version: AccountSyncVersion,
+        revision: u64,
+        controls: (u64, [u8; 32]),
+        preferences: impl IntoIterator<Item = AccountPreference>,
+    ) -> Result<(), NodeError> {
+        for record in preferences {
+            self.send_account_history_frame(
+                channel,
+                version,
+                revision,
+                controls,
+                &AccountHistoryFrame::Preference { record },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn serve_account_history_inner(
         self: &Arc<Self>,
         channel: &mut SecureChannel<TcpStream>,
@@ -1018,50 +1039,72 @@ impl Node {
             (matches!(a.category, SyncCategory::Contacts), a.key.as_str())
                 .cmp(&(matches!(b.category, SyncCategory::Contacts), b.key.as_str()))
         });
-        let ((records, next_cursor, digest, controls), preferences) =
-            if (offered.history && wanted.history) || (offered.attachments && wanted.attachments) {
-                let result = self
-                    .account_blocking(move |node| {
-                        let page = node.prepare_account_page(
-                            &peer,
-                            cursor,
-                            offered.history && wanted.history,
-                            version.includes_file_cards(
-                                offered.history && wanted.history,
-                                offered.attachments && wanted.attachments,
-                            ),
-                            version,
-                            Some((&preferences, known_digest)),
-                        )?;
-                        Ok((page, preferences))
-                    })
-                    .await;
-                let Ok(page) = result else {
-                    #[cfg(test)]
-                    self.trace_account_client(channel.peer_identity(), || {
-                        format!(
-                            "history_serve_export_failed outcome={} stale_cursor={}",
-                            super::account_session::client_trace_outcome(&result),
-                            matches!(
-                                &result,
-                                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
-                            )
-                        )
-                    });
-                    return false;
-                };
-                page
-            } else {
-                (
-                    (
-                        Vec::new(),
-                        None,
-                        account_history_digest(archive::empty_history_digest(), &preferences),
-                        self.private_dm_control_revision(),
-                    ),
-                    preferences,
+        let export_archive =
+            (offered.history && wanted.history) || (offered.attachments && wanted.attachments);
+        // A fresh pull has no digest to compare. Deliver independently committed
+        // preferences before a concurrent erase can invalidate archive selection.
+        // Keep this exact snapshot for the combined digest.
+        let preferences_first = export_archive
+            && cursor.is_none()
+            && known_digest == [0; 32]
+            && !preferences.is_empty();
+        if preferences_first
+            && self
+                .send_account_preferences(
+                    channel,
+                    version,
+                    revision,
+                    self.private_dm_control_revision(),
+                    preferences.iter().cloned(),
                 )
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        let ((records, next_cursor, digest, controls), preferences) = if export_archive {
+            let result = self
+                .account_blocking(move |node| {
+                    let page = node.prepare_account_page(
+                        &peer,
+                        cursor,
+                        offered.history && wanted.history,
+                        version.includes_file_cards(
+                            offered.history && wanted.history,
+                            offered.attachments && wanted.attachments,
+                        ),
+                        version,
+                        Some((&preferences, known_digest)),
+                    )?;
+                    Ok((page, preferences))
+                })
+                .await;
+            let Ok(page) = result else {
+                #[cfg(test)]
+                self.trace_account_client(channel.peer_identity(), || {
+                    format!(
+                        "history_serve_export_failed outcome={} stale_cursor={}",
+                        super::account_session::client_trace_outcome(&result),
+                        matches!(
+                            &result,
+                            Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
+                        )
+                    )
+                });
+                return false;
             };
+            page
+        } else {
+            (
+                (
+                    Vec::new(),
+                    None,
+                    account_history_digest(archive::empty_history_digest(), &preferences),
+                    self.private_dm_control_revision(),
+                ),
+                preferences,
+            )
+        };
         if cursor.is_none() && known_digest == digest {
             return self
                 .send_account_history_frame(
@@ -1077,22 +1120,14 @@ impl Node {
                 .await
                 .is_ok();
         }
-        if cursor.is_none() {
-            for record in preferences {
-                if self
-                    .send_account_history_frame(
-                        channel,
-                        version,
-                        revision,
-                        controls,
-                        &AccountHistoryFrame::Preference { record },
-                    )
-                    .await
-                    .is_err()
-                {
-                    return false;
-                }
-            }
+        if cursor.is_none()
+            && !preferences_first
+            && self
+                .send_account_preferences(channel, version, revision, controls, preferences)
+                .await
+                .is_err()
+        {
+            return false;
         }
         let channel_hosts: HashSet<_> = records
             .iter()
@@ -4055,6 +4090,12 @@ impl Node {
                         let (policy, current_revision) = self.device_sync_policy_snapshot();
                         if current_revision != revision { enqueue_all = true; }
                         else if self.certified_sibling(&peer.public) {
+                            // A capability-only reply can make a withheld request publishable
+                            // without importing a document. Coalesce one local turn for that
+                            // selected executor, without refreshing other peers or polling.
+                            maintenance_requested |= key.lane == DocumentLane::Control
+                                && state.operation_support_gained
+                                && selected.contains(&key.identity());
                             let outcome = comparisons.finish(&key, state, same_source.then_some(&control_inputs), policy);
                             #[cfg(test)]
                             if outcome.retired_pair { self.trace_account_client(&key.public(), || "control_pair_retired".into()); }
