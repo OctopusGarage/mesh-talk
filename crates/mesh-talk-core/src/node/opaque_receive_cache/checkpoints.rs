@@ -4,6 +4,7 @@ use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
 use crate::node::opaque_relay::incremental::{RETAINED_PREFIX_LIMIT, WRAPPER_PAGE_IDS};
 use crate::storage::database::MainWriteStamp;
+use crate::storage::work_summary::{self, WrapperLookup};
 use rusqlite::OptionalExtension;
 
 fn committed_revision(c: &Connection) -> Result<Option<MainWriteStamp>, LogError> {
@@ -103,8 +104,24 @@ fn wrapper_page_sql(full: bool) -> &'static str {
     if full { &FULL } else { &INDEXED }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrapperMode {
+    All,
+    ProfileFirst,
+}
+
 impl WrapperReads {
     fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        self.select_page(c, keys, WrapperMode::All, &mut WrapperLookup::default())
+    }
+
+    fn select_page(
+        &mut self,
+        c: &Connection,
+        keys: &[&[u8]],
+        mode: WrapperMode,
+        lookup: &mut WrapperLookup,
+    ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
         // This profile has one leased writer. TEMP session traffic and
         // participant scratch also advance total_changes. Neither can
         // change a sealed MAIN mapping. Never publish uncommitted hints.
@@ -115,11 +132,12 @@ impl WrapperReads {
             .zip(revision)
             .is_some_and(|(old, now)| old.unchanged_since(&now))
         {
+            lookup.invalidated = !self.entries.is_empty() || !self.previous.is_empty();
             self.entries.clear();
             self.previous.clear();
             self.revision = revision;
         }
-        if keys.len() > WRAPPER_PAGE_IDS {
+        if keys.len() > WRAPPER_PAGE_IDS || (mode == WrapperMode::ProfileFirst && keys.len() != 2) {
             return Err(invalid("opaque wrapper page limit"));
         }
         let mut missing = [None; WRAPPER_PAGE_IDS];
@@ -134,9 +152,15 @@ impl WrapperReads {
                 values.push(None);
             }
         }
+        if mode == WrapperMode::ProfileFirst && values[0].is_some() && missing[1].is_some() {
+            // A cached Profile still needs live validation by the caller.
+            values.truncate(1);
+            return Ok(values);
+        }
         if misses == 0 {
             return Ok(values);
         }
+        lookup.queried = true;
         #[cfg(test)]
         {
             self.queries += 1;
@@ -158,6 +182,13 @@ impl WrapperReads {
             while let Some(row) = rows.next()? {
                 let index = usize::from(row.get::<_, u8>(1)?);
                 values[index] = Some(WRAPPERS.checked_value(row)?);
+                if mode == WrapperMode::ProfileFirst && index == 0 && values[1].is_none() {
+                    // Drop the statement before stepping the consent arm.
+                    // Both publication loops zip with this returned prefix,
+                    // so a deferred slot cannot become a cached absence.
+                    values.truncate(1);
+                    break;
+                }
             }
         }
         // Publish no partial page on SQL or blob validation failure.
@@ -609,20 +640,49 @@ impl OpaqueReceiveCache {
     }
     /// One selected history page shares a publication barrier and SQL read.
     /// The caller must still authenticate each optional mapping under its key.
+    #[track_caller]
     pub(in crate::node) fn get_wrapper_hint_page(
         &self,
         keys: &[Vec<u8>],
     ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
-        if keys.len() > crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS {
+        self.wrapper_page(keys, WrapperMode::All)
+    }
+
+    /// A one-slot result defers consent until the Profile fails validation.
+    #[track_caller]
+    pub(in crate::node) fn get_semantic_hints(
+        &self,
+        keys: &[Vec<u8>; 2],
+    ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        self.wrapper_page(keys, WrapperMode::ProfileFirst)
+    }
+
+    #[track_caller]
+    fn wrapper_page(
+        &self,
+        keys: &[Vec<u8>],
+        mode: WrapperMode,
+    ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        if keys.len() > WRAPPER_PAGE_IDS {
             return Err(invalid("opaque wrapper page limit"));
         }
-        for key in keys {
+        let mut lookup = WrapperLookup::default();
+        let mut slots: [&[u8]; WRAPPER_PAGE_IDS] = [&[]; WRAPPER_PAGE_IDS];
+        for (slot, key) in slots.iter_mut().zip(keys) {
             WRAPPERS.key(key)?;
+            *slot = key.as_slice();
         }
-        self.checkpoint_profile()?.database().read(|c| {
-            let keys: Vec<_> = keys.iter().map(Vec::as_slice).collect();
-            self.wrapper_reads.borrow_mut().select(c, &keys)
-        })
+        let values = self.checkpoint_profile()?.database().read(|c| {
+            self.wrapper_reads
+                .borrow_mut()
+                .select_page(c, &slots[..keys.len()], mode, &mut lookup)
+        })?;
+        work_summary::wrapper_page(
+            mode == WrapperMode::ProfileFirst,
+            lookup,
+            values.len() < keys.len(),
+        );
+        Ok(values)
     }
     #[track_caller]
     pub(in crate::node) fn put_wrapper_hint(
@@ -912,6 +972,49 @@ mod tests {
         let mut cold = WrapperReads::default();
         assert!(cold.select(&c, &[b"a", b"c"]).is_err());
         assert!(cold.entries.is_empty() && cold.previous.is_empty());
+    }
+
+    #[test]
+    fn semantic_page_defers_consent_without_caching_an_absence_on_rotation() {
+        use rusqlite::StatementStatus;
+        let (_root, profile, _device, _account, cache) = fixture();
+        let keys = [b"profile".to_vec(), b"consent".to_vec()];
+        cache.put_wrapper_hint(&keys[0], b"p").unwrap();
+        cache.put_wrapper_hint(&keys[1], b"c").unwrap();
+        // Inserting the Profile rotates the cache. Neither publication loop
+        // may infer a negative result for the unvisited second key.
+        for i in 0..WRAPPER_READ_LIMIT / 2 {
+            cache.get_wrapper_hint(&i.to_le_bytes()).unwrap();
+        }
+        let expected = Some(b"p".to_vec());
+        let before = cache.wrapper_reads.borrow().queries;
+        for _ in 0..2 {
+            assert_eq!(cache.get_semantic_hints(&keys).unwrap(), [expected.clone()]);
+        }
+        assert_eq!(cache.wrapper_reads.borrow().queries, before + 1);
+        profile
+            .database()
+            .read(|c| {
+                let short = c
+                    .prepare_cached(WRAPPER_PAIR_SQL)?
+                    .get_status(StatementStatus::VmStep);
+                let mut full = c.prepare(WRAPPER_PAIR_SQL)?;
+                {
+                    let mut rows = full.query(params![&keys[0], &keys[1]])?;
+                    assert!(rows.next()?.is_some());
+                    assert!(rows.next()?.is_some());
+                    assert!(rows.next()?.is_none());
+                }
+                assert!(short > 0 && short < full.get_status(StatementStatus::VmStep));
+                Ok(())
+            })
+            .unwrap();
+        let consent = Some(b"c".to_vec());
+        assert_eq!(
+            cache.get_wrapper_hint_page(&keys).unwrap(),
+            [expected, consent]
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, before + 2);
     }
 
     #[test]

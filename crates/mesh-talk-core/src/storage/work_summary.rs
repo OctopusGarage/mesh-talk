@@ -227,8 +227,47 @@ struct SlowHold {
     release_us: u64,
 }
 
+/// A completed bounded lookup, reported only in opt-in site windows.
+#[derive(Default)]
+pub(crate) struct WrapperLookup {
+    pub queried: bool,
+    pub invalidated: bool,
+}
+
+#[derive(Default)]
+struct WrapperPages {
+    pages: u64,
+    sql: u64,
+    invalidated: u64,
+    deferred: u64,
+}
+
+impl WrapperPages {
+    fn record(&mut self, lookup: WrapperLookup, deferred: bool) {
+        self.pages = self.pages.saturating_add(1);
+        self.sql = self.sql.saturating_add(u64::from(lookup.queried));
+        self.invalidated = self
+            .invalidated
+            .saturating_add(u64::from(lookup.invalidated));
+        self.deferred = self.deferred.saturating_add(u64::from(deferred));
+    }
+}
+
+pub(crate) fn wrapper_page(semantic: bool, lookup: WrapperLookup, deferred: bool) {
+    if let Some(collector) = COLLECTOR.get()
+        && collector
+            .detail_windows
+            .is_some_and(|n| n.load(Ordering::Relaxed) != 0)
+    {
+        collector.update(|window| {
+            window.pager.wrappers[usize::from(semantic)].record(lookup, deferred);
+        });
+    }
+}
+
 #[derive(Default)]
 struct PagerActivity {
+    wrappers: [WrapperPages; 2],
     measured: u64,
     quiet: u64,
     hits: u64,
@@ -352,6 +391,15 @@ impl Summary {
             "pager_measured={} pager_quiet={} pager_hits={} pager_misses={}",
             p.measured, p.quiet, p.hits, p.misses
         );
+        for (name, counts) in ["history", "semantic"].into_iter().zip(&p.wrappers) {
+            if counts.pages != 0 {
+                write!(
+                    out,
+                    " wrapper_{name}={} wrapper_{name}_sql={} wrapper_{name}_invalidated={} wrapper_{name}_deferred={}",
+                    counts.pages, counts.sql, counts.invalidated, counts.deferred
+                ).expect("string write");
+            }
+        }
         if let Some((hits, misses)) = self.window.slow_hold.as_ref().and_then(|h| h.cache) {
             write!(out, " slow_hits={hits} slow_misses={misses}").expect("string write");
         }
@@ -1659,6 +1707,32 @@ mod tests {
         assert!(m.releasing().1.is_none());
         m.cpu_start = None;
         assert!(m.releasing().1.is_none());
+    }
+
+    #[test]
+    fn wrapper_page_counts_are_bounded_and_only_in_pager_details() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.pager.wrappers[0].record(WrapperLookup::default(), false);
+        w.pager.wrappers[1].record(
+            WrapperLookup {
+                queried: true,
+                invalidated: true,
+            },
+            true,
+        );
+        w.pager.wrappers[1].record(WrapperLookup::default(), true);
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let details = summary.pager_details();
+        assert!(details.contains("wrapper_history=1 wrapper_history_sql=0 wrapper_history_invalidated=0 wrapper_history_deferred=0"));
+        assert!(details.contains("wrapper_semantic=2 wrapper_semantic_sql=1 wrapper_semantic_invalidated=1 wrapper_semantic_deferred=2"));
+        assert!(!summary.to_string().contains("wrapper_semantic="));
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .pager_details()
+                .contains("wrapper_")
+        );
     }
 
     #[test]

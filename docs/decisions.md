@@ -1382,6 +1382,9 @@ Retiring transient chunks changes retained history and invalidates traversal.
 It does not change Profile processing or consent decisions. Keep a single
 in-memory interval of consecutive committed attachment cleanup revisions per
 repository for those two signed hints. Preserve exact ownership and fact checks.
+Check Profile first on receipt. A valid Profile needs no consent lookup.
+On a rejected candidate, resolve the deferred sibling after releasing
+the first read guard. A paired miss still uses one statement.
 Ordinary deletion breaks continuity and reopening discards the interval.
 See [mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 

@@ -2452,8 +2452,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    per cleanup transaction and one fixed interval per repository. It adds no
    startup scan, background wake or durable write. Check zero additional relay
    body reads for already classified Profile and consent controls during cleanup.
-   For one ordinary incoming envelope, query the Profile and consent keys
-   under one read guard. Authenticate each candidate separately after release.
+   For one ordinary incoming envelope, a miss on both Profile and consent
+   uses one read guard. Stop the pair statement on a Profile candidate and
+   check it after release. Require fewer VM steps than stepping both arms
+   on a cold Profile hit. A repeated warm Profile requires zero mapping SQL.
+   Check `semantic_page_defers_consent_without_caching_an_absence_on_rotation`
+   and `semantic_pair_reopens_consent_after_unusable_profile`. Keep both
+   256-key batches, the existing invalidation rules and all live checks.
    On an unreadable pair, allow one independent lookup per key. Check warm and
    cold misses and a malformed sibling with
    `semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile`.

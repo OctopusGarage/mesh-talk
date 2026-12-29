@@ -3437,6 +3437,15 @@ against `sql.calls`. These are neither SQL statement counts nor physical
 read bytes. A quiet guard can execute SQL, and a pager miss can hit the OS
 cache. No statement tracing, page eviction or extra connection is required.
 
+In the same optional details, `wrapper_history` counts completed outgoing
+mapping pages and `wrapper_semantic` counts completed incoming classification
+pages. Each prefix has three overlapping subsets. `_sql` means the page
+required a statement, `_invalidated` means it discarded nonempty cached
+batches, and `_deferred` means it left consent unexamined. Scalar retries
+and failed pages are excluded. The static caller separates the two page
+paths. Page observations follow guard release and can cross a window or
+be dropped. No keys, mapping values or message identifiers are recorded.
+
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,

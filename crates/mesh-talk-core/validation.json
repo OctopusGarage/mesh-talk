@@ -4945,6 +4945,7 @@
             "receive_worker_",
             "node::opaque_relay::drain_budget_tests::",
             "semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile",
+            "semantic_pair_reopens_consent_after_unusable_profile",
             "mailbox_session_rechecks_are_bounded_ordered_and_fail_closed",
             "incremental_receive_mixed_unknown_control_keeps_restart_repair",
             "incremental_receive_failed_consent_hint_keeps_restart_repair",
@@ -5070,7 +5071,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Ordinary incoming classification reads both optional hints under one guard and isolates unreadable siblings. Account/mailbox/outer-bound signed semantic Profile and exact consent mappings share the existing bounded wrapper bucket and require the current repair epoch or continuous committed attachment cleanup through that epoch, account ownership and exact foreign processing facts before ordinary GET reuse. Own-device classification still checks the current account; consent requires its exact current received event or full local recipient exclusion, never supersession inference; dependency repair bypasses hints, real deletion invalidates them, optional failures fall back to GET, and no hint enters retained HAVE or custody.",
+            "name": "Ordinary incoming classification shares one guard on a paired miss. A Profile candidate may defer consent, never cache an unexamined absence, and must fall back on failed qualification. Per-caller diagnostics distinguish completed pages from statements and isolate unreadable siblings. Account/mailbox/outer-bound signed semantic Profile and exact consent mappings share the existing bounded wrapper bucket and require the current repair epoch or continuous committed attachment cleanup through that epoch, account ownership and exact foreign processing facts before ordinary GET reuse. Own-device classification still checks the current account; consent requires its exact current received event or full local recipient exclusion, never supersession inference; dependency repair bypasses hints, real deletion invalidates them, optional failures fall back to GET, and no hint enters retained HAVE or custody.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

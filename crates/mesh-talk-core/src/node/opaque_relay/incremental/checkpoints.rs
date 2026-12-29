@@ -370,9 +370,8 @@ fn checked_receipt(
 }
 
 impl Node {
-    /// Both optional classifications refer to this exact outer event. Read
-    /// them together, then drop the cache guard before opening either hint
-    /// or consulting the current profile and consent owners.
+    /// Probe the exact outer event once on an ordinary miss. Release the
+    /// cache guard before either authority check or a deferred consent read.
     pub(super) fn semantic_transport_seen(
         &self,
         mailbox: ConversationId,
@@ -386,17 +385,18 @@ impl Node {
         ];
         let values = {
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
-            cache.get_wrapper_hint_page(&keys).unwrap_or_else(|_| {
-                // One malformed optional blob must not hide a valid sibling.
-                keys.iter()
-                    .map(|key| cache.get_wrapper_hint(key).ok().flatten())
-                    .collect()
+            cache.get_semantic_hints(&keys).unwrap_or_else(|_| {
+                // A malformed sibling must not hide a usable Profile.
+                vec![cache.get_wrapper_hint(&keys[0]).ok().flatten()]
             })
         };
-        Ok(
-            self.current_semantic_profile(&keys[0], values[0].as_deref())?
-                || self.current_consent_transport(&keys[1], values[1].as_deref(), peer)?,
-        )
+        if self.current_semantic_profile(&keys[0], values[0].as_deref())? {
+            return Ok(true);
+        }
+        match values.get(1) {
+            Some(consent) => self.current_consent_transport(&keys[1], consent.as_deref(), peer),
+            None => self.consent_transport_seen(mailbox, outer, peer),
+        }
     }
 
     pub(in crate::node::opaque_relay) fn consent_transport_seen(
@@ -1034,8 +1034,7 @@ mod tests {
             node.semantic_transport_seen(mailbox, outer, &remote.public())
                 .unwrap()
         );
-        // A wrong SQLite storage class invalidates the entire page. Retry
-        // each key independently so a valid profile still qualifies.
+        // An unreadable consent sibling cannot hide a valid Profile.
         node.storage
             .database()
             .transaction(|c| {
@@ -1056,6 +1055,67 @@ mod tests {
         assert!(
             !node
                 .semantic_transport_seen(ConversationId::new([47; 32]), outer, &remote.public())
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn semantic_pair_reopens_consent_after_unusable_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let peer =
+            crate::discovery::Announce::new_with_account(&remote, &Account::generate(), "peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([11; 32]);
+        let outer = EventId::new([12; 32]);
+        let account = node.account.public().ed25519_pub;
+        let epoch = node
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .receive_repair_revision()
+            .unwrap();
+        let consent = consent_hint_key(&account, mailbox, outer);
+        let body = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize(&([13u8; 32], [14u8; 32], true, epoch))
+            .unwrap();
+        let sealed = node.seal_mailbox_hint(&consent, body).unwrap();
+        let profile = semantic_key(&account, mailbox, outer);
+        {
+            let cache = node.opaque_receive_cache.lock().unwrap();
+            assert!(cache.put_wrapper_hint(&consent, &sealed).unwrap());
+            assert!(cache.put_wrapper_hint(&profile, b"malformed").unwrap());
+        }
+        for _ in 0..2 {
+            assert!(
+                node.semantic_transport_seen(mailbox, outer, &remote.public())
+                    .unwrap()
+            );
+        }
+        // Even an authentic Profile is insufficient without the processing fact.
+        node.remember_semantic_profile(mailbox, outer, EventId::new([15; 32]), false)
+            .unwrap();
+        assert!(!node.semantic_profile_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .put_wrapper_hint(&consent, b"broken")
+            .unwrap();
+        assert!(
+            !node
+                .semantic_transport_seen(mailbox, outer, &remote.public())
                 .unwrap()
         );
     }

@@ -4206,6 +4206,12 @@ evicted or failed optional mappings fall back to the original authenticated GET;
 a failed authoritative fact read cannot acknowledge an event. Unchanged hits
 perform no writes, and warm open does not load historical mappings.
 
+An ordinary paired miss shares one SQL read. On a Profile candidate, stop
+before reading an uncached consent key if possible. Release the guard before
+checking the Profile. If it does not qualify, read any deferred consent
+key independently and validate that classification under current authority.
+An unexamined key cannot populate the negative cache.
+
 Exact consent classifications use a separate namespace in the same bounded signed
 wrapper bucket. A successfully opened signed control qualifies only while its
 exact current received-control event remains stored, or when its full recipient

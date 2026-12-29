@@ -3696,6 +3696,12 @@ fallback devices in the same pass. Preserve the distinction between an
 optional hint and a required decision on a partial read. Exercise both
 origins with `account_maintenance_resolves_live_and_cached_members_in_one_pass`.
 
+When a page stops on an optional candidate, publish only examined slots.
+A deferred sibling must remain unknown through cache rotation. If the
+candidate fails validation, look up the sibling under its own key. Exercise
+`semantic_page_defers_consent_without_caching_an_absence_on_rotation`
+and `semantic_pair_reopens_consent_after_unusable_profile`.
+
 Filter impossible candidates before canonical history or protection projection;
 an empty attachment query must not build an unrelated history index. Keep current
 protection and final eligibility checks for selected candidates. The
