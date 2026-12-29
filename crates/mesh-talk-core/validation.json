@@ -4318,6 +4318,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::opaque_receive_cache::tests::",
+            "retained_prefix_reuses_active_scope_only_within_one_read",
+            "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
             "node::opaque_relay::permission_tests::",
             "federated_file_consent_and_complete_bytes_need_no_direct_client_route",
             "node::opaque_receive_cache::checkpoints::tests::",
@@ -4332,7 +4334,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "After the publication barrier, retained hint preflights check only distinct unconfirmed mailbox and outer ID pairs. Overflow retires one group of 128 from at most 4096 confirmed keys. Repeated alternating mailbox sweeps retain useful hits without granting retention or delivery.",
+            "name": "After the publication barrier, retained hint preflights check only distinct unconfirmed mailbox and outer ID pairs. Preserve the ordered prefix that fits and charge new bindings once per transaction. For a shared log, stop reading mappings at the first missing inner event under one guard. Separate log owners still verify retention independently. Overflow retires one group of 128 from at most 4096 confirmed keys. Repeated alternating mailbox sweeps retain useful hits without granting retention or delivery.",
             "reference": "docs/performance-requirements.md"
           },
           {
@@ -4955,6 +4957,7 @@
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",
             "mailbox_discovery_keeps_current_groups_when_another_projection_is_stale",
+            "covered_mailbox_groups_expire_from_the_original_check",
             "short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure",
             "inline_image_pull_uses_receive_capacity_while_ordinary_dials_are_queued",
             "receive_admission_cancellation_and_timeout_release_both_queues",
@@ -5017,7 +5020,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "A broad source invalidation keeps the next eligible deadline of an empty relay receive turn. An active drain retains a coalesced follow-up. Only completed watches covering the current source may absorb the delayed local wake, preserving outstanding remote changes and the original repair deadline. Group mailbox selection checks exact historical identity before canonical membership.",
+            "name": "A broad source invalidation keeps the next eligible deadline of an empty relay receive turn. An active drain retains a coalesced follow-up. Only completed watches covering the current source may absorb the delayed local wake, preserving outstanding remote changes and the original repair deadline. Group mailbox selection checks exact historical identity before canonical membership. Only groups fully covered by verified DM device pairs may skip a repeated repair check under unchanged local work evidence for at most five minutes. An uncovered candidate always requires live membership.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
@@ -5053,7 +5056,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "A suspended drain must not dispatch after expiry. Durable control queries distinguish local sends, response waits and permission rechecks without renewing deadlines or claiming custody on send completion. A live idle budget exhausted during scheduler yield, post-negotiation lease or receipt preparation, retry checkpoint save, first or retry body GET preparation or synchronous control selection defers the drain locally before dispatch without penalizing the relay. Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable five-minute deadline. When both remote values advance on an established mailbox under the same producer and binding, require a fresh HAVE on the exact confirmed wrapper. A positive reply can update only the matching live offer's floor without renewing expiry. A negative reply requires current authorization and the same signed control before upload. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants use that deadline. The metadata cache bounds offers at 512 and shared scopes at 128 KiB, counts expiry cleanup and capacity removals separately, retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
+            "name": "A suspended drain must not dispatch after expiry. Durable control queries distinguish local sends, response waits and permission rechecks without renewing deadlines or claiming custody on send completion. A live idle budget exhausted during scheduler yield, post-negotiation lease or receipt preparation, retry checkpoint save, first or retry body GET preparation or synchronous control selection defers the drain locally before dispatch without penalizing the relay. Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable five-minute deadline. When both remote values advance on an established mailbox under the same producer and binding, require a fresh HAVE on the exact confirmed wrapper. An expired pending prefix must not force preparation of that confirmed offer. A positive reply can update only the matching live offer's floor without renewing expiry. A negative reply requires current authorization and the same signed control before upload. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants use that deadline. The metadata cache bounds offers at 512 and shared scopes at 128 KiB, counts expiry cleanup and capacity removals separately, retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

@@ -499,6 +499,8 @@ pub struct Node {
     /// Hint from actual relay replies. Kept only for this installed runtime.
     pub(super) attachment_relay_notices: Mutex<super::files::AttachmentRelayNotices>,
     pub(in crate::node) relay_retry_after: Mutex<HashMap<String, std::time::Instant>>,
+    pub(in crate::node) covered_mailbox_groups:
+        Mutex<Option<super::group_file_delivery::CoveredMailboxGroups>>,
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
     pub(in crate::node) file_changes: tokio::sync::watch::Sender<u64>,
@@ -1574,6 +1576,7 @@ impl Node {
             group_file_delivery: Default::default(),
             attachment_relay_notices: Default::default(),
             relay_retry_after: Mutex::new(HashMap::new()),
+            covered_mailbox_groups: Mutex::new(None),
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
             file_changes: tokio::sync::watch::channel(0).0,

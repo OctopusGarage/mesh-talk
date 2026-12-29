@@ -229,7 +229,13 @@ impl OpaqueReceiveCache {
                         }
                         let bytes =
                             bincode::serialized_size(&record).expect("fixed cache record") + 32;
-                        if !Self::put_on(c, record.mailbox, record.outer, record.inner, bytes)? {
+                        if !Self::put_page_on(
+                            c,
+                            record.mailbox,
+                            std::iter::once((record.outer, record.inner)),
+                            &[record.outer.as_bytes()],
+                            bytes,
+                        )? {
                             return Err(invalid("opaque receive cache byte limit"));
                         }
                         Ok(())
@@ -247,44 +253,70 @@ impl OpaqueReceiveCache {
         Ok(source)
     }
 
-    fn put_on(
+    fn retained_page_present(
         c: &Connection,
         mailbox: ConversationId,
-        outer: EventId,
-        inner: EventId,
+        ids: &[&[u8; 32]],
+    ) -> Result<bool, LogError> {
+        debug_assert!((1..=RETAINED_PAGE).contains(&ids.len()));
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let mut statement = c.prepare_cached(&format!(
+            "SELECT count(*) FROM opaque_retained_hints WHERE mailbox=? AND outer_id IN ({placeholders})"
+        ))?;
+        let bindings = std::iter::once(mailbox.as_bytes().as_slice())
+            .chain(ids.iter().map(|id| id.as_slice()));
+        let retained: i64 =
+            statement.query_row(rusqlite::params_from_iter(bindings), |row| row.get(0))?;
+        Ok(retained == ids.len() as i64)
+    }
+
+    // Keep input order for first bindings and the prefix that fits. The
+    // sorted, distinct preflight ids only establish page completeness.
+    fn put_page_on(
+        c: &Connection,
+        mailbox: ConversationId,
+        pairs: impl Iterator<Item = (EventId, EventId)>,
+        ids: &[&[u8; 32]],
         bytes: u64,
     ) -> Result<bool, LogError> {
-        let existing: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2)",
-            params![mailbox.as_bytes().as_slice(), outer.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?;
-        if existing {
-            return Ok(true);
-        }
-        let (count, charged): (i64, i64) = c.query_row(
+        let (mut count, mut charged): (i64, i64) = c.query_row(
             "SELECT records,bytes FROM opaque_hint_owner WHERE singleton=1",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let bytes =
             i64::try_from(bytes).map_err(|_| invalid("opaque hint record exceeds SQL range"))?;
-        if count >= MAX_ENTRIES as i64 || charged.saturating_add(bytes) > MAX_BYTES as i64 {
-            return Ok(false);
-        }
-        c.execute(
-            "INSERT INTO opaque_retained_hints VALUES(?1,?2,?3)",
-            params![
+        let mut insert = c.prepare_cached(
+            "INSERT INTO opaque_retained_hints VALUES(?1,?2,?3) ON CONFLICT(mailbox,outer_id) DO NOTHING",
+        )?;
+        let initial = count;
+        let mut complete = true;
+        for (outer, inner) in pairs {
+            if count >= MAX_ENTRIES as i64 || charged.saturating_add(bytes) > MAX_BYTES as i64 {
+                // Remaining keys can all be duplicates. Check once against
+                // this transaction, including the prefix just inserted.
+                complete = Self::retained_page_present(c, mailbox, ids)?;
+                break;
+            }
+            if insert.execute(params![
                 mailbox.as_bytes().as_slice(),
                 outer.as_bytes().as_slice(),
                 inner.as_bytes().as_slice()
-            ],
-        )?;
-        c.execute(
-            "UPDATE opaque_hint_owner SET records=records+1,bytes=bytes+?1 WHERE singleton=1",
-            [bytes],
-        )?;
-        Ok(true)
+            ])? == 1
+            {
+                count += 1;
+                charged += bytes;
+            }
+        }
+        if count != initial
+            && c.execute(
+                "UPDATE opaque_hint_owner SET records=?1,bytes=?2 WHERE singleton=1",
+                [count, charged],
+            )? != 1
+        {
+            return Err(invalid("missing opaque hint owner"));
+        }
+        Ok(complete)
     }
 
     /// Materialization is confined to one active protocol round and the
@@ -375,38 +407,24 @@ impl OpaqueReceiveCache {
                         self.retained_preflights += 1;
                         self.retained_preflight_keys += ids.len();
                     }
-                    let placeholders = vec!["?"; ids.len()].join(",");
-                    let unchanged = source.profile().database().read(|c| {
-                        let mut statement = c.prepare_cached(&format!(
-                            "SELECT count(*) FROM opaque_retained_hints WHERE mailbox=? AND outer_id IN ({placeholders})"
-                        ))?;
-                        let bindings = std::iter::once(mailbox.as_bytes().as_slice())
-                            .chain(ids.iter().map(|id| id.as_slice()));
-                        let retained: i64 = statement.query_row(
-                            rusqlite::params_from_iter(bindings),
-                            |row| row.get(0),
-                        )?;
-                        Ok(retained == ids.len() as i64)
-                    })?;
+                    let unchanged = source
+                        .profile()
+                        .database()
+                        .read(|c| Self::retained_page_present(c, mailbox, &ids))?;
                     if !unchanged {
-                        // put_on rechecks each existing key in the transaction.
                         // Parent synchronization stays outside the shared SQL guard.
                         source.check_write()?;
-                        let full = source
-                            .profile()
-                            .database()
-                            .transport_hint_transaction(|c| {
-                                for &(outer, inner) in page {
-                                    if self.recorded.keys.contains_key(&(mailbox, outer)) {
-                                        continue;
-                                    }
-                                    if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
-                                        return Ok(true);
-                                    }
-                                }
-                                Ok(false)
-                            })?;
-                        if full {
+                        let cold = page.iter().copied().filter(|(outer, _)| {
+                            !self.recorded.keys.contains_key(&(mailbox, *outer))
+                        });
+                        let complete =
+                            source
+                                .profile()
+                                .database()
+                                .transport_hint_transaction(|c| {
+                                    Self::put_page_on(c, mailbox, cold, &ids, self.record_bytes)
+                                })?;
+                        if !complete {
                             return Ok(false);
                         }
                     }
@@ -1397,6 +1415,150 @@ mod tests {
         assert!(
             cache.seen(mailbox, &log).unwrap().is_empty(),
             "session hints must also depend on retained inner events"
+        );
+    }
+
+    fn retained_bindings(owner: &ProfileStorage) -> Vec<(EventId, EventId)> {
+        owner
+            .database()
+            .read(|c| {
+                let mut statement = c.prepare(
+                    "SELECT outer_id,inner_id FROM opaque_retained_hints ORDER BY outer_id",
+                )?;
+                let mut rows = statement.query([])?;
+                let mut bindings = Vec::new();
+                while let Some(row) = rows.next()? {
+                    bindings.push((super::id(row, 0)?, super::id(row, 1)?));
+                }
+                Ok(bindings)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn retained_hint_page_charges_only_new_bindings_once() {
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let mailbox = ConversationId::new([1; 32]);
+        cache.remember(mailbox, &[(id(1), id(11))]);
+        cache.recorded = RecordedHints::default();
+        let counters = || -> (u64, u64, u64) {
+            owner
+                .database()
+                .read(|c| {
+                    Ok(c.query_row(
+                        "SELECT records,bytes FROM opaque_hint_owner WHERE singleton=1",
+                        [],
+                        |row| Ok((c.total_changes(), row.get(0)?, row.get(1)?)),
+                    )?)
+                })
+                .unwrap()
+        };
+        let before = counters();
+        let page = [
+            (id(1), id(99)),
+            (id(3), id(33)),
+            (id(3), id(99)),
+            (id(2), id(22)),
+        ];
+        cache.remember(mailbox, &page);
+        let after = counters();
+        assert_eq!(
+            after,
+            (before.0 + 3, 3, 3 * cache.record_bytes),
+            "two new bindings and exactly one owner update"
+        );
+        assert_eq!(
+            retained_bindings(&owner),
+            [(id(1), id(11)), (id(2), id(22)), (id(3), id(33))]
+        );
+        cache.remember(mailbox, &page);
+        assert_eq!(counters(), after);
+    }
+
+    #[test]
+    fn retained_hint_page_commits_ordered_prefix_and_rolls_back_failed_charge() {
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let mailbox = ConversationId::new([1; 32]);
+        let db = owner.database();
+        let usage = || -> (u64, u64, u64) {
+            db.read(|c| {
+                Ok(c.query_row(
+                    "SELECT records,bytes,(SELECT records FROM temp.opaque_runtime_session_usage)
+                     FROM opaque_hint_owner WHERE singleton=1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?)
+            })
+            .unwrap()
+        };
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TEMP TRIGGER reject_hint_charge BEFORE UPDATE OF records ON opaque_hint_owner
+                 BEGIN SELECT RAISE(ABORT,'injected'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        cache.remember(mailbox, &[(id(1), id(11)), (id(2), id(22))]);
+        assert_eq!(usage(), (0, 0, 2));
+        assert!(retained_bindings(&owner).is_empty());
+        assert!(cache.recorded.keys.is_empty());
+
+        db.transaction(|c| {
+            c.execute_batch("DROP TRIGGER reject_hint_charge")?;
+            c.execute(
+                "UPDATE opaque_hint_owner SET bytes=?1",
+                [MAX_BYTES - cache.record_bytes],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        // The last free slot can satisfy an entire page with trailing duplicates.
+        cache.remember(mailbox, &[(id(7), id(77)), (id(7), id(99))]);
+        assert_eq!(usage(), (1, MAX_BYTES, 2));
+        assert!(cache.recorded.keys.contains_key(&(mailbox, id(7))));
+
+        db.transaction(|c| {
+            c.execute(
+                "UPDATE opaque_hint_owner SET records=?1,bytes=?2",
+                params![MAX_ENTRIES as i64 - 1, cache.record_bytes],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        cache.recorded = RecordedHints::default();
+        cache.remember(
+            mailbox,
+            &[(id(7), id(99)), (id(9), id(99)), (id(3), id(33))],
+        );
+        assert_eq!(usage(), (MAX_ENTRIES as u64, 2 * cache.record_bytes, 5));
+        assert_eq!(
+            retained_bindings(&owner),
+            [(id(7), id(77)), (id(9), id(99))]
+        );
+        assert!(
+            cache.recorded.keys.is_empty(),
+            "partial page must stay cold"
         );
     }
 

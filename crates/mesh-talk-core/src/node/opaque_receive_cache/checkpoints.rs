@@ -15,6 +15,9 @@ fn committed_revision(c: &Connection) -> Result<Option<MainWriteStamp>, LogError
     }
 }
 
+const RETAINED_INNER_SQL: &str =
+    "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2";
+
 const PROTECTED_USAGE_SQL: &str = "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM opaque_checkpoints WHERE substr(key,-?1)<>?2";
 
 // One aggregate per open profile. The read-only preflight may decline an
@@ -832,23 +835,44 @@ impl OpaqueReceiveCache {
         if ids.len() > inner_ids.len() {
             return Err(LogError::InvalidPageBudget);
         }
-        let count = source.profile().database().read(|c| {
-            let mut statement = c.prepare_cached(
-                "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2",
-            )?;
+        let database = source.profile().database();
+        let shared = log
+            .repository()
+            .ok()
+            .filter(|repo| repo.uses_database(database));
+        let count = database.read(|c| {
+            let mut statement = c.prepare_cached(RETAINED_INNER_SQL)?;
             statement.raw_bind_parameter(1, mailbox.as_bytes().as_slice())?;
-            for (index, outer) in ids.iter().enumerate() {
+            let mut lookup = |outer: &EventId| -> Result<Option<EventId>, LogError> {
                 statement.raw_bind_parameter(2, outer.as_bytes().as_slice())?;
-                let mut rows = statement.raw_query();
-                let Some(row) = rows.next()? else {
+                statement
+                    .raw_query()
+                    .next()?
+                    .map(|row| id(row, 0))
+                    .transpose()
+            };
+            if let Some(repo) = shared {
+                // A mapping may outlive the inner event. Stop at the first
+                // gap instead of rereading the rest of a sliding window.
+                return repo.retained_prefix_len_on(c, ids, scope_hint, |outer| {
+                    let Some(inner) = lookup(outer)? else {
+                        return Ok(None);
+                    };
+                    log.repository_for_read(&inner)?;
+                    Ok(Some(inner))
+                });
+            }
+            // Legacy logs and distinct owners must never nest read guards.
+            for (index, outer) in ids.iter().enumerate() {
+                let Some(inner) = lookup(outer)? else {
                     return Ok(index);
                 };
-                inner_ids[index] = id(row, 0)?;
+                inner_ids[index] = inner;
             }
             Ok(ids.len())
         })?;
-        if count == 0 {
-            return Ok(0);
+        if shared.is_some() || count == 0 {
+            return Ok(count);
         }
         log.retained_prefix_len(&inner_ids[..count], scope_hint)
     }
@@ -2315,6 +2339,122 @@ mod tests {
             "optional extension cannot disable the older receive owner"
         );
         assert!(cache.get_checkpoint(b"key").is_err());
+    }
+
+    #[test]
+    fn retained_prefix_stops_mapping_reads_at_first_missing_event() {
+        use crate::storage::database::observations::READ_GUARDS;
+        use rusqlite::StatementStatus;
+
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let log = PersistentEventLog::open_profile(profile.clone(), "pw").unwrap();
+        let mailbox = ConversationId::new([1; 32]);
+        let pairs: [_; 16] = std::array::from_fn(|i| {
+            (
+                EventId::new([i as u8; 32]),
+                EventId::new([32 + i as u8; 32]),
+            )
+        });
+        cache.remember(mailbox, &pairs);
+        let ids = pairs.map(|(outer, _)| outer);
+        let take_runs = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(RETAINED_INNER_SQL)?
+                        .reset_status(StatementStatus::Run))
+                })
+                .unwrap()
+        };
+        let stored: i64 = profile
+            .database()
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM opaque_retained_hints WHERE mailbox=?1",
+                    [mailbox.as_bytes().as_slice()],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(stored, 16);
+        take_runs();
+        let before = READ_GUARDS.get();
+        let mut scope = None;
+        // A compacted Profile can retain its mapping. Each semantic hit
+        // consumes just that entry, leaving the suffix for the next turn.
+        for start in 0..ids.len() - 1 {
+            assert_eq!(
+                cache
+                    .retained_seen_prefix(mailbox, &ids[start..], &log, &mut scope)
+                    .unwrap(),
+                0
+            );
+        }
+        let guards = READ_GUARDS.get() - before;
+        assert_eq!(
+            take_runs(),
+            15,
+            "eager suffix scans would execute 135 mapping reads"
+        );
+        assert_eq!(guards, 15, "share one profile guard per prefix");
+    }
+
+    #[test]
+    fn retained_prefix_checks_each_consumed_event_and_its_repository() {
+        use crate::eventlog::{Event, EventKind};
+
+        let (_root, profile, device, _account, mut cache) = fixture();
+        let mut log = PersistentEventLog::open_profile(profile, "pw").unwrap();
+        let mailbox = ConversationId::new([1; 32]);
+        let first = Event::new(
+            &device,
+            mailbox,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::Message,
+            vec![7],
+        );
+        let second = Event::new(
+            &device,
+            mailbox,
+            2,
+            vec![first.id],
+            2,
+            0,
+            EventKind::Message,
+            vec![8],
+        );
+        let [a, b, stale, unmapped] = [2, 3, 4, 5].map(|n| EventId::new([n; 32]));
+        cache.remember(
+            mailbox,
+            &[
+                (a, first.id),
+                (b, second.id),
+                (stale, EventId::new([9; 32])),
+            ],
+        );
+        log.append_durable(first.clone()).unwrap();
+        let fail = second.id;
+        log.append_durable(second).unwrap();
+        let prefix = |log: &PersistentEventLog, ids: &[EventId]| {
+            cache.retained_seen_prefix(mailbox, ids, log, &mut None)
+        };
+        log.fail_read_for(Some(fail));
+        assert_eq!(prefix(&log, &[a, stale, b]).unwrap(), 1);
+        assert_eq!(prefix(&log, &[a, unmapped, b]).unwrap(), 1);
+        assert!(matches!(prefix(&log, &[a, b]), Err(LogError::Io(_))));
+        log.fail_read_for(None);
+        assert_eq!(prefix(&log, &[a, b, stale]).unwrap(), 2);
+        assert_eq!(prefix(&log, &[a, b]).unwrap(), 2);
+
+        // Same mappings, different owner. Only the supplied log proves retention.
+        let (_other_root, other, ..) = fixture();
+        let mut other_log = PersistentEventLog::open_profile(other, "pw").unwrap();
+        assert_eq!(prefix(&other_log, &[a, b]).unwrap(), 0);
+        other_log.append_durable(first).unwrap();
+        assert_eq!(prefix(&other_log, &[a, b]).unwrap(), 1);
     }
 
     #[test]

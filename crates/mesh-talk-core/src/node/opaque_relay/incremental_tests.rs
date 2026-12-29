@@ -354,47 +354,57 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         )
         .await;
     }
-    let before = office
-        .mailbox_delta_page(&mailbox.id(), None, 64)
-        .unwrap()
-        .cursor;
-    assert!(before.first_seen.is_some());
-    let extra = Event::new(
-        &sender,
-        conversation,
-        99,
-        vec![],
-        99,
-        1,
-        EventKind::Message,
-        crate::dm::seal(&sender, &node.identity.public().x25519_pub, b"same mailbox").unwrap(),
-    );
-    let mut writer = office.clone();
-    NetworkSyncStore::ingest(&mut writer, mailbox.wrap(&extra).unwrap()).unwrap();
-    let after = office
-        .mailbox_delta_page(&mailbox.id(), None, 64)
-        .unwrap()
-        .cursor;
-    assert!(before.accepts(&after));
-    assert!(before.revision < after.revision && before.after < after.after);
-    super::super::file_consent::offered_observations::reset();
-    let (_, probes, _) = recorded_scope_exchange(
-        &node,
-        office.clone(),
-        &relay,
-        &sender.public(),
-        conversation,
-        true,
-        None,
-        MailboxIntent::Duplex,
-    )
-    .await;
-    assert_eq!(super::super::file_consent::offered_observations::count(), 0);
-    let confirmed = (mailbox.id(), mailbox.wrap(&fresh).unwrap().id, true);
-    assert_eq!(
-        probes.iter().filter(|&&probe| probe == confirmed).count(),
-        1
-    );
+    // A single expired pending offer ahead of the refusal must not
+    // force the still-confirmed refusal back through full preparation.
+    for (ordinal, expected_checks) in [(99, 0), (100, 1)] {
+        if expected_checks == 1 {
+            node.expire_pending_consent_for_test(offers[0]);
+        }
+        let before = office
+            .mailbox_delta_page(&mailbox.id(), None, 64)
+            .unwrap()
+            .cursor;
+        assert!(before.first_seen.is_some());
+        let extra = Event::new(
+            &sender,
+            conversation,
+            ordinal,
+            vec![],
+            ordinal,
+            1,
+            EventKind::Message,
+            crate::dm::seal(&sender, &node.identity.public().x25519_pub, b"same mailbox").unwrap(),
+        );
+        let mut writer = office.clone();
+        NetworkSyncStore::ingest(&mut writer, mailbox.wrap(&extra).unwrap()).unwrap();
+        let after = office
+            .mailbox_delta_page(&mailbox.id(), None, 64)
+            .unwrap()
+            .cursor;
+        assert!(before.accepts(&after));
+        assert!(before.revision < after.revision && before.after < after.after);
+        super::super::file_consent::offered_observations::reset();
+        let (_, probes, _) = recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            conversation,
+            true,
+            None,
+            MailboxIntent::Duplex,
+        )
+        .await;
+        assert_eq!(
+            super::super::file_consent::offered_observations::count(),
+            expected_checks
+        );
+        let confirmed = (mailbox.id(), mailbox.wrap(&fresh).unwrap().id, true);
+        assert_eq!(
+            probes.iter().filter(|&&probe| probe == confirmed).count(),
+            1
+        );
+    }
     node.set_post_office_permissions(true, true);
 
     // Restore a quiet hint for the direct-request check below.
@@ -941,21 +951,21 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         let later = queue[1];
         node.log.lock().unwrap().fail_read_for(Some(later.1));
         let head = node
-            .next_file_consent_control(&sender.public(), &mut queue)
+            .next_file_consent_control(&sender.public(), &mut queue, 2)
             .unwrap();
         assert!(
             matches!(head.as_slice(), [ConsentControlOutcome::Prepared(event, _)] if event.id == expected[0].id)
         );
         assert_eq!(queue, vec![later]);
         assert!(
-            node.next_file_consent_control(&sender.public(), &mut queue)
+            node.next_file_consent_control(&sender.public(), &mut queue, 1)
                 .is_err()
         );
         assert_eq!(queue, vec![later]);
         node.log.lock().unwrap().fail_read_for(None);
         node.set_attachment_global_auto(false).unwrap();
         let next = node
-            .next_file_consent_control(&sender.public(), &mut queue)
+            .next_file_consent_control(&sender.public(), &mut queue, 1)
             .unwrap();
         assert!(
             matches!(next.as_slice(), [ConsentControlOutcome::Prepared(event, offer)] if *offer == later && event.id != expected[1].id)

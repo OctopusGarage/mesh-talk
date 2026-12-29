@@ -261,14 +261,19 @@ impl Node {
         self.select_consent_controls(sender, offers, ConsentSelection::Batch { include_pending })
     }
 
-    /// Consume up to the next send, leaving the untouched suffix as offer
-    /// references. No publication, authorization or group view crosses I/O.
+    /// Consume up to the next send within the eligible prefix. Keep the
+    /// suffix as IDs. No publication, authorization or group view crosses I/O.
     pub(super) fn next_file_consent_control(
         &self,
         sender: &PublicIdentity,
         offers: &mut Vec<(ConversationId, EventId)>,
+        limit: usize,
     ) -> Result<Vec<ConsentControlOutcome>, LogError> {
-        let outcomes = self.select_consent_controls(sender, offers, ConsentSelection::Next)?;
+        if offers.len() > 8 || limit > offers.len() || (limit == 0 && !offers.is_empty()) {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let outcomes =
+            self.select_consent_controls(sender, &offers[..limit], ConsentSelection::Next)?;
         if let Some(ConsentControlOutcome::Prepared(_, selected)) = outcomes.last() {
             let end = offers
                 .iter()
@@ -276,7 +281,7 @@ impl Node {
                 .expect("selected input");
             offers.drain(..=end);
         } else {
-            offers.clear();
+            offers.drain(..limit);
         }
         Ok(outcomes)
     }

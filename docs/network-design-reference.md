@@ -3534,6 +3534,14 @@ requires fresh observation. Never renew the five-minute full reconciliation
 deadline on a delta. Discard the partial socket at the deadline and schedule
 a new observation. Incomplete work cannot supply a baseline.
 
+During peer selection, a group whose candidates all have independently
+verified DM coverage cannot add a device. Confirm that its projection
+needs no repair before skipping repeated checks. Reuse that result only
+for the same open owner, group and unchanged work stamp within the
+[receive budget](performance-requirements.md). Recompute DM coverage
+from both device keys every turn. Mixed groups, stale projections and
+uncertain evidence take the ordinary path. This hint grants no permission.
+
 Admit the first changed peer set immediately. After a successful delta,
 another revision-only notification for that same set can wait until one
 second after rearming. Require the same local source under a nonblocking

@@ -284,6 +284,11 @@ and unchanged local source in the [receive owner](network-design-reference.md#ev
 Retain the original observation so an arrival during the pass still wakes
 the receiver.
 
+When every group candidate is already covered by both device keys in the
+current DM selection, only the need for projection repair matters to
+discovery. Remember successful checks under the node's work stamp for a
+bounded interval. Recheck live group membership for any uncovered device.
+
 ## Resolve the file offer route alongside its parent
 
 When one offer needs a fresh route, read the active manifest parent, account
@@ -981,7 +986,10 @@ Legacy preparation still requires an exact stamp at admission. See the
 
 Discover file offer identifiers before building the consent context in a
 duplex exchange. Check that context before using hints and again before
-remembering results. An observed history publication can certify an empty
+remembering results. Prepare only the prefix before the next possible
+confirmation probe. Check the current producer again when that offer reaches
+the front. A pending prefix cannot authorize a send or renew a confirmation.
+An observed history publication can certify an empty
 round, so its context still covers identity discovery.
 
 ## Preserve confirmed mailbox keys across overflow
@@ -990,7 +998,12 @@ Retire one dispersed group of 128 keys when the open profile reaches
 4,096 retained hint confirmations and another key arrives. Clearing the
 set or retiring the next page in scan order can force every mailbox to
 repeat SQL preflights. Only successful preflights or committed writes
-admit keys. Publication barriers and inner retention checks still apply.
+admit keys. Charge a retained page once inside its write transaction.
+Keep input order for the prefix that fits and charge only successful new
+bindings. Publication barriers and inner retention checks still apply.
+A mapping can outlive its event. Resolve each mapping only as the shared
+log validates the consecutive prefix. Release the mapping guard before
+consulting a separate log owner.
 See the [receive cache budget](performance-requirements.md).
 
 ## Resolve selected recall identity once

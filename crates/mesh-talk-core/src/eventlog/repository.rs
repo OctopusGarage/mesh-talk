@@ -476,40 +476,54 @@ impl EventRepository {
         ids: &[EventId],
         scope_hint: &mut Option<ConversationId>,
     ) -> Result<usize, LogError> {
-        self.database.read(|c| {
-            // The exclusive connection guard covers the whole page. Consecutive
-            // IDs in one conversation share its current retirement check.
-            let mut active: Option<ConversationId> = None;
-            let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
-            retained.raw_bind_parameter(1, self.domain.0.as_slice())?;
-            if let Some(conv) = *scope_hint {
-                retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
-            }
-            for (index, id) in ids.iter().enumerate() {
-                if let Some(conv) = active.or(*scope_hint) {
-                    // A covering index proves the exact ID without touching the
-                    // signed body's table page. A miss may belong to another scope.
-                    retained.raw_bind_parameter(3, id.as_bytes().as_slice())?;
-                    if retained.raw_query().next()?.is_some() {
-                        // A previous page suggests only an index key. Retirement
-                        // authority never survives the connection guard.
-                        if active.is_none() {
-                            self.require_active_on(c, &conv)?;
-                            active = Some(conv);
-                        }
-                        continue;
+        self.database
+            .read(|c| self.retained_prefix_len_on(c, ids, scope_hint, |id| Ok(Some(*id))))
+    }
+
+    /// Resolve keys lazily on this repository's guarded connection. Neither
+    /// a missing mapping nor an absent event permits skipping the next key.
+    pub(crate) fn retained_prefix_len_on(
+        &self,
+        c: &Connection,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+        mut resolve: impl FnMut(&EventId) -> Result<Option<EventId>, LogError>,
+    ) -> Result<usize, LogError> {
+        // The exclusive connection guard covers the whole page. Consecutive
+        // IDs in one conversation share its current retirement check.
+        let mut active: Option<ConversationId> = None;
+        let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
+        retained.raw_bind_parameter(1, self.domain.0.as_slice())?;
+        if let Some(conv) = *scope_hint {
+            retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
+        }
+        for (index, key) in ids.iter().enumerate() {
+            let Some(id) = resolve(key)? else {
+                return Ok(index);
+            };
+            if let Some(conv) = active.or(*scope_hint) {
+                // A covering index proves the exact ID without touching the
+                // signed body's table page. A miss may belong to another scope.
+                retained.raw_bind_parameter(3, id.as_bytes().as_slice())?;
+                if retained.raw_query().next()?.is_some() {
+                    // A previous page suggests only an index key. Retirement
+                    // authority never survives the connection guard.
+                    if active.is_none() {
+                        self.require_active_on(c, &conv)?;
+                        active = Some(conv);
                     }
+                    continue;
                 }
-                let Some(conv) = self.event_conversation_on(c, id)? else {
-                    return Ok(index);
-                };
-                self.require_active_on(c, &conv)?;
-                retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
-                active = Some(conv);
-                *scope_hint = active;
             }
-            Ok(ids.len())
-        })
+            let Some(conv) = self.event_conversation_on(c, &id)? else {
+                return Ok(index);
+            };
+            self.require_active_on(c, &conv)?;
+            retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
+            active = Some(conv);
+            *scope_hint = active;
+        }
+        Ok(ids.len())
     }
 
     /// Inherent allocation bound: one complete signed Event, including arbitrarily

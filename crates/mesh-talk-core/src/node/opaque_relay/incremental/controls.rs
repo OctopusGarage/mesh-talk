@@ -86,6 +86,11 @@ struct ConsentRecheck {
     floor: (i64, i64),
 }
 
+enum ConsentTurn {
+    Prepare(usize),
+    Recheck(ConsentRecheck),
+}
+
 enum ControlBody {
     Prepared(Event),
     Recheck(ConsentRecheck),
@@ -351,6 +356,18 @@ impl QuietConsentCache {
 
 impl Node {
     #[cfg(test)]
+    pub(in crate::node::opaque_relay) fn expire_pending_consent_for_test(&self, offer: Offer) {
+        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+        let hint = cache
+            .quiet_consents
+            .entries
+            .iter_mut()
+            .find(|hint| hint.offer == offer && hint.kind == QuietConsentKind::NoControlDue)
+            .expect("pending offer must be warm");
+        hint.extra_age = QUIET_CONSENT_TTL;
+    }
+
+    #[cfg(test)]
     pub(in crate::node::opaque_relay) fn age_quiet_consent_hints_for_test(
         &self,
         elapsed: Duration,
@@ -473,44 +490,48 @@ impl Node {
             .collect()
     }
 
-    // Only a previous confirmation on this exact producer can nominate
-    // an ID. The queue may have crossed I/O since discovery. Release the
-    // cache before sampling the producer again, or touching any other owner.
-    fn consent_recheck(
-        &self,
-        p: &OpaqueMailboxProgress,
-    ) -> Result<Option<(SelectedOpaqueControl, ControlBody)>, LogError> {
+    // Prepare ordinary offers only up to the first possible HAVE. A pending
+    // or unroutable prefix must not make us hydrate a confirmed offer. Never
+    // carry a proof across prefix work or a network wait.
+    fn consent_turn(&self, p: &OpaqueMailboxProgress) -> Result<ConsentTurn, LogError> {
         let active = state(p);
-        let Some(queue) = active.controls.as_ref().filter(|q| q.allow_recheck) else {
-            return Ok(None);
-        };
-        let (Some(before), Some(&offer)) = (active.control_scope.as_ref(), queue.offers.first())
+        let queue = active.controls.as_ref().expect("discovered controls");
+        let all = ConsentTurn::Prepare(queue.offers.len());
+        let Some(before) = active
+            .control_scope
+            .as_ref()
+            .filter(|_| queue.allow_recheck)
         else {
-            return Ok(None);
+            return Ok(all);
         };
-        let proof = {
+        let candidate = {
             let cache = self.opaque_upload_cache.lock().expect("upload cache");
             let now = Instant::now();
-            cache
-                .quiet_consents
-                .entries
-                .iter()
-                .find_map(|hint| hint.recheck(before, offer, now))
+            queue.offers.iter().enumerate().find_map(|(index, &offer)| {
+                cache
+                    .quiet_consents
+                    .entries
+                    .iter()
+                    .find_map(|hint| hint.recheck(before, offer, now))
+                    .map(|proof| (index, proof))
+            })
         };
-        let Some(proof) = proof else { return Ok(None) };
-        if !self
+        let Some((index, proof)) = candidate else {
+            return Ok(all);
+        };
+        if index > 0 {
+            return Ok(ConsentTurn::Prepare(index));
+        }
+        // Release the cache before consulting any other owner. A changed
+        // producer invalidates every candidate from this discovery scope.
+        if self
             .consent_control_scope(p)?
             .is_some_and(|live| before.permits_reuse(&live))
         {
-            return Ok(None);
+            Ok(ConsentTurn::Recheck(proof))
+        } else {
+            Ok(all)
         }
-        Ok(Some((
-            SelectedOpaqueControl {
-                id: proof.id,
-                kind: SelectedOpaqueControlKind::Consent(offer.0, offer.1),
-            },
-            ControlBody::Recheck(proof),
-        )))
     }
 
     /// Return the live deadline for the local work at the end of this step.
@@ -711,40 +732,47 @@ impl Node {
         if queue.offers.is_empty() {
             return Ok(None);
         }
-        if !self.upload_permitted(p, current) {
-            // No selection can run on this stream. Leave discovery to the
-            // next operation rather than spinning on a revoked offer.
-            state_mut(p).controls = Some(ControlQueue::default());
-            return Ok(None);
-        }
-        if let Some(selected) = self.consent_recheck(p)? {
-            state_mut(p)
-                .controls
-                .as_mut()
-                .expect("discovered controls")
-                .offers
-                .remove(0);
-            return Ok(Some(selected));
-        }
-        let recipient = p.recipient.clone();
-        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
-        let outcomes = self.next_file_consent_control(&recipient, &mut queue.offers)?;
-        for outcome in outcomes {
-            use crate::node::file_consent::ConsentControlOutcome;
-            match outcome {
-                ConsentControlOutcome::Prepared(event, (file, manifest)) => {
+        loop {
+            if !self.upload_permitted(p, current) {
+                // No selection can run on this stream. Leave discovery to the
+                // next operation rather than spinning on a revoked offer.
+                state_mut(p).controls = Some(ControlQueue::default());
+                return Ok(None);
+            }
+            let turn = self.consent_turn(p)?;
+            let recipient = p.recipient.clone();
+            let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+            let limit = match turn {
+                ConsentTurn::Recheck(proof) => {
+                    let (file, manifest) = queue.offers.remove(0);
                     let selected = SelectedOpaqueControl {
-                        id: event.id,
+                        id: proof.id,
                         kind: SelectedOpaqueControlKind::Consent(file, manifest),
                     };
-                    return Ok(Some((selected, ControlBody::Prepared(event))));
+                    return Ok(Some((selected, ControlBody::Recheck(proof))));
                 }
-                ConsentControlOutcome::PendingNoPublishedControl(file, manifest) => {
-                    pending.push((file, manifest));
+                ConsentTurn::Prepare(limit) => limit,
+            };
+            let outcomes = self.next_file_consent_control(&recipient, &mut queue.offers, limit)?;
+            for outcome in outcomes {
+                use crate::node::file_consent::ConsentControlOutcome;
+                match outcome {
+                    ConsentControlOutcome::Prepared(event, (file, manifest)) => {
+                        let selected = SelectedOpaqueControl {
+                            id: event.id,
+                            kind: SelectedOpaqueControlKind::Consent(file, manifest),
+                        };
+                        return Ok(Some((selected, ControlBody::Prepared(event))));
+                    }
+                    ConsentControlOutcome::PendingNoPublishedControl(file, manifest) => {
+                        pending.push((file, manifest));
+                    }
                 }
             }
+            if queue.offers.is_empty() {
+                return Ok(None);
+            }
         }
-        Ok(None)
     }
 
     fn remember_control_results(

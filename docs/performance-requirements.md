@@ -462,7 +462,14 @@ coalesced route changes, mixed keys and pending invites. Check isolated retries 
 
 Resolve the remaining candidates in one shared membership pass.
 When ordinary DM intake already covers both device keys, keep the initial
-projection and pending-repair checks. Skip the second membership lookup
+projection and pending-repair checks. For a group with every candidate
+covered by the current DM selection, require zero further projection
+restores over six unchanged discoveries. Keep at most 64 group IDs per
+node (2 KiB of IDs) under the same work stamp for five minutes from the
+first check. Hits never extend that deadline. Recheck missing or changed
+evidence, any uncovered device and stale membership. Verify expiry in
+`covered_mailbox_groups_expire_from_the_original_check`.
+Skip the second membership lookup
 for that device. Require zero additional state restorations in the covered
 one-group case and one after DM eligibility is removed in
 `mailbox_discovery_reuses_dm_coverage_but_keeps_pending_group_repair`.
@@ -797,7 +804,13 @@ retained reads while the receiver holds the exact body claim. In
 `incremental_receive_reuses_probed_miss_only_under_exact_body_claim`,
 check missing mappings, absent inner events, contention, expiry before
 GET and recovery with one GET. A singleton after two full batches still
-needs its own lookup.
+needs its own lookup. When the log and mappings share a connection, stop
+both lookups at the first missing mapping or event under one guard.
+For 16 mapped but no longer retained events consumed one at a time,
+the 15 multi-ID turns must execute 15 mapping lookups and take 15 read
+guards. Check SQLite execution counts and separate-owner fallback in
+`retained_prefix_stops_mapping_reads_at_first_missing_event` and
+`retained_prefix_checks_each_consumed_event_and_its_repository`.
 For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.
@@ -2039,7 +2052,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Within an open profile, suppress duplicate preflight reads for confirmed
    append-only mailbox and outer ID pairs. On mixed pages, preflight only
    distinct unconfirmed keys after the publication barrier. Charge only these
-   keys against remaining capacity. Verify replay and overflow with
+   keys against remaining capacity. For up to 128 new bindings, budget
+   one quota read, one insert attempt per input and one charge update
+   inside the transaction. When full, allow one exact page check for trailing duplicates.
+   Verify first bindings, ordered partial admission and atomic rollback with
+   `retained_hint_page_charges_only_new_bindings_once` and
+   `retained_hint_page_commits_ordered_prefix_and_rolls_back_failed_charge`.
+   Verify replay and overflow with
    `hints_require_retained_inner_and_exact_owner`. Keep at most 4,096 confirmed
    keys (256 KiB of key data plus 4 KiB of tags, excluding table overhead).
    When full, retire one dispersed group of 128 in a single table pass
@@ -3585,8 +3604,10 @@ Check policy changes during preparation and a page with all hints present in
 `incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`.
 After an append to that established mailbox, require one actual custody
 probe for the confirmed control, with zero local offer preparations on
-a positive reply and zero for the seven unpublished pending offers. Check
-all eight previously confirmed wrappers in
+a positive reply and zero for the seven unpublished pending offers. Expire
+only the first pending hint and append again. Require one local preparation
+and one probe for the still-confirmed control. Check all eight previously
+confirmed wrappers in
 `unrelated_relay_mailbox_keeps_send_only_consent_quiet`.
 Allow two IDs and a remote floor per live confirmation within the 512-offer
 limit. Keep no bodies. Check replacement during a wait, independent floors

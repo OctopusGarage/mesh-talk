@@ -5050,15 +5050,36 @@ mod post_office_drain_schedule_tests {
             node.channel_checkpoints.state_hydrations() - before
         };
         node.replace_verified_dm_pull_peers(vec![proof.user_id.clone()]);
+        let projections = || node.channel_checkpoints.projection_hydrations();
+        let cold = projections();
         assert_eq!(discover(false), 0, "DM already covers this exact device");
+        let warm = projections();
+        assert_eq!(warm, cold + 1, "check for pending repair before learning");
+        for _ in 0..6 {
+            assert_eq!(discover(false), 0);
+        }
+        assert_eq!(
+            projections(),
+            warm,
+            "unchanged DM coverage must not restore membership"
+        );
+
         node.replace_verified_dm_pull_peers(Vec::new());
         assert_eq!(
             discover(false),
             1,
             "group-only coverage needs current membership"
         );
+        assert!(
+            projections() > warm,
+            "removing DM coverage needs fresh authority"
+        );
 
         node.replace_verified_dm_pull_peers(vec![proof.user_id.clone()]);
+        assert_eq!(discover(false), 0);
+        let ready = projections();
+        assert_eq!(discover(false), 0);
+        assert_eq!(projections(), ready);
         {
             let mut log = node.log.lock().unwrap();
             let (parents, lamport) = log.prepare(&group).unwrap();

@@ -2341,6 +2341,10 @@ When the bucket owner maintains usage counters, compare the final charge
 after eviction with the original charge inside the write transaction. Skip
 only unchanged accounting. Test equal-size replacement, resizing, balanced
 FIFO eviction and rollback of a failed cross-bucket move in the same suite.
+For append-only hint pages, preserve input order and account for successful
+insertions once per transaction. A duplicate can follow the last free slot.
+Exercise full capacity, conflicting duplicates and rollback of the accounting
+update in the receive owner's `retained_hint_page_` tests.
 
 Match cache persistence to its actual lifetime. Runtime-only hints should not
 pay durable WAL commits when restart deliberately invalidates their evidence.
@@ -3732,6 +3736,10 @@ the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
 Count statement executions inside a shared guard. Each completed autocommit
 statement can end a WAL read even when the connection mutex stays locked.
+When a consumer advances only through a consecutive prefix, stop dependent
+lookups at its first gap. A sequence of one-item advances can reread every
+suffix of an eagerly loaded page. Count executions across the entire sequence
+as in `retained_prefix_stops_mapping_reads_at_first_missing_event`.
 Test paired cache misses separately from a hit on just one side. Reuse
 only facts actually read under the current authority, never a frozen
 cursor's earlier metadata. A read path that installs a write authorizer

@@ -9,6 +9,7 @@ use crate::{
     eventlog::{ConversationId, Event, EventId, EventKind, LogError, repository::EventHeader},
     identity::device::PublicIdentity,
     postoffice::opaque::RelayMailbox,
+    storage::database::WorkStamp,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
@@ -17,6 +18,40 @@ use std::{
 
 #[cfg(test)]
 thread_local! { static AUTHORIZATION_PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+// These groups needed no projection repair when checked. The caller
+// must independently cover every candidate with current DM permissions.
+// Never store a membership decision, grant a route or renew on a hit.
+pub(super) struct CoveredMailboxGroups {
+    stamp: WorkStamp,
+    checked: std::time::Instant,
+    groups: Vec<ConversationId>,
+}
+
+impl CoveredMailboxGroups {
+    fn current(&self, stamp: WorkStamp, now: std::time::Instant) -> bool {
+        self.stamp.unchanged_since(&stamp)
+            && now.saturating_duration_since(self.checked) < std::time::Duration::from_secs(300)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn covered_mailbox_groups_expire_from_the_original_check() {
+    let stamp = WorkStamp::default();
+    let checked = std::time::Instant::now();
+    let evidence = CoveredMailboxGroups {
+        stamp,
+        checked,
+        groups: vec![ConversationId::new([1; 32])],
+    };
+    for seconds in [1, 299, 300, 301] {
+        assert_eq!(
+            evidence.current(stamp, checked + std::time::Duration::from_secs(seconds)),
+            seconds < 300
+        );
+    }
+}
 
 /// Only the synchronous consent page owns these projections. Never attach
 /// them to an upload attempt, which can survive a network wait.
@@ -1003,6 +1038,54 @@ impl Node {
         Ok(Some(offer))
     }
 
+    fn check_covered_mailbox_group(
+        &self,
+        state: &crate::channel::ChannelState,
+    ) -> Result<(), LogError> {
+        let database = self.storage.database();
+        let Some(stamp) = database.work_hint_stamp()? else {
+            return self.channel_identity_is_current(state).map(|_| ());
+        };
+        let id = state.id();
+        let checked = std::time::Instant::now();
+        if self
+            .covered_mailbox_groups
+            .lock()
+            .expect("covered mailbox groups")
+            .as_ref()
+            .is_some_and(|prior| prior.current(stamp, checked) && prior.groups.contains(&id))
+        {
+            return Ok(());
+        }
+        // No cache guard crosses a log or database operation. Errors, pending
+        // repair and a concurrent source change cannot teach a quiet result.
+        if self.channel_identity_is_current(state)?
+            && database
+                .work_hint_stamp()?
+                .is_some_and(|after| stamp.unchanged_since(&after))
+        {
+            let mut cached = self
+                .covered_mailbox_groups
+                .lock()
+                .expect("covered mailbox groups");
+            if cached
+                .as_ref()
+                .is_none_or(|prior| !prior.current(stamp, checked))
+            {
+                *cached = Some(CoveredMailboxGroups {
+                    stamp,
+                    checked,
+                    groups: Vec::new(),
+                });
+            }
+            let groups = &mut cached.as_mut().expect("initialized").groups;
+            if groups.len() < 64 && !groups.contains(&id) {
+                groups.push(id);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn group_mailbox_peers<'a>(
         &self,
         proofs: &[Announce],
@@ -1013,14 +1096,19 @@ impl Node {
             let me = self.identity.public();
             // Capture cheap candidate evidence before inspecting any group.
             // The later exact proof lookup and canonical checks retain authority.
-            let mut known_devices: BTreeSet<_> = proofs
+            let mut known_devices: BTreeMap<_, _> = proofs
                 .iter()
                 .map(Announce::public)
                 .filter(|peer| *peer != me)
-                .map(|peer| (peer.ed25519_pub, peer.x25519_pub))
+                .map(|peer| ((peer.ed25519_pub, peer.x25519_pub), false))
                 .collect();
             if known_devices.is_empty() {
                 return Ok(Vec::new());
+            }
+            for peer in covered_by_dm {
+                if let Some(covered) = known_devices.get_mut(&(peer.ed25519_pub, peer.x25519_pub)) {
+                    *covered = true;
+                }
             }
             let members = {
                 let book = self.channels.lock().expect("channels lock");
@@ -1030,14 +1118,22 @@ impl Node {
                         continue;
                     };
                     let candidates = state.recipient_members_matching(|peer| {
-                        known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                        known_devices.contains_key(&(peer.ed25519_pub, peer.x25519_pub))
                     });
                     if candidates.is_empty() {
                         continue;
                     }
+                    let covered = candidates.iter().all(|peer| {
+                        known_devices.get(&(peer.ed25519_pub, peer.x25519_pub)) == Some(&true)
+                    });
+                    let current = if covered {
+                        self.check_covered_mailbox_group(state).map(|()| false)
+                    } else {
+                        self.channel_identity_is_current(state)
+                    };
                     // The projection owner queues stale authority for repair.
                     // It cannot grant this group or invalidate unrelated groups.
-                    match self.channel_identity_is_current(state) {
+                    match current {
                         Ok(true) => members.extend(candidates),
                         Ok(false) => {}
                         Err(LogError::StaleCursor) => pending = true,
@@ -1049,17 +1145,12 @@ impl Node {
             if members.is_empty() {
                 return Ok(Vec::new());
             }
-            // Check every matching projection above, even for a covered
-            // device. Stale groups still need repair and block a quiet watch.
-            // Only unresolved devices need the second membership pass.
-            for peer in covered_by_dm {
-                known_devices.remove(&(peer.ed25519_pub, peer.x25519_pub));
-            }
+            // Mixed groups can still contain devices already covered by DM.
             let mut unresolved = BTreeSet::new();
             let mut peers = Vec::new();
             for peer in members {
                 let key = (peer.ed25519_pub, peer.x25519_pub);
-                if known_devices.remove(&key)
+                if known_devices.remove(&key) == Some(false)
                     && let Some(proof) = self
                         .historical_author(&peer.ed25519_pub)
                         .filter(|proof| proof.public() == peer)
