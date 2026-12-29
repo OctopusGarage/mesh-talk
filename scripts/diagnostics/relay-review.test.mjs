@@ -299,6 +299,26 @@ test("successful windows retain concurrent failures and allowlisted phase eviden
   assert.ok(!Object.hasOwn(totals, "drain_stall_private"));
 });
 
+test("mailbox transport phases preserve older totals and discard unknown labels", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=4 drain_success=1 drain_timeout=0 ${details}`;
+  const current = row(
+    "12:01:00",
+    "drain_transport=4 drain_transport_dial=1 drain_transport_history=1 drain_transport_control_have=2 drain_transport_private=9",
+  );
+  const { totals } = client([
+    row("12:00:30", "drain_transport=3"),
+    current,
+    current,
+  ]);
+  assert.equal(totals.drain_transport, 7);
+  assert.equal(totals.drain_transport_dial, 1);
+  assert.equal(totals.drain_transport_history, 1);
+  assert.equal(totals.drain_transport_control_have, 2);
+  assert.equal(totals.drain_transport_control_have_send, 0);
+  assert.ok(!Object.hasOwn(totals, "drain_transport_private"));
+});
+
 test("group failures keep legacy totals distinct from phase and retry evidence", () => {
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=0 drain_timeout=0 ${details}`;

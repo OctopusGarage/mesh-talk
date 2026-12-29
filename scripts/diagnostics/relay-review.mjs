@@ -186,7 +186,9 @@ const counters = [
   ...drainPhases.flatMap((phase) => [
     `drain_stall_${phase}`,
     `drain_resource_${phase}`,
+    `drain_transport_${phase}`,
   ]),
+  "drain_transport_dial",
   "drain_gate",
   "drain_membership",
   "drain_no_progress",

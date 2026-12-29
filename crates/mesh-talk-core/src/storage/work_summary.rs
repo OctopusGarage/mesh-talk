@@ -334,7 +334,7 @@ struct Window {
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
     publication_rejections: [u64; REJECTION_LABELS.len()],
-    phases: [[u64; PHASE_COUNT]; 2],
+    phases: [[u64; PHASE_COUNT]; FAILURE_COUNT],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -351,7 +351,7 @@ impl Window {
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
             publication_rejections: Default::default(),
-            phases: [[0; PHASE_COUNT]; 2],
+            phases: [[0; PHASE_COUNT]; FAILURE_COUNT],
         }
     }
     fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64, wait_us: u64) {
@@ -610,7 +610,6 @@ impl fmt::Display for Summary {
             (Activity::Gate, "gate"),
             (Activity::Membership, "membership"),
             (Activity::NoProgress, "no_progress"),
-            (Activity::DrainTransport, "transport"),
             (Activity::Store, "store"),
             (Activity::Protocol, "protocol"),
             (Activity::Resource, "resource"),
@@ -641,9 +640,17 @@ impl fmt::Display for Summary {
                 write!(f, " drain_{label}={count}")?;
             }
         }
+        let transport_failures = w.phases[DrainFailure::Transport as usize]
+            .iter()
+            .copied()
+            .fold(0u64, u64::saturating_add);
+        if transport_failures != 0 {
+            write!(f, " drain_transport={transport_failures}")?;
+        }
         for (failure, prefix) in [
             (DrainFailure::Stall, "stall"),
             (DrainFailure::Resource, "resource"),
+            (DrainFailure::Transport, "transport"),
         ] {
             let labels: [&str; PHASE_COUNT] = [
                 "gate",
@@ -662,6 +669,7 @@ impl fmt::Display for Summary {
                 "control_have_send",
                 "control_recheck",
                 "legacy",
+                "dial",
             ];
             for (label, count) in labels.into_iter().zip(w.phases[failure as usize]) {
                 if count != 0 {
@@ -1255,12 +1263,15 @@ pub(crate) enum DrainPhase {
     ControlHaveSend,
     ControlRecheck,
     Legacy,
+    Dial,
 }
-const PHASE_COUNT: usize = DrainPhase::Legacy as usize + 1;
+const PHASE_COUNT: usize = DrainPhase::Dial as usize + 1;
 pub(crate) enum DrainFailure {
     Stall,
     Resource,
+    Transport,
 }
+const FAILURE_COUNT: usize = DrainFailure::Transport as usize + 1;
 pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -1325,7 +1336,6 @@ pub(crate) enum Activity {
     Gate,
     Membership,
     NoProgress,
-    DrainTransport,
     Store,
     Protocol,
     Resource,
@@ -2582,6 +2592,31 @@ mod tests {
                 .to_string()
                 .contains("db_")
         );
+    }
+
+    #[test]
+    fn mailbox_transport_total_shares_the_phase_window_and_excludes_stalls() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let phases = &mut w.phases[DrainFailure::Transport as usize];
+        phases[DrainPhase::Dial as usize] = 1;
+        phases[DrainPhase::History as usize] = 2;
+        phases[DrainPhase::ControlHave as usize] = 3;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::Lease as usize] = 4;
+        w.phases[DrainFailure::Resource as usize][DrainPhase::Entry as usize] = 5;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" drain_transport=6 "));
+        assert!(text.contains(" drain_transport_dial=1"));
+        assert!(text.contains(" drain_transport_history=2"));
+        assert!(text.contains(" drain_transport_control_have=3"));
+        assert!(!text.contains(" drain_transport_lease="));
+        assert!(!text.contains(" drain_transport_entry="));
+        let phases = &mut w.phases[DrainFailure::Transport as usize];
+        phases[DrainPhase::Receipt as usize] = u64::MAX;
+        phases[DrainPhase::Retry as usize] = 1;
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains(&format!(" drain_transport={}", u64::MAX)));
+        assert!(!text.contains(" drain_transport_dial="));
     }
 
     #[test]

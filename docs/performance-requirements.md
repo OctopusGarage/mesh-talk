@@ -894,6 +894,14 @@ allowance must cost zero relay body reads. Leave the ID eligible for a
 fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late
 scheduler resumption and yield. Check the existing absolute deadline once
 per attempt poll without creating another timer or background task.
+Classify a mailbox transport failure once, before dropping its channel.
+Use one of 17 fixed phase slots and derive the total in the existing host
+window. Keep zero counters out of the log. The change requires no SQL,
+new wake, network request or per-peer state. Verify rollover, saturation
+and independent resource and stall counts in
+`mailbox_transport_total_shares_the_phase_window_and_excludes_stalls`.
+Use the [relay review tests](../scripts/diagnostics/relay-review.test.mjs)
+to check mixed desktop versions and repeated log volumes.
 For slow database operations, compare only fields in the same
 [`slow_hold` sample](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Retain at most one per existing window without additional timers or queries.

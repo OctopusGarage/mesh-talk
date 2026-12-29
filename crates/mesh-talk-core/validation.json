@@ -4939,6 +4939,8 @@
             "main_data_version_ignores_temp_and_reads_but_detects_owner_commits",
             "storage::database::",
             "storage::work_summary::",
+            "mailbox_transport_total_shares_the_phase_window_and_excludes_stalls",
+            "drain_deferrals_are_separate_from_exchange_failures",
             "inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data",
             "range_probe_preserves_versioned_capability_flags_and_strict_decoding",
             "range_continuation_checks_entry_once_and_rejects_policy_changes",

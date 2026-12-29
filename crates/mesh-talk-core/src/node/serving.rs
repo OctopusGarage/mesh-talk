@@ -4389,13 +4389,21 @@ impl Node {
                 }
             };
             let result = budget.run(attempt).await;
-            let reason = match &result {
-                Ok(Ok(())) => None,
+            match &result {
+                Ok(Ok(())) => {}
                 Ok(Err(error)) => {
                     if matches!(error, super::session::SessionError::ResourceUnavailable) {
                         drain_phase(DrainFailure::Resource, budget.phase());
                     }
-                    Some(super::work_observation::reason::drain_error(error))
+                    self.observe_drain_error(error, || {
+                        // A channel is published only after authentication.
+                        // Sample before discarding the failed stream.
+                        if channel.is_none() {
+                            DrainPhase::Dial
+                        } else {
+                            budget.phase()
+                        }
+                    });
                 }
                 Err(DrainExpiry::LocalTurn) => {
                     drain_phase(DrainFailure::Resource, DrainPhase::Turn);
@@ -4422,16 +4430,13 @@ impl Node {
                             Activity::TimeoutExchange
                         }
                     });
-                    Some(super::work_observation::reason::DRAIN_TIMEOUT)
+                    self.observe_mailbox_work(super::work_observation::reason::DRAIN_TIMEOUT, None);
                 }
                 Err(DrainExpiry::Yield) => {
                     // Our fairness cap expired with live progress. Discard the
                     // partial stream without cooling down unrelated relay sends.
                     return DrainBatchOutcome::interrupted_by_limit(success);
                 }
-            };
-            if let Some(reason) = reason {
-                self.observe_mailbox_work(reason, None);
             }
             if !matches!(result, Ok(Ok(()))) {
                 exchange_error = result.ok().and_then(Result::err);

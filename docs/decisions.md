@@ -2894,6 +2894,11 @@ Sibling history shares the mailbox drain's deadline checks while keeping
 its fixed allowance. A local overrun before a body request supplies no
 evidence about relay health. See the [receive rules](network-design-reference.md).
 
+Record mailbox transport failures in the last active phase after excluding
+local deferrals. Derive the desktop total from the same fixed counters so
+window rotation and a dropped observation cannot separate the two. Keep
+older totals readable in [relay reviews](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
 Slow TCP establishment can return a host or network unreachable error
 before the outer deadline. Count it in the existing [speculative route
 pause](network-design-reference.md) only for current background routes.

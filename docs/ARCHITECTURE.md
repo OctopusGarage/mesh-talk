@@ -3640,6 +3640,16 @@ A step already overdue before yielding keeps its previous phase.
 A phase includes local work
 and any wait within that step. It does not establish a remote fault.
 Only verified progress can renew the idle deadline. Phase changes never do.
+For classified mailbox transport failures, `drain_transport_dial` covers
+failure before an authenticated channel becomes available. Other sparse
+`drain_transport_*` fields use the last entered phase on the live stream.
+The desktop derives `drain_transport` by saturating addition over those
+phases in the same window. Earlier desktop builds report only the total.
+Never infer a phase from a missing field in those builds. Local capacity,
+stale authority and idle expiry retain their own categories. The phase
+identifies where the attempt ended. It cannot identify a remote peer,
+establish fault or confirm message delivery. No endpoint, error string,
+request contents or identifiers are captured by these counters.
 The desktop appends nonzero `drain_` counters for gate deferrals, membership
 lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry

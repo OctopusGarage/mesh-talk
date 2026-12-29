@@ -513,6 +513,23 @@ impl Node {
         }
     }
 
+    pub(in crate::node) fn observe_drain_error(
+        &self,
+        error: &super::session::SessionError,
+        phase: impl FnOnce() -> crate::storage::work_summary::DrainPhase,
+    ) {
+        use crate::storage::work_summary::{DrainFailure, drain_phase};
+        // Classify admission deferrals before assigning a transport phase.
+        let class = reason::drain_error(error);
+        if class == reason::DRAIN_TRANSPORT_FAILED {
+            // The host derives the aggregate from this one observation.
+            drain_phase(DrainFailure::Transport, phase());
+            self.record_work_trace(class, None);
+        } else {
+            self.observe_mailbox_work(class, None);
+        }
+    }
+
     pub(in crate::node) fn observe_mailbox_work(
         &self,
         class: usize,
@@ -561,7 +578,6 @@ impl Node {
             reason::DRAIN_RECEIVE_GATE => activity(Activity::Gate),
             reason::DRAIN_GROUP_LOOKUP_FAILED => activity(Activity::Membership),
             reason::DRAIN_NO_PROGRESS => activity(Activity::NoProgress),
-            reason::DRAIN_TRANSPORT_FAILED => activity(Activity::DrainTransport),
             reason::DRAIN_STORE_FAILED => activity(Activity::Store),
             reason::DRAIN_PROTOCOL_FAILED => activity(Activity::Protocol),
             reason::DRAIN_RESOURCE => activity(Activity::Resource),
