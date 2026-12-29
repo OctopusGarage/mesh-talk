@@ -554,10 +554,10 @@ impl Node {
                     channel.tcp_peer_addr().ok().map(|addr| addr.port())
                 )
             });
-            // Observe only acknowledged, authenticated exchanges. The hook is
-            // instance-scoped and never holds a store mutex or disclosure guard.
+            // Wake has a shared pre-commit hook in serve_account_wake so that
+            // a one-shot V2 request and a session request each enter it once.
             #[cfg(test)]
-            {
+            if !matches!(&frame, AccountHistoryFrame::Wake { .. }) {
                 let hook = self.account_session_test_hook.lock().unwrap().clone();
                 if let Some(hook) = hook {
                     hook(channel.peer_identity().clone(), frame.clone()).await;

@@ -11,7 +11,7 @@ on:
         default: 'true'
       upstream_result:
         type: string
-        default: success
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
@@ -137,7 +137,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}
       - name: Record verified PR native results
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
         shell: bash
@@ -256,6 +256,7 @@ jobs:
             runner: windows-2022
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
-    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.runner || 'ubuntu-latest' }}
+    # Reject a failed selector on Ubuntu before requesting a Windows host.
+    runs-on: ${{ (inputs.upstream_result == 'success' || (!inputs.upstream_result && github.event_name == 'workflow_dispatch')) && !fromJSON(inputs.verified_sources || '{}')[matrix.os] && inputs.full != 'false' && matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps: *native_checks

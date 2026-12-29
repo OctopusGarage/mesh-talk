@@ -16,7 +16,7 @@ on:
         type: string
         default: success
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '43 8 * * 1'
   workflow_dispatch:
 
 concurrency:
