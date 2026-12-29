@@ -3448,6 +3448,7 @@
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/network_cost.rs",
+        "crates/mesh-talk-core/src/node/network_cost/",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/node/files/chunks.rs",
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
@@ -3467,7 +3468,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
-            "node::network_cost::tests::",
+            "node::network_cost::",
             "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
             "node::group_chain_tests::sharers_only_requires_explicit_group_declaration_and_honors_revocation",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
@@ -3512,7 +3513,7 @@
         "guide": "docs/network-design-reference.md#cost-aware-group-attachment-sharing",
         "invariants": [
           {
-            "name": "Session traffic counts successful third-party payload sends. A temporary pause preserves saved restrictions and incoming help. Mailbox custody cannot advance recipient delivery.",
+            "name": "Session traffic counts successful third-party payload sends. Daily credit covers concurrent uploads and retries across reopen, without overriding other restrictions. A temporary pause preserves saved restrictions and incoming help. Mailbox custody cannot advance recipient delivery.",
             "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {

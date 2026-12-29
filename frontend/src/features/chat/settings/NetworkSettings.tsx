@@ -43,7 +43,7 @@ export function DeliverySettings(props: Props) {
   return <NetworkSettings {...props} section="delivery" />;
 }
 
-const defaults = {
+const defaults: import("@/lib/types").NetworkAssistance = {
   enabled: true,
   messages: true,
   files: true,
@@ -53,6 +53,91 @@ const defaults = {
   receive_files: true,
   receive_calls: true,
 };
+const dailyPresets = [0, 500, 1024, 5120];
+function DailyLimit({ controller: c }: Props) {
+  const { t } = useTranslation();
+  const policy = c.settings?.assistance ?? defaults;
+  const limit = policy.daily_limit_mib ?? 0;
+  const [draft, edit] = useState<string>();
+  const value = Number(draft);
+  const valid = Number.isInteger(value) && value >= 1 && value <= 1048576;
+  const save = (daily_limit_mib: number) => {
+    edit(undefined);
+    if (daily_limit_mib !== limit)
+      void c.update(
+        { assistance: { ...policy, daily_limit_mib } },
+        "assistance",
+      );
+  };
+  const id = "setting-assistance-daily";
+  return (
+    <>
+      <SettingsRow
+        id={id}
+        icon={<Network className="size-4" />}
+        title={t("settings.assist.daily")}
+        desc={t("settings.assist.dailyHelp")}
+        control={
+          <AppSelect
+            id={id}
+            className={SELECT_CLASS}
+            disabled={c.saving}
+            value={draft !== undefined ? "custom" : String(limit)}
+            onChange={(e) => {
+              const next = e.currentTarget.value;
+              if (next === "custom") edit(String(limit || 500));
+              else save(Number(next));
+            }}
+          >
+            <option value="0">{t("settings.assist.unlimited")}</option>
+            <option value="500">500 MiB</option>
+            <option value="1024">1 GiB</option>
+            <option value="5120">5 GiB</option>
+            {!dailyPresets.includes(limit) && (
+              <option value={limit}>{limit} MiB</option>
+            )}
+            <option value="custom">{t("deviceSettings.custom")}</option>
+          </AppSelect>
+        }
+      />
+      {draft !== undefined && (
+        <div className="flex flex-wrap items-center justify-end gap-2 text-sm">
+          <Input
+            type="number"
+            aria-label={t("settings.assist.daily") + " (MiB)"}
+            className="w-28"
+            min={1}
+            max={1048576}
+            value={draft}
+            disabled={c.saving}
+            aria-invalid={!valid}
+            onChange={(e) => edit(e.target.value)}
+          />{" "}
+          MiB
+          <Button
+            type="button"
+            size="sm"
+            disabled={!valid || c.saving}
+            onClick={() => save(value)}
+          >
+            {t("common.save")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={c.saving}
+            onClick={() => edit(undefined)}
+          >
+            {t("common.cancel")}
+          </Button>
+          {!valid && <span role="alert">1 – 1,048,576 MiB</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
 function Preferences({
   controller: c,
   receive = false,
@@ -150,6 +235,10 @@ function Preferences({
         </p>
       ) : (
         <>
+          <DailyLimit
+            key={JSON.stringify([c.identity, c.owner])}
+            controller={c}
+          />
           <SettingsRow
             id="setting-assistance-sharers-only"
             icon={<LockKeyhole className="size-4" />}
@@ -214,10 +303,12 @@ function Preferences({
   );
 }
 function NetworkActivity({
+  controller,
   owner,
   automatic = false,
   mailbox = false,
 }: {
+  controller?: SettingsController;
   owner: string;
   automatic?: boolean;
   mailbox?: boolean;
@@ -327,6 +418,68 @@ function NetworkActivity({
           {t("settings.assist.refresh")}
         </Button>
       </div>
+      {controller && activity.daily_limit > 0 && (
+        <div className="space-y-1 border-t pt-2">
+          <div className="flex flex-wrap justify-between gap-1 tabular-nums">
+            <span>
+              {t("settings.assist.usedToday", {
+                size: humanSize(activity.daily_used),
+              })}
+            </span>
+            <span>
+              {t("settings.assist.remaining", {
+                size: humanSize(
+                  Math.max(0, activity.daily_limit - activity.daily_used),
+                ),
+              })}
+            </span>
+          </div>
+          <progress
+            aria-label={t("settings.assist.daily")}
+            className="h-1.5 w-full accent-primary"
+            value={Math.min(activity.daily_used, activity.daily_limit)}
+            max={activity.daily_limit}
+          />
+          {activity.daily_used >= activity.daily_limit && (
+            <p role="status">
+              {t("settings.assist.exhausted", {
+                time: time(activity.daily_reset),
+              })}
+            </p>
+          )}
+          {controller.settings?.assistance?.daily_extra_until ===
+          activity.daily_reset ? (
+            <p>{t("settings.assist.added")}</p>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={
+                controller.saving ||
+                !controller.settings?.assistance?.daily_limit_mib
+              }
+              onClick={() => {
+                const policy = controller.settings?.assistance;
+                if (
+                  policy?.daily_limit_mib &&
+                  activity.daily_reset * 1000 > Date.now()
+                )
+                  void controller.update(
+                    {
+                      assistance: {
+                        ...policy,
+                        daily_extra_until: activity.daily_reset,
+                      },
+                    },
+                    "assistance",
+                  );
+              }}
+            >
+              {t("settings.assist.extra")}
+            </Button>
+          )}
+        </div>
+      )}
       {!mailbox && paused && (
         <p role="status">
           {t("settings.assist.until", { time: time(activity.pause_until) })}
@@ -407,6 +560,7 @@ export function AssistanceSettings(props: Props) {
       <PeerMailboxSettings {...props} host />
       {owner && settings && (
         <NetworkActivity
+          controller={props.controller}
           key={identity + owner}
           owner={owner}
           automatic={policy.enabled && policy.files && !policy.metered_files}
@@ -801,7 +955,7 @@ export function NetworkSettings({
           <PeerMailboxSettings controller={c} />
           {c.owner && s?.peer_mailbox?.send && (
             <NetworkActivity
-              key={c.identity + c.owner}
+              key={JSON.stringify([c.identity, c.owner])}
               owner={c.owner}
               mailbox
             />

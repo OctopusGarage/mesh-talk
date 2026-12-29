@@ -1876,11 +1876,12 @@ refreshing an unchanged class does not revoke it. It cannot enable sharing that
 the member has explicitly disabled or override conversation authority.
 
 This policy applies to attachment copies of every size rather than an arbitrary
-large-file threshold. It defines no daily byte allowance or upload-rate limit.
-A later optional cumulative budget must define its traffic and local-user/device
-scope, persist usage, reserve concurrent sends, and keep network exceptions
-independent from budget exceptions. Storage budgets never stand in for uploaded
-bytes; limited payload export must preserve actual possession inventories.
+large-file threshold. An independent [daily upload limit](features/settings.md#network-preferences-and-effective-behavior)
+covers group history, cached attachments, forwarded member media and client
+mailbox envelopes for this account on this device. Reserve each assisted
+payload before sending. Release failed reservations and charge successful
+retries again. Network exceptions never add credit. Preserve possession
+inventories, incoming permissions, personal sends and linked-device sync.
 
 `node/network_cost.rs` owns effective file-serving policy; the desktop
 `network_cost/` adapter supplies observations. macOS uses Network.framework path

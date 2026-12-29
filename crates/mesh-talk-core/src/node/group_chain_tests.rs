@@ -536,6 +536,11 @@ async fn network_assistance_revokes_replication_but_preserves_incoming_and_signe
     chain.attempt_blocked_recovery(2, group).await;
     assert!(!chain.has_text(2, group, b"local pause"));
     last.set_network_assistance(Default::default());
+    middle.set_network_assistance(NetworkAssistance {
+        daily_limit_mib: 1,
+        files: false,
+        ..Default::default()
+    });
     let before = middle.assistance_status().history;
     middle.toggle_assistance_pause();
     chain.attempt_blocked_recovery(2, group).await;
@@ -544,6 +549,31 @@ async fn network_assistance_revokes_replication_but_preserves_incoming_and_signe
     middle.toggle_assistance_pause();
     chain.recover_until(2, group, Some(&[b"local pause"])).await;
     assert!(middle.assistance_status().history > before);
+    assert_eq!(
+        middle.assistance_status().daily_used,
+        middle.assistance_status().history - before
+    );
+    let remaining = 1024 * 1024 - middle.assistance_status().daily_used;
+    middle
+        .assistance_activity
+        .budget
+        .reserve(remaining)
+        .await
+        .unwrap()
+        .sent();
+    chain.nodes[0]
+        .send_channel_message(group, b"quota")
+        .await
+        .unwrap();
+    chain.recover_until(1, group, Some(&[b"quota"])).await;
+    chain.attempt_blocked_recovery(2, group).await;
+    assert!(!chain.has_text(2, group, b"quota"));
+    middle.set_network_assistance(NetworkAssistance {
+        daily_limit_mib: 2,
+        files: false,
+        ..Default::default()
+    });
+    chain.recover_until(2, group, Some(&[b"quota"])).await;
     assert!(middle.group_file_sharing_status().paused);
 }
 
@@ -749,8 +779,16 @@ async fn assert_metered_group_file_replica(kind: crate::file::FileKind) {
     assert_eq!(holder.assistance_status().files, 0);
     assert_eq!(chain.nodes[0].assistance_status().files, 0);
     holder.set_network_cost(NetworkCost::Unrestricted);
+    holder.set_network_assistance(super::NetworkAssistance {
+        daily_limit_mib: 500,
+        ..Default::default()
+    });
     chain.round(2, 1, file).await;
     assert!(holder.assistance_status().files > 0);
+    assert_eq!(
+        holder.assistance_status().daily_used,
+        holder.assistance_status().files
+    );
     assert_eq!(
         chain.nodes[2].file_progress(file).unwrap().unwrap().done,
         holder.file_progress(file).unwrap().unwrap().done

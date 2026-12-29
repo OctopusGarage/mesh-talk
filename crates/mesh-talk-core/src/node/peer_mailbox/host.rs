@@ -222,11 +222,22 @@ impl Node {
         let response = self.handle_mail(peer, Frame::decode(first)?)?;
         let forwarding = matches!(response, Frame::Envelope(_));
         let bytes = response.encode()?;
+        let permit = if forwarding {
+            Some(
+                self.assistance_activity
+                    .budget
+                    .reserve(bytes.len() as u64)
+                    .await?,
+            )
+        } else {
+            None
+        };
         if !self.authorized_client(peer) {
             return None;
         }
         channel.send(&bytes).await.ok()?;
-        if forwarding {
+        if let Some(permit) = permit {
+            permit.sent();
             self.assistance_activity
                 .mailbox
                 .fetch_add(bytes.len() as u64, Ordering::Relaxed);

@@ -583,8 +583,10 @@ impl Node {
             let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
             let options = raw_file::ReplicaOptions {
                 feedback,
-                meter: (is_replica && !self.certified_sibling(&recipient))
-                    .then_some(self.assistance_activity.files.as_ref()),
+                meter: (is_replica && !self.certified_sibling(&recipient)).then_some((
+                    self.assistance_activity.files.as_ref(),
+                    &self.assistance_activity.budget,
+                )),
             };
             if let Ok((body, index)) = store.open_replica(manifest) {
                 return raw_file::send_replica_with_feedback(

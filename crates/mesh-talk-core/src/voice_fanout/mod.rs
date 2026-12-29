@@ -42,7 +42,10 @@ struct Upstream {
     ready: watch::Sender<bool>,
 }
 struct Track {
-    meter: Option<Arc<std::sync::atomic::AtomicU64>>,
+    meter: Option<(
+        Arc<std::sync::atomic::AtomicU64>,
+        Arc<crate::node::network_cost::daily::Budget>,
+    )>,
     closed: bool,
     publisher: Capability,
     publisher_enabled: bool,
@@ -208,8 +211,12 @@ impl FanoutRelay {
         );
         Ok(key)
     }
-    pub(crate) fn meter_forwarding(&self, meter: Arc<std::sync::atomic::AtomicU64>) {
-        self.track.lock().expect("track lock").meter = Some(meter);
+    pub(crate) fn meter_forwarding(
+        &self,
+        meter: Arc<std::sync::atomic::AtomicU64>,
+        budget: Arc<crate::node::network_cost::daily::Budget>,
+    ) {
+        self.track.lock().expect("track lock").meter = Some((meter, budget));
     }
     pub(crate) fn observe_forwarding_to(&self, key: &Capability) {
         if let Some(sub) = self
@@ -403,10 +410,21 @@ impl Track {
         for (selector, sub) in &self.subscribers {
             if let Some(addr) = sub.endpoint {
                 wire::sign(&mut self.output, &sub.key, selector);
+                let permit = if let Some((_, budget)) = &self.meter
+                    && sub.report_activity
+                {
+                    let Some(permit) = budget.datagram(self.output.len()) else {
+                        continue;
+                    };
+                    Some(permit)
+                } else {
+                    None
+                };
                 let sent = socket.try_send_to(&self.output, addr);
                 if sub.report_activity {
                     if let Ok(n) = sent {
-                        if let Some(meter) = &self.meter {
+                        if let (Some((meter, _)), Some(permit)) = (&self.meter, permit) {
+                            permit.sent();
                             meter.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
                         }
                         self.last_forward = Some(now);

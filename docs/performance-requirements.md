@@ -1117,8 +1117,14 @@ Check public-grant ordering across pages and revalidation before link creation.
 Keep four upload counters, two confirmation times and one pause deadline per
 runtime. Charge only completed writes, without duplicating payloads. Read
 snapshots on panel open, explicit refresh and pause changes. Use one
-runtime-owned waiter with no recurring timer or disk writes. End its deadline
-on resume or runtime retirement. Exercise the group chain, peer mailbox and
+runtime-owned waiter for pause expiry and the next local midnight when
+limited. End its deadline on runtime retirement. Load one aggregate row
+on profile open. Unlimited uploads require no ledger writes. When limited,
+allow one tracked blocking writer per profile to reserve the requested bytes
+plus at most 1 MiB of credit, capped by the limit. Refill below 128 KiB
+on demand. Do not queue media while waiting for credit. Reclaim unused
+credit at orderly retirement. Check concurrent admission, rollback and
+reopen in the daily budget tests. Exercise the group chain, peer mailbox and
 member media fixtures and the NetworkSettings refresh and owner-change tests.
 
 The optional declared-sharer filter uses existing signed group preferences.

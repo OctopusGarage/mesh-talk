@@ -1685,6 +1685,9 @@ impl Node {
             .lock()
             .expect("file consent lock")
             .recapture()?;
+        node.assistance_activity
+            .budget
+            .open(node.storage.clone(), node.runtime_work.clone())?;
         node.manifest_scopes.recapture()?;
         node.queue_approved_incomplete_files();
         node.channel_checkpoints.begin_runtime_reopen()?;

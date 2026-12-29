@@ -286,12 +286,17 @@ impl ActivePath {
             }
             if let Some(destination) = mapped[1 - side] {
                 // Do not queue stale speech behind a congested socket.
+                let Some(node) = self.node.upgrade() else {
+                    return;
+                };
+                let Some(permit) = node.assistance_activity.budget.datagram(bytes.len()) else {
+                    continue;
+                };
                 if let Ok(sent) = sockets[1 - side].try_send_to(bytes, destination) {
-                    if let Some(node) = self.node.upgrade() {
-                        node.assistance_activity
-                            .calls
-                            .fetch_add(sent as u64, Ordering::Relaxed);
-                    }
+                    permit.sent();
+                    node.assistance_activity
+                        .calls
+                        .fetch_add(sent as u64, Ordering::Relaxed);
                     idle = now + IDLE;
                 }
             }

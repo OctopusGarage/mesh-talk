@@ -1333,7 +1333,10 @@ evidence advances delivery. See [client mailboxes](network-design-reference.md#c
 Keep group assistance permissions local to each account on each device.
 Apply a tray pause over the current permissions for one runtime. Never restore
 an earlier settings snapshot. Count successful helper sends locally without
-persisting peer activity. Keep sender-side grant and storage observations
+persisting peer activity. Reserve optional daily upload credit before sending
+across all four meters. Store only a reset boundary and aggregate charge in
+the encrypted profile. Return unused credit on clean shutdown and keep
+outstanding reservations charged after a crash. Keep sender-side grant and storage observations
 separate from recipient receipts.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.

@@ -980,3 +980,101 @@ it("keeps session uploads visible when restoring protection on an unknown networ
   expect(host.textContent).toContain("settings.assist.uploaded 50 B");
   expect(mocks.update).not.toHaveBeenCalled();
 });
+
+it("saves a daily preset independently and validates custom MiB before saving", async () => {
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const select = host.querySelector<HTMLSelectElement>(
+    "#setting-assistance-daily",
+  )!;
+  expect(select.value).toBe("0");
+  const choose = async (value: string) =>
+    act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await choose("1024");
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    {
+      assistance: expect.objectContaining({
+        daily_limit_mib: 1024,
+        receive_files: true,
+      }),
+    },
+    "assistance",
+  );
+  expect(select.value).toBe("0");
+  await choose("custom");
+  const input = host.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const change = async (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const save = Array.from(host.querySelectorAll("button")).find(
+    (b) => b.textContent === "common.save",
+  )!;
+  for (const value of ["0", "1.5", "1048577", ""]) {
+    await change(value);
+    expect(save.disabled).toBe(true);
+  }
+  await change("71");
+  await act(async () => save.click());
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { assistance: expect.objectContaining({ daily_limit_mib: 71 }) },
+    "assistance",
+  );
+});
+
+it("shows exhausted daily credit separately and grants extra only until the native reset", async () => {
+  const reset = Math.floor(Date.now() / 1000) + 1800;
+  const policy = {
+    enabled: true,
+    messages: false,
+    files: true,
+    metered_files: false,
+    receive_messages: true,
+    receive_files: true,
+    receive_calls: false,
+    daily_limit_mib: 1,
+  };
+  controller.settings!.assistance = policy;
+  mocks.status.mockResolvedValue({
+    activity: {
+      history: 7,
+      files: 0,
+      calls: 0,
+      mailbox: 0,
+      pause_until: 0,
+      daily_limit: 1048576,
+      daily_used: 1048576,
+      daily_reset: reset,
+    },
+  });
+  const renderPanel = async () =>
+    act(async () =>
+      root.render(createElement(AssistanceSettings, { controller })),
+    );
+  await renderPanel();
+  expect(host.textContent).toContain("settings.assist.uploaded 7 B");
+  expect(host.textContent).toContain("settings.assist.remaining 0 B");
+  expect(host.textContent).toContain("settings.assist.exhausted");
+  const extra = () =>
+    Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "settings.assist.extra",
+    );
+  await act(async () => extra()!.click());
+  const assistance = { ...policy, daily_extra_until: reset };
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    { assistance },
+    "assistance",
+  );
+  controller.settings!.assistance = assistance;
+  await renderPanel();
+  expect(extra()).toBeUndefined();
+  expect(host.textContent).toContain("settings.assist.added");
+});

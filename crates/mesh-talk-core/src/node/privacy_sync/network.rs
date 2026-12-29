@@ -1850,7 +1850,17 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         } else {
             return Default::default();
         };
-        mesh_talk_protocol::legacy_round::ExportMeter::new(counter.clone(), bytes)
+        let budget = activity.budget.clone();
+        let counter = counter.clone();
+        mesh_talk_protocol::legacy_round::ExportMeter::reserve(async move {
+            let permit = budget.reserve(bytes).await?;
+            Some(mesh_talk_protocol::legacy_round::ExportPermit::new(
+                move || {
+                    permit.sent();
+                    counter.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+                },
+            ))
+        })
     }
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();

@@ -479,11 +479,24 @@ and local mailbox totals. These count successfully sent application data,
 including retransmissions. They exclude personal traffic and transport overhead.
 They are not a carrier data meter. No per-contact ledger is kept.
 
+**Daily upload limit** defaults to Unlimited. Choose 500 MiB, 1 GiB,
+5 GiB or a whole number of MiB from 1 to 1,048,576. The four categories
+share one allowance on this device for this account. The daily display
+counts uploads while limiting is enabled, including successful retries.
+Refresh to check remaining bytes. A payload larger than the remaining
+allowance cannot be sent, even if smaller uploads still fit.
+
+The allowance resets at local midnight. You can add 500 MiB once for the
+current day. Changing the base limit, signing out or restarting preserves
+today's charged bytes. After an unexpected exit, unused reserved bytes
+may still count. A network-cost override or tray resume cannot bypass the
+limit. Increasing it leaves all other restrictions in place.
+
 While signed in and unlocked, choose **Pause Network Assistance for 1 Hour**
 from the tray. Choose **Resume Network Assistance** to end the pause early.
 Incoming help and personal sends continue. Resuming applies the latest saved
 choices, including restrictions added during the pause. Signing out or restarting
-clears the temporary pause, counters and confirmation times.
+clears the temporary pause, session counters and confirmation times.
 
 **Help other members** controls contributions from this account on this device.
 Turning it off preserves the selected options and group permissions. Your own
@@ -497,7 +510,7 @@ their saved voice preference. New voice forwarding permission defaults to off.
 - **Share cached attachments** offers Off, Automatic and Always. Automatic
   pauses on restricted or unknown networks. A temporary exception ends on
   network-cost change or sign-out. Always permits metered use across sessions
-  and never overrides a group restriction. There is no daily quota.
+  and never overrides a group restriction.
 - **Group call assistance** appears when calls are enabled. Compatibility calls
   require a standing forwarding preference. A meeting-specific permission in
   shared-route calls cannot override the device switch.

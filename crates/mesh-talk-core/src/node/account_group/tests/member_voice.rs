@@ -156,6 +156,12 @@ async fn verify_media_retirement(revoke: bool) {
         req.extend_from_slice(tag.as_ref());
         req
     };
+    if revoke {
+        nodes[0].set_network_assistance(crate::node::NetworkAssistance {
+            daily_limit_mib: 1,
+            ..Default::default()
+        });
+    }
     let b = grant(0);
     clients[1].send_to(&binding(1), b).await.unwrap();
     let a = grant(1);
@@ -194,6 +200,8 @@ async fn verify_media_retirement(revoke: bool) {
     assert_not_delivered(&clients[1], b"ungranted source").await;
     assert!(nodes[0].assistance_status().calls >= b"encrypted media".len() as u64);
     if revoke {
+        let status = nodes[0].assistance_status();
+        assert_eq!(status.daily_used, status.calls);
         nodes[0].set_network_assistance(crate::node::NetworkAssistance {
             enabled: false,
             ..Default::default()

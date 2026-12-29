@@ -115,6 +115,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   assistance: {
     "setting-mailbox-host": "settings.mailbox.host",
+    "setting-assistance-daily": "settings.assist.daily",
     "setting-assistance-enabled": "settings.assist.enabled",
     "setting-assistance-messages": "settings.assist.messages",
     "setting-assistance-files": "settings.assist.files",

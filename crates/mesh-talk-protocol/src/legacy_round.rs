@@ -11,16 +11,41 @@ use crate::session::{self, HaveError, HaveLimits, HaveSource, ReconciliationSess
 use std::collections::HashSet;
 use std::ops::Deref;
 
-/// A local counter reservation. Dropping it before a successful send charges nothing.
+/// Optional host-side admission, resolved outside the sync store lock.
+type Reservation =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<ExportPermit>> + Send>>;
 #[derive(Default)]
-pub struct ExportMeter(Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, u64)>);
-impl ExportMeter {
-    pub fn new(counter: std::sync::Arc<std::sync::atomic::AtomicU64>, bytes: u64) -> Self {
-        Self(Some((counter, bytes)))
+pub struct ExportMeter(Option<Reservation>);
+
+#[derive(Default)]
+pub struct ExportPermit(Option<Box<dyn FnOnce() + Send>>);
+impl ExportPermit {
+    pub fn new(commit: impl FnOnce() + Send + 'static) -> Self {
+        Self(Some(Box::new(commit)))
     }
     pub fn sent(self) {
-        if let Some((counter, bytes)) = self.0 {
-            counter.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        if let Some(commit) = self.0 {
+            commit();
+        }
+    }
+}
+impl ExportMeter {
+    pub fn new(counter: std::sync::Arc<std::sync::atomic::AtomicU64>, bytes: u64) -> Self {
+        Self::reserve(async move {
+            Some(ExportPermit::new(move || {
+                counter.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+            }))
+        })
+    }
+    pub fn reserve(
+        future: impl std::future::Future<Output = Option<ExportPermit>> + Send + 'static,
+    ) -> Self {
+        Self(Some(Box::pin(future)))
+    }
+    pub async fn admit(self) -> Option<ExportPermit> {
+        match self.0 {
+            None => Some(ExportPermit::default()),
+            Some(f) => f.await,
         }
     }
 }
@@ -593,7 +618,11 @@ impl SyncProgress {
             followups.push(Vec::new());
         }
         for events in followups {
-            let meter = backend.export_meter(&outgoing_view, &events);
+            let meter = backend
+                .export_meter(&outgoing_view, &events)
+                .admit()
+                .await
+                .ok_or(RoundFault::NoProgress)?;
             let followup = SyncFollowup {
                 conversation,
                 events,
@@ -895,7 +924,11 @@ where
                     .await?;
                 return Ok(conversation);
             };
-            let meter = backend.export_meter(&view, &response);
+            let meter = backend
+                .export_meter(&view, &response)
+                .admit()
+                .await
+                .ok_or(RoundFault::NoProgress)?;
             backend.validate_view(&view)?;
             channel
                 .send(&encode_frame(&SyncWire::Response(SyncResponse {
