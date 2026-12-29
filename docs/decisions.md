@@ -778,6 +778,10 @@ that need each channel identity or to event-only progress drivers.
 
 ## Share scope checks only inside a bounded database read
 
+For a bounded receipt prefix, resolve the rowid with the stored conversation
+and use it only after a live retirement check under that guard. A supplied
+header can describe the slice but cannot authorize a stored row.
+
 For account-group evidence, reuse an active scope only while the profile
 connection excludes retirement. Recheck it on the next page. For direct
 attachment offers, check both sources of group evidence on the same profile

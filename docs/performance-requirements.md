@@ -3450,6 +3450,13 @@ must add zero scope queries and zero kind statement steps. Exercise busy
 hints, uncommitted appends, rollback and retirement in
 `kind_probe_reuses_only_committed_scope_and_kind`.
 
+When classifying potential delivery receipts, resolve the retained event's
+conversation and BLOB rowid in one cached statement before checking the
+conversation lifecycle. Keep both facts within the same read guard.
+Require one lookup per prefix, no separate scope query and no full event
+decode in `participant_ciphertext_prefix_resolves_the_live_scope_and_rowid_once`.
+Keep the 64-byte limit and large-parent and attachment extent coverage.
+
 For a scalar offer recheck, retain at most one active event and conversation
 per repository. After reading the manifest, repeat the parent lookup under
 a fresh guard. The same committed version must add zero conversation and

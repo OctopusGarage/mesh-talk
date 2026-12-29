@@ -439,7 +439,7 @@ impl EventRepository {
             return Err(LogError::InvalidPageBudget);
         }
         self.database.read(|c| {
-            self.require_visible_id_on(c, &header.id)?;
+            let rowid = self.visible_event_rowid_on(c, &header.id)?;
             // The codec's fixed-int prefix is 140 bytes plus its parent IDs.
             // sqlite3_blob_read reads only this bounded slice; SQL substr would
             // first materialize the complete overflow BLOB in SQLite's VM.
@@ -448,20 +448,7 @@ impl EventRepository {
                 .checked_mul(32)
                 .and_then(|n| n.checked_add(140))
                 .ok_or(LogError::RepositoryCounterExhausted)?;
-            let rowid: Option<i64> = c
-                .query_row(
-                    "SELECT rowid FROM retained_events WHERE domain=?1 AND id=?2",
-                    params![self.domain.0.as_slice(), header.id.as_bytes().as_slice()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let body = c.blob_open(
-                "main",
-                "retained_events",
-                "body",
-                rowid.ok_or(LogError::StaleCursor)?,
-                true,
-            )?;
+            let body = c.blob_open("main", "retained_events", "body", rowid, true)?;
             let mut prefix = vec![0; length.min(header.ciphertext_bytes)];
             if body.len() == header.stored_bytes {
                 body.read_at_exact(&mut prefix, offset)?;

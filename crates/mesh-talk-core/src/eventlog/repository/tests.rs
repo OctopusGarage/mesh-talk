@@ -287,6 +287,58 @@ fn event_conversation_reuses_only_a_committed_active_event() {
 }
 
 #[test]
+fn participant_ciphertext_prefix_resolves_the_live_scope_and_rowid_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let message = event(
+        &DeviceIdentity::generate(),
+        1,
+        vec![],
+        1,
+        EventKind::Message,
+    );
+    repository.append(&message).unwrap();
+    let mut header = repository.header(&message.id).unwrap().unwrap();
+    let lookups = || {
+        repository
+            .database
+            .read(|c| {
+                Ok(c.prepare_cached(
+                    "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+                )?
+                .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = take_event_conversation_queries(&repository);
+    let _ = lookups();
+    let bodies = repository.body_read_counts();
+    for _ in 0..8 {
+        assert_eq!(
+            repository.ciphertext_prefix(&header, 40).unwrap(),
+            message.ciphertext[..40]
+        );
+    }
+    assert_eq!(lookups(), 8);
+    assert_eq!(take_event_conversation_queries(&repository), 0);
+    assert_eq!(repository.body_read_counts(), bodies);
+
+    repository
+        .begin_retirement(&message.conversation_id)
+        .unwrap();
+    header.conversation = ConversationId::new([2; 32]);
+    assert!(matches!(
+        repository.ciphertext_prefix(&header, 40),
+        Err(LogError::ConversationRetiring)
+    ));
+    header.id = EventId::new([9; 32]);
+    assert!(matches!(
+        repository.ciphertext_prefix(&header, 40),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
 fn retained_prefix_reuses_active_scope_only_within_one_read() {
     use std::sync::atomic::Ordering;
     let dir = tempfile::tempdir().unwrap();

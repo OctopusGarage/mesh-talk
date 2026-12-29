@@ -214,12 +214,31 @@ impl EventRepository {
             .optional()?;
         nonnegative(revision.unwrap_or(0))
     }
-    pub(super) fn require_visible_id_on(
+    /// Resolve the BLOB location and its actual scope in the same seek.
+    /// A caller's header cannot establish visibility. The rowid is usable
+    /// only on this connection before releasing the read guard.
+    pub(super) fn visible_event_rowid_on(
         &self,
         c: &Connection,
         id: &EventId,
-    ) -> Result<(), LogError> {
-        self.visible_id_present_on(c, id).map(|_| ())
+    ) -> Result<i64, LogError> {
+        let (scope, rowid): (Vec<u8>, i64) = c
+            .prepare_cached(
+                "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+            )?
+            .query_row(
+                params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(LogError::StaleCursor)?;
+        let conversation = ConversationId::new(
+            scope
+                .try_into()
+                .map_err(|_| corrupt("invalid event scope"))?,
+        );
+        self.require_active_on(c, &conversation)?;
+        Ok(rowid)
     }
 
     pub(super) fn visible_id_present_on(
