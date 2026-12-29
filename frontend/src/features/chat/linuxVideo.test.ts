@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import * as deadlines from "@/lib/recoveryRefresh";
 import { linuxVideo } from "./linuxVideo";
+import * as segments from "./linuxVideoSegments";
 import { describeVideo, videoInput, videoSegments } from "./linuxVideoSegments";
 
 const { readVideoRange } = vi.hoisted(() => ({ readVideoRange: vi.fn() }));
@@ -58,16 +60,16 @@ class FakeSource extends EventTarget {
     super();
     FakeSource.current = this;
   }
-  addSourceBuffer = vi.fn(() => {
+  addSourceBuffer = vi.fn((): { buffered: Partial<TimeRanges> } => {
     throw Error("Unsupported codec");
   });
 }
-function start() {
+function start(progress: () => Promise<number> = async () => 0) {
   vi.stubGlobal("MediaSource", FakeSource);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reader");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const failed = vi.fn();
-  const reader = linuxVideo("reader", clip.length, failed);
+  const reader = linuxVideo("reader", clip.length, failed, progress);
   const source = FakeSource.current;
   source.dispatchEvent(new Event("sourceopen"));
   return { reader, failed, source };
@@ -110,4 +112,221 @@ it("drops a pending range on release without loading another chunk", async () =>
   expect(readVideoRange).toHaveBeenCalledOnce();
   expect(source.addSourceBuffer).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
+});
+
+it("discards a late range failure and continues at the newest seek on the same reader", async () => {
+  serve();
+  const starts: number[] = [];
+  let rejectRead!: (reason: Error) => void;
+  const pending = new Promise<never>((_, reject) => {
+    rejectRead = reject;
+  });
+  vi.spyOn(segments, "videoSegments").mockImplementation(
+    async function* (_, start) {
+      starts.push(start);
+      if (start === 0) await pending;
+      yield [new Uint8Array([start])];
+    },
+  );
+  const target = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: vi.fn(),
+  });
+  const { reader, source, failed } = start();
+  source.addSourceBuffer.mockReturnValue(target);
+  try {
+    await vi.waitFor(() => expect(starts).toEqual([0]));
+    for (const currentTime of [83, 15, 106])
+      reader.advance({ currentTime, paused: false } as HTMLVideoElement, true);
+    rejectRead(new segments.RangeUnavailable());
+    await vi.waitFor(() => expect(starts).toEqual([0, 106]));
+    expect(target.appendBuffer).toHaveBeenCalledWith(new Uint8Array([106]));
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
+
+it("resumes a failed range at the first unread byte while the seek still has demand", async () => {
+  serve();
+  readVideoRange
+    .mockResolvedValueOnce(Uint8Array.from(clip.subarray(0, 64)).buffer)
+    .mockRejectedValueOnce(Error("busy"));
+  const retry = vi.fn().mockResolvedValueOnce(true);
+  const owner = { retry };
+  const input = videoInput(
+    "reader",
+    clip.length,
+    new AbortController().signal,
+    () => owner,
+  );
+  try {
+    expect((await describeVideo(input)).mime).toContain("video/webm");
+    expect(retry).toHaveBeenCalledOnce();
+    expect(readVideoRange.mock.calls[1][1]).toBe(64);
+    expect(readVideoRange.mock.calls[2]).toEqual(readVideoRange.mock.calls[1]);
+  } finally {
+    input.dispose();
+  }
+});
+
+it.each([false, true])(
+  "rejects a superseded worker before rereading (during progress check=%s)",
+  async (duringCheck) => {
+    const old = { retry: vi.fn() };
+    const latest = { retry: vi.fn() };
+    let owner = old;
+    old.retry.mockImplementationOnce(async () => {
+      owner = latest;
+      return true;
+    });
+    readVideoRange.mockImplementationOnce(async () => {
+      if (!duringCheck) owner = latest;
+      throw Error("late prefetch");
+    });
+    const input = videoInput(
+      "reader",
+      clip.length,
+      new AbortController().signal,
+      () => owner,
+    );
+    try {
+      await expect(describeVideo(input)).rejects.toBeInstanceOf(
+        segments.RangeUnavailable,
+      );
+      expect(old.retry).toHaveBeenCalledTimes(duringCheck ? 1 : 0);
+      expect(latest.retry).not.toHaveBeenCalled();
+      expect(readVideoRange).toHaveBeenCalledOnce();
+    } finally {
+      input.dispose();
+    }
+  },
+);
+
+it.each([
+  { paused: true, counts: [1], allowed: 0 },
+  { paused: false, counts: [0, 0, 0], allowed: 2 },
+  { paused: false, counts: [0, 0, 4, 4], allowed: 3 },
+  {
+    paused: false,
+    counts: Array.from({ length: 13 }, (_, i) => i + 1),
+    allowed: 12,
+  },
+])(
+  "caps recovery at $allowed additional reads (paused=$paused)",
+  async ({ paused, counts, allowed }) => {
+    serve();
+    const delays: number[] = [];
+    vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
+      (ms, fire) => {
+        delays.push(ms);
+        queueMicrotask(fire);
+        return () => {};
+      },
+    );
+    let done = 0;
+    const input = vi.spyOn(segments, "videoInput");
+    const attempts: boolean[] = [];
+    vi.spyOn(segments, "videoSegments").mockImplementation(async function* () {
+      for (const count of counts) {
+        done = count;
+        attempts.push((await input.mock.calls[0][3]!()?.retry()) ?? false);
+        yield [];
+      }
+      throw new segments.RangeUnavailable();
+    });
+    const { reader, source, failed } = start(async () => done);
+    source.addSourceBuffer.mockReturnValue({
+      buffered: { length: 0 },
+    });
+    try {
+      reader.advance({ currentTime: 83, paused } as HTMLVideoElement, true);
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("route"));
+      expect(delays).toEqual(
+        Array.from({ length: allowed }, (_, i) => Math.min(500 * 2 ** i, 4000)),
+      );
+      expect(attempts).toEqual([...Array(allowed).fill(true), false]);
+      expect(failed).toHaveBeenCalledOnce();
+    } finally {
+      reader.close();
+    }
+  },
+);
+
+it("cancels a pending retry deadline when the user changes target", async () => {
+  serve();
+  const cancel = vi.fn();
+  const scheduled = vi
+    .spyOn(deadlines, "scheduleRefreshDeadline")
+    .mockReturnValue(cancel);
+  const input = vi.spyOn(segments, "videoInput");
+  const starts: number[] = [];
+  vi.spyOn(segments, "videoSegments").mockImplementation(
+    async function* (_, at) {
+      starts.push(at);
+      if (at === 83) {
+        if (!(await input.mock.calls[0][3]!()!.retry()))
+          throw new segments.RangeUnavailable();
+      }
+      yield [new Uint8Array([at])];
+    },
+  );
+  const target = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: vi.fn(),
+  });
+  const { reader, source, failed } = start();
+  source.addSourceBuffer.mockReturnValue(target);
+  try {
+    reader.advance(
+      { currentTime: 83, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(scheduled).toHaveBeenCalledOnce());
+    reader.advance(
+      { currentTime: 15, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(starts).toEqual([83, 15]));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(target.appendBuffer).toHaveBeenCalledExactlyOnceWith(
+      new Uint8Array([15]),
+    );
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
+
+it("buffers past a paused seek within one frame of a fragment boundary", async () => {
+  serve();
+  let end = 0;
+  const appended: number[] = [];
+  vi.spyOn(segments, "videoSegments").mockImplementation(async function* () {
+    for (const boundary of [7.964, 8.964, 9.964]) {
+      end = boundary;
+      appended.push(end);
+      yield [];
+    }
+  });
+  const { reader, source, failed } = start();
+  source.addSourceBuffer.mockReturnValue({
+    buffered: {
+      get length() {
+        return end ? 1 : 0;
+      },
+      start: () => 7.041,
+      end: () => end,
+    },
+  });
+  try {
+    reader.advance(
+      { currentTime: 7.936, paused: true } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(appended).toEqual([7.964, 8.964]));
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
 });

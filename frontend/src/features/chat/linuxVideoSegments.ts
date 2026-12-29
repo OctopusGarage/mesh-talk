@@ -19,24 +19,50 @@ import { chat } from "@/lib/api";
 const MiB = 1024 * 1024;
 export class RangeUnavailable extends Error {}
 
-export function videoInput(token: string, size: number, signal: AbortSignal) {
+export function videoInput(
+  token: string,
+  size: number,
+  signal: AbortSignal,
+  recovery?: () => { retry(): Promise<boolean> } | undefined,
+) {
   return new Input({
     formats: [MP4, QTFF, WEBM],
     source: new CustomSource({
       getSize: () => size,
       maxCacheSize: MiB,
       prefetchProfile: "fileSystem",
+      // No pending consumer means a speculative prefetch failed. A later
+      // packet that needs the bytes will issue its own demand read.
+      handleUnhandledError(error) {
+        if (!signal.aborted && !(error instanceof RangeUnavailable))
+          throw error;
+      },
       async read(start, end) {
+        // Prefetch can outlive the packet that started it.
+        const owner = recovery?.();
         // A malformed table must not turn a file length into an allocation.
         if (end - start > 4 * MiB) throw Error("Oversized media sample");
         const bytes = new Uint8Array(end - start);
         for (let offset = start; offset < end;) {
           signal.throwIfAborted();
-          const part = await chat
-            .readVideoRange(token, offset, Math.min(256 * 1024, end - offset))
-            .catch(() => {
-              throw new RangeUnavailable();
-            });
+          let part: ArrayBuffer;
+          try {
+            part = await chat.readVideoRange(
+              token,
+              offset,
+              Math.min(256 * 1024, end - offset),
+            );
+          } catch {
+            signal.throwIfAborted();
+            if (
+              owner &&
+              owner === recovery?.() &&
+              (await owner.retry()) &&
+              owner === recovery?.()
+            )
+              continue;
+            throw new RangeUnavailable();
+          }
           signal.throwIfAborted();
           if (!part.byteLength || part.byteLength > end - offset)
             throw new RangeUnavailable();

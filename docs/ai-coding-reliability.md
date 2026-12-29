@@ -2155,6 +2155,12 @@ at expiry and clear the previous identity's state on replacement. The
 [chat tests](../frontend/src/store/chat.test.ts) exercise staggered retries,
 return to idle and account replacement in the same runtime.
 
+Check whether a streaming request still owns its target on rejection as
+well as success. A late range error can tear down the reader serving a newer
+seek. Hold the previous read open, seek more than once, reject the read and
+verify that the same reader serves the latest target in the
+[Linux playback tests](../frontend/src/features/chat/linuxVideo.test.ts).
+
 Scope an explicit preview request and its decoded content to the same session,
 resource and uninterrupted availability. Require a new click after replacement
 or recovery. The [record preview tests](../frontend/src/features/chat/forwarding/ForwardedRecordPreview.test.ts)

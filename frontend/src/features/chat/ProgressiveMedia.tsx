@@ -6,6 +6,7 @@ import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import { isLinuxDesktop } from "@/lib/platform";
 import type { linuxVideo } from "./linuxVideo";
 import { chat } from "@/lib/api";
+import { readWithDeadline } from "@/lib/readDeadline";
 import { captureChatOwnership } from "@/store/chat";
 import { captureRuntimeOwner } from "@/store/ownership";
 
@@ -178,12 +179,25 @@ export function ProgressiveMedia({
         return;
       }
       if (bridge && videoSize) {
-        stream = bridge.linuxVideo(token, videoSize, (reason) => {
-          if (disposed || !lease.current()) return;
-          setPlaying(false);
-          setFailed(reason);
-          onPlayingRef.current?.(false);
-        });
+        stream = bridge.linuxVideo(
+          token,
+          videoSize,
+          (reason) => {
+            if (disposed || !lease.current()) return;
+            setPlaying(false);
+            setFailed(reason);
+            onPlayingRef.current?.(false);
+          },
+          async () => {
+            // The card coalesces progress notifications. On a failed seek
+            // sample this file only, without publishing into the store.
+            if (disposed || !lease.current()) return 0;
+            const [status] = await readWithDeadline(() =>
+              chat.fileStatuses([fileConv]),
+            );
+            return status?.done ?? 0;
+          },
+        );
         linux.current = stream;
       }
       setSource(stream?.url ?? url);

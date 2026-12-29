@@ -1,3 +1,4 @@
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import {
   describeVideo,
   RangeUnavailable,
@@ -5,10 +6,15 @@ import {
   videoSegments,
 } from "./linuxVideoSegments";
 
+// Audio and video fragment boundaries can differ by a few frames. WebKit
+// may still be seeking if the buffered tail barely covers a paused position.
+const FRAME_MARGIN = 0.1;
+const LEAD = 6;
+
 function bufferedUntil(buffer: SourceBuffer, time: number) {
   const ranges = buffer.buffered;
   for (let i = 0; i < ranges.length; i++) {
-    if (ranges.start(i) <= time + 0.1 && ranges.end(i) > time)
+    if (ranges.start(i) <= time + FRAME_MARGIN && ranges.end(i) > time)
       return ranges.end(i);
   }
   return 0;
@@ -31,22 +37,67 @@ function update(buffer: SourceBuffer, signal: AbortSignal, change: () => void) {
   });
 }
 
+// Share one allowance across the parser reads for this seek. A moving
+// download is a hint to ask again, never evidence that a range is playable.
+function seekRecovery(position: number, progress: () => Promise<number>) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let done: number | undefined;
+  let attempts = 0;
+  let stalled = 0;
+  return {
+    until: position + LEAD,
+    cancel: () => controller.abort(),
+    async retry() {
+      if (attempts >= 12) return false;
+      const delay = Math.min(500 * 2 ** attempts++, 4000);
+      const latest = await progress().catch(() => 0);
+      if (done === undefined || latest <= done) {
+        if (stalled >= 2) return false;
+        stalled++;
+      }
+      done = Math.max(done ?? 0, latest);
+      if (signal.aborted) return false;
+      // Give the competing download time to drain its send queue.
+      return new Promise<boolean>((resolve) => {
+        const stop = scheduleRefreshDeadline(delay, () => {
+          signal.removeEventListener("abort", cancel);
+          resolve(true);
+        });
+        function cancel() {
+          stop();
+          resolve(false);
+        }
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    },
+  };
+}
+
 // Each reader owns one serial append loop. Playback events wake the loop.
 // A seek outside buffered media supersedes pending packets.
 export function linuxVideo(
   token: string,
   size: number,
   failed: (reason: "manual" | "route") => void,
+  progress: () => Promise<number>,
 ) {
   const source = new MediaSource();
   const controller = new AbortController();
   const { signal } = controller;
-  const input = videoInput(token, size, signal);
   const url = URL.createObjectURL(source);
   let seek: number | undefined = 0;
   let buffer: SourceBuffer | undefined;
   let position = 0;
   let playing = false;
+  let recovery: ReturnType<typeof seekRecovery> | undefined;
+  const input = videoInput(token, size, signal, () =>
+    seek === undefined ? recovery : undefined,
+  );
+  function endRecovery() {
+    recovery?.cancel();
+    recovery = undefined;
+  }
   let wake: (() => void) | undefined;
   async function pump() {
     const info = await describeVideo(input);
@@ -71,7 +122,8 @@ export function linuxVideo(
           );
         }
         const end = bufferedUntil(target, position);
-        if (!segments || (end && (!playing || end - position > 6))) {
+        if (end - position > LEAD) endRecovery();
+        if (!segments || end - position > (playing ? LEAD : FRAME_MARGIN)) {
           if (seek === undefined && !signal.aborted)
             await new Promise<void>((resolve) => {
               wake = resolve;
@@ -84,9 +136,15 @@ export function linuxVideo(
         ) {
           await update(target, signal, () => target.remove(0, position - 8));
         }
-        const next = await segments.next();
-        if (signal.aborted) return;
         if (seek !== undefined) continue;
+        const next = await segments.next().catch((error: unknown) => {
+          // A superseded packet read can time out while the sender is busy.
+          // Only the current target may retire the reader.
+          if (seek !== undefined && error instanceof RangeUnavailable) return;
+          throw error;
+        });
+        if (signal.aborted) return;
+        if (!next || seek !== undefined) continue;
         if (next.done) {
           segments = undefined;
           source.endOfStream();
@@ -117,16 +175,21 @@ export function linuxVideo(
     advance(clip: HTMLVideoElement, seeking = false) {
       position = clip.currentTime;
       playing = !clip.paused;
+      if (recovery && (!playing || position >= recovery.until)) endRecovery();
       if (
         seeking &&
         (seek !== undefined || !buffer || !bufferedUntil(buffer, position))
-      )
+      ) {
+        endRecovery();
         seek = position;
+        recovery = playing ? seekRecovery(position, progress) : undefined;
+      }
       wake?.();
       wake = undefined;
     },
     close() {
       controller.abort();
+      endRecovery();
       wake?.();
       input.dispose();
       URL.revokeObjectURL(url);

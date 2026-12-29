@@ -687,6 +687,20 @@ the decoder advertises codec support. WebKitGTK 2.52.6 with GStreamer
 rejected direct `meshvideo` playback. Exercise the Linux MediaSource adapter
 with MP4 metadata at both ends, audio and video tracks, WebM, repeated seeks,
 retry and playback to the end. A save fallback alone cannot establish playback.
+At 3 Mbit/s, interrupt the sender until the buffer runs out, restore playback
+and seek forward, back, then near the end. Observe playback at each target
+without another click, reader replacement or retry prompt. Check that the
+first jump plays before the transfer finishes and verify the exported file.
+
+For one playing Linux seek outside the buffer, allow at most twelve additional
+range requests across all parser workers, including up to two without observed
+download progress. On each rejection within that allowance, sample only the
+current file through the bounded status read. A card can coalesce multiple
+progress updates. Each other attempt requires a new high-water mark in the
+received chunk count. Back off for 0.5, 1, 2 and then at most 4 seconds on
+the shared refresh scheduler. Cancel pending waits on pause, replacement,
+release, six seconds of playback or a full six-second lead. Keep the per-request
+deadline. This recovery adds no polling, idle work or reader reopens.
 
 An open reader for a signed video attachment can share one export handle
 per file across at most 16 tracked files per node. The existing export pass
@@ -700,8 +714,9 @@ new read.
 Load the adapter only for a visible Linux video reader. Each input has
 a 1 MiB source cache and rejects individual parser reads above 4 MiB.
 Limit pending encoded packets to 8 MiB and 4096 packets between output
-callbacks. These bounds exclude decoder memory. Pause after buffering the
-requested position until play. While playing, stop adding fragments above
+callbacks. These bounds exclude decoder memory. While paused, buffer the
+requested position with a 100 ms margin or reach the end of the stream.
+Exercise a paused restore less than one frame before a fragment boundary. While playing, stop adding fragments above
 six seconds of lead. Once more than sixteen seconds trail the playhead,
 trim to the previous eight seconds. Media events resume work. Closing a
 reader aborts pending appends, releases input state and revokes its URL.

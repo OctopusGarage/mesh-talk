@@ -235,6 +235,12 @@ chunk. Coalesce simultaneous hints and allow at most two automatic attempts
 before manual retry. Decoder and activation errors keep manual fallback.
 `ProgressiveMedia` owns the reader lifetime. On Linux, `linuxVideo.ts`
 owns MediaSource updates and `linuxVideoSegments.ts` adapts encoded packets.
+An unbuffered seek replaces pending packet work. Discard both the data and
+range failures of a superseded read before advancing to the latest target.
+A parser worker captures its seek before reading. Only that seek can spend
+its [bounded recovery allowance](../performance-requirements.md#outgoing-file-preparation)
+on the unread suffix. Download progress is a hint. The same reader must
+authorize every request.
 For an explicit video attachment, keep the status subscription after play
 while the same card stays mounted. Publishing a saved path must preserve
 playback and pause. Saved history alone must not open a reader.
