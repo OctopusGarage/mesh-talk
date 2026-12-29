@@ -4093,6 +4093,13 @@ when their session ends. A hidden WebView can suspend exit animation frames;
 [the call dialog regression](../frontend/src/features/chat/CallDialog.test.ts)
 checks that teardown removes its controls in the same React commit.
 
+When a media transform owns a sample clock, preserve network identity
+separately across gaps. Feed a discontinuous sequence to the real decoder
+and verify the negotiated format survives loss and playback resumes.
+The [Opus tests](../frontend/src/store/groupAudioOpus.test.ts) assert the
+mapping and the [fanout scenario](../frontend/e2e/group-voice-fanout.spec.ts)
+checks sealed packet sizes and audible output under loss.
+
 For repeated lifecycle or memory churn, distinguish cumulative input-driver waits
 from the invariant being measured. The [memory guardrail](../frontend/e2e/memory.spec.ts)
 keeps a trusted pointer round and final pointer navigation, then activates the

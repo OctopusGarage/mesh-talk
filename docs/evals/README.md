@@ -483,6 +483,26 @@ This harness does not measure WebView scheduling, microphone-to-speaker
 latency, radio use or eight physical devices. Keep [real call checks](../performance-requirements.md#distributed-group-audio),
 human listening, negotiation and old-client fallback as separate acceptance steps.
 
+### Distributed voice load
+
+From `frontend/`, run the opt-in saturation probe in isolation:
+
+```bash
+MESH_TALK_OPUS_LOAD=1 npm run e2e -- e2e/group-voice-load.spec.ts --workers=1 --reporter=html
+```
+
+Read the `voice-load` JSON attachment for each size. One headless Chromium
+process tree simulates 8, 16 or 32 speakers and every ordered receive pair.
+Each of 60 unpaced batches encodes one 20 ms frame per speaker at 16 kbps,
+seals once and verifies, opens and decodes per listener. The fixture drops
+the second protected packet every 15 frames and checks all four repairs per
+direction. Compare repeated p95 batch times and counts over 20 ms. Browser
+CPU seconds cover setup and work across the browser processes. Sampled JS
+heap excludes native codec memory. Bytes count sealed uploads before loss.
+The probe omits signaling, key distribution, transport, capture and speakers.
+It cannot establish live latency, real-world loss recovery or room capacity.
+Keep the eight-device admission limit until physical acceptance.
+
 ## Attachment transfer
 
 The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews

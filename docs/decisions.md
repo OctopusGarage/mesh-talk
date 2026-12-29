@@ -1299,7 +1299,10 @@ Keep PCMU as the default while evaluating opt-in WebCodecs Opus. A listener
 without Opus keeps the shared publication on PCMU so a site still receives
 one upstream copy. Bind the choice to the generation and preserve the existing
 [grant and media scope](network-design-reference.md#distributed-audio-codec-negotiation)
-for legacy peers.
+for legacy peers. Require separate unanimous consent to adaptive framing.
+Use packet-level parity because the WebCodecs decoder has no explicit
+previous-frame recovery operation. Keep silence suppression inside the
+trial because transmission timing can reveal activity.
 
 ## Protect shared-route audio keys beyond the lifetime of signaling
 

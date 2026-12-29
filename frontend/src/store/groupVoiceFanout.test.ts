@@ -934,6 +934,94 @@ describe("distributed Opus negotiation", () => {
     Reflect.deleteProperty(codec, "setRawCapture");
   });
 
+  it("binds adaptive selection to the publication and keeps fixed Opus for older trials", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    expect(packet("a", "want")).toMatchObject({ opus: true, adaptive: true });
+    await call.control("a", { ...capable, adaptive: true });
+    await tick();
+    const first = packet("a", "receive")!;
+    expect(first.codec).toBe("opus-adaptive");
+    expect(f.wrap.mock.calls[0][1]).toBe(
+      JSON.stringify([
+        scope.group,
+        scope.meeting,
+        first.stream,
+        "opus-adaptive",
+      ]),
+    );
+    await call.control("b", capable);
+    await tick();
+    expect(packet("a", "receive")!.codec).toBe("opus");
+    await call.control("b", { ...capable, adaptive: true });
+    await tick();
+    expect(packet("a", "receive")!.codec).toBe("opus-adaptive");
+  });
+
+  it("ignores ungranted and stale rate requests and suppresses silence before sequence assignment", async () => {
+    const configure = vi.fn();
+    const pcm = new Float32Array(960);
+    vi.stubGlobal(
+      "AudioData",
+      class {
+        constructor(public data: AudioDataInit) {}
+        close() {}
+      },
+    );
+    vi.stubGlobal(
+      "AudioEncoder",
+      class {
+        size = 60;
+        constructor(private init: AudioEncoderInit) {}
+        configure(config: AudioEncoderConfig) {
+          configure(config.bitrate);
+          this.size = config.bitrate! / 400;
+        }
+        encode({ data }: { data: AudioDataInit }) {
+          this.init.output({
+            timestamp: data.timestamp,
+            duration: 20000,
+            byteLength: this.size,
+            copyTo: vi.fn(),
+          } as unknown as EncodedAudioChunk);
+        }
+        close() {}
+      },
+    );
+    try {
+      const { call, packet } = await room();
+      call.sync(["a", "b"]);
+      await call.control("a", { ...capable, adaptive: true });
+      await tick();
+      const { stream, generation } = packet("a", "receive")!;
+      const quality = {
+        op: "quality",
+        stream,
+        generation,
+        sequence: 0,
+        rate: 16,
+      } as const;
+      for (let i = 0; i < 34; i++) {
+        capture(frame, pcm);
+        await tick(0);
+      }
+      expect(calls("send")).toHaveLength(15);
+      await call.control("b", quality);
+      await call.control("a", { ...quality, stream: "wrong" });
+      await call.control("a", { ...quality, generation: generation + 1 });
+      await call.control("a", { ...quality, sequence: 99 });
+      capture(frame, pcm);
+      expect(configure.mock.calls).toEqual([[24000]]);
+      await call.control("a", quality);
+      capture(frame, pcm.fill(0.1));
+      await tick(0);
+      expect(configure.mock.calls).toEqual([[24000], [16000]]);
+      expect(calls("send").slice(-1)[0].sequence).toBe(16);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("retires the Opus encoder and republishes PCMU after configuration fails", async () => {
     vi.stubGlobal(
       "AudioEncoder",

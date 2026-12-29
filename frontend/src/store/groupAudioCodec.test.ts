@@ -9,6 +9,7 @@ function audioNode() {
     disconnect: vi.fn(),
     stop: vi.fn(),
     start: vi.fn(),
+    playbackRate: { value: 1 },
     onended: null as (() => void) | null,
   };
 }
@@ -149,6 +150,34 @@ describe("group voice codec", () => {
     play(100);
     expect(nodes).toHaveLength(4);
     expect(nodes[3].value.start.mock.calls[0][0]).toBeCloseTo(0.56);
+    audio.close();
+  });
+
+  it("absorbs Opus jitter with bounded contiguous playout and resets after silence", async () => {
+    const audio = await openGroupAudio(stream, vi.fn());
+    const pcm = new Float32Array(960);
+    const play = (n: number, now: number) => {
+      context.currentTime = now;
+      context.createBuffer.mockReturnValueOnce({
+        getChannelData: () => new Float32Array(960),
+      });
+      audio.play("a", n, pcm);
+      const nodes = context.createBufferSource.mock.results;
+      const node = nodes[nodes.length - 1].value;
+      node.onended();
+      return {
+        start: node.start.mock.calls[0][0],
+        speed: node.playbackRate.value,
+      };
+    };
+    expect(play(0, 0)).toEqual({ start: 0.06, speed: 1 });
+    expect(play(1, 0.06).speed).toBe(0.99);
+    expect(play(2, 0.061).start).toBeCloseTo(0.08 + 0.02 / 0.99, 6);
+    const late = play(3, 0.18);
+    expect(late.start).toBeGreaterThan(0.24);
+    expect(late.start).toBeLessThanOrEqual(0.28);
+    expect(play(4, 0.181).speed).toBe(1.01);
+    expect(play(5, 0.6).start).toBeCloseTo(0.66);
     audio.close();
   });
 

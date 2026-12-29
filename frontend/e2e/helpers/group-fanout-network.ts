@@ -59,6 +59,7 @@ export class FanoutNetwork {
   impairedListener?: { publisher: string; receiver: string };
   lossReports = 0;
   uploadsAfterReport = 0;
+  impairedSizes = new Set<number>();
   counts = new Map<
     string,
     {
@@ -66,6 +67,7 @@ export class FanoutNetwork {
       crossings: number;
       deliveries: number;
       sealedBytes: number;
+      sizes: number[];
     }
   >();
   stopOffice(office: string) {
@@ -158,12 +160,15 @@ export class FanoutNetwork {
         if (!bound || bound.device !== self || bound.mode !== "publish")
           throw Error("Unknown publication");
         const root = bound.grant;
-        if (this.lossReports && this.impairedListener?.publisher === self)
+        if (this.lossReports && this.impairedListener?.publisher === self) {
           this.uploadsAfterReport++;
+          this.impairedSizes.add(args.bytes.length);
+        }
         if (!this.grants.has(root)) return;
         const counts = this.counts.get(self) ?? {
           uploads: 0,
           sealedBytes: 0,
+          sizes: [] as number[],
           crossings: 0,
           deliveries: 0,
         };
@@ -171,6 +176,7 @@ export class FanoutNetwork {
           this.counts.set(self, counts);
           counts.uploads++;
           counts.sealedBytes += args.bytes.length;
+          counts.sizes.push(args.bytes.length);
         }
         for (const [handle, b] of this.handles) {
           const g = b.grant;

@@ -3146,6 +3146,7 @@
         "frontend/src/features/chat/settings/MediaDeviceCheck.test.ts",
         "frontend/e2e/media-device-check.spec.ts",
         "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/group-voice-load.spec.ts",
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/e2e/helpers/group-fanout-room.html",
@@ -3231,7 +3232,7 @@
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
-            "name": "Select Opus for a publication only after every listener opts in. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
+            "name": "Select Opus for a publication only after every listener opts in. Require unanimous adaptive support for variable sizes, bounded repair and silence suppression. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
             "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
           },
           {

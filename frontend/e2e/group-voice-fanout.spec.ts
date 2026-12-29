@@ -113,8 +113,10 @@ test("eight group members hear all remote tracks through two offices and recover
   expect(measured.memberOpens).toBe(0);
   expect(measured.peak).toBeLessThanOrEqual(2);
   for (const c of measured.counts) {
-    const bytes = process.env.VITE_GROUP_VOICE_OPUS === "1" ? 60 : 160;
-    expect(c.sealedBytes).toBe(c.uploads * (bytes + 80));
+    const sizes =
+      process.env.VITE_GROUP_VOICE_OPUS === "1" ? [140, 160] : [240];
+    expect(c.sizes).toHaveLength(c.uploads);
+    for (const size of new Set(c.sizes)) expect(sizes).toContain(size);
     expect(c.crossings).toBe(c.uploads);
     expect(c.deliveries).toBe(7 * c.uploads);
   }
@@ -149,9 +151,46 @@ test("eight group members hear all remote tracks through two offices and recover
       ),
     )
     .toBe(true);
+  if (process.env.VITE_GROUP_VOICE_OPUS === "1") {
+    const sizes = await page.evaluate(() => [
+      ...window.fanoutFixture.impairedSizes,
+    ]);
+    expect(sizes).toEqual(expect.arrayContaining([120, 161]));
+    expect(sizes).not.toContain(240);
+    await expectAudible(8);
+  }
   await page.evaluate(() => {
     window.fanoutFixture.impairedListener = undefined;
   });
+  if (process.env.VITE_GROUP_VOICE_OPUS === "1") {
+    await member(0)
+      .getByRole("button", { name: /groupVoice.mute|^Mute/i })
+      .click();
+    await page.evaluate(() => {
+      const net = window.fanoutFixture;
+      net.counts.clear();
+      net.measure = true;
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (id) => window.fanoutFixture.counts.get(id)?.uploads ?? 0,
+          devices[1],
+        ),
+      )
+      .toBeGreaterThanOrEqual(60);
+    const [quiet, active] = await page.evaluate(([a, b]) => {
+      const net = window.fanoutFixture;
+      net.measure = false;
+      return [net.counts.get(a)?.uploads ?? 0, net.counts.get(b)?.uploads ?? 0];
+    }, devices);
+    expect(quiet).toBeGreaterThan(0);
+    expect(quiet).toBeLessThan(active / 2);
+    await member(0)
+      .getByRole("button", { name: /groupVoice.unmute|^Unmute/i })
+      .click();
+    await expectAudible(8);
+  }
   await member(7)
     .getByRole("button", { name: /groupVoice.leave|^Leave$/i })
     .click();

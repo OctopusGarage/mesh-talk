@@ -1128,6 +1128,15 @@ monitor route health while peers participate. After leave, measure closed UDP
 allocations and released capture. During an eight-device call verify all 56
 receive directions and count cross-site packets independently of listener count.
 
+The [Opus trial](network-design-reference.md#distributed-audio-codec-negotiation)
+uses existing capture and reception callbacks only. Bound codec work to four
+pending frames per direction per track and two reorder slots between arrivals.
+Keep parity within the same encrypted datagram. Bound feedback to one active
+send per subscription, one vote per listener and no independent timer.
+Release codecs, playout nodes and feedback state with their generation.
+Keep [single-host load](evals/README.md#distributed-voice-load) separate from
+real-device resource and latency acceptance.
+
 Use the existing 2.5-second meeting health check for local forwarding. Allow
 one outstanding status request per room. With no peers or consent, issue none.
 Always-allow participants query activity only while hosting local tracks.

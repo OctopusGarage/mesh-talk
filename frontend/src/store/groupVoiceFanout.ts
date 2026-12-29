@@ -1,7 +1,13 @@
 import type { VoiceRelay } from "@/lib/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { opusDecoder, opusEncoder, OPUS_BYTES } from "./groupAudioOpus";
+import {
+  opusDecoder,
+  opusEncoder,
+  publicationRate,
+  listenerRate,
+  silenceGate,
+} from "./groupAudioOpus";
 import { FRAME_SAMPLES } from "./groupAudioCodecSamples";
 import { openGroupAudio } from "./groupAudioCodec";
 import {
@@ -26,8 +32,11 @@ type Received = Scope & {
   sequence: number;
   bytes: number[];
 };
+type Codec = Extract<TrackControl, { op: "receive" }>["codec"];
 type Publication = {
-  opus: boolean;
+  opus: Codec;
+  rate?: ReturnType<typeof publicationRate>;
+  silence?: ReturnType<typeof silenceGate>;
   encoder?: ReturnType<typeof opusEncoder>;
   stream: string;
   revision: number;
@@ -40,7 +49,10 @@ type Publication = {
   born: number;
 };
 type Subscription = {
-  opus: boolean;
+  opus: Codec;
+  rate?: ReturnType<typeof listenerRate>;
+  reporting?: boolean;
+  recovered: number;
   decoder?: ReturnType<typeof opusDecoder>;
   stream: string;
   generation: number;
@@ -88,7 +100,7 @@ export async function openVoiceFanout(
     string,
     Pick<
       Extract<TrackControl, { op: "want" }>,
-      "hosts" | "receiverKey" | "opus"
+      "hosts" | "receiverKey" | "opus" | "adaptive"
     >
   >();
   const pending = new Map<string, (g: Grant | null) => void>();
@@ -212,12 +224,12 @@ export async function openVoiceFanout(
     probing = false;
   // Keep the original scope byte-for-byte for old listeners. An Opus
   // selection is bound to both the key grant and sealed audio.
-  const scopeOf = (stream: string, opus: boolean) =>
+  const scopeOf = (stream: string, opus: Codec) =>
     JSON.stringify([
       scope.group,
       scope.meeting,
       stream,
-      ...(opus ? ["opus"] : []),
+      ...(opus ? [opus] : []),
     ]);
   let encoderFailed = false;
   const pcmuOnly = new Set<string>();
@@ -275,13 +287,14 @@ export async function openVoiceFanout(
         (seq, data) => transmit(p, data, seq),
         fallback,
       );
-      p.encoder.encode(n, raw);
+      p.encoder.encode(n, raw, p.rate?.select(p.messages.keys(), now()));
     } catch {
       fallback();
     }
   }
   const codec = await openGroupAudio(mic, (frame, raw) => {
     if (!publication) return;
+    if (raw && !retiring && publication.silence?.(raw)) return;
     const n = captureSequence++;
     encode(publication, n, frame, raw);
     if (retiring) encode(retiring, n, frame, raw);
@@ -346,7 +359,26 @@ export async function openVoiceFanout(
     sub.frames++;
     if (now() - sub.window >= 3000) {
       const expected = sub.highSequence - sub.firstSequence + 1;
-      const lossy = expected > 60 && sub.frames / expected < 0.88;
+      const received = sub.frames - sub.recovered;
+      sub.recovered = 0;
+      const lossy = expected > 60 && received / expected < 0.88;
+      if (sub.rate && !sub.reporting) {
+        const rate = sub.rate(received, expected, now());
+        if (rate) {
+          sub.reporting = true;
+          void send(source, {
+            op: "quality",
+            stream: sub.stream,
+            generation: sub.generation,
+            sequence: sub.highSequence,
+            rate,
+          })
+            .catch(() => {})
+            .finally(() => {
+              sub.reporting = false;
+            });
+        }
+      }
       if (lossy) congestion();
       if (lossy && now() - (lastRepair.get(source) ?? -Infinity) > 15000) {
         lastRepair.set(source, now());
@@ -402,13 +434,16 @@ export async function openVoiceFanout(
                 play(source, sub, e.sequence, frame);
               return;
             }
-            if (frame.length !== OPUS_BYTES)
-              return fallbackReceiver(source, sub);
             const fail = () => fallbackReceiver(source, sub);
             try {
               sub.decoder ??= opusDecoder(
                 (seq, pcm) => play(source, sub, seq, pcm),
                 fail,
+                sub.rate
+                  ? () => {
+                      sub.recovered++;
+                    }
+                  : undefined,
               );
               sub.decoder.decode(e.sequence, frame);
             } catch {
@@ -513,10 +548,13 @@ export async function openVoiceFanout(
       if (!live(v)) return;
       // One bounded batch per publication. A malformed point must not prevent
       // other listeners from receiving their grants, or trigger relay failover.
-      const opus =
-        !!codec.opus &&
-        !encoderFailed &&
-        [...demand.values()].every((r) => r.opus);
+      const requests = [...demand.values()];
+      const opus: Codec =
+        codec.opus && !encoderFailed && requests.every((r) => r.opus)
+          ? requests.every((r) => r.adaptive)
+            ? "opus-adaptive"
+            : "opus"
+          : undefined;
       const prepared = await Promise.all(
         [...demand].map(async ([device, request]) => {
           try {
@@ -567,6 +605,9 @@ export async function openVoiceFanout(
         }
       p = {
         opus,
+        ...(opus === "opus-adaptive"
+          ? { rate: publicationRate(), silence: silenceGate() }
+          : {}),
         stream,
         revision: 0,
         delegates: new Set(),
@@ -643,7 +684,7 @@ export async function openVoiceFanout(
       for (const { device, wrapped } of listeners) {
         const message = {
           op: "receive" as const,
-          ...(p.opus ? { codec: "opus" as const } : {}),
+          ...(p.opus ? { codec: p.opus } : {}),
           stream: p.stream,
           generation: p.revision,
           ticket: tickets[device],
@@ -672,7 +713,9 @@ export async function openVoiceFanout(
     lastWant.set(to, now());
     void send(to, {
       op: "want",
-      ...(codec.opus && !pcmuOnly.has(to) ? { opus: true } : {}),
+      ...(codec.opus && !pcmuOnly.has(to)
+        ? { opus: true, adaptive: true }
+        : {}),
       receiverKey: receiver.publicKey,
       hosts: offered(),
       ...(retry
@@ -692,10 +735,13 @@ export async function openVoiceFanout(
         hosts: m.hosts,
         receiverKey: m.receiverKey,
         opus: m.opus,
+        adaptive: m.adaptive,
       };
       if (
         previous &&
-        (previous.receiverKey !== m.receiverKey || previous.opus !== m.opus)
+        (previous.receiverKey !== m.receiverKey ||
+          previous.opus !== m.opus ||
+          previous.adaptive !== m.adaptive)
       ) {
         // A key or codec change invalidates pending wraps and cached grants.
         version++;
@@ -780,6 +826,17 @@ export async function openVoiceFanout(
       }
       return;
     }
+    if (m.op === "quality") {
+      const grant = publication?.messages.get(from);
+      if (
+        grant &&
+        grant.stream === m.stream &&
+        grant.generation === m.generation &&
+        m.sequence < captureSequence
+      )
+        publication?.rate?.report(from, m.sequence, m.rate, now());
+      return;
+    }
     const id = m.stream + from;
     if (m.op === "allocated" || m.op === "unavailable") {
       pending.get(id)?.(m.op === "allocated" ? m : null);
@@ -854,7 +911,7 @@ export async function openVoiceFanout(
     try {
       const key = await importVoiceKey(
         receiver,
-        scopeOf(m.stream, !!m.codec),
+        scopeOf(m.stream, m.codec),
         self,
         m,
       );
@@ -871,7 +928,9 @@ export async function openVoiceFanout(
       const trial = trials.get(from);
       if (trial) retire(trial);
       trials.set(from, {
-        opus: !!m.codec,
+        opus: m.codec,
+        rate: m.codec === "opus-adaptive" ? listenerRate() : undefined,
+        recovered: 0,
         firstSequence: 0,
         highSequence: 0,
         frames: 0,

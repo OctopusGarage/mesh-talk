@@ -14,6 +14,9 @@ const MAX_LEAD = 0.14;
 interface Speaker {
   sequence: number;
   start: number;
+  end: number;
+  arrival: number;
+  jitter: number;
   queued: Map<number, AudioBufferSourceNode>;
 }
 
@@ -150,24 +153,49 @@ export async function openGroupAudio(
       let speaker = speakers.get(source);
       if (!speaker) {
         if (speakers.size >= DISTRIBUTED_CAPACITY) return;
-        speaker = { sequence, start: now + PLAYOUT_DELAY, queued: new Map() };
+        speaker = {
+          sequence,
+          start: now + PLAYOUT_DELAY,
+          end: now,
+          arrival: now,
+          jitter: 0,
+          queued: new Map(),
+        };
         speakers.set(source, speaker);
       }
       if (speaker.queued.has(sequence) || speaker.queued.size >= 9) return;
       // Signed modular distance preserves order through uint32 rollover.
       const distance = (sequence - speaker.sequence) | 0;
-      let start = speaker.start + distance * FRAME_SECONDS;
+      let start =
+        distance > 0
+          ? speaker.end + (distance - 1) * FRAME_SECONDS
+          : speaker.start + distance * FRAME_SECONDS;
+      let speed = 1;
+      if (raw && distance > 0) {
+        // Smooth arrival variation per speaker. A silence keepalive or
+        // long suspension starts a new talkspurt, not a large jitter sample.
+        const elapsed = now - speaker.arrival;
+        const variation = Math.abs(elapsed - distance * FRAME_SECONDS);
+        speaker.jitter =
+          elapsed > 0.2
+            ? 0
+            : speaker.jitter + (variation - speaker.jitter) / 16;
+        const target = PLAYOUT_DELAY + Math.min(0.04, 3 * speaker.jitter);
+        if (start < now || speaker.end < now) start = now + target;
+        // Slew the queue without overlapping or dropping voiced frames.
+        if (start - now < target - 0.008) speed = 0.99;
+        if (start - now > target + 0.008) speed = 1.01;
+      }
       if (distance <= 0 && start < now) return;
-      if (
-        distance > 0 &&
-        (start < now || speaker.start + FRAME_SECONDS < now)
-      ) {
+      if (!raw && distance > 0 && (start < now || speaker.end < now)) {
         start = now + PLAYOUT_DELAY;
       }
       if (start > now + MAX_LEAD) return;
       if (distance >= 0) {
         speaker.sequence = sequence;
         speaker.start = start;
+        speaker.end = start + FRAME_SECONDS / speed;
+        speaker.arrival = now;
       }
       const buffer = context.createBuffer(
         1,
@@ -181,6 +209,7 @@ export async function openGroupAudio(
           samples[i] = decodeMuLaw[frame[i]];
       const node = context.createBufferSource();
       node.buffer = buffer;
+      if (speed !== 1) node.playbackRate.value = speed;
       node.connect(context.destination);
       speaker.queued.set(sequence, node);
       node.onended = () => {
