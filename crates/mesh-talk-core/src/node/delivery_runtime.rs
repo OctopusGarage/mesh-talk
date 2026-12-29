@@ -5176,7 +5176,7 @@ mod diagnostic_tests {
             &node.identity.public(),
             &peer.public(),
         );
-        let pull = || node.pull_delivery_scope(&peer, dm, Some(receipts));
+        let pull = || Box::pin(node.pull_delivery_scope(&peer, dm, Some(receipts)));
         let mut permits = Vec::new();
         while let Ok(permit) = node.sessions.peer_socket(&public, true) {
             permits.push(permit);
@@ -7007,9 +7007,12 @@ mod requester_reception_tests {
                         }
                         1 => receiving.deliver_direct(&peer, conversation).await.is_ok(),
                         _ => {
-                            receiving
-                                .pull_delivery_scope(&source_proof, conversation, None)
-                                .await
+                            Box::pin(receiving.pull_delivery_scope(
+                                &source_proof,
+                                conversation,
+                                None,
+                            ))
+                            .await
                                 != Reconciliation::Deferred
                         }
                     };

@@ -253,6 +253,12 @@ struct DrainPeer {
     history_only: bool,
 }
 
+#[derive(Clone, Copy)]
+enum DrainMode<'a> {
+    Foreground,
+    Background(Option<&'a super::opaque_relay::CoveredMailbox<'a>>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DrainBatchOutcome {
     Complete,
@@ -4277,7 +4283,7 @@ impl Node {
         let Some(batch) = self.drain_batches(&po.public.user_id(), peers.len()).next() else {
             return false;
         };
-        self.drain_one_post_office_with_channel(po, peers, batch, None, false)
+        self.drain_one_post_office_with_channel(po, peers, batch, None, DrainMode::Foreground)
             .await
             == DrainBatchOutcome::Complete
     }
@@ -4288,7 +4294,7 @@ impl Node {
         peers: &[DrainPeer],
         batch: impl Iterator<Item = usize> + Send,
         mut channel: Option<SecureChannel<TcpStream>>,
-        background: bool,
+        mode: DrainMode<'_>,
     ) -> DrainBatchOutcome {
         use super::opaque_relay::{DrainBudget, DrainExpiry};
         if !self.relay_receive_allowed(&po.public) || !self.relay_retry_due(&po.public) {
@@ -4358,9 +4364,14 @@ impl Node {
                         .receive_sibling_history(channel.as_mut().unwrap(), &peer.public, &budget)
                         .await;
                 }
-                if background {
-                    self.drain_opaque_relay(channel.as_mut().unwrap(), &peer.public, &budget)
-                        .await
+                if let DrainMode::Background(covered) = mode {
+                    self.drain_opaque_relay(
+                        channel.as_mut().unwrap(),
+                        &peer.public,
+                        &budget,
+                        covered,
+                    )
+                    .await
                 } else {
                     budget.set_phase(DrainPhase::Foreground);
                     self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)

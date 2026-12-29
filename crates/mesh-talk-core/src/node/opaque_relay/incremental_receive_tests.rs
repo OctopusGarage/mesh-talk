@@ -3021,7 +3021,7 @@ async fn assert_expired_preparation(
             RelayMailbox::federated(&node.identity, remote).unwrap(),
             None,
             MailboxIntent::Duplex,
-            RoundObservation::Drain(&budget),
+            RoundObservation::Drain(&budget, None),
         )
         .await;
     drop(channel);
@@ -3053,7 +3053,7 @@ async fn assert_completed_drain_expiry(
             RelayMailbox::federated(&node.identity, remote).unwrap(),
         );
         let budget = DrainBudget::new(std::time::Duration::from_secs(5));
-        let observe = RoundObservation::Drain(&budget);
+        let observe = RoundObservation::Drain(&budget, None);
         assert_eq!(
             node.advance_incremental_mailbox(channel, &mut progress, &|| true, observe)
                 .await
@@ -3193,7 +3193,7 @@ async fn retained_prefix_exchange(retained: u64, tail: Tail) {
                 RelayMailbox::federated(&node.identity, &remote.public()).unwrap(),
                 None,
                 MailboxIntent::Duplex,
-                RoundObservation::Drain(&budget),
+                RoundObservation::Drain(&budget, None),
             )
             .await
             .unwrap();

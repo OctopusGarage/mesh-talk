@@ -14854,10 +14854,136 @@ async fn modern_relay_receive_rearms_after_disconnect_and_catches_gap_arrival() 
     modern_relay_receive_fixture(ReceiveScenario::Disconnect).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modern_relay_receive_folds_consumed_revision_and_wakes_for_next_arrival() {
+    modern_relay_receive_fixture(ReceiveScenario::CoveredRevision).await;
+}
+
 enum ReceiveScenario {
     Quiet,
     RearmGap,
     Disconnect,
+    CoveredRevision,
+}
+
+async fn receive_across_covered_revision(
+    a: &Node,
+    b: &Arc<Node>,
+    earlier: &mut mpsc::UnboundedReceiver<ReceivedDm>,
+    inbox: &mut mpsc::UnboundedReceiver<ReceivedDm>,
+    proof: &Announce,
+    mut office: crate::postoffice::IndexedPostOffice,
+) {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::postoffice::opaque::RelayMailbox;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    // Deliver these messages before the watch. Their relay copies advance
+    // only the remote cursor. A can then reply on the established session
+    // without racing two independent first messages.
+    let mailbox = RelayMailbox::new(&b.identity, &a.identity.public(), &proof.public()).unwrap();
+    let mut copies = Vec::new();
+    for text in ["baseline", "observed", "consumed before rearm"] {
+        let id = b
+            .enqueue_to_account(&a.account_id(), text.as_bytes(), None)
+            .await
+            .unwrap();
+        let event = b.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        NetworkSyncStore::ingest(
+            &mut *a.sync_store(&b.identity.public()).lock().unwrap(),
+            event.clone(),
+        )
+        .unwrap();
+        a.emit_new_messages(event.conversation_id);
+        assert_eq!(earlier.try_recv().unwrap().message_id, Some(id));
+        assert!(b.log.lock().unwrap().has(&event.id).unwrap());
+        let copy = mailbox.wrap(&event).unwrap();
+        b.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .remember(mailbox.id(), &[(copy.id, event.id)]);
+        copies.push(copy);
+    }
+    // Establish first_seen before OBSERVE so both changes are revision-only.
+    office.ingest(copies.remove(0)).unwrap();
+    let (trace, mut phases) = mpsc::unbounded_channel();
+    let covered = Arc::new(AtomicUsize::new(0));
+    *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let covered = covered.clone();
+        let office = office.clone();
+        let rearms = AtomicUsize::new(0);
+        let deltas = AtomicUsize::new(0);
+        move |_, phase| match phase.as_str() {
+            "mailbox_watch_rearming" if rearms.fetch_add(1, Ordering::SeqCst) == 0 => {
+                // N arrives after the baseline drain and before its WAIT.
+                office.clone().ingest(copies[0].clone()).unwrap();
+            }
+            "watch_delta selected=1 total=1" => {
+                if deltas.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // WAIT saw N. Append N+1 before the first MTOM1 request.
+                    office.clone().ingest(copies[1].clone()).unwrap();
+                }
+                trace.send("delta").unwrap();
+            }
+            "mailbox_watch_covered" => {
+                covered.fetch_add(1, Ordering::SeqCst);
+            }
+            "mailbox_watch_armed" => trace.send("armed").unwrap(),
+            _ => {}
+        }
+    }));
+    let worker = tokio::spawn(b.clone().run_post_office_drains());
+    tokio::time::timeout(Duration::from_secs(8), async {
+        for expected in ["armed", "delta", "armed"] {
+            assert_eq!(phases.recv().await, Some(expected));
+        }
+    })
+    .await
+    .expect("the completed delta must cover the arrival during receive");
+    let page = office.mailbox_delta_page(&mailbox.id(), None, 8).unwrap();
+    assert!(page.complete);
+    assert_eq!(page.ids.len(), 3);
+    let key = bincode::serialize(&(
+        proof.public(),
+        a.identity.public(),
+        mailbox.id(),
+        Option::<ConversationId>::None,
+    ))
+    .unwrap();
+    assert_eq!(
+        b.mailbox_receive_cursor_for_test(&key, mailbox.id()),
+        Some(page.cursor.after)
+    );
+    // Cross the one-second pacing window. Counting only delivered messages
+    // would miss a second, empty exchange of the same prefix.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1500), phases.recv())
+            .await
+            .is_err(),
+        "the consumed revision must not trigger another drain"
+    );
+    assert_eq!(covered.load(Ordering::SeqCst), 1);
+    let id = a
+        .enqueue_to_account(&b.account_id(), b"next arrival", None)
+        .await
+        .unwrap();
+    let event = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+        .event
+        .clone();
+    office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(phases.recv().await, Some("delta"));
+        inbox.recv().await.unwrap()
+    })
+    .await
+    .expect("the next revision must wake receive without a repair poll");
+    assert_eq!(message.message_id, Some(id));
+    assert_eq!(message.text.as_slice(), b"next arrival");
+    worker.abort();
+    let _ = worker.await;
 }
 
 async fn modern_relay_receive_fixture(scenario: ReceiveScenario) {
@@ -14876,7 +15002,7 @@ async fn modern_relay_receive_fixture(scenario: ReceiveScenario) {
     let bob_account = Account::generate();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", 9);
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
-    let (a, _) = node(ad.path(), alice, aa, &bp);
+    let (a, mut earlier) = node(ad.path(), alice, aa, &bp);
     let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
     let mut verified = vec![ap.user_id.clone()];
     if !rearm_gap {
@@ -14943,6 +15069,20 @@ async fn modern_relay_receive_fixture(scenario: ReceiveScenario) {
             .lock()
             .unwrap()
             .update(&proof, ip.parse().unwrap(), &b.user_id());
+    }
+    if matches!(scenario, ReceiveScenario::CoveredRevision) {
+        Box::pin(receive_across_covered_revision(
+            &a,
+            &b,
+            &mut earlier,
+            &mut inbox,
+            &proof,
+            office,
+        ))
+        .await;
+        server.abort();
+        let _ = server.await;
+        return;
     }
     let gap_event = if rearm_gap {
         let id = a

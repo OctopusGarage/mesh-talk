@@ -1385,7 +1385,12 @@ denied and keep cancellation and connection replacement in the watch tests.
 For change-driven receive, subscribe before observing the predicate and retain
 that observation until all captured work is handled. A notification invalidates
 quietness; it must not cancel valid unrelated work or acknowledge delivery. Keep
-one coalesced follow-up for changes during a drain. Observation tokens may outlive
+one coalesced follow-up for changes during a drain. Only a fully processed
+prefix of the same source and remote incarnation may absorb a notification.
+Never substitute a fresh snapshot taken after the last processed page.
+Exercise both an arrival inside that page and another beyond its cutoff in
+`modern_relay_receive_folds_consumed_revision_and_wakes_for_next_arrival`.
+Observation tokens may outlive
 a connection: do not hold an idle socket across many individually bounded steps
 whose aggregate exceeds its between-request deadline. After a lost wait, reset
 the subset and recheck coverage before rearming on the old predicate.

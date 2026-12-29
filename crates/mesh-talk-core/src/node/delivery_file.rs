@@ -1555,14 +1555,22 @@ impl Node {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn private_file_history_continuation_rechecks_consent_after_yield_before_io() {
-    assert_private_file_history_continuation(false).await;
-    assert_private_file_history_continuation(true).await;
+enum HistoryRefusal {
+    ColdAtYield,
+    CachedAtYield,
+    CachedAtReply,
 }
 
 #[cfg(test)]
-async fn assert_private_file_history_continuation(cached: bool) {
+#[tokio::test]
+async fn private_file_history_continuation_rechecks_consent_after_yield_before_io() {
+    assert_private_file_history_continuation(HistoryRefusal::ColdAtYield).await;
+    assert_private_file_history_continuation(HistoryRefusal::CachedAtYield).await;
+    assert_private_file_history_continuation(HistoryRefusal::CachedAtReply).await;
+}
+
+#[cfg(test)]
+async fn assert_private_file_history_continuation(refusal: HistoryRefusal) {
     use crate::discovery::Announce;
     use crate::identity::{account::Account, device::DeviceIdentity};
     use crate::node::opaque_relay::OpaqueMailboxProgress;
@@ -1633,6 +1641,7 @@ async fn assert_private_file_history_continuation(cached: bool) {
         .privacy_sync_dial(relay.addr, &relay.public)
         .await
         .unwrap();
+    let cached = !matches!(refusal, HistoryRefusal::ColdAtYield);
     if cached {
         // Publish through a different intent so only the wrapper identities
         // and remote bytes, never the dispatch cursor, can be reused.
@@ -1688,12 +1697,13 @@ async fn assert_private_file_history_continuation(cached: bool) {
         .await
         .unwrap();
     assert_eq!(transfer.opaque.as_ref().unwrap().uploaded().len(), 2);
-    // Admission and both sides of HAVE. A new upload also checks before wrapping.
-    assert_eq!(reads() - before, if cached { 3 } else { 4 });
+    // A known single wrapper needs only the two checks around HAVE.
+    // A new upload also checks before selecting the row and wrapping it.
+    assert_eq!(reads() - before, if cached { 2 } else { 4 });
     let held = || office.mailbox_delta_page(&mailbox, None, 64).unwrap().ids;
     let previous = held();
     let before = reads();
-    if cached {
+    if matches!(refusal, HistoryRefusal::CachedAtReply) {
         let source = node.clone();
         transfer
             .channel
@@ -1719,10 +1729,17 @@ async fn assert_private_file_history_continuation(cached: bool) {
         ));
         assert_eq!(
             reads() - before,
-            3,
+            2,
             "refusal at the reply must abort before progress"
         );
     } else {
+        transfer
+            .channel
+            .as_mut()
+            .unwrap()
+            .set_test_frame_observer(std::sync::Arc::new(|sent, _| {
+                assert!(!sent, "refusal at the yield must prevent any request");
+            }));
         let turn = node.advance_relay_file_transfer(&mut transfer);
         tokio::pin!(turn);
         assert!(futures_util::poll!(&mut turn).is_pending());

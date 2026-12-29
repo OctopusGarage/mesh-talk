@@ -281,8 +281,10 @@ An active mailbox can change again during a successful incremental pass.
 Each new revision can require fresh checks of up to eight attachment offers.
 Keep those checks at dispatch. Coalesce rapid changes for the same peers
 and unchanged local source in the [receive owner](network-design-reference.md#event-driven-participant-mailbox-receive).
-Retain the original observation so an arrival during the pass still wakes
-the receiver.
+Use the original observation until a completed incremental receive proves
+that the same mailbox has already been consumed through a later revision.
+Only that prefix may advance the next wait. A fresh observation after
+receiving would hide arrivals between the final page and rearming.
 
 When every group candidate is already covered by both device keys in the
 current DM selection, only the need for projection repair matters to

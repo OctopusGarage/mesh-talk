@@ -1083,6 +1083,26 @@ struct DensePage {
 }
 
 impl State {
+    // Only the final receive cursor of this completed pass can close a
+    // watch gap. A pending retry may still need the original notification.
+    fn covered_delta(&self) -> Option<&MailboxCursor> {
+        let receipt = &self.receipt;
+        let cursor = receipt.cursor.as_ref()?;
+        (matches!(self.retained_origin, RetainedOrigin::Delta)
+            && self.remote_done
+            && self.page.is_none()
+            && self.incoming.is_empty()
+            && cursor.window.is_none()
+            && self.remote_floor == Some((cursor.after, cursor.revision))
+            && self.remote.as_ref() == Some(&RemoteBinding::from(cursor))
+            && receipt.pending.is_empty()
+            && receipt.repair.is_none()
+            && !receipt.session_only
+            && matches!(receipt.session_rechecks, SessionRechecks::None)
+            && self.saved.as_ref() == Some(receipt))
+        .then_some(cursor)
+    }
+
     fn retry_selection_size(&self) -> usize {
         let remaining = self.history_ids.len();
         if remaining == 0 {
@@ -3308,7 +3328,7 @@ impl Node {
             let claim = self.advance_retained_mailbox_prefix(p)?;
             observe.check_preparation(prefix_deadline)?;
             let advanced = before - state(p).incoming.len();
-            if let RoundObservation::Drain(budget) = observe
+            if let RoundObservation::Drain(budget, _) = observe
                 && advanced != 0
             {
                 budget.admitted();
@@ -3327,7 +3347,7 @@ impl Node {
                     observe,
                 )
                 .await?;
-                if let RoundObservation::Drain(budget) = observe
+                if let RoundObservation::Drain(budget, _) = observe
                     && !p.deferred_events.contains(&id)
                 {
                     budget.admitted();
@@ -3464,6 +3484,14 @@ impl Node {
                 });
             }
             self.save_mailbox_receipt(p)?;
+            if let RoundObservation::Drain(_, Some(covered)) = observe
+                && p.conversation.is_none()
+                && p.deferred_events.is_empty()
+                && self.incremental_receive_allowed(p)
+                && let Some(cursor) = state(p).covered_delta()
+            {
+                covered(cursor);
+            }
             #[cfg(test)]
             expire_preparation_for_test(DrainPhase::Receipt).await;
         }
@@ -3516,6 +3544,25 @@ impl Node {
             state_mut(p).history_done = true;
             return Ok(());
         };
+        // An already selected single wrapper goes straight to live admission
+        // around HAVE. Only inspect immutable in-memory shape before that
+        // check. Unknown or segmented wrappers still need normal admission.
+        if p.private_file_history_continuation()
+            && state(p).priority_target.is_none()
+            && state(p).early_upload.is_none()
+            && let Some((inner, Some(outer))) = state(p).history_ids.front().copied()
+        {
+            let shape = self.history_wrapper_shape(p.mailbox.id(), inner, outer);
+            if shape != WrapperShape::Single && !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            let result = self
+                .dispatch_known_history_row(channel, p, inner, outer, shape, current)
+                .await?;
+            self.finish_history_row(p, inner, result);
+            self.finish_history_page_if_empty(p);
+            return Ok(());
+        }
         if !self.upload_permitted(p, current) {
             // A refused continuation must abort its transfer, never settle a
             // partial selection or let a second read hide the first failure.
@@ -3902,6 +3949,11 @@ impl Node {
                 self.finish_history_row(p, inner, outer);
             }
         }
+        self.finish_history_page_if_empty(p);
+        Ok(())
+    }
+
+    fn finish_history_page_if_empty(&self, p: &mut OpaqueMailboxProgress) {
         if state(p).history_ids.is_empty() {
             self.remember_history_page(p);
             let after = state(p).history_after;
@@ -3938,8 +3990,8 @@ impl Node {
             }
             state_mut(p).history_done = complete;
         }
-        Ok(())
     }
+
     /// A prepared profile identifies the work, never its eligibility. Reuse the
     /// current selection and wrapper transport without acknowledging DM ranks.
     async fn try_publish_contact_profile<
@@ -4184,43 +4236,49 @@ impl Node {
         known: Option<EventId>,
         current: &F,
     ) -> Result<Option<EventId>, session::SessionError> {
-        let outer = if let Some(outer) = known
-            && self
-                .probe_history_wrapper(channel, p, inner, outer, current)
-                .await?
-        {
-            Some(outer)
-        } else {
-            self.upload_history_event(channel, p, inner, current)
-                .await?
+        let Some(outer) = known else {
+            return self.upload_history_event(channel, p, inner, current).await;
         };
-        Ok(outer)
+        let shape = self.history_wrapper_shape(p.mailbox.id(), inner, outer);
+        self.dispatch_known_history_row(channel, p, inner, outer, shape, current)
+            .await
     }
 
-    // Only immutable envelope shape is reusable. A segmented head alone
-    // proves nothing about its tail. Probe both on the current relay.
-    async fn probe_history_wrapper<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+    fn history_wrapper_shape(
         &self,
-        channel: &mut crate::transport::SecureChannel<IO>,
-        p: &mut OpaqueMailboxProgress,
+        mailbox: ConversationId,
         inner: EventId,
         outer: EventId,
-        current: &F,
-    ) -> Result<bool, session::SessionError> {
-        let mailbox = p.mailbox.id();
-        let shape = self
-            .opaque_upload_cache
+    ) -> WrapperShape {
+        self.opaque_upload_cache
             .lock()
             .expect("upload cache")
             .history_wrappers
             .pairs
             .get(&(mailbox, inner))
             .filter(|pair| pair.outer == outer)
-            .map_or(WrapperShape::Unknown, |pair| pair.shape);
+            .map_or(WrapperShape::Unknown, |pair| pair.shape)
+    }
+
+    // Only immutable envelope shape is reusable. A segmented head alone
+    // proves nothing about its tail. Probe both on the current relay.
+    async fn dispatch_known_history_row<
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    >(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        outer: EventId,
+        shape: WrapperShape,
+        current: &F,
+    ) -> Result<Option<EventId>, session::SessionError> {
+        let mailbox = p.mailbox.id();
         match shape {
             WrapperShape::Unknown => {
                 if self.segmented_history(inner)? {
-                    return Ok(false);
+                    return self.upload_history_event(channel, p, inner, current).await;
                 }
                 self.remember_wrapper_shape(mailbox, inner, outer, WrapperShape::Single);
             }
@@ -4230,7 +4288,7 @@ impl Node {
                 // upload would restart the pair and repeat earlier probes.
                 self.dispatch_history_segments(channel, p, inner, [tail, outer], None, current)
                     .await?;
-                return Ok(true);
+                return Ok(Some(outer));
             }
         }
         if let Some(budget) = &p.control_history {
@@ -4241,8 +4299,9 @@ impl Node {
         self.validate_history_probe(p, current)?;
         if !held {
             self.observe_publication_miss(p, outer);
+            return self.upload_history_event(channel, p, inner, current).await;
         }
-        Ok(held)
+        Ok(Some(outer))
     }
     fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
         Ok(self

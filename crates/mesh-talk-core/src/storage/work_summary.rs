@@ -590,6 +590,7 @@ impl fmt::Display for Summary {
             (Activity::WatchDelta, "delta"),
             (Activity::WatchPaced, "watch_paced"),
             (Activity::WatchCovered, "watch_covered"),
+            (Activity::WatchConsumed, "watch_consumed"),
             (Activity::WatchRevision, "watch_revision"),
             (Activity::WatchRepeat, "watch_repeat"),
             (Activity::WatchFirstSeen, "watch_first_seen"),
@@ -1304,6 +1305,7 @@ pub(crate) enum Activity {
     WatchDelta,
     WatchPaced,
     WatchCovered,
+    WatchConsumed,
     WatchRevision,
     WatchRepeat,
     WatchFirstSeen,
@@ -2116,6 +2118,7 @@ mod tests {
         w.record_activity(Activity::WatchPaced, 1);
         w.record_activity(Activity::WatchCovered, 5);
         w.record_activity(Activity::WatchCovered, 1);
+        w.record_activity(Activity::WatchConsumed, 2);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("drain_source_wake=1 drain_dirty=2 drain_watch_changed=6"));
         for label in [
@@ -2129,6 +2132,7 @@ mod tests {
             assert!(text.contains(&format!("drain_watch_{label}=1")));
         }
         assert!(text.contains("drain_delta=4 drain_watch_paced=1 drain_watch_covered=6"));
+        assert!(text.contains("drain_watch_consumed=2"));
         assert!(text.contains("drains=0 drain_failed=0"));
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(!quiet.contains("drain_watch_") && !quiet.contains("drain_delta="));

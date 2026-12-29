@@ -3501,7 +3501,7 @@ receive cursor nor acknowledges custody or delivery. Existing `MTOM1` exchanges
 still validate and ingest every event.
 
 The receiver observes before draining all captured peers, then waits with that
-observation. Arrivals during the drain therefore retain a follow-up. The relay
+observation. Unprocessed arrivals during the drain retain a follow-up. The relay
 subscribes before comparing its committed predicate, filters unrelated wakes,
 and holds no database guard or watch borrow while waiting. A quiet wait expires
 after five minutes for bounded reconciliation. EOF and cancellation retire the
@@ -3551,6 +3551,17 @@ owns the wait, releases its socket first and keeps the observed tokens.
 The next pass still checks both applicable mailboxes for each selected
 peer, including current consent. Arrivals after the snapshot remain
 visible to the next watch. Never delay past the full repair deadline.
+
+During a changed-peer pass, the final fully consumed MTOM1 cursor may
+already include a revision newer than the triggering WAIT. Advance only
+the matching MTOW1 revision on the same store, mailbox, destructive epoch
+and eligibility floor. Require a normal resumed delta with an exact final
+cursor and saved receipt, no deferred or session-only work, and no pending
+retry or repair. Discard all advances on interruption. Apply them only
+after the entire pass succeeds under the original local source fence and
+before the original repair deadline. Initial coverage, disconnect recovery
+and legacy receive keep the original predicate. Never observe again to
+bridge this gap. An append beyond the consumed page must still wake WAIT.
 
 Each pass captures its starting offset once and visits at most eight scopes per
 connection batch. The last batch stops at the captured count. Record the next

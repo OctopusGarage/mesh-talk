@@ -3,7 +3,7 @@ use super::*;
 use crate::node::work_observation::reason as work;
 use crate::storage::work_summary::{self, WatchChange};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
-use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
+use mesh_talk_protocol::mailbox::{RelayMailbox, rpc::MailboxCursor, watch::MailboxWatchToken};
 
 type Watch = (SecureChannel<TcpStream>, Box<Observation>);
 const WATCH_REPAIR: Duration = Duration::from_secs(300);
@@ -87,6 +87,27 @@ impl Observation {
     fn changed_peers(&self, source: u64, now: tokio::time::Instant) -> Option<u64> {
         self.changed
             .filter(|_| self.source == source && now < self.repair_at)
+    }
+
+    // MTOM1 and MTOW1 read the same store revision. Only an already
+    // consumed revision can replace WAIT's predicate. Never sample the
+    // relay after draining: that could hide an arrival in the rearm gap.
+    fn covered_revision(&self, cursor: &MailboxCursor) -> Option<(usize, i64)> {
+        let index = self
+            .tokens
+            .binary_search_by(|t| {
+                t.conversation
+                    .as_bytes()
+                    .cmp(cursor.conversation.as_bytes())
+            })
+            .ok()?;
+        let token = &self.tokens[index];
+        (cursor.window.is_none()
+            && cursor.store_uuid == token.store_uuid
+            && cursor.epoch == token.epoch
+            && cursor.first_seen == token.first_seen
+            && cursor.revision > token.revision)
+            .then_some((index, cursor.revision))
     }
 }
 
@@ -342,13 +363,22 @@ impl Node {
                 crate::storage::work_summary::Activity::WatchDelta,
             );
         }
+        // One pass visits each unique scope once (at most 64). Keep only
+        // advances and drop them with the attempt on any interruption.
+        let advances = std::sync::Mutex::new(Vec::new());
+        let report = |cursor: &MailboxCursor| {
+            if let Some(update) = observed.as_ref().and_then(|s| s.covered_revision(cursor)) {
+                advances.lock().expect("watch advances").push(update);
+            }
+        };
+        let mode = DrainMode::Background(changed.is_some().then_some(&report));
         for batch in self.drain_batches(&po.public.user_id(), peers.len()) {
             let mut batch = selected_turns(batch, peers.len(), changed).peekable();
             if batch.peek().is_none() {
                 continue;
             }
             if let Some(reason) = self
-                .drain_one_post_office_with_channel(&po, &peers, batch, legacy_channel.take(), true)
+                .drain_one_post_office_with_channel(&po, &peers, batch, legacy_channel.take(), mode)
                 .await
                 .watch_interruption()
             {
@@ -364,10 +394,31 @@ impl Node {
         let mut watch = None;
         let mut fallback_completed = None;
         if let Some(mut state) = observed {
+            let advances = advances.into_inner().expect("watch advances");
             if changed.is_none() {
                 state.source = source;
                 state.changed = None;
                 state.repair_at = tokio::time::Instant::now() + WATCH_REPAIR;
+            } else if !advances.is_empty()
+                && tokio::time::Instant::now() < state.repair_at
+                && self
+                    .storage
+                    .database()
+                    .with_source_epoch(source, || {
+                        for &(index, revision) in &advances {
+                            state.tokens[index].revision = revision;
+                        }
+                    })
+                    .is_some()
+            {
+                work_summary::activity_count(
+                    work_summary::Activity::WatchConsumed,
+                    advances.len() as u64,
+                );
+                #[cfg(test)]
+                for _ in &advances {
+                    self.trace_account_client(&po.public, || "mailbox_watch_covered".into());
+                }
             }
             #[cfg(test)]
             self.trace_account_client(&po.public, || "mailbox_watch_rearming".into());
@@ -705,6 +756,29 @@ mod tests {
         replaced[2].history_only = false;
         assert!(!state.matches(&replaced, true));
         assert_eq!(state.changed_peers(5, now), None);
+        let covered = MailboxCursor {
+            store_uuid: [1; 16],
+            conversation: state.tokens[3].conversation,
+            epoch: 0,
+            first_seen: None,
+            revision: 2,
+            after: 17,
+            window: None,
+        };
+        assert_eq!(state.covered_revision(&covered), Some((3, 2)));
+        for mismatch in 0..7 {
+            let mut cursor = covered.clone();
+            match mismatch {
+                0 => cursor.store_uuid[0] += 1,
+                1 => cursor.conversation = ConversationId::new([99; 32]),
+                2 => cursor.epoch += 1,
+                3 => cursor.first_seen = Some(4),
+                4 => cursor.revision = 0,
+                5 => cursor.revision = 1,
+                _ => cursor.window = Some((18, 3)),
+            }
+            assert_eq!(state.covered_revision(&cursor), None);
+        }
         let mut next = state.tokens.clone();
         next[0].revision += 1;
         next[3].first_seen = Some(7);

@@ -3627,7 +3627,9 @@ again for the same peers and local source within one second of rearming
 after a successful delta. This fixed window ends sooner if full repair is due.
 At each local repair deadline, `drain_watch_covered` counts each waiting or
 ready watch retained because its completed pass already covers the current
-local source version. Neither count establishes dropped work or database
+local source version. `drain_watch_consumed` counts remote mailbox scopes
+whose completed delta advanced the next wait beyond the triggering revision.
+Several scopes can belong to one pass. These counts do not measure database
 reads saved. The detailed trace appends resource, capacity
 and stale counts after yield. Existing labels retain their positions.
 Source wakes (`drain_source_wake`), dirty follow-ups (`drain_dirty`), changed

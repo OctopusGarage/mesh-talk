@@ -430,6 +430,11 @@ impl ControlHistoryBudget {
     }
 }
 
+/// Reports a fully consumed remote prefix to this pass's watch owner.
+/// The owner discards all reports if any exchange is interrupted.
+pub(super) type CoveredMailbox<'a> =
+    dyn Fn(&mesh_talk_protocol::mailbox::rpc::MailboxCursor) + Sync + 'a;
+
 #[derive(Clone, Copy)]
 pub(in crate::node) enum RoundObservation<'a> {
     None,
@@ -438,7 +443,7 @@ pub(in crate::node) enum RoundObservation<'a> {
         Option<&'a super::profile_io::ContactProfileIds>,
     ),
     ControlReplay(&'a super::channels::ControlReplayTargets),
-    Drain(&'a DrainBudget),
+    Drain(&'a DrainBudget, Option<&'a CoveredMailbox<'a>>),
     // Observe the same local work and waits as a duplex drain. Only
     // Drain may renew its idle allowance on admitted incoming entries.
     SiblingHistory(&'a DrainBudget),
@@ -447,7 +452,7 @@ pub(in crate::node) enum RoundObservation<'a> {
 impl<'a> RoundObservation<'a> {
     fn drain_budget(self) -> Option<&'a DrainBudget> {
         match self {
-            Self::Drain(budget) | Self::SiblingHistory(budget) => Some(budget),
+            Self::Drain(budget, _) | Self::SiblingHistory(budget) => Some(budget),
             Self::None | Self::Publication(..) | Self::ControlReplay(_) => None,
         }
     }
@@ -844,6 +849,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         budget: &DrainBudget,
+        covered: Option<&CoveredMailbox<'_>>,
     ) -> Result<(), super::session::SessionError> {
         self.opaque_relay_round_with_intent_observing(
             channel,
@@ -851,7 +857,7 @@ impl Node {
             None,
             None,
             MailboxIntent::Duplex,
-            RoundObservation::Drain(budget),
+            RoundObservation::Drain(budget, covered),
         )
         .await
         .map(|_| ())
@@ -2047,7 +2053,7 @@ mod drain_budget_tests {
     #[tokio::test(start_paused = true)]
     async fn local_control_selection_expires_before_the_first_request() {
         let budget = DrainBudget::new(Duration::from_secs(5));
-        let observe = RoundObservation::Drain(&budget);
+        let observe = RoundObservation::Drain(&budget, None);
         let deadline = observe.start_preparation(DrainPhase::Control);
         tokio::time::advance(Duration::from_secs(5)).await;
         let error = observe.check_preparation(deadline).unwrap_err();
@@ -2072,7 +2078,7 @@ mod drain_budget_tests {
         let start = Instant::now();
         let result = budget
             .run(async {
-                let observe = RoundObservation::Drain(&budget);
+                let observe = RoundObservation::Drain(&budget, None);
                 let deadline = observe.start_preparation(DrainPhase::Control);
                 sleep(Duration::from_secs(4)).await;
                 observe.check_preparation(deadline).unwrap();
@@ -2091,7 +2097,7 @@ mod drain_budget_tests {
         let start = Instant::now();
         let result = budget
             .run(async {
-                let observe = RoundObservation::Drain(&budget);
+                let observe = RoundObservation::Drain(&budget, None);
                 observe.phase(DrainPhase::Negotiate);
                 sleep(Duration::from_secs(4)).await;
                 observe.phase(DrainPhase::Delta);

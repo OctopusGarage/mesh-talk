@@ -496,6 +496,13 @@ Verify immediate first and changed-peer wakes, a retained notification,
 local invalidation and the absolute repair deadline with
 `repeated_watch_delta_keeps_the_pending_tokens_and_fixed_deadline` and
 `watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+Keep at most one temporary index and revision per scope during a delta,
+up to 64 pairs. An advance needs one nonblocking source fence per pass,
+zero additional SQL and no new request, timer or persistent state. In
+`modern_relay_receive_folds_consumed_revision_and_wakes_for_next_arrival`,
+append again between WAIT and the first delta request. Require one delta
+for both revisions, no repeat through the pacing interval and prompt
+delivery of the next message. Measure `drain_watch_consumed` per scope.
 Compare `drain_watch_paced`, `drain_watch_covered`, `drain_delta` and mailbox
 callbacks over complete desktop windows. Record added receive latency
 separately from the reduction in preparation work.
@@ -3723,8 +3730,10 @@ already finished, run live admission immediately after the cooperative
 yield, ahead of any payload or wire work. Preserve the checks at every
 external boundary. A declined or failed check aborts the transfer.
 `private_file_history_continuation_rechecks_consent_after_yield_before_io`
-checks four consent guards on a cold continuation, three on a known wrapper
-hit, and one when admission fails after yielding. A refusal during the
+checks four consent guards on a cold continuation, two on a cached single
+wrapper hit and one when admission fails after yielding. The live checks
+immediately before HAVE and after its reply still apply. Only immutable
+wrapper shape can select the shorter path. A refusal during the
 reply must stop progress. For a two-part dispatch the head admission also
 validates a positive tail reply. Exercise three checks on two positive replies,
 missing parts and withdrawal with
