@@ -2577,6 +2577,13 @@ Plaintext copies, signed ciphertext, and managed media use the same verified
 filesystem publisher. Each save owns a unique temporary beside the destination.
 See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
 
+## Keep follow-ups bound to the original message
+
+[Follow-ups](help/topics/history.md#flag-a-message-for-follow-up) store an
+ordered list of exact references in the local desktop profile. Reading or
+replying leaves the marker in place until explicit completion. A marker grants
+no access, creates no independent copy and never extends retention.
+
 ## Keep recoverable desktop business state in its native profile
 
 Desktop receipts, pending file exports, private reminder and visibility markers,

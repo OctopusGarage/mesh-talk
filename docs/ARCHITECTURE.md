@@ -1690,6 +1690,19 @@ is omitted. Context reads do not change cache coverage, unread state or delivery
 The output window contains at most 51 decoded history rows and uses the same
 canonical rank owner as recent search.
 
+[Desktop follow-ups](help/topics/history.md#flag-a-message-for-follow-up) use
+`Node::search_selected` to group up to 20 exact account and channel references
+by conversation. The host checks membership in the current local marker set,
+limits previews to 120 characters, and rechecks session, runtime and lock
+revision before publication. A recalled row can supply only a tombstone.
+The profile writer serializes changes and durably replaces the ordered list
+of up to 1,024 references under that same authority. Startup loads only IDs.
+The visible list reads on demand, history changes and foreground activation.
+There is no background sweep. Completion releases the marker, including when
+the original is unavailable. A jump uses the existing exact context path.
+An eligible conversation permits a reply from that view without advancing
+read coverage or granting other history actions.
+
 Desktop `owner_search_recent` and `owner_search_context` capture explicit session
 ownership before queued work and recheck it before publication. References are
 validated at the host boundary: account/device targets are 32 hex characters,

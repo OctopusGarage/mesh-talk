@@ -196,6 +196,11 @@ those labels are not new signatures by the historical authors.
 _Avoid_: original message identity, authenticated original author, shared source file capability.
 See [Message forwarding](docs/features/message-forwarding.md).
 
+**Message follow-up**:
+A private, device-local marker pointing to an exact original message until the
+local user marks it done. It creates no saved copy, reminder or read receipt.
+See [Follow-ups](docs/help/topics/history.md#flag-a-message-for-follow-up).
+
 **Message favorite**:
 An account-owned saved item containing one or more ordered message snapshots and
 optional personal title, description and per-message notes. It is independent of

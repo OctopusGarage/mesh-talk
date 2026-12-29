@@ -2824,6 +2824,22 @@
     "revokeFailed": "Could not revoke the link. Try again.",
     "copyFailed": "Could not copy the link. Select the URL to copy it manually."
   },
+  "followUps": {
+    "title": "Follow-ups",
+    "add": "Flag for follow-up",
+    "done": "Mark as done",
+    "added": "Added to follow-ups",
+    "completed": "Marked as done",
+    "undo": "Undo",
+    "full": "Your follow-up list is full. Mark an item as done to make room.",
+    "writeFailed": "Couldn’t update follow-ups.",
+    "empty": "Flag a message to come back to it later.",
+    "local": "Only visible to you on this device",
+    "unavailable": "Message unavailable",
+    "recalled": "Message recalled",
+    "previous": "Previous page",
+    "next": "Next page"
+  },
   "messageFavorites": {
     "title": "Favorites",
     "add": "Add to Favorites",

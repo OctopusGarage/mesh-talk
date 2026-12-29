@@ -1,8 +1,16 @@
-import { useLayoutEffect, useRef, useState, useEffectEvent } from "react";
+import {
+  createContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useEffectEvent,
+} from "react";
 import { useSettings } from "@/store/settings";
 import { restorePageFocus } from "@/components/ui/focus-restoration";
 import { convKey, useChat } from "@/store/chat";
 import { splitBounds } from "@/lib/chatLayout";
+
+export const ConversationListVisible = createContext(true);
 
 export function useConversationPane(
   visible: boolean,
@@ -151,11 +159,18 @@ export function useConversationPane(
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
     const unsubscribe = useChat.subscribe((current, previous) => {
+      const target = current.searchTarget;
+      const jumped =
+        current.activeRequest !== previous.activeRequest &&
+        target &&
+        "reference" in target &&
+        target.followUp;
       if (
-        current.active !== previous.active &&
-        (!current.active ||
-          !previous.active ||
-          convKey(current.active) !== convKey(previous.active))
+        jumped ||
+        (current.active !== previous.active &&
+          (!current.active ||
+            !previous.active ||
+            convKey(current.active) !== convKey(previous.active)))
       ) {
         if (
           pane.current

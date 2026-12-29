@@ -92,6 +92,9 @@ impl Fixture {
                 super::snapshot::save_reception_snapshot,
                 crate::message_visibility::load_hidden_messages,
                 crate::message_visibility::set_message_hidden,
+                crate::owner_commands::owner_follow_ups,
+                crate::owner_commands::owner_set_follow_up,
+                crate::owner_commands::owner_follow_up_previews,
                 crate::chat_commands::peer_profile_avatar,
                 crate::app_lock::lock_app
             ])
@@ -486,4 +489,72 @@ fn native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallati
     assert!(load(Value::Null).is_err());
     assert!(save(&snapshot).is_err());
     assert!(read().is_err());
+}
+
+#[test]
+fn follow_ups_keep_only_references_across_reopen_and_recheck_authority() {
+    let accounts = crate::data_dir().join("accounts");
+    std::fs::create_dir_all(&accounts).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("follow-ups-")
+        .tempdir_in(accounts)
+        .unwrap();
+    let owner = dir.path().file_name().unwrap().to_str().unwrap();
+    let fixture = Fixture::with_owner(owner);
+    let (channel, id) = tauri::async_runtime::block_on(async {
+        let handle = fixture.node.0.read().await.as_ref().unwrap().handle();
+        let channel = handle
+            .create_channel("follow-up group", vec![])
+            .await
+            .unwrap();
+        handle
+            .send_channel_message(channel, b"private original")
+            .await
+            .unwrap();
+        let id = handle.channel_history(channel, 1).unwrap()[0].id;
+        (hex::encode(channel.as_bytes()), hex::encode(id.as_bytes()))
+    });
+    let reference = json!({"kind":"channel","target":channel,"message_id":id});
+    let load = || fixture.invoke("owner_follow_ups", json!({"owner":owner}));
+    let set = |flagged: bool| {
+        fixture.invoke(
+            "owner_set_follow_up",
+            json!({"owner":owner,"reference":reference,"flagged":flagged}),
+        )
+    };
+    let previews = || {
+        fixture.invoke(
+            "owner_follow_up_previews",
+            json!({"owner":owner,"references":[reference]}),
+        )
+    };
+    assert_eq!(load().unwrap(), json!([]));
+    assert!(previews().is_err());
+    assert_eq!(set(true).unwrap(), json!([reference]));
+    assert_eq!(set(true).unwrap(), json!([reference]));
+    assert_eq!(load().unwrap(), json!([reference]));
+    let stored = std::fs::read(dir.path().join("message-follow-ups-v1.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&stored).unwrap(),
+        json!([reference])
+    );
+    assert_eq!(previews().unwrap()[0]["text"], "private original");
+    assert!(
+        fixture
+            .invoke("owner_follow_ups", json!({"owner":"other"}))
+            .is_err()
+    );
+    let missing = json!({"kind":"channel","target":channel,"message_id":"b".repeat(64)});
+    assert!(
+        fixture
+            .invoke(
+                "owner_set_follow_up",
+                json!({"owner":owner,"reference":missing,"flagged":true}),
+            )
+            .is_err()
+    );
+    assert_eq!(set(false).unwrap(), json!([]));
+    assert_eq!(load().unwrap(), json!([]));
+    fixture.invoke("lock_app", json!({})).unwrap();
+    assert!(set(true).is_err() && load().is_err() && previews().is_err());
 }

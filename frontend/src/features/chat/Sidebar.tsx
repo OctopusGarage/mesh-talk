@@ -1,5 +1,8 @@
 import { useShallow } from "zustand/react/shallow";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { ConversationListVisible } from "./useConversationPane";
+import { useFollowUps } from "./useFollowUps";
+import { deferredView } from "./deferredView";
 import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
@@ -11,6 +14,8 @@ import { MomentsDialog } from "./nearby/MomentsDialog";
 import { ForumShortcut } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import {
+  Activity,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,6 +25,7 @@ import {
 } from "react";
 import {
   Bookmark,
+  Flag,
   ChevronsUp,
   ChevronsDown,
   ChevronDown,
@@ -75,6 +81,12 @@ import { useSidebarNetwork } from "./sidebar/useSidebarNetwork";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 import { CompatibilityNotice } from "./CompatibilityNotice";
+
+const FollowUpList = deferredView(
+  async () => (await import("./FollowUpList")).FollowUpList,
+  undefined,
+  "page",
+);
 
 function SectionLabel({
   children,
@@ -413,6 +425,36 @@ export function Sidebar({
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
   );
+  const listVisible = useContext(ConversationListVisible);
+  const followUps = useFollowUps();
+  const [followUpScope, showFollowUps] = useState<string>();
+  const followUpButton = useRef<HTMLButtonElement>(null);
+  const reviewing = !!followUps && followUpScope === sessionScope;
+  const sources = useMemo(
+    () =>
+      new Map(
+        (reviewing
+          ? [
+              ...pinnedRows,
+              ...sourceAccountRows,
+              ...channelRows,
+              ...previousAccountRows,
+            ]
+          : []
+        ).map((row) => [convKey(row.conv), row.conv]),
+      ),
+    [
+      reviewing,
+      pinnedRows,
+      sourceAccountRows,
+      channelRows,
+      previousAccountRows,
+    ],
+  );
+  const backToChats = () => {
+    showFollowUps(undefined);
+    followUpButton.current?.focus({ preventScroll: true });
+  };
   const personal = sourceAccountRows[0]?.personal
     ? sourceAccountRows[0]
     : undefined;
@@ -577,7 +619,36 @@ export function Sidebar({
             <CreateChannelDialog />
           </div>
         </div>
-        <SearchDialog />
+        <div className="flex items-center gap-1">
+          <SearchDialog />
+          {followUps && (
+            <button
+              type="button"
+              aria-pressed={reviewing}
+              ref={followUpButton}
+              data-testid="follow-ups-toggle"
+              title={t("followUps.title")}
+              aria-label={t("followUps.title")}
+              className={cn(
+                "flex h-8 max-w-[50%] shrink-0 items-center gap-1 rounded-md px-2 text-xs focus-visible:ring-2 focus-visible:ring-ring",
+                reviewing
+                  ? "bg-signal/10 font-medium text-signal"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              onClick={() =>
+                showFollowUps(reviewing ? undefined : sessionScope)
+              }
+            >
+              <Flag
+                className={cn("size-3.5 shrink-0", reviewing && "fill-current")}
+              />
+              <span className="truncate">{t("followUps.title")}</span>
+              {!!followUps.items?.length && (
+                <span className="tabular-nums">{followUps.items.length}</span>
+              )}
+            </button>
+          )}
+        </div>
         {!rail && (
           <div
             data-testid="sidebar-shortcuts"
@@ -610,7 +681,19 @@ export function Sidebar({
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 
+      {reviewing && owner && (
+        <Activity mode={listVisible ? "visible" : "hidden"}>
+          <FollowUpList
+            key={sessionScope}
+            owner={owner}
+            conversations={sources}
+            back={backToChats}
+            cancelLoad={backToChats}
+          />
+        </Activity>
+      )}
       <nav
+        hidden={reviewing}
         data-testid="conversation-nav"
         ref={attachNav}
         aria-label={t("conversation.list")}

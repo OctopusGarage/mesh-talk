@@ -28,7 +28,8 @@ import {
   isForwardedRecord,
 } from "@/lib/forwardedRecord";
 import { invoke } from "@tauri-apps/api/core";
-import { HardDrive } from "lucide-react";
+import { useMessageFlag } from "./useFollowUps";
+import { Flag, HardDrive } from "lucide-react";
 import { canCollect, selectionSource } from "./favorites/selection";
 import { ProtectedMessage } from "./ProtectedMessage";
 import {
@@ -1004,6 +1005,7 @@ export function MessageBubble({
   isChannel,
   isPersonal = false,
   readOnly = false,
+  allowContextReply = false,
   authorAvatarId,
   authorName,
   onViewAuthor,
@@ -1050,6 +1052,7 @@ export function MessageBubble({
   isPersonal?: boolean;
   /** Recovered channel history has no sender keys on this device. */
   readOnly?: boolean;
+  allowContextReply?: boolean;
   /** The author's ACCOUNT id (resolved from the roster) for avatar lookup; defaults to
    *  the device id (m.who) when unknown. Only used for the channel author glyph. */
   authorAvatarId?: string;
@@ -1095,6 +1098,29 @@ export function MessageBubble({
     conversation ? convKey(conversation) : undefined,
     m.id,
   );
+  const flag = useMessageFlag(conversation, m, hidden);
+  const flagLabel = t(flag?.flagged ? "followUps.done" : "followUps.add");
+  const flagButton = flag && !selecting && (
+    <button
+      type="button"
+      title={flagLabel}
+      aria-label={flagLabel}
+      aria-pressed={flag.flagged}
+      data-testid="message-flag"
+      disabled={flag.busy}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={flag.toggle}
+      className={cn(
+        "flex size-7 shrink-0 items-center justify-center rounded-md transition-opacity hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+        flag.flagged
+          ? "text-signal"
+          : "text-muted-foreground opacity-0 group-hover:opacity-100 [@media(hover:none)]:hidden",
+      )}
+    >
+      <Flag className={cn("size-3.5", flag.flagged && "fill-current")} />
+    </button>
+  );
+  const replyDisabled = !m.id || (readOnly && !allowContextReply);
   const revealKey = JSON.stringify([key, generation]);
   const [revealDeadline, setRevealDeadline] = useState<RevealDeadline>({
     wall: 0,
@@ -1588,10 +1614,11 @@ export function MessageBubble({
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
               onPick={(e) => m.id && onReact(m.id, e)}
-              disabled={!m.id || readOnly}
+              disabled={replyDisabled}
             />
           )}
 
+          {onRight && flagButton}
           <ContextMenu
             onOpenChange={(open) => {
               if (!open) setExcerpt(undefined);
@@ -1989,7 +2016,7 @@ export function MessageBubble({
                   )}
                   <ContextMenuItem
                     data-testid="msg-reply"
-                    disabled={!m.id || readOnly}
+                    disabled={replyDisabled}
                     onSelect={() => {
                       replyAfterClose.current = true;
                     }}
@@ -2082,6 +2109,21 @@ export function MessageBubble({
                       legacy={sticker}
                       open={openPack}
                     />
+                  )}
+                  {flag && (
+                    <ContextMenuItem
+                      data-testid="msg-flag"
+                      disabled={flag.busy}
+                      onSelect={flag.toggle}
+                    >
+                      <Flag
+                        className={cn(
+                          "size-3.5",
+                          flag.flagged && "fill-current text-signal",
+                        )}
+                      />
+                      {flagLabel}
+                    </ContextMenuItem>
                   )}
                   {onCollect && canCollect(m) && (
                     <ContextMenuItem
@@ -2183,6 +2225,7 @@ export function MessageBubble({
               )}
             </ContextMenuContent>
           </ContextMenu>
+          {!onRight && flagButton}
 
           {!onRight && !masked && (
             <Actions
@@ -2196,7 +2239,7 @@ export function MessageBubble({
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
               onPick={(e) => m.id && onReact(m.id, e)}
-              disabled={!m.id || readOnly}
+              disabled={replyDisabled}
             />
           )}
         </div>

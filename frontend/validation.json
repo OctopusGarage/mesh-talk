@@ -1188,6 +1188,42 @@
       ]
     },
     {
+      "id": "frontend-follow-ups",
+      "paths": [
+        "frontend/src/features/chat/FollowUps.tsx",
+        "frontend/src/features/chat/useFollowUps.ts",
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/features/chat/FollowUps.test.ts",
+        "frontend/src/lib/api/followUps.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/store/conversationModel.ts",
+        "frontend/e2e/chat.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/FollowUps.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/Sidebar.test.ts",
+        "src/features/chat/DesktopWorkspaces.test.ts",
+        "src/features/chat/useConversationPane.test.ts"
+      ],
+      "capability": {
+        "summary": "Flag local chat messages and resume the exact conversation context from a private list.",
+        "guide": "docs/help/topics/history.md#flag-a-message-for-follow-up",
+        "invariants": [
+          {
+            "name": "Only acknowledged changes affect membership. Opening and replying preserve flags. Unavailable rows stay removable without disclosing their contents.",
+            "reference": "docs/ARCHITECTURE.md#recent-search-references"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-search",
       "paths": [
         "frontend/e2e/break-ui.spec.ts",
@@ -4266,6 +4302,18 @@
         "e2e/settings-categories.spec.ts"
       ],
       "native": ["host"]
+    },
+    {
+      "id": "frontend-follow-ups-acceptance",
+      "paths": [
+        "frontend/src/features/chat/FollowUps.tsx",
+        "frontend/src/features/chat/useFollowUps.ts",
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/lib/api/followUps.ts",
+        "src-tauri/src/owner_commands/search/follow_ups.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "browser": ["e2e/chat.spec.ts", "e2e/sidebar-row-layout.spec.ts"]
     },
     {
       "id": "frontend-exact-search-acceptance",

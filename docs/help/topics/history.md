@@ -42,6 +42,25 @@ by line breaks in conversation order, regardless of the order you checked them.
 Copy is available only when every checked message is still loaded and has
 visible, eligible text. Uncheck attachments or unavailable messages to continue.
 
+## Flag a message for follow-up
+
+On desktop, hover over a message and select the flag, or choose **Flag for
+follow-up** from its menu. The filled flag and the count beside **Follow-ups**
+indicate that the marker was saved. You can flag messages in direct and group
+conversations. Temporary chats, hidden or protected content and messages still
+being sent are excluded.
+
+Open **Follow-ups** beside search. Select an entry to see the original in
+context. Use **Jump to latest messages** to resume the live conversation.
+Opening a message or replying keeps the flag. Select its filled flag or the
+circle in the list to mark it done. **Undo** is available briefly while
+the original is accessible. Choose **Back** to return to your conversation list.
+
+Only you can see the list on this device. It holds up to 1,024 markers,
+newest first. A flag saves the location alone. If you cannot access the
+original, you can still remove the marker. For content you want to keep
+independently of ordinary history, see [Favorites](favorites.md).
+
 ## Follow a reply
 
 Replies show their quoted context beneath the main bubble, with the original

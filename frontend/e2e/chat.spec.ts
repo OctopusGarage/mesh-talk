@@ -582,6 +582,48 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(box).toHaveValue("@carol ");
   });
 
+  test("follow-ups keep the draft, open the original across chats and support reply, completion and undo", async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await openBobDm(page);
+    const message = page.getByTestId("message-bubble").first();
+    const flag = message.getByTestId("message-flag");
+    const toggle = page.getByTestId("follow-ups-toggle");
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("unfinished thought");
+    await message.hover();
+    await flag.click();
+    await expect(flag).toHaveAttribute("aria-pressed", "true");
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("unfinished thought");
+    await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+    await expect(
+      page.getByRole("log").getByText("channel kickoff"),
+    ).toBeVisible();
+    await toggle.click();
+    const item = page.getByTestId("follow-up-open");
+    await expect(item).toContainText("hey, welcome to the mesh");
+    await expectMessageHighlight(page, "65".padStart(64, "0"), () =>
+      item.click(),
+    );
+    await expect(item).toHaveAttribute("aria-current", "true");
+    await expect(composer).toHaveValue("unfinished thought");
+    await message.hover();
+    await message.getByTestId("message-reply").click();
+    await expect(page.getByTestId("composer-reply-banner")).toContainText(
+      "hey, welcome to the mesh",
+    );
+    await page.getByTestId("follow-up-done").click();
+    await expect(item).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(item).toContainText("hey, welcome to the mesh");
+    await message.click({ button: "right" });
+    await page.getByTestId("msg-flag").click();
+    await expect(item).toHaveCount(0);
+    await expect(message).toBeVisible();
+  });
+
   test("reply-to shows the banner and the parent snippet", async ({ page }) => {
     await enterChat(page);
     await openBobDm(page);

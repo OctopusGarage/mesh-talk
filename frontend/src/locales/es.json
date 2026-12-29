@@ -2814,6 +2814,22 @@
     "revokeFailed": "No se pudo revocar el enlace. Vuelve a intentarlo.",
     "copyFailed": "No se pudo copiar el enlace. Selecciona la URL para copiarla manualmente."
   },
+  "followUps": {
+    "title": "Pendientes",
+    "add": "Marcar como pendiente",
+    "done": "Marcar como hecho",
+    "added": "Añadido a pendientes",
+    "completed": "Marcado como hecho",
+    "undo": "Deshacer",
+    "full": "La lista está llena. Marca un elemento como completado para liberar espacio.",
+    "writeFailed": "No se pudieron actualizar los pendientes.",
+    "empty": "Marca un mensaje con la bandera para volver a él más tarde.",
+    "local": "Solo tú puedes verlo en este dispositivo",
+    "unavailable": "Mensaje no disponible",
+    "recalled": "Mensaje retirado",
+    "previous": "Página anterior",
+    "next": "Página siguiente"
+  },
   "messageFavorites": {
     "title": "Favoritos",
     "add": "Añadir a Favoritos",

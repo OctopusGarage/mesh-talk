@@ -1212,6 +1212,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         return path;
       };
       Object.assign(window, { __mockRecordDownload: recordDownload });
+      type Flagged = { kind: string; target: string; message_id: string };
+      const flagsByOwner = new Map<string, Flagged[]>();
       const responses: Record<string, (a: Record<string, unknown>) => unknown> =
         {
           owner_node_identity: (a) => ({
@@ -2111,6 +2113,31 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               truncated: false,
             },
           }),
+          owner_follow_ups: (a) => flagsByOwner.get(String(a.owner)) ?? [],
+          owner_set_follow_up: (a) => {
+            const reference = a.reference as Flagged;
+            const items = (flagsByOwner.get(String(a.owner)) ?? []).filter(
+              (r) =>
+                r.kind !== reference.kind ||
+                r.target !== reference.target ||
+                r.message_id !== reference.message_id,
+            );
+            if (a.flagged) items.unshift(reference);
+            flagsByOwner.set(String(a.owner), items);
+            return items;
+          },
+          owner_follow_up_previews: (a) =>
+            (a.references as Flagged[]).map((r) => {
+              const key = (r.kind === "channel" ? "ch:" : "acc:") + r.target;
+              const row = msgs[key]?.find((m) => m.id === r.message_id);
+              return !row || row.protection
+                ? null
+                : {
+                    ...row,
+                    text: row.recalled ? "" : (row.file?.name ?? row.text),
+                    attachment: !!row.file,
+                  };
+            }),
           owner_search_context: (a) => {
             const reference = a.reference as {
               kind: string;

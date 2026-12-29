@@ -9,12 +9,15 @@ use crate::{
 use mesh_talk_core::{eventlog::event::ConversationId, node::SearchReference};
 use serde::{Deserialize, Serialize};
 
+mod follow_ups;
+pub use follow_ups::*;
+
 const RESULT_LIMIT: usize = 200;
 const QUERY_BYTES: usize = 4096;
 const RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// Host tagging stays separate from the core's namespace-specific identity.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SearchReferenceInfo {
     Account {

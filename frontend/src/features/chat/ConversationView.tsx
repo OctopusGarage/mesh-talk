@@ -1393,6 +1393,14 @@ export function ConversationView() {
                       isChannel={isChannel}
                       isPersonal={isPersonal}
                       readOnly={readOnly || !!exactContext}
+                      allowContextReply={
+                        !!searchTarget &&
+                        "reference" in searchTarget &&
+                        searchTarget.followUp &&
+                        !readOnly &&
+                        !m.protection &&
+                        !m.recalled
+                      }
                       authorAvatarId={authorAccount ?? m.who}
                       authorName={authorName}
                       onViewAuthor={() =>

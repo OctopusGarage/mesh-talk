@@ -2814,6 +2814,22 @@
     "revokeFailed": "無法撤銷連結，請再試一次。",
     "copyFailed": "無法複製連結，請選取網址後手動複製。"
   },
+  "followUps": {
+    "title": "待處理",
+    "add": "標為待處理",
+    "done": "標為已處理",
+    "added": "已加入待處理",
+    "completed": "已處理",
+    "undo": "復原",
+    "full": "待處理清單已滿。請先將一則訊息標為已處理。",
+    "writeFailed": "無法更新待處理清單。",
+    "empty": "點選訊息旁的小旗，稍後從這裡回到原訊息。",
+    "local": "僅自己可見 · 儲存在本機",
+    "unavailable": "原訊息暫時無法查看",
+    "recalled": "訊息已收回",
+    "previous": "上一頁",
+    "next": "下一頁"
+  },
   "messageFavorites": {
     "title": "收藏夾",
     "add": "加入收藏夾",

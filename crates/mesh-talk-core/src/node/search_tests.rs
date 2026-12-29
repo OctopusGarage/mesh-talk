@@ -623,6 +623,23 @@ fn search_context_selects_exact_old_account_id_and_bounded_canonical_neighbors()
         message_id: Some(history[50].id),
     };
     let context = node.search_context(&reference).unwrap().unwrap();
+    let selected = node
+        .search_selected(&[
+            SearchReference::Account {
+                account_id: contact.clone(),
+                message_id: Some(history[88].id),
+            },
+            SearchReference::Account {
+                account_id: "e".repeat(32),
+                message_id: Some(history[50].id),
+            },
+            reference.clone(),
+        ])
+        .unwrap();
+    assert_eq!(selected[0].as_ref().unwrap().id, history[88].id);
+    assert!(selected[1].is_none());
+    assert_eq!(selected[2].as_ref().unwrap().id, history[50].id);
+    assert!(node.search_selected(&vec![reference.clone(); 21]).is_err());
     assert_eq!(context.newer_entries, 549);
     assert_eq!(context.messages.len(), 51);
     assert_eq!(
@@ -789,9 +806,19 @@ async fn search_context_channel_uses_canonical_exact_identity() {
             .collect::<Vec<_>>(),
         history.iter().map(|e| e.id).collect::<Vec<_>>()
     );
+    let selected = || {
+        node.search_selected(std::slice::from_ref(&reference))
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(selected().id, history[1].id);
     node.recall_channel(channel, history[1].id).await.unwrap();
     settle_channel_reads(&node, channel);
     assert!(node.search_context(&reference).unwrap().is_none());
+    let tombstone = selected();
+    assert!(tombstone.recalled && tombstone.text.is_empty() && tombstone.recalled_text.is_none());
 }
 
 #[test]
