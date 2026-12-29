@@ -3771,6 +3771,16 @@ For an unchanged author with ten offers, 32 repeated first-page requests
 must execute zero additional offer selects. Continue checking the owner and
 source on every request. Overlapping and trailing pages must see the suffix.
 Exercise `consent_offer_scan_reuses_small_author_window_and_observes_changes`.
+Seek the file or author ordinal index for a single-filter offer page.
+Keep the combined file and author query eligible for its compound index.
+Preserve the original row and byte limits.
+In `offer_pages_seek_past_unrelated_files_without_recompiling`, require
+fewer than 200 SQLite VM steps per unfiltered or single-filter query shape
+across the 64-file fixture, no sorting or recompilation for those shapes,
+and no manifest bodies for any shape. Check the last file,
+absent keys, first and subsequent pages, and deletion on a warm connection.
+The same bounds apply when starting or resuming a transfer after idle.
+
 Single manifest reads copy at most one bounded body and its digests inside
 the guard. Verify and decode the owned bytes after release. Keep page reads
 bounded to one raw body at a time. Exercise

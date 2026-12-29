@@ -74,6 +74,24 @@ fn binding_digest(manifest: &AnyManifest) -> Result<[u8; 32], LogError> {
 
 pub(in crate::node) const CONSENT_OFFER_PAGE: usize = 8;
 
+// LIMIT 1 can favor an ordinal walk over every offer in the account.
+// Seek by the requested key first, even before SQLite has planner statistics.
+const FILE_OFFERS_SQL: &str = "SELECT ordinal,event,file,parent,author
+    FROM file_book_offers INDEXED BY file_book_file_offers
+    WHERE account=CAST(?1 AS BLOB) AND ordinal>CAST(?2 AS INTEGER) AND file=CAST(?4 AS BLOB)
+    ORDER BY ordinal LIMIT CAST(?3 AS INTEGER)";
+// With both filters, let the planner choose the file/author index for
+// sparse or absent authors instead of walking every alias of the file.
+const FILE_AUTHOR_OFFERS_SQL: &str = "SELECT ordinal,event,file,parent,author FROM file_book_offers
+    WHERE account=?1 AND ordinal>?2 AND file=?4 AND author=?5 ORDER BY ordinal LIMIT ?3";
+const AUTHOR_OFFERS_SQL: &str = "SELECT ordinal,event,file,parent,author
+    FROM file_book_offers INDEXED BY file_book_author_offers
+    WHERE account=CAST(?1 AS BLOB) AND ordinal>CAST(?2 AS INTEGER) AND author=CAST(?5 AS BLOB)
+    ORDER BY ordinal LIMIT CAST(?3 AS INTEGER)";
+const ALL_OFFERS_SQL: &str = "SELECT ordinal,event,file,parent,author FROM file_book_offers
+    WHERE account=CAST(?1 AS BLOB) AND ordinal>CAST(?2 AS INTEGER)
+    ORDER BY ordinal LIMIT CAST(?3 AS INTEGER)";
+
 fn page_limit(rows: usize, bytes: usize, charge: usize) -> Result<i64, LogError> {
     if rows == 0 || rows > 128 || bytes == 0 || bytes > MAX_BODY {
         return Err(LogError::InvalidPageBudget);
@@ -471,14 +489,13 @@ impl IndexedFileBook {
             }
             #[cfg(test)]
             OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
-            // Distinct statements preserve key seeks on each compound index.
-            let selector = match (file, author) {
-                (Some(_), Some(_)) => " AND file=?4 AND author=?5",
-                (Some(_), None) => " AND file=?4",
-                (None, Some(_)) => " AND author=?5",
-                (None, None) => "",
+            let sql = match (file, author) {
+                (Some(_), Some(_)) => FILE_AUTHOR_OFFERS_SQL,
+                (Some(_), None) => FILE_OFFERS_SQL,
+                (None, Some(_)) => AUTHOR_OFFERS_SQL,
+                (None, None) => ALL_OFFERS_SQL,
             };
-            let mut statement = c.prepare_cached(&format!("SELECT ordinal,event,file,parent,author FROM file_book_offers WHERE account=?1 AND ordinal>?2{selector} ORDER BY ordinal LIMIT ?3"))?;
+            let mut statement = c.prepare_cached(sql)?;
             statement.raw_bind_parameter(1, self.account.as_slice())?;
             statement.raw_bind_parameter(2, after)?;
             statement.raw_bind_parameter(3, limit)?;
@@ -1937,6 +1954,81 @@ mod tests {
     }
 
     #[test]
+    fn offer_pages_seek_past_unrelated_files_without_recompiling() {
+        use rusqlite::StatementStatus::{RePrepare, Run, Sort, VmStep};
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        let rows: Vec<_> = (1..=64).map(|n| f.fixture(n)).collect();
+        db.transaction(|c| {
+            for (entry, original, _) in &rows {
+                Fixture::install(c, entry, original)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+
+        let (entry, event, manifest) = rows.last().unwrap();
+        let file = manifest.file_conv();
+        let absent = ConversationId::new([99; 32]);
+        let other = crate::eventlog::Author::from_ed25519([101; 32]);
+        let bodies = MANIFEST_BODY_READS.get();
+        assert!(f.book.has_offer(file).unwrap());
+        assert!(!f.book.has_offer(absent).unwrap());
+        let page = |file, author, after, limit| {
+            f.book
+                .offers_page(file, author, after, limit, 2 * 144)
+                .unwrap()
+        };
+        let last = page(Some(file), Some(event.author), None, 1);
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].event, entry.event_id);
+        assert!(page(Some(file), Some(other), None, 2).is_empty());
+        for author in [None, Some(event.author)] {
+            let first = page(None, author, None, 1);
+            assert_eq!(first[0].event, rows[0].0.event_id);
+            let next = page(None, author, Some(first[0].ordinal), 2);
+            assert_eq!(
+                [next[0].event, next[1].event],
+                [rows[1].0.event_id, rows[2].0.event_id]
+            );
+        }
+        assert!(page(None, Some(other), None, 1).is_empty());
+        assert_eq!(MANIFEST_BODY_READS.get(), bodies);
+        db.read(|c| {
+            for (sql, runs) in [
+                (FILE_OFFERS_SQL, 2),
+                (AUTHOR_OFFERS_SQL, 3),
+                (ALL_OFFERS_SQL, 2),
+            ] {
+                let q = c.prepare_cached(sql)?;
+                assert_eq!(q.get_status(Run), runs, "{sql}");
+                // A primary-key range walk also reports zero full scan steps.
+                let steps = q.get_status(VmStep);
+                assert!(steps < 200, "{steps} VM steps for {sql}");
+                assert_eq!(q.get_status(Sort), 0, "{sql}");
+                assert_eq!(q.get_status(RePrepare), 0, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
+        db.transaction(|c| {
+            c.execute(
+                "DELETE FROM file_book_offers WHERE account=?1 AND ordinal=?2",
+                params![f.book.account.as_slice(), last[0].ordinal],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!f.book.has_offer(file).unwrap());
+        assert!(page(Some(file), Some(event.author), None, 1).is_empty());
+    }
+
+    #[test]
     fn consent_offer_scan_reuses_small_author_window_and_observes_changes() {
         let f = Fixture::new();
         let author = crate::eventlog::Author::from_ed25519(f.device.public().ed25519_pub);
@@ -2208,6 +2300,7 @@ mod tests {
             .transaction(|c| Fixture::install(c, &entry, &original))
             .unwrap();
         let ordinal = f.book.offers_page(None, None, None, 1, 144).unwrap()[0].ordinal;
+        assert!(f.book.has_offer(manifest.file_conv()).unwrap());
         let adopted = Account::generate();
         crate::storage::profile::participant::prepare_adoption(
             f.book.profile.database(),
@@ -2225,6 +2318,10 @@ mod tests {
             Err(LogError::StaleCursor)
         ));
         assert!(matches!(f.book.revision(), Err(LogError::StaleCursor)));
+        assert!(matches!(
+            f.book.has_offer(manifest.file_conv()),
+            Err(LogError::StaleCursor)
+        ));
         assert!(matches!(
             f.book
                 .manifest_for_offer(manifest.file_conv(), Some(original.id)),
@@ -2250,6 +2347,7 @@ mod tests {
             .unwrap();
         assert!(shared.is_none());
         assert_eq!(next.revision().unwrap(), 0);
+        assert!(!next.has_offer(manifest.file_conv()).unwrap());
         assert!(next.manifest(manifest.file_conv()).unwrap().is_none());
         assert!(!next.processed(entry.event_id).unwrap());
     }

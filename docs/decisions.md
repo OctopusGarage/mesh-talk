@@ -1165,7 +1165,14 @@ account evidence. No alias result survives the lookup. See the
 
 Keep the first eight offer identities for each of at most 16 authors under
 the file book's existing revision checks. Only a short first page proves
-completeness. Qualify the optional exact event and read the bounded
+completeness. A one-row availability check can still walk every offer
+in the account when the planner chooses ordinal order. Use the existing
+file or author index for single-filter pages and bind the cursor and limit
+without recompiling. Keep both access paths available for a combined
+filter so an absent author can skip unrelated aliases of the same file.
+Retain account checks and current row decoding on every lookup. See the [offer query limits](performance-requirements.md).
+
+Qualify the optional exact event and read the bounded
 canonical manifest in one statement under the owner check. Then
 release the connection before scalar decoding and integrity checks.
 

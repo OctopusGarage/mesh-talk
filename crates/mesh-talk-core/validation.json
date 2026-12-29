@@ -4068,6 +4068,7 @@
             "node::file_consent_store::",
             "attachment_relay_notice_is_bounded_and_expires_without_a_timer",
             "node::filebook::indexed::tests::consent_offer_scan_reuses_small_author_window_and_observes_changes",
+            "node::filebook::indexed::tests::offer_pages_seek_past_unrelated_files_without_recompiling",
             "node::filebook::indexed::tests::manifest_body_statement_reuses_compilation_and_rechecks_current_binding",
             "node::filebook::indexed::tests::exact_offer_manifest_checks_one_owner_before_reading_the_body",
             "node::filebook::indexed::tests::file_metadata_pages_and_warm_open_never_fetch_unselected_manifest_bodies",

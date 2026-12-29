@@ -3885,7 +3885,12 @@ identity/cursor lookups, typed parameter expressions must preserve the owning
 BLOB/INTEGER comparisons and indexed query plan while avoiding that repeated
 work. Validate actual reprepare counts and `EXPLAIN QUERY PLAN`, alongside the
 existing revision, corruption and federation mismatch controls; retaining a VM
-alone does not prove compilation reuse. When the caller already knows the event
+alone does not prove compilation reuse. For ordered pages, include a late
+hit and an absent key before planner statistics exist. An account-wide
+index walk can report zero full scans even with a one-row limit. Bound
+VM steps and sorts as in
+`offer_pages_seek_past_unrelated_files_without_recompiling`.
+When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
