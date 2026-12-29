@@ -179,6 +179,8 @@ pub(super) async fn install<R: tauri::Runtime>(
     )));
     for (kind, changes) in [
         ("files", handle.subscribe_file_changes()),
+        ("archive", handle.subscribe_archive_changes()),
+        ("archive_receipts", handle.subscribe_archive_receipts()),
         ("roster", handle.subscribe_roster_changes()),
     ] {
         runtime.register_host_task(tokio::spawn(after_install(

@@ -14,6 +14,7 @@ pub(super) fn list(
     let mut stmt = c.prepare(sql)?;
     let versions = stmt.query_map(params![owner, id], |row| {
         Ok(DriveEntry {
+            publication: None,
             sha256: None,
             access_mask: 0,
             name: name.clone(),

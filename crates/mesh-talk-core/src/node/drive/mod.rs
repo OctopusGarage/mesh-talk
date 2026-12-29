@@ -190,11 +190,13 @@ pub struct DriveEntry {
     pub shared: bool,
     #[serde(default)]
     pub replicas: u32,
-    /// Optional on pre-aggregation peers. Only advertised for readable remote files.
+    /// Optional on pre-aggregation peers. Present on readable remote files and local archive rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     #[serde(default)]
     pub access_mask: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<String>,
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {
@@ -215,6 +217,9 @@ pub struct DrivePage {
     pub stores: Vec<(String, String)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub archive_hosts: Vec<withdrawal::ArchiveHost>,
+    /// Full history totals (confirmed, outstanding) before the detail limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_receipts: Option<(u32, u32)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub archive_links: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -341,6 +346,13 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         CREATE TABLE IF NOT EXISTS drive_withdrawn_v1(
             owner TEXT NOT NULL,id TEXT NOT NULL,space TEXT NOT NULL,digest BLOB NOT NULL,
             withdrawn INTEGER NOT NULL,PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_chain_v2(
+            owner TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,device TEXT NOT NULL,
+            remote TEXT NOT NULL,verified INTEGER NOT NULL,PRIMARY KEY(owner,id));
+        CREATE INDEX IF NOT EXISTS drive_chain_root ON drive_chain_v2(owner,device,remote);
+        CREATE TABLE IF NOT EXISTS drive_via_v2(
+            owner TEXT NOT NULL,id TEXT NOT NULL,device TEXT NOT NULL,via TEXT NOT NULL,
+            PRIMARY KEY(owner,id,device));
         CREATE TABLE IF NOT EXISTS drive_replica_v1(owner TEXT NOT NULL,id TEXT NOT NULL,office TEXT NOT NULL,PRIMARY KEY(owner,id,office));
         CREATE TABLE IF NOT EXISTS drive_pending_v1(owner TEXT NOT NULL,id TEXT NOT NULL,process TEXT NOT NULL,PRIMARY KEY(owner,id));
         CREATE TABLE IF NOT EXISTS drive_grant_v1(owner TEXT NOT NULL,id TEXT NOT NULL,account TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(owner,id,account));
@@ -360,7 +372,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_withdrawn_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_chain_v2')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -458,9 +470,6 @@ impl Node {
                 });
             }
             ArchiveList { group, offset } => {
-                if *offset == 0 {
-                    self.archive_changed.notify_one();
-                }
                 return self.archive_list(group, *offset);
             }
             ArchiveImport { group, path } => {

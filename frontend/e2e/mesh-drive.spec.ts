@@ -837,3 +837,111 @@ test("Network resources distinguish failed listings from an empty Drive", async 
   await pane.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(pane.getByText("No files are shared with you.")).toBeVisible();
 });
+
+test("Group catalog merges local and member copies and survives a host going offline", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const group = "f".repeat(64);
+  await page.evaluate(async (group) => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke(
+          command: string,
+          args?: Record<string, unknown>,
+        ): Promise<unknown>;
+      };
+      __mockEmit(event: string, payload: unknown): void;
+    };
+    const invoke = host.__TAURI_INTERNALS__.invoke.bind(
+      host.__TAURI_INTERNALS__,
+    );
+    const self = (await invoke("owner_node_identity", { owner: "u_self" })) as {
+      device_id: string;
+      account_id: string;
+    };
+    const local = {
+      id: "local",
+      name: "notes.txt",
+      parent: group,
+      size: 23,
+      modified: 100,
+      revision: 1,
+      sha256: "a".repeat(64),
+    };
+    let offline = false;
+    host.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "list_channels")
+        return [
+          {
+            channel_id: group,
+            owner: self.device_id,
+            owner_account_id: self.account_id,
+            member_count: 2,
+            name: "Research",
+          },
+        ];
+      if (cmd === "channel_members")
+        return {
+          owner: self.device_id,
+          members: [
+            {
+              user_id: self.device_id,
+              account_id: self.account_id,
+              name: "tester",
+            },
+            {
+              user_id: "device_bob_2222",
+              account_id: "acc_bob_bbbb2222",
+              name: "bob",
+            },
+          ],
+        };
+      const action = args?.action as { op: string; group?: string };
+      if (cmd === "owner_drive")
+        return {
+          entries: action.op === "archiveList" ? [local] : [],
+          bytes: 23,
+        };
+      if (cmd === "owner_drive_remote") {
+        if (
+          action.group !== group ||
+          args?.device !== "device_bob_2222" ||
+          offline
+        )
+          throw Error("Unavailable");
+        offline = true;
+        return {
+          entries: [
+            { ...local, id: "remote", name: "minutes.txt", access_mask: 8 },
+          ],
+          bytes: 0,
+        };
+      }
+      return invoke(cmd, args);
+    };
+    host.__mockEmit("channel-changed", { ...self, channel_id: group });
+  }, group);
+  await page.getByRole("button", { name: "My drive", exact: true }).click();
+  const pane = page.locator('[data-workspace="drive"]');
+  const button = (name: string) =>
+    pane.getByRole("button", { name, exact: true });
+  await button("Group files").click();
+  await pane
+    .getByRole("combobox", { name: "Group", exact: true })
+    .selectOption(group);
+  await button("Group catalog").click();
+  const row = pane.locator("[data-drive-file]");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("This device");
+  await expect(row).toContainText("minutes.txt");
+  await expect(row).toContainText("notes.txt");
+  await button("Refresh").click();
+  await expect(row).not.toContainText("minutes.txt");
+  await expect(row).toContainText("notes.txt");
+  await expect(
+    row.getByRole("button", { name: /Export to device/ }),
+  ).toBeEnabled();
+  await button("Back").click();
+  await expect(button("Group catalog")).toBeFocused();
+});

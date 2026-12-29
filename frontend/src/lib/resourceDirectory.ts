@@ -82,9 +82,9 @@ export function pageFrontier(
     retire(device: string) {
       furthest.delete(device);
     },
-    advance(device: string, offset: number) {
+    advance(device: string, offset: number, step = pageSize) {
       if (offset < (furthest.get(device) ?? 0)) return;
-      const next = offset + pageSize;
+      const next = offset + step;
       furthest.set(device, next);
       return next;
     },

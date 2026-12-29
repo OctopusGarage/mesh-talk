@@ -294,6 +294,8 @@ type BlockingTestHook = Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>;
 /// received DMs. Construct with [`Node::open`]; share as `Arc<Node>`.
 pub struct Node {
     pub(super) forum_store: super::forum_store::ForumStore,
+    pub(super) archive_receipts: tokio::sync::watch::Sender<u64>,
+    pub(super) archive_updates: tokio::sync::watch::Sender<u64>,
     pub(super) archive_changed: tokio::sync::Notify,
     pub(super) forum_saved_changed: tokio::sync::Notify,
     pub(super) forum_catalog: super::forum_catalog::ForumCatalog,
@@ -1423,6 +1425,8 @@ impl Node {
                 account.public().ed25519_pub,
                 identity.public().ed25519_pub,
             ),
+            archive_receipts: tokio::sync::watch::channel(0).0,
+            archive_updates: tokio::sync::watch::channel(0).0,
             archive_changed: Default::default(),
             forum_saved_changed: Default::default(),
             forum_catalog: Default::default(),

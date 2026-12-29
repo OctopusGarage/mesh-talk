@@ -2076,6 +2076,10 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           e.device_id !== state.myId
         )
           return;
+        if (e.kind === "archive" || e.kind === "archive_receipts") {
+          notifySyncInvalidation({ owner: e.owner, kind: e.kind });
+          return;
+        }
         applyInvalidation(e.kind);
       },
       onIntegrationMessageAccepted: (e) => {

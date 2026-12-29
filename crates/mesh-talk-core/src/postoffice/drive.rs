@@ -41,6 +41,7 @@ impl Publication {
         crate::node::drive::name_ok(name).ok()?;
         let id = Uuid::from_slice(&digest[..16]).ok()?.to_string();
         Some(DriveEntry {
+            publication: None,
             sha256: Some(hex::encode(digest)),
             access_mask: 16,
             id,

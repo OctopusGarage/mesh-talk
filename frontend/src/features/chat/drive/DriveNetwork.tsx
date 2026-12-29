@@ -38,9 +38,10 @@ import {
 } from "@/lib/readDeadline";
 import { useChat } from "@/store/chat";
 import { WorkspacePanel } from "../WorkspacePanel";
-import { listRemote, type Entry } from "./driveRemote";
+import { listArchive, listRemote, type Entry } from "./driveRemote";
 
 export type Origin = {
+  local?: true;
   source: string;
   device: string;
   label: string;
@@ -78,6 +79,8 @@ function listingIssue(error: unknown) {
 }
 type Row = { origin: Origin; file: Entry };
 type Props = {
+  catalog?: ChannelInfo;
+  catalogRevision?: number;
   owner: string;
   channels: ChannelInfo[];
   busy: boolean;
@@ -92,6 +95,7 @@ type Props = {
 };
 
 function scopes({ origin, file }: Row, own: string | null | undefined) {
+  if (origin.local) return ["group"];
   if (origin.source === "office") return ["officeFiles"];
   if (origin.source === own) return ["linked"];
   const mask = file.access_mask ?? 0;
@@ -106,16 +110,37 @@ function extension(file: Entry) {
   const dot = file.name.lastIndexOf(".");
   return dot < 0 ? "" : file.name.slice(dot + 1).toLowerCase();
 }
-function sources(): Cursor[] {
-  const { peers, myId, myAccountId } = useChat.getState();
+function sources(group?: string, localLabel = ""): Cursor[] {
+  const { peers, myId, myAccountId, channelMembersById } = useChat.getState();
   const devices = new Map<string, Cursor>();
+  // Never disclose a group selector to arbitrary discovered devices.
+  // The host still checks current membership on each listing and read.
+  const members = new Map<string, string>();
+  if (group) {
+    if (!myId || !myAccountId) return [];
+    devices.set(myId, {
+      local: true,
+      source: myAccountId,
+      device: myId,
+      label: localLabel,
+      offset: 0,
+    });
+    for (const m of channelMembersById[group] ?? [])
+      if (!m.pending && m.account_id) members.set(m.user_id, m.account_id);
+    if (members.get(myId) !== myAccountId) return [...devices.values()];
+  }
   for (const peer of resourcePeers(peers, {
     kind: "direct",
     self: myId,
-    offices: true,
+    offices: !group,
   })) {
     const source = peer.post_office ? "office" : peer.account_id;
-    if (!source) continue;
+    if (
+      !source ||
+      (group &&
+        (source === myAccountId || members.get(peer.user_id) !== source))
+    )
+      continue;
     const label =
       (source === myAccountId ? "" : peer.name + " · ") +
       peer.user_id.slice(-6);
@@ -135,6 +160,8 @@ function sources(): Cursor[] {
 const batchSize = 20;
 const windowSize = 2000;
 export function DriveNetwork({
+  catalog,
+  catalogRevision = 0,
   owner,
   channels,
   busy,
@@ -144,6 +171,8 @@ export function DriveNetwork({
   transfer,
 }: Props) {
   const { t } = useTranslation();
+  const group = catalog?.channel_id;
+  const lastPageStart = windowSize - (group ? 100 : 20);
   const own = useChat((s) => s.myAccountId);
   const [epoch, refresh] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
@@ -169,6 +198,7 @@ export function DriveNetwork({
   const session = useRef<{
     owner: string;
     epoch: number;
+    catalogRevision: number;
     initial: Set<string>;
     queue: Cursor[];
     disabled: Map<string, string>;
@@ -227,13 +257,17 @@ export function DriveNetwork({
     pane?.addEventListener("touchmove", userScroll, { passive: true });
     pane?.addEventListener("pointerdown", userScroll);
     pane?.addEventListener("keydown", scrollKey);
-    const available = sources();
+    const snapshot = () => sources(group, t("meshDrive.onDevice"));
+    const available = snapshot();
     const resume =
-      session.current?.owner === owner && session.current.epoch === epoch;
+      session.current?.owner === owner &&
+      session.current.epoch === epoch &&
+      session.current.catalogRevision === catalogRevision;
     if (!resume) {
       session.current = {
         owner,
         epoch,
+        catalogRevision,
         initial: new Set(available.map(originKey)),
         queue: available,
         disabled: new Map(),
@@ -327,8 +361,19 @@ export function DriveNetwork({
     );
     const valid = (c: Origin) => eligible.get(c.device)?.source === c.source;
     const unsubscribe = useChat.subscribe((next, prev) => {
-      if (next.peers === prev.peers && next.myId === prev.myId) return;
-      const live = new Map(sources().map((c) => [originKey(c), c]));
+      if (
+        next.peers === prev.peers &&
+        next.myId === prev.myId &&
+        (!group ||
+          (next.channelMembersById[group] === prev.channelMembersById[group] &&
+            next.myAccountId === prev.myAccountId))
+      )
+        return;
+      const live = new Map(snapshot().map((c) => [originKey(c), c]));
+      if (group)
+        setUnscanned(
+          [...live.values()].some((c) => !valid(c) && !disabled.has(c.device)),
+        );
       const before = disabled.size;
       for (const [device, key] of disabled) {
         if (!live.has(key)) disabled.delete(device);
@@ -409,7 +454,7 @@ export function DriveNetwork({
     }
     const windowWait = new AbortController();
     function recover() {
-      if (!active || reading || !ready.size || files.size > windowSize - 20)
+      if (!active || reading || !ready.size || files.size > lastPageStart)
         return;
       const cursor = ready.values().next().value!;
       const key = originKey(cursor);
@@ -425,7 +470,7 @@ export function DriveNetwork({
       if (reading || !active || (retry && !valid(retry))) return;
       reading = true;
       setRunning(true);
-      if (retry && files.size > windowSize - 20) {
+      if (retry && files.size > lastPageStart) {
         queue.unshift(retry);
         setFailed((old) => old.filter((c) => c !== retry));
         setPending(queue.length);
@@ -433,7 +478,7 @@ export function DriveNetwork({
         setRunning(false);
         return;
       }
-      if (files.size > windowSize - 20) {
+      if (files.size > lastPageStart) {
         files.clear();
         order.clear();
         setRows([]);
@@ -449,9 +494,7 @@ export function DriveNetwork({
       setPending(queue.length);
       for (
         let i = 0;
-        i < count &&
-        (retry || queue.length > 0) &&
-        files.size <= windowSize - 20;
+        i < count && (retry || queue.length > 0) && files.size <= lastPageStart;
         i++
       ) {
         try {
@@ -474,7 +517,9 @@ export function DriveNetwork({
         const { source, device, offset } = cursor;
         currentRead = cursor;
         const read = startTrackedRead(() =>
-          listRemote(owner, source, device, offset),
+          cursor.local && group
+            ? listArchive(owner, group, offset)
+            : listRemote(owner, source, device, offset, group),
         );
         drain.current = read.settled;
         void read.settled.then(() => {
@@ -497,20 +542,30 @@ export function DriveNetwork({
           }
           if (retry) setFailed((old) => old.filter((c) => c !== retry));
           if (!offset) firstFailures.delete(originKey(cursor));
-          for (const file of page.entries)
+          const waiting = cursor.local
+            ? new Set(page.archive_waiting)
+            : undefined;
+          for (const file of page.entries) {
+            if (waiting?.has(file.id)) continue;
+            // Scoped personal grants have no archive parent. An archive
+            // belonging to a different group cannot supply a fallback.
+            if (
+              group &&
+              (file.folder ||
+                (file.parent !== group &&
+                  (cursor.local || file.parent || file.access_mask !== 8)))
+            )
+              continue;
             files.set(JSON.stringify([source, device, file.id]), {
               file,
               origin: cursor,
             });
-          const next = page.more ? frontier.advance(device, offset) : undefined;
-          if (next !== undefined) {
-            queue.push({
-              source,
-              device,
-              label: cursor.label,
-              offset: next,
-            });
           }
+          const next = page.more
+            ? frontier.advance(device, offset, cursor.local ? 100 : 20)
+            : undefined;
+          if (next !== undefined)
+            queue.push({ ...cursor, recheck: false, offset: next });
           dirty = true;
         } catch (cause) {
           currentRead = undefined;
@@ -565,7 +620,7 @@ export function DriveNetwork({
       }
       active = false;
     };
-  }, [owner, epoch, t]);
+  }, [owner, epoch, t, group, lastPageStart, catalogRevision]);
   useLayoutEffect(() => {
     const pane = heading.current?.parentElement;
     if (!pane || running || busy || waiting) return;
@@ -604,7 +659,9 @@ export function DriveNetwork({
   }, [running, rows, busy, failed, waiting]);
   const label = useCallback(
     (o: Origin) =>
-      o.source === own ? t("meshDrive.linked") + " · " + o.label : o.label,
+      !o.local && o.source === own
+        ? t("meshDrive.linked") + " · " + o.label
+        : o.label,
     [own, t],
   );
   const groupsById = useMemo(
@@ -686,9 +743,13 @@ export function DriveNetwork({
         <DialogHeader className="pr-8">
           <DialogTitle className="flex items-center gap-2">
             <Network size={18} />
-            {t("meshDrive.network")}
+            {catalog
+              ? t("meshDrive.groupCatalog") + " · " + catalog.name
+              : t("meshDrive.network")}
           </DialogTitle>
-          <DialogDescription>{t("meshDrive.networkHint")}</DialogDescription>
+          <DialogDescription>
+            {t(catalog ? "meshDrive.catalogHint" : "meshDrive.networkHint")}
+          </DialogDescription>
         </DialogHeader>
       </div>
       <div className="grid grid-cols-2 items-center gap-2 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -721,7 +782,7 @@ export function DriveNetwork({
             }
             if (e.key === "Enter" && term && pending && !busy && !running) {
               e.preventDefault();
-              if (rows.length > windowSize - 20) further.current?.focus();
+              if (rows.length > lastPageStart) further.current?.focus();
               else launch.current(undefined, true);
             }
           }}
@@ -737,27 +798,29 @@ export function DriveNetwork({
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-2 @[660px]:grid-cols-4">
-        <AppSelect
-          className={selectStyle}
-          aria-label={t("meshDrive.allAccess")}
-          value={access}
-          onChange={(e) => setAccess(e.target.value)}
-        >
-          <option value="">{t("meshDrive.allAccess")}</option>
-          {[
-            "directFiles",
-            "publicLan",
-            "publicReachable",
-            "group",
-            "linked",
-            "officeFiles",
-            "legacyFiles",
-          ].map((tag) => (
-            <option key={tag} value={tag}>
-              {t("meshDrive." + tag)}
-            </option>
-          ))}
-        </AppSelect>
+        {!catalog && (
+          <AppSelect
+            className={selectStyle}
+            aria-label={t("meshDrive.allAccess")}
+            value={access}
+            onChange={(e) => setAccess(e.target.value)}
+          >
+            <option value="">{t("meshDrive.allAccess")}</option>
+            {[
+              "directFiles",
+              "publicLan",
+              "publicReachable",
+              "group",
+              "linked",
+              "officeFiles",
+              "legacyFiles",
+            ].map((tag) => (
+              <option key={tag} value={tag}>
+                {t("meshDrive." + tag)}
+              </option>
+            ))}
+          </AppSelect>
+        )}
         <AppSelect
           className={selectStyle}
           aria-label={t("meshDrive.sources")}
@@ -806,7 +869,7 @@ export function DriveNetwork({
           onClick={() => launch.current(undefined, true)}
         >
           {t(
-            rows.length > windowSize - 20
+            rows.length > lastPageStart
               ? "meshDrive.nextWindow"
               : "meshDrive.searchFurther",
           )}
@@ -926,11 +989,13 @@ export function DriveNetwork({
                   t("common.retry") +
                   " · " +
                   label(c) +
-                  (c.offset ? " · #" + (1 + c.offset / 20) : "")
+                  (c.offset
+                    ? " · #" + (1 + c.offset / (c.local ? 100 : 20))
+                    : "")
                 }
               >
                 {t(
-                  rows.length > windowSize - 20
+                  rows.length > lastPageStart
                     ? "meshDrive.retryNext"
                     : "common.retry",
                 )}
@@ -960,7 +1025,10 @@ export function DriveNetwork({
         )}
       <ul className="divide-y">
         {matches.slice(0, limit).map((copies) => {
-          const { origin, file } = copies[0];
+          const local = copies.find((r) => r.origin.local);
+          const remote = copies.find((r) => !r.origin.local);
+          const { origin, file } = remote ?? copies[0];
+          const exportRow = local ?? copies[0];
           const rowKey = JSON.stringify([
             origin.source,
             origin.device,
@@ -972,7 +1040,7 @@ export function DriveNetwork({
           const devices = new Set([origin.device]);
           const alternatives = copies
             .filter(({ origin: other }) => {
-              if (devices.has(other.device)) return false;
+              if (other.local || devices.has(other.device)) return false;
               devices.add(other.device);
               return true;
             })
@@ -1006,45 +1074,50 @@ export function DriveNetwork({
                 </p>
                 {copies.map((r) => {
                   const channel =
-                    r.file.parent?.length === 64
+                    catalog ??
+                    (r.file.parent?.length === 64
                       ? groupsById.get(r.file.parent)
-                      : undefined;
+                      : undefined);
                   return (
                     <div
                       key={JSON.stringify([r.origin.device, r.file.id])}
                       className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
                     >
-                      <button
-                        disabled={busy}
-                        className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-primary hover:underline"
-                        data-workspace-row={
-                          "source:" +
-                          JSON.stringify([
-                            r.origin.source,
-                            r.origin.device,
-                            r.file.id,
-                            r.file.revision,
-                          ])
-                        }
-                        onClick={() =>
-                          leave(
-                            r.origin,
-                            r.origin.source !== "office" &&
-                              r.origin.source !== own &&
-                              channel
-                              ? r.file.parent
-                              : undefined,
-                          )
-                        }
-                      >
-                        <SourceAvatar
-                          source={r.origin.source}
-                          device={r.origin.device}
-                        />{" "}
-                        <span className="min-w-0 [overflow-wrap:anywhere]">
-                          {label(r.origin)}
-                        </span>
-                      </button>
+                      {r.origin.local ? (
+                        <span className="font-medium">{label(r.origin)}</span>
+                      ) : (
+                        <button
+                          disabled={busy}
+                          className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-primary hover:underline"
+                          data-workspace-row={
+                            "source:" +
+                            JSON.stringify([
+                              r.origin.source,
+                              r.origin.device,
+                              r.file.id,
+                              r.file.revision,
+                            ])
+                          }
+                          onClick={() =>
+                            leave(
+                              r.origin,
+                              r.origin.source !== "office" &&
+                                r.origin.source !== own &&
+                                channel
+                                ? channel.channel_id
+                                : undefined,
+                            )
+                          }
+                        >
+                          <SourceAvatar
+                            source={r.origin.source}
+                            device={r.origin.device}
+                          />{" "}
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            {label(r.origin)}
+                          </span>
+                        </button>
+                      )}
                       {r.file.name !== file.name && (
                         <bdi className="min-w-0 max-w-full [overflow-wrap:anywhere]">
                           {r.file.name}
@@ -1053,7 +1126,7 @@ export function DriveNetwork({
                       {scopes(r, own).map((tag) => (
                         <span key={tag}>{t("meshDrive." + tag)}</span>
                       ))}
-                      {channel?.owner_account_id && (
+                      {channel?.owner_account_id && !local && (
                         <details key={channel.channel_id}>
                           <DisclosureSummary
                             data-workspace-row={
@@ -1073,7 +1146,15 @@ export function DriveNetwork({
                           <Button
                             size="sm"
                             disabled={busy}
-                            onClick={() => transfer("pin", r.file, r.origin)}
+                            onClick={() =>
+                              transfer(
+                                "pin",
+                                catalog
+                                  ? { ...r.file, parent: catalog.channel_id }
+                                  : r.file,
+                                r.origin,
+                              )
+                            }
                           >
                             {t("meshDrive.pin")} · {channel.name}
                           </Button>
@@ -1087,38 +1168,42 @@ export function DriveNetwork({
                 </span>
               </div>
               <div className="flex max-w-full flex-wrap gap-2 [&>button]:h-auto [&>button]:min-h-8 [&>button]:whitespace-normal">
-                <Button
-                  variant="outline"
-                  aria-label={[
-                    t("meshDrive.saveIn"),
-                    file.name,
-                    label(origin),
-                    "#" + file.id.slice(-8),
-                  ].join(" · ")}
-                  data-workspace-row={"save:" + rowKey}
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    transfer(
-                      "save",
-                      file,
-                      origin.source === own ? origin : target,
-                    )
-                  }
-                >
-                  {t("meshDrive.saveIn")}
-                </Button>
+                {remote && (
+                  <Button
+                    variant="outline"
+                    aria-label={[
+                      t("meshDrive.saveIn"),
+                      file.name,
+                      label(origin),
+                      "#" + file.id.slice(-8),
+                    ].join(" · ")}
+                    data-workspace-row={"save:" + rowKey}
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      transfer(
+                        "save",
+                        file,
+                        origin.source === own ? origin : target,
+                      )
+                    }
+                  >
+                    {t("meshDrive.saveIn")}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   disabled={busy}
                   aria-label={[
                     t("meshDrive.export"),
-                    file.name,
-                    label(origin),
-                    "#" + file.id.slice(-8),
+                    exportRow.file.name,
+                    label(exportRow.origin),
+                    "#" + exportRow.file.id.slice(-8),
                   ].join(" · ")}
                   data-workspace-row={"export:" + rowKey}
-                  onClick={() => transfer("export", file, target)}
+                  onClick={() =>
+                    transfer("export", exportRow.file, local?.origin ?? target)
+                  }
                 >
                   <Download />
                   {t("meshDrive.export")}
@@ -1140,7 +1225,7 @@ export function DriveNetwork({
             onClick={() => launch.current()}
           >
             {t(
-              rows.length > windowSize - 20
+              rows.length > lastPageStart
                 ? "meshDrive.nextWindow"
                 : "meshDrive.moreFiles",
             )}

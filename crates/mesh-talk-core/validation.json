@@ -290,7 +290,7 @@
     {
       "id": "core-drive",
       "escalation": [
-        "For group hosting changes, run cargo test -p mesh-talk-core --test drive_withdrawal to verify offline removal across a real host restart."
+        "For group hosting changes, run cargo test -p mesh-talk-core --test drive_withdrawal to verify offline removal across a real host restart, multi-hop registration, stale catalog suppression and retry with an unchanged route."
       ],
       "paths": [
         "crates/mesh-talk-core/tests/drive_withdrawal.rs",
@@ -316,12 +316,16 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
-            "name": "Only the authenticated source of a linked group copy may withdraw it. Match account, device, group, object and digest. Preserve independent copies, withhold unregistered copies and retry unconfirmed removal after reconnect.",
+            "name": "Only the authenticated source or registered original publisher of a linked group copy may withdraw it. Match account, device, group, object and digest. Preserve independent copies, withhold unregistered copies and retry unconfirmed removal after reconnect or transient failure without relying on an intermediate host.",
             "reference": "docs/features/mesh-drive.md#group-files"
           },
           {
             "name": "Two different devices can retain concurrently. A single device owns its quota scan and cleanup exclusively. Count both suffix reservations and release them on cancellation. Only explicit pre-body contention permits a bounded upload retry.",
             "reference": "docs/features/mesh-drive.md#standalone-storage"
+          },
+          {
+            "name": "Local archive rows and authorized group listings expose the same content digest and length for an identical retained object.",
+            "reference": "docs/features/mesh-drive.md#group-files"
           },
           {
             "name": "Drive verifies exact length and digest before publication. Resumed custody includes the saved prefix and rejects a suffix-only checksum without a receipt or retained partial.",

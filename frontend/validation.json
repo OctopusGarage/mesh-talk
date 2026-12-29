@@ -324,7 +324,11 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
-            "name": "Distinguish local deletion from publisher withdrawal. Confirm the exact group and publication and report direct host receipts separately.",
+            "name": "Distinguish local deletion from publisher withdrawal. Confirm the exact group and publication and report direct and indirect host receipts separately.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
+            "name": "Group catalog queries use the selected group and accepted member device/account pairs. Local exports and remote candidates stay separate. Retire withdrawn listings, search results and fallback sources. Exclude pending copies and preserve independent page sizes.",
             "reference": "docs/features/mesh-drive.md#group-files"
           },
           {

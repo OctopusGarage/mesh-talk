@@ -18,6 +18,7 @@ pub(crate) enum Request {
     List(u32),
     Group(String, u32),
     Get(String, i64),
+    FollowVia(String, String, String, String),
     Follow(String, String, String),
     Withdraw(String, String, String),
     Link(String, String),
@@ -145,11 +146,13 @@ impl Node {
             let sql = "SELECT d.id,d.name,d.size,d.revision,d.modified,'',d.digest,
                 max(g.account=?5) + 2*max(g.account='public:lan') +
                 4*max(g.account='public:reachable') +
-                8*max(g.account NOT IN (?5,'public:lan','public:reachable')) FROM drive_v1 d
+                8*max(g.account NOT IN (?5,'public:lan','public:reachable')),NULL FROM drive_v1 d
                 JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
                 WHERE d.owner=?1 AND g.account IN (SELECT value FROM json_each(?2))
                 AND g.expires>?3 AND d.trash=0 AND d.secret IS NOT NULL
-                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8 FROM drive_served_archive_v1
+                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8,
+                coalesce((SELECT device||remote FROM drive_chain_v2 v WHERE v.owner=a.owner AND v.id=a.id AND verified=1),?6||a.id)
+                FROM drive_served_archive_v1 a
                 WHERE owner=?1 AND space IN (SELECT value FROM json_each(?2))
                 ORDER BY 1 LIMIT 21 OFFSET ?4";
             let mut stmt = c.prepare(sql)?;
@@ -158,10 +161,10 @@ impl Node {
                 audience,
                 super::super::node::now_millis() as i64,
                 offset,
-                reader
+                reader,self.user_id()
             ];
             let rows = stmt.query_map(bindings, |r| {
-                Ok(DriveEntry {
+                Ok(DriveEntry { publication:r.get(8)?,
                     sha256: Some(hex::encode(r.get::<_, [u8; 32]>(6)?)),
                     access_mask: r.get(7)?,
                     id: r.get(0)?,
@@ -247,7 +250,7 @@ impl Node {
             let who = reader.clone();
             let public = ch.peer_identity().clone();
             match req {
-                Request::Follow(..) | Request::Withdraw(..) => {
+                Request::FollowVia(..) | Request::Follow(..) | Request::Withdraw(..) => {
                     let lease = self.feature_lease(super::super::OptionalFeature::DriveSharing)?;
                     let reply = self
                         .runtime_work
@@ -264,7 +267,7 @@ impl Node {
                     if self.authenticated_peer_account(ch).as_ref() != Some(&reader) {
                         return None;
                     }
-                    ch.send(reply).await.ok()?;
+                    ch.send(&reply).await.ok()?;
                 }
                 Request::Range(..)
                 | Request::Retain(..)
@@ -481,6 +484,9 @@ impl Node {
                         || e.sha256.as_ref().is_some_and(|d| {
                             d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())
                         })
+                        || e.publication
+                            .as_ref()
+                            .is_some_and(|key| key.len() != 68 || !key.is_ascii())
                         || e.size > 64 << 30
                         || Uuid::parse_str(&e.id).is_err()
                         || name_ok(&e.name).is_err()
@@ -489,6 +495,25 @@ impl Node {
                 return Err(unavailable());
             }
             let more = crate::node::catalog::take_page(&mut entries, 20);
+            // Advance by the wire page, even when every entry is suppressed.
+            if entries.iter().any(|e| e.publication.is_some()) {
+                let storage = self.storage.clone();
+                let owner = self.account_id();
+                let local = self.user_id();
+                entries = self
+                    .runtime_work
+                    .admit()
+                    .ok_or_else(unavailable)?
+                    .spawn_blocking(move || {
+                        storage.database().read(|c| {
+                            storage.check_participant_account_on(c)?;
+                            withdrawal::visible_entries(c, &owner, &local, entries)
+                        })
+                    })
+                    .await
+                    .map_err(|_| unavailable())?
+                    .into_inner()?;
+            }
             Ok(DrivePage {
                 entries,
                 more,

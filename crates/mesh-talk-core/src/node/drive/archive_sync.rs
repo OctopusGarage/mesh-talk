@@ -17,6 +17,7 @@ struct Notice {
     remote: String,
     digest: [u8; 32],
     withdraw: bool,
+    via: Option<String>,
 }
 
 impl Node {
@@ -26,12 +27,13 @@ impl Node {
         }
         self.drive_read(|c, owner| {
             let mut q = c.prepare(
-                "SELECT f.id,f.account,f.device,w.space,f.id,w.digest,1
+                "SELECT f.id,f.account,f.device,w.space,f.id,w.digest,1,NULL
                 FROM drive_follower_v1 f JOIN drive_withdrawn_v1 w USING(owner,id)
                 WHERE f.owner=?1 AND f.confirmed=0
-                UNION ALL SELECT a.id,o.source,o.device,a.space,o.remote,a.digest,0
+                UNION ALL SELECT a.id,coalesce(v.source,o.source),coalesce(v.device,o.device),
+                    a.space,coalesce(v.remote,o.remote),a.digest,0,CASE WHEN v.id IS NOT NULL THEN o.device END
                 FROM drive_origin_v1 o JOIN drive_archive_v1 a USING(owner,id)
-                WHERE o.owner=?1 AND o.registered=0",
+                LEFT JOIN drive_chain_v2 v USING(owner,id) WHERE o.owner=?1 AND (o.registered=0 OR v.id IS NULL)",
             )?;
             let rows = q.query_map([owner], |r| {
                 Ok(Notice {
@@ -42,6 +44,7 @@ impl Node {
                     remote: r.get(4)?,
                     digest: r.get(5)?,
                     withdraw: r.get(6)?,
+                    via: r.get(7)?,
                 })
             })?;
             Ok(rows.collect::<Result<_, _>>()?)
@@ -61,26 +64,87 @@ impl Node {
         self.storage.database().transaction(|c| {
             self.storage.check_participant_account_on(c)?;
             let key = params![self.account_id(), item.local, item.account, item.device];
-            match (item.withdraw, reply) {
-                (true, b"removed") => c.execute(
+            let owner = self.account_id();
+            if item.withdraw {
+                if reply != b"removed" {
+                    return Err(LogError::StaleCursor);
+                }
+                c.execute(
                     "UPDATE drive_follower_v1 SET confirmed=1
-                    WHERE owner=? AND id=? AND account=? AND device=?",
+                WHERE owner=? AND id=? AND account=? AND device=?",
                     key,
-                )?,
-                (false, b"personal") => c.execute(
-                    "DELETE FROM drive_origin_v1
-                    WHERE owner=? AND id=? AND source=? AND device=? AND registered=0",
-                    key,
-                )?,
-                (false, b"registered") => c.execute(
-                    "UPDATE drive_origin_v1 SET registered=1
-                    WHERE owner=? AND id=? AND source=? AND device=?",
-                    key,
-                )?,
+                )?;
+                return Ok(());
+            }
+            // Ignore replies for deleted copies or a superseded referral.
+            let current = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM drive_origin_v1 o
+            LEFT JOIN drive_chain_v2 v USING(owner,id) WHERE o.owner=?1 AND o.id=?2
+            AND coalesce(v.source,o.source)=?3 AND coalesce(v.device,o.device)=?4
+            AND coalesce(v.remote,o.remote)=?5 AND (v.id IS NULL OR v.verified=0))",
+                params![owner, item.local, item.account, item.device, item.remote],
+                |r| r.get::<_, bool>(0),
+            )?;
+            if !current {
+                return Ok(());
+            }
+            let (root, verified) = match reply {
+                b"personal" if item.via.is_none() => {
+                    c.execute(
+                        "DELETE FROM drive_origin_v1 WHERE owner=? AND id=? AND source=? AND device=?",
+                        key,
+                    )?;
+                    return Ok(());
+                }
+                b"registered" => (
+                    withdrawal::Publication {
+                        source: item.account.clone(),
+                        device: item.device.clone(),
+                        remote: item.remote.clone(),
+                    },
+                    true,
+                ),
+                bytes if item.via.is_none() && bytes.len() <= 256 => {
+                    let root: withdrawal::Publication =
+                        serde_json::from_slice(bytes).map_err(|_| LogError::StaleCursor)?;
+                    let valid = |id: &str| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit());
+                    if !valid(&root.device)
+                        || !valid(&root.source)
+                        || root.device == self.user_id()
+                        || root.device == item.device
+                        || Uuid::parse_str(&root.remote).is_err()
+                    {
+                        return Err(LogError::StaleCursor);
+                    }
+                    (root, false)
+                }
                 _ => return Err(LogError::StaleCursor),
             };
+            c.execute(
+                "INSERT OR REPLACE INTO drive_chain_v2 VALUES(?,?,?,?,?,?)",
+                params![
+                    owner,
+                    item.local,
+                    root.source,
+                    root.device,
+                    root.remote,
+                    verified
+                ],
+            )?;
+            c.execute(
+                "UPDATE drive_origin_v1 SET registered=? WHERE owner=? AND id=?",
+                params![verified, owner, item.local],
+            )?;
             Ok(())
         })?;
+        if !item.withdraw && reply != b"registered" && reply != b"personal" {
+            self.archive_changed.notify_one();
+        }
+        if item.withdraw {
+            self.publish_archive_receipt();
+        } else {
+            self.publish_archive_change();
+        }
         Ok(())
     }
 
@@ -104,16 +168,18 @@ impl Node {
         if !allowed {
             return None;
         }
-        let make = if item.withdraw {
-            Request::Withdraw
-        } else {
-            Request::Follow
-        };
-        let req = make(
+        let (g, id, hash) = (
             item.group.clone(),
             item.remote.clone(),
             hex::encode(item.digest),
         );
+        let req = if item.withdraw {
+            Request::Withdraw(g, id, hash)
+        } else if let Some(parent) = &item.via {
+            Request::FollowVia(g, id, hash, parent.clone())
+        } else {
+            Request::Follow(g, id, hash)
+        };
         let mut ch = self
             .drive_request(&item.account, &item.device, req)
             .await
@@ -144,6 +210,10 @@ impl Node {
 
     pub(in crate::node) async fn run_archive_sync(self: &Arc<Self>) {
         let mut roster = self.subscribe_roster_changes();
+        use tokio::time::Instant;
+        // A failed destination gets one slot and one rotating cursor even
+        // when it holds many copies. All slots share a single wake-up.
+        let mut retries = BTreeMap::<String, (u32, Instant, String)>::new();
         let mut previous = BTreeMap::new();
         let mut reload = true;
         let mut pending = Vec::new();
@@ -152,7 +222,6 @@ impl Node {
                 return;
             }
             if reload {
-                previous.clear();
                 pending.clear();
                 if self.feature_enabled(OptionalFeature::DriveSharing)
                     && self.feature_enabled(OptionalFeature::Drive)
@@ -190,11 +259,23 @@ impl Node {
                     continue;
                 };
                 let mut remaining = Vec::new();
-                let mut failed = BTreeSet::new();
+                retries.retain(|device, _| {
+                    routes.contains_key(device) && routes.get(device) == previous.get(device)
+                });
+                // Rotate across publications after a failure, independent of SQLite row order.
+                if !retries.is_empty() {
+                    pending.sort_by_cached_key(|item| {
+                        let wrapped = retries
+                            .get(&item.device)
+                            .is_some_and(|(_, _, last)| item.local <= *last);
+                        (wrapped, item.local.clone())
+                    });
+                }
                 for item in pending.drain(..) {
-                    if failed.contains(&item.device)
-                        || routes.get(&item.device) == previous.get(&item.device)
-                        || !routes.contains_key(&item.device)
+                    if !routes.contains_key(&item.device)
+                        || retries
+                            .get(&item.device)
+                            .is_some_and(|(_, at, _)| *at > Instant::now())
                     {
                         remaining.push(item);
                         continue;
@@ -209,13 +290,22 @@ impl Node {
                     )
                     .await
                     {
-                        Some(Some(Ok(Some(())))) => {}
+                        Some(Some(Ok(Some(())))) => {
+                            retries.remove(&item.device);
+                        }
                         None | Some(None) => {
                             reload = true;
                             break;
                         }
                         _ => {
-                            failed.insert(item.device.clone());
+                            let count = retries
+                                .get(&item.device)
+                                .map_or(1, |(n, _, _)| (n + 1).min(6));
+                            let delay = Duration::from_secs((1u64 << count).min(60));
+                            retries.insert(
+                                item.device.clone(),
+                                (count, Instant::now() + delay, item.local.clone()),
+                            );
                             remaining.push(item);
                         }
                     }
@@ -229,7 +319,13 @@ impl Node {
                     continue;
                 }
             }
+            if pending.is_empty() {
+                retries.clear();
+                previous.clear();
+            }
+            let next = retries.values().map(|(_, at, _)| *at).min();
             tokio::select! {
+                _=async {if let Some(at)=next {tokio::time::sleep_until(at).await}}, if next.is_some()=>{},
                 _=self.archive_changed.notified()=>reload=true,
                 state=roster.changed(), if !pending.is_empty()=>{if state.is_err(){return;}},
             }
@@ -260,6 +356,7 @@ mod tests {
             }
             c.execute("INSERT INTO drive_origin_v1(owner,id,source,device,remote,registered)
                 VALUES(?,?,'publisher','original',?,1)",params![owner,file,upstream])?;
+            c.execute("INSERT INTO drive_chain_v2 VALUES(?,?,'publisher','original',?,1)",params![owner,file,upstream])?;
             Ok(())
         }).unwrap();
         node.archive_remove("space", &local, false).unwrap();
