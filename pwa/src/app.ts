@@ -223,6 +223,7 @@ function $(
     | "stop-scan"
     | "close"
     | "sync-access"
+    | "transit-change"
     | "setup-offices"
     | "refresh-offices"
     | "verify-all"
@@ -261,6 +262,7 @@ function $(
   id:
     | "install-tip"
     | "manual"
+    | "transit"
     | "office-settings"
     | "alerts"
     | "manual-office"
@@ -1362,6 +1364,8 @@ function detailPage(page: string) {
     }
     $("save-nickname").disabled = !choices?.length;
   }
+  $("transit").open = false;
+  $("transit").hidden = !network || !linked || !transitOffice();
   if (network) {
     showRoute();
     panel.refresh();
@@ -1401,6 +1405,7 @@ dialog.onclose = () => {
   clearTrust();
   $("setup-result").hidden = true;
   detailsSession++;
+  $("transit").open = false;
   stopHintRefresh();
   hideGrant();
   discoverAccountOffices();
@@ -5155,6 +5160,63 @@ $("use-backup").onclick = () => {
   if (selectedOffice) return enableOffice(selectedOffice);
 };
 
+// A settings visit reads the office's current revision once. Never mirror
+// consent into browser storage or assume a timed-out change succeeded.
+function transitOffice() {
+  const hosted = hostedOffice(new URL("./", location.href).href);
+  const choices = [...savedOffices, ...backups, ...accountOffices];
+  return choices.find(o => hosted && o.key === hosted.key && new URL(o.url).origin === hosted.url)
+    ?? choices.find(o => o.key === selectedOffice?.key && addressScope(o.url) === "public");
+}
+let transitVisit = 0;
+$("transit").ontoggle = () => {
+  const visit = ++transitVisit;
+  const binding = linked, office = transitOffice(), section = $("transit");
+  const button = $("transit-change"), status = $("transit-status");
+  button.hidden = true;
+  button.onclick = null;
+  if (!section.open || !office || !binding) return;
+  $("transit-host").textContent = new URL(office.url).hostname;
+  const current = () => visit === transitVisit && linked === binding && section.open &&
+    dialog.open && !$("privacy-gate").open && !$("connections").hidden &&
+    transitOffice()?.key === office.key;
+  async function refresh(change?: {network: string; revision: number; enabled: boolean}) {
+    if (!current() || !office) return;
+    button.hidden = true;
+    status.textContent = t("Checking…", "正在确认…");
+    try {
+      const device = await loadDevice();
+      const {certificate} = required(await savedBinding());
+      const result = await mailRequest({
+        ...office, transitOnly:true, signal: AbortSignal.timeout(12000),
+        beforeRequest() {
+          if (!current()) throw new DOMException("Inactive","AbortError");
+        },
+      }, {...device,certificate},hex(certificate.account_ed25519_pub),
+        "4d544633" + "ff".repeat(28),"directory",JSON.stringify({transit:1,...change}));
+      if (!current()) return;
+      const {network,revision,enabled} = result;
+      if (!network || !/^4d544e31[a-f0-9]{56}$/.test(network) ||
+          !Number.isSafeInteger(revision) || revision < 0 || typeof enabled !== "boolean" ||
+          (change && (network !== change.network || enabled !== change.enabled)))
+        throw Error("Invalid transit policy");
+      status.textContent = !enabled
+        ? t("Off for this device", "本机未开启")
+        : result.connected === false
+          ? t("On. Waiting for a forwarding office to connect.", "本机已开启，正在等待转运邮局连接")
+          : t("On for this device", "本机已开启");
+      button.textContent = enabled ? t("Turn off forwarding", "关闭自动转运") : t("Enable forwarding", "开启自动转运");
+      button.onclick = () => void refresh({network,revision,enabled:!enabled});
+    } catch {
+      if (!current()) return;
+      status.textContent = t("Could not confirm the current setting.", "暂时无法确认当前设置");
+      button.textContent = t("Check again", "重新确认");
+      button.onclick = () => void refresh();
+    }
+    button.hidden = false;
+  }
+  void refresh();
+};
 function showOffices(list: Office[], office: Office) {
   savedOffices = list;
   updateNodes();

@@ -1,3 +1,5 @@
+import { admittedPartition, expireTransit, policy, publishTransit, routeTransit, setupTransit,
+  transitCapacity, transitNetwork, transitRoutes, transitRows, withdrawTransit } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
@@ -103,7 +105,7 @@ export const office = {
           ? !origin
           : request.headers.has("Origin")) ||
         !proof ||
-        !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
+        !admittedPartition(env,proof.account)
       )
         return response({}, 403);
       return env.MAIL.getByName(proof.account).fetch(request);
@@ -155,7 +157,7 @@ export const office = {
     // Cap object creation at provisioned accounts. The account is its root public key.
     if (
       !validId(body?.account) ||
-      !(env.ACCOUNT_KEYS ?? "").split(",").includes(body.account)
+      !admittedPartition(env,body.account)
     )
       return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
@@ -261,6 +263,7 @@ export function accountClass(Base, checks) {
       );
       this.sql = ctx.storage.sql;
       setup(this.sql);
+      setupTransit(this.sql);
       this.config = env;
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
@@ -472,7 +475,7 @@ export function accountClass(Base, checks) {
           !validId(body.mailbox) ||
           !tags.includes("account/" + body.account) ||
           !tags.includes("device/" + body.device) ||
-          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(body.account) ||
+          !admittedPartition(this.config,body.account) ||
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
@@ -588,6 +591,8 @@ export function accountClass(Base, checks) {
       socket.close(1000);
     }
     bridge(b) {
+      const network = transitNetwork(this.config);
+      if (network && b.account === network.id) return network.members.includes(b.device);
       return (
         this.sql
           .exec("SELECT 1 FROM account_bridges WHERE device=?", b.device)
@@ -622,6 +627,12 @@ export function accountClass(Base, checks) {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
           const tags = this.ctx.getTags(socket);
+          const network = transitNetwork(this.config);
+          if (network && tags.includes("account/" + network.id) &&
+              !network.members.some(device => tags.includes("device/" + device))) {
+            socket.close(1008,"Reauthorize");
+            continue;
+          }
           if (origin && tags.includes("device/" + origin)) continue;
           const hint = tags.includes("directional")
             ? kind
@@ -710,13 +721,58 @@ export function accountClass(Base, checks) {
       return this.availability.read(owner, viewer, device =>
         this.writer({device,mailbox:control}) === "AccountPhone");
     }
-    async handle(action, b, inventorySocket = false, requestOrigin = null) {
+    transitInventory(id, mailbox) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitRoutes(this.sql,id,mailbox);
+    }
+    transitChanged(id, mailbox) {
+      if (transitNetwork(this.config)?.id !== id) throw Error("Transit unavailable");
+      this.invalidateRoutes(mailbox,"mail");
+    }
+    transitConnected(id) {
+      const network = transitNetwork(this.config);
+      if (!network || network.id !== id) return false;
+      return this.ctx.getWebSockets("inventory").some(socket => {
+        const tags = this.ctx.getTags(socket);
+        return socket.readyState === 1 && tags.includes("account/"+id) &&
+          network.members.some(key => tags.includes("device/"+key));
+      });
+    }
+    async #flushTransit(mailbox) {
+      const wake = this.sql.exec("SELECT ticket FROM transit_wake").toArray()[0];
+      if (!wake) return;
+      const network = transitNetwork(this.config);
+      if (network) {
+        try {
+          await this.config.MAIL.getByName(network.id).transitChanged(network.id,mailbox);
+        } catch {
+          await arm(this.ctx,Date.now()+30000);
+          return;
+        }
+      }
+      this.sql.exec("DELETE FROM transit_wake WHERE ticket=?",wake.ticket);
+    }
+    async handle(action, b, inventorySocket = false, requestOrigin = null, forwarded = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
+      const network = transitNetwork(this.config);
+      const member = network && b.account === network.id;
+      // Only an internal call from the nonce owner can select the second leg.
+      // HTTP and WebSocket dispatch cannot supply this argument.
+      if (forwarded && (!member || forwarded !== network.id || !["read","deposit"].includes(action)))
+        return [403,{}];
+      if (member && (!network.members.includes(b.device) ||
+          !(action === "challenge" ||
+            (action === "presence-bridge" && b.mailbox === control &&
+             ['{"subscribe":true}','{"discover":true}'].includes(b.packet)) ||
+            (["read","deposit"].includes(action) && b.mailbox !== control))))
+        return [403,{}];
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
           this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
           clear(sql);
+          withdrawTransit(sql);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
@@ -750,6 +806,7 @@ export function accountClass(Base, checks) {
         } else {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
+            withdrawTransit(sql);
             sql.exec("DELETE FROM challenge");
             this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
             pruneAlerts(sql);
@@ -774,6 +831,7 @@ export function accountClass(Base, checks) {
         )
           return [429, {}];
         this.ctx.storage.transactionSync(() => {
+          withdrawTransit(sql,b.device);
           sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
           sql.exec("DELETE FROM alerts WHERE device=?", b.device);
           sql.exec("DELETE FROM ceremony WHERE device=?", b.device);
@@ -791,8 +849,10 @@ export function accountClass(Base, checks) {
           ) {
             sql.exec("DELETE FROM paired_access");
             sql.exec("DELETE FROM account_access");
+            withdrawTransit(sql);
           } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
           clear(sql, b.device);
+          withdrawTransit(sql,b.device);
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
           pruneAlerts(sql);
           this.leases.clear();
@@ -925,6 +985,7 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
+            ...(network && permitted && writer === "AccountPhone" ? {transit:1} : {}),
             ...(writer === "AccountPhone" ? { availability: 1, participant: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
@@ -1037,7 +1098,15 @@ export function accountClass(Base, checks) {
         return [400, {}];
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
-      if (wire)
+      // Arm before custody. A lost wake retries from a single durable flag.
+      const eligible = network && !member && permitted && this.writer(b) === "AccountPhone" &&
+        (action === "deposit" || action === "presence" || action === "directory");
+      const policyRequest = eligible && action === "directory" && b.packet.includes('"transit"');
+      const subscribed = eligible && (action !== "directory" || policyRequest) && sql.exec("SELECT 1 FROM transit_policy WHERE device=? AND network=?",b.device,network.id).toArray().length;
+      if (subscribed && (wire || policyRequest || !sql.exec(
+          "SELECT 1 FROM transit_routes WHERE device=? AND mailbox=? AND expires>?",b.device,b.mailbox,now).toArray().length))
+        await arm(this.ctx,now+30000);
+      if (wire && (!member || forwarded))
         await arm(
           this.ctx,
           sql
@@ -1047,28 +1116,36 @@ export function accountClass(Base, checks) {
             : now + checks.retentionMs,
         );
       // All checks below and the mutation run in one synchronous storage turn.
-      let discovered = false;
+      let discovered = false, wakeTransit = false;
+      let singleWake;
+      const wake = direct => {
+        if (direct && !sql.exec("SELECT 1 FROM transit_wake").toArray().length) singleWake = b.mailbox;
+        wakeTransit = true;
+        sql.exec("INSERT OR REPLACE INTO transit_wake VALUES(1,?)",crypto.randomUUID());
+      };
       let notifyDirectory;
       let publishAnnouncement = false;
       const answer = this.ctx.storage.transactionSync(() => {
         if (
           !allowed() ||
-          !sql
+          (!forwarded && !sql
             .exec(
               "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
               challengeKey(b.mailbox, b.nonce),
               b.device,
               Date.now(),
             )
-            .toArray().length
+            .toArray().length)
         )
           return [403, {}];
+        if (member && !forwarded) return [202,{}];
+        if (forwarded && !transitRoutes(sql,forwarded,b.mailbox).length) return [403,{}];
         // Classify current grants inside the same transaction as custody.
         const custodyNow = Date.now();
         const writer = this.writer(b);
         if (
           (action === "read" || action === "deposit") &&
-          writer === "AccountBridge" &&
+          writer === "AccountBridge" && !forwarded &&
           !sql.exec(
             "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
             b.mailbox,
@@ -1116,6 +1193,12 @@ export function accountClass(Base, checks) {
               item = JSON.parse(b.packet);
             } catch {
               return [400, {}];
+            }
+            if (item?.transit === 1) {
+              if (!eligible || writer !== "AccountPhone" || !noteGrant) return [403,{}];
+              const result = policy(sql,b,item,network.id);
+              if (result[0] === 200 && item.enabled === false && subscribed) wake();
+              return result;
             }
             if (item?.availability === 1 || item?.availability === 2) {
               if (writer !== "AccountPhone" || b.packet.length > 24 * 1024)
@@ -1232,6 +1315,8 @@ export function accountClass(Base, checks) {
           )
             packet.result = current.result;
           publishRoute?.();
+          if (subscribed && writer === "AccountPhone" &&
+              publishTransit(sql,b,network,custodyNow+checks.retentionMs)) wake(true);
           if (update === "Replace") {
             this.leases.set(b.mailbox, packet);
             publishAnnouncement = registration && writer === "AccountPhone";
@@ -1252,7 +1337,7 @@ export function accountClass(Base, checks) {
           );
 
           // Read one extra row at most to avoid another empty authenticated poll.
-          const rows = sql.exec(
+          const rows = forwarded ? transitRows(sql,forwarded,b,checks.mailPageScanLimit) : sql.exec(
             "SELECT cursor,id,wire FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
             b.mailbox,
             b.after,
@@ -1291,6 +1376,8 @@ export function accountClass(Base, checks) {
         const decision = decide(usage);
         if (decision !== "Append" && decision !== "AppendAndNotify")
           return [507, {}];
+        if (subscribed && writer === "AccountPhone" && !transitCapacity(sql,b,network))
+          return [507,{}];
         const receipt = sql
           .exec(
             "INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?) RETURNING cursor,expires",
@@ -1301,9 +1388,20 @@ export function accountClass(Base, checks) {
           )
           .one();
         publishRoute?.();
+        if (subscribed && writer === "AccountPhone" &&
+            publishTransit(sql,b,network,receipt.expires,receipt.cursor)) wake(true);
         if (decision === "AppendAndNotify") enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
+      if (member && !forwarded && answer[0] === 202)
+        return routeTransit(this.config,network,action,b);
+      if (wakeTransit) await this.#flushTransit(singleWake);
+      if (policyRequest && answer[0] === 200 && answer[1].network === network.id) {
+        try {
+          answer[1].connected = await this.config.MAIL.getByName(network.id).transitConnected(network.id);
+        } catch { /* Policy remains authoritative while notification transport recovers. */ }
+        if (!allowed() || this.writer(b) !== "AccountPhone") return [403,{}];
+      }
       if (notifyDirectory) this.notifyPublishers(notifyDirectory);
       if (publishAnnouncement) {
         await this.updateAnnouncement(b.account, b.device, registration);
@@ -1410,6 +1508,8 @@ export function accountClass(Base, checks) {
       )
         return;
       this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+      expireTransit(this.sql,Date.now());
+      await this.#flushTransit();
       await drain(this.ctx, this.config, checks);
       await this.#armStoredWork();
     }

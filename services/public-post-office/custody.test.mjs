@@ -31,6 +31,7 @@ import {
   digest,
   hex,
   join,
+  officeRequestText,
   text,
 } from "../../packages/web-protocol/envelope.js";
 
@@ -4358,4 +4359,190 @@ test("public announcements merge by device, expire at origin and survive loss of
   assert.equal(send("east", []).value.peers.length,0);
   office.clear();
   assert.deepEqual(read(), []);
+});
+
+test("federated custody survives restart and fences prior policy and membership", async () => {
+  const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-transit-"));
+  const scope = "4d544e31" + "10".repeat(28);
+  const mailbox = "4d544633" + "11".repeat(28);
+  const control = "4d544633" + "00".repeat(28);
+  const secret = "Bearer " + crypto.randomUUID();
+  const generate = async () => {
+    const keys = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const device = hex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)),
+    );
+    const sign = async (input) =>
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign("Ed25519", keys.privateKey, input),
+        ),
+      );
+    return { device, sign, keys };
+  };
+  const [root, phone, relay, other] = await Promise.all(
+    Array.from({ length: 4 }, generate),
+  );
+  const account = root.device;
+  const certificate = await root.sign(
+    join(
+      text("mesh-talk-device-cert-v1"),
+      bytes(account, 32),
+      bytes(phone.device, 32),
+    ),
+  );
+  const source = await officeModules();
+  const bindings = {
+    PWA_ORIGIN: "https://phone.test",
+    ACCOUNT_KEYS: account,
+    ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
+    NODE_SIGNING_PKCS8: hex(
+      new Uint8Array(
+        await crypto.subtle.exportKey("pkcs8", root.keys.privateKey),
+      ),
+    ),
+  };
+  const start = (member) =>
+    startOfficeRuntime({
+      source,
+      resourcePersistencePath: dir,
+      bindings: {
+        ...bindings,
+        TRANSIT_NETWORK: [scope, member.device].join(","),
+      },
+    });
+  let worker = start(relay);
+  const post = async (action, body, status = 200) => {
+    const reply = await worker.dispatchFetch(
+      "https://office.test/v1/" + action,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(["grant", "revoke"].includes(action)
+            ? { Authorization: secret }
+            : {}),
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    const value = await reply.json();
+    assert.equal(reply.status, status, action);
+    return value;
+  };
+  const context = (sender, box) =>
+    sender === phone
+      ? { account, device: phone.device, certificate, mailbox: box }
+      : { account: scope, device: sender.device, mailbox: box };
+  const request = async (sender, action, value, expected = 200) => {
+    const b = context(sender, action === "presence-bridge" ? control : mailbox);
+    const { nonce } = await post("challenge", b);
+    const payload =
+      action === "read"
+        ? "page-v1:0"
+        : hex(
+            await digest(
+              action === "deposit" ? value : text(JSON.stringify(value)),
+            ),
+          );
+    const signature = await sender.sign(
+      text(
+        await officeRequestText(
+          action,
+          b.account,
+          b.device,
+          b.mailbox,
+          nonce,
+          payload,
+        ),
+      ),
+    );
+    return post(
+      action,
+      {
+        ...b,
+        nonce,
+        signature,
+        ...(action === "read"
+          ? { after: 0 }
+          : action === "deposit"
+            ? { event: hex(value) }
+            : { packet: JSON.stringify(value) }),
+      },
+      expected,
+    );
+  };
+  const inventory = (sender) =>
+    request(sender, "presence-bridge", { discover: true });
+  const consent = (enabled, revision) =>
+    request(phone, "directory", {
+      transit: 1,
+      enabled,
+      revision,
+      network: scope,
+    });
+  const envelope = async () => {
+    const body = crypto.getRandomValues(new Uint8Array(540));
+    const fields = new Uint8Array(108 + body.length);
+    fields.set(bytes(mailbox, 32));
+    fields.set(bytes(phone.device, 32), 32);
+    fields.set(body.subarray(0, 8), 64);
+    new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
+    fields.set(body, 108);
+    const domain = text("mesh-talk-event-v1");
+    const id = await digest(join(domain, fields));
+    return join(
+      id,
+      fields,
+      Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
+      bytes(await phone.sign(join(domain, id)), 64),
+    );
+  };
+  try {
+    await post("grant", { account, role: "account" });
+    await post("grant", { account: scope, role: "account" }, 403);
+    await request(relay, "directory", { transit: 1 }, 403);
+    const old = await envelope();
+    await request(phone, "deposit", old, 201);
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    assert.equal((await consent(true, 0)).connected, false);
+    await request(phone, "deposit", old);
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    const current = await envelope();
+    const accepted = await request(phone, "deposit", current, 201);
+    assert.deepEqual(await inventory(relay), {
+      network: scope,
+      mailboxes: [mailbox],
+      denied: [],
+    });
+    await worker.dispose();
+    worker = start(other);
+    await post("challenge", context(relay, control), 403);
+    assert.deepEqual((await inventory(other)).mailboxes, [mailbox]);
+    const page = await request(other, "read");
+    assert.deepEqual(
+      page.items.map((item) => item.id),
+      [accepted.id],
+    );
+    assert.equal(
+      (await request(phone, "deposit", current)).expires,
+      accepted.expires,
+    );
+    await consent(false, 1);
+    await request(other, "read", null, 403);
+    await consent(true, 2);
+    await request(phone, "deposit", await envelope(), 201);
+    const next = await request(other, "read");
+    assert.equal(next.items.length, 1);
+    assert.notEqual(next.items[0].id, accepted.id);
+    await post("revoke", { account, device: phone.device });
+    assert.deepEqual((await inventory(other)).mailboxes, []);
+    await request(other, "read", null, 403);
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

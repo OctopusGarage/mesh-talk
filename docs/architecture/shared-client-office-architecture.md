@@ -177,7 +177,13 @@ the operations exercised by its endpoints.
 
 ## Proposed authorization for federated delivery
 
-**Target, pending implementation.** Approve a device once and choose a delivery
+**Implemented boundary.** [Trusted network forwarding](../network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
+supports a device-signed opt-in at the admitting public office, scoped
+inventory, member replacement and reverse custody. Each installation still
+chooses its own scope. Account-wide policy replication, original-age transfer
+across transports and retirement of the compatibility path remain open.
+
+**Target.** Approve a device once and choose a delivery
 scope once per account. Any reachable, admitted office can take a sealed
 message into custody within that scope. Operators enroll offices in a federation
 once. Adding a member to an already approved network requires no phone QR,
@@ -189,7 +195,7 @@ A user who selected a fixed set of office identities retains that fixed set.
 
 Native [federation](../network/post-office-federation.md) already exchanges
 opaque v3 envelopes between trusted offices. Public HTTPS/WSS custody currently
-stores mail in an account partition. Its [connector](../network/post-office-federation.md#discover-account-mailboxes-from-a-native-office)
+stores mail in an account partition. Its legacy [connector](../network/post-office-federation.md#discover-account-mailboxes-from-a-native-office)
 requires an independently permitted account inventory on each selected bridge.
 Multiple inventories can share one pinned service today. An announcement or a
 successful deposit can coexist with zero active importers. Neither authorizes

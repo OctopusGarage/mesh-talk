@@ -42,7 +42,9 @@ const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
 struct Settings {
     url: String,
     key: String,
+    #[serde(default)]
     account: String,
+    network: Option<String>,
     mailbox: Option<String>,
     #[serde(default)]
     discover: bool,
@@ -72,6 +74,7 @@ struct Remote {
     key: [u8; 32],
     account: String,
     account_id: [u8; 32],
+    transit: bool,
     device: DeviceIdentity,
     admission: Option<tokio::sync::Mutex<Instant>>,
     account_socket: AccountSocket,
@@ -128,8 +131,23 @@ impl OfficeConnector {
                 .ed25519_pub,
         );
         for path in paths {
-            let settings: Settings = serde_json::from_slice(&read_file(path, 4096)?)
+            let mut settings: Settings = serde_json::from_slice(&read_file(path, 4096)?)
                 .map_err(|_| invalid("invalid office upstream settings"))?;
+            // A transit scope is a separate principal. Its configured pin
+            // authorizes only the network inventory, never a local account.
+            if let Some(network) = &settings.network {
+                if !network.starts_with("4d544e31")
+                    || !settings.account.is_empty()
+                    || !settings.discover
+                    || !settings.publish
+                    || settings.mailbox.is_some()
+                    || settings.start_on_phone.is_some()
+                    || settings.federate_presence
+                {
+                    return Err(invalid("invalid federation transit scope"));
+                }
+                settings.account.clone_from(network);
+            }
             let origin = mesh_talk_core::browser_gateway::https_origin(&settings.url)
                 .map_err(|_| invalid("invalid upstream origin"))?
                 .origin()
@@ -217,6 +235,7 @@ impl OfficeConnector {
             key,
             account: settings.account,
             account_id: account,
+            transit: settings.network.is_some(),
             device,
             account_socket: AccountSocket::default(),
             admission: settings

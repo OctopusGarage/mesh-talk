@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate office membership from account delegation
+
+[Trusted network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
+uses a distinct operator-pinned inventory. Only new eligible commits enter
+the projection under a device's signed policy revision. Keep original custody
+in the account partition. A relay key cannot enumerate private account data
+or change a grant. Legacy account connectors remain independently scoped.
+
 ## Consume group metadata in the current recovery turn
 
 Admit observed groups directly to the recovery owner's existing queue.

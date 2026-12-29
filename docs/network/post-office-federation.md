@@ -974,6 +974,62 @@ and revocation against an empty native profile. Set
 `PWA_TEST_UPSTREAM_PHONE=1` to verify the signed phone gate against the
 same two hosts.
 
+### Forward new mail through a trusted network
+
+An operator can enable transit at a public Worker or the single-process HTTPS
+office. Set `TRANSIT_NETWORK` to an independent network ID followed by one to
+four member office verification keys, separated by commas. The ID is
+`4d544e31` followed by 28 random bytes in lowercase hex. Keep it stable for the
+life of that trust authority. Provision a new ID when the authority changes.
+All IDs must be distinct from each other and the admitted account keys.
+A malformed binding disables transit. A self-hosted process rejects an invalid
+binding at startup. Membership grants neither directory publishing nor account
+access. Replace the member list to withdraw a key. Reload affected connectors
+after changing membership. Offices already holding ciphertext can retain it
+until their own expiry.
+
+On each member, add one upstream with `network` instead of `account`, the
+same pinned `url`, `key`, CA and optional loopback proxy as the service, and
+both `discover` and `publish` set to true. Omit `mailbox`, `start_on_phone`
+and `federate_presence`. This consumes one of the four connector slots. Keep
+the existing account connectors while older clients depend on them. A
+network connector rejects account inventories and device denials. It has no
+local account grant, private directory, presence or revocation authority.
+
+On a certified PWA device, open **Connection settings → Automatic forwarding**.
+The setting is off until the device signs a change for this network and the
+current policy revision. The account partition persists this device's choice.
+Other installations and explicit mailbox grants keep their own scope. The
+settings panel reads on expansion and rechecks a change with a signed request.
+A connected subscriber is evidence of a current inventory connection only.
+Clients without the capability continue to use existing routes.
+
+The public office retains a single copy of the envelope. A fresh certified
+deposit commits its eligibility and a coalesced notification ticket in the
+same SQLite transaction. A signed foreground lease can activate a return
+route. Retries reuse the existing ID and expiry without creating eligibility.
+The network object authenticates a member's challenge for the exact
+operation. It projects opaque mailbox IDs across at most eight admitted
+partitions and resolves a unique owner again before each transfer. Ambiguous
+IDs stay unavailable. Each partition gets an equal integer share of 256
+routes. Exhaustion rejects a new scoped deposit with 507. Reads join the
+current policy generation, unexpired lease and original custody row.
+Reverse submissions use the same envelope verifier, quotas, device hints and
+custody receipt as other deposits. Only a verified recipient proof advances
+delivery. A withdrawal fences new reads even if a client misses the wake.
+
+Use the established WebSocket, local commit watch and HTTPS recovery loop.
+An immediate hint targets one route. A lost hint has one durable retry ticket
+per account, armed before commit and reconciled after 30 seconds. A reconnect
+reconciles the retained projection. No second custody queue or idle client
+poll is needed. Test with `PWA_TEST_UPSTREAM_DISCOVER=1 PWA_TEST_TRANSIT=1
+node scripts/validation/pwa-office-upstream.mjs` and the public custody suite.
+Keep the original v1 snapshot format. Network consent and projections are
+local to the authority and require a new opt-in after a v1 migration. This
+adapter does not yet carry a common original-age proof between HTTPS and
+native stores, synchronize the choice across devices, or replace the legacy
+account bridges.
+
 ### Discover account mailboxes from a native office
 
 Set `"discover": true` instead of `mailbox` in the upstream settings.

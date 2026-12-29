@@ -57,6 +57,7 @@ pub(crate) struct AccountUpstream {
 
 #[derive(Deserialize)]
 struct Inventory {
+    network: Option<String>,
     mailboxes: Vec<String>,
     denied: Vec<Denial>,
 }
@@ -203,7 +204,7 @@ impl AccountUpstream {
         gate: Option<PhoneGate>,
         federate_presence: bool,
     ) -> io::Result<Self> {
-        if !office.upstream_account_allowed(&remote.account_id, &remote.key) {
+        if !remote.transit && !office.upstream_account_allowed(&remote.account_id, &remote.key) {
             return Err(invalid(
                 "account discovery requires a local account grant, bridge grant and pinned revocation source",
             ));
@@ -237,7 +238,8 @@ impl AccountUpstream {
         let (broadcasts, hints) = watch::channel(None);
         let wake = Wake {
             broadcasts: self.federation.as_ref().map(|_| broadcasts),
-            directory: (self.publish && self.gate.is_none()).then_some(directory),
+            directory: (self.publish && self.gate.is_none() && !self.remote.transit)
+                .then_some(directory),
             ..Default::default()
         };
         let (retire, listener_stop) = watch::channel(false);
@@ -411,9 +413,10 @@ impl AccountUpstream {
     }
 
     fn check_account(&self) -> io::Result<()> {
-        if !self
-            .office
-            .upstream_account_allowed(&self.remote.account_id, &self.remote.key)
+        if !self.remote.transit
+            && !self
+                .office
+                .upstream_account_allowed(&self.remote.account_id, &self.remote.key)
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -442,6 +445,12 @@ impl AccountUpstream {
         };
         let snapshot: Inventory = serde_json::from_value(reply)
             .map_err(|_| invalid("invalid upstream account inventory"))?;
+        let transit = self.remote.transit;
+        if snapshot.network.as_deref() != transit.then_some(self.remote.account.as_str())
+            || (transit && !snapshot.denied.is_empty())
+        {
+            return Err(invalid("mismatched federation inventory"));
+        }
         if snapshot.mailboxes.len() > MAX_ACCOUNT_ROUTES || snapshot.denied.len() > MAX_DENIALS {
             return Err(invalid("oversized upstream inventory"));
         }
@@ -467,6 +476,11 @@ impl AccountUpstream {
         let issuer = self.remote.key;
         let ending = stop.clone();
         tokio::task::spawn_blocking(move || {
+            if transit {
+                return registry
+                    .reconcile_inventory(&local_ids)
+                    .map_err(io::Error::other);
+            }
             for denial in snapshot.denied {
                 if *ending.borrow() {
                     return Ok(());
@@ -546,8 +560,16 @@ impl AccountUpstream {
             let office = self.office.clone();
             let publish = self.publish;
             let gate = self.gate.clone();
+            let transit = remote.transit;
             let transfer = tokio::task::spawn_blocking(move || {
-                let route = OfficeUpstream::new(remote, store, id, publish, gate, Some(office))?;
+                let route = OfficeUpstream::new(
+                    remote,
+                    store,
+                    id,
+                    publish,
+                    gate,
+                    (!transit).then_some(office),
+                )?;
                 route.initialize_export()?;
                 Ok::<_, io::Error>(Arc::new(route))
             })
@@ -559,6 +581,9 @@ impl AccountUpstream {
             .transfer
             .as_ref()
             .expect("discovered transfer initialized");
+        if self.remote.transit {
+            route.pending.presence = false;
+        }
         if route.pending.presence {
             if transfer.check_mail_authority().is_err() {
                 route.armed = false;
@@ -612,7 +637,7 @@ impl AccountUpstream {
             if hints.discover || hints.reconcile {
                 refresh = true;
                 refresh_at = now;
-                reconcile |= hints.reconcile;
+                reconcile |= hints.reconcile || self.remote.transit;
             }
             for (id, hint) in hints.routes {
                 if let Some(route) = routes.get_mut(&id) {

@@ -7,6 +7,7 @@ export interface Office {
   availabilityOnly?: true;
   participantOnly?: true;
   notesOnly?: true;
+  transitOnly?: true;
   signal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
@@ -107,7 +108,7 @@ export function mailRequest(
   mailbox: string,
   action: "directory",
   packet: string,
-): Promise<{ revision: number; data?: string }>;
+): Promise<{ revision: number; data?: string; network?: string; enabled?: boolean; connected?: boolean }>;
 export interface CustodyReceipt {
   id: string;
   cursor: number;

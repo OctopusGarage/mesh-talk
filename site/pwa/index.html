@@ -838,6 +838,17 @@
           Computer sync access
         </button>
         <p id="history-sync" role="status" hidden></p>
+        <details id="transit" hidden>
+          <summary data-zh="自动转运">Automatic forwarding</summary>
+          <p id="transit-host" dir="auto"></p>
+          <p data-zh="允许这个网络现有和以后加入的受信邮局转运本机新投递的加密信件和回执。邮局能看到信箱标识、时间和大小。关闭后保留原有邮局授权。">
+            Current and future trusted offices in this network can forward new encrypted mail
+            and receipts from this device. They can see mailbox IDs, times and sizes.
+            Turning this off keeps existing office permissions.
+          </p>
+          <p id="transit-status" role="status"></p>
+          <button type="button" id="transit-change" hidden></button>
+        </details>
         <button
           id="setup-offices"
           hidden

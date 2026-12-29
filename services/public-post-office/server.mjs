@@ -1,3 +1,4 @@
+import { transitNetwork } from "./transit.mjs";
 // Single process per private directory. Terminate HTTPS at a reverse proxy.
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync } from "node:fs";
@@ -35,7 +36,9 @@ const Account = accountClass(
   checks,
 );
 const accounts = new Map();
-for (const id of env.ACCOUNT_KEYS.split(",")) {
+const network = transitNetwork(env);
+if (env.TRANSIT_NETWORK && !network) throw Error("Invalid transit network");
+for (const id of [...env.ACCOUNT_KEYS.split(","),...(network ? [network.id] : [])]) {
   if (!/^[a-f0-9]{64}$/.test(id) || accounts.has(id))
     throw Error("Invalid account list");
   const sockets = new Map();
