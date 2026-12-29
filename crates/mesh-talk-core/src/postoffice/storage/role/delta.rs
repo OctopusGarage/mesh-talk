@@ -129,23 +129,50 @@ impl IndexedRelayState {
         }
         self.profile.database().read(|c| {
             require_ready(c)?;
-            let uuid: Vec<u8> = c.prepare_cached("SELECT store_uuid FROM mesh_database_metadata WHERE singleton=1")?.query_row([], |r| r.get(0))?;
-            let store_uuid: [u8;16] = uuid.try_into().map_err(|_| invalid("invalid mailbox store identity"))?;
-            let durable_cutoff: Option<Vec<u8>> = c.prepare_cached("SELECT expired_cutoff FROM relay_runtime WHERE singleton=1")?.query_row([], |r|r.get(0))?;
+            let uuid: Vec<u8> = c
+                .prepare_cached("SELECT store_uuid FROM mesh_database_metadata WHERE singleton=1")?
+                .query_row([], |r| r.get(0))?;
+            let store_uuid: [u8; 16] = uuid
+                .try_into()
+                .map_err(|_| invalid("invalid mailbox store identity"))?;
+            let durable_cutoff: Option<Vec<u8>> = c
+                .prepare_cached("SELECT expired_cutoff FROM relay_runtime WHERE singleton=1")?
+                .query_row([], |r| r.get(0))?;
             let durable_cutoff = durable_cutoff.map(decode_time).transpose()?;
-            scopes.iter().map(|conv| {
-                let metadata = self.mailbox_on(c, conv)?;
-                let short_live = crate::postoffice::opaque::RelayMailbox::short_expiry(conv).is_none_or(|deadline| deadline > now);
-                let retained = match self.ensure_short_scope_available(c, conv) {
-                    Ok(()) => short_live,
-                    Err(LogError::RelayMailboxUnavailable) => false,
-                    Err(error) => return Err(error),
-                };
-                let first_seen = metadata.filter(|m| retained && !m.retained.retiring && durable_cutoff.is_none_or(|cutoff|m.first_seen>cutoff) && m.first_seen.saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs()) > now).map(|m|m.first_seen);
-                let (epoch,revision): (i64,i64) = c.prepare_cached("SELECT destructive_epoch,revision FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![RELAY_EVENTS.0.as_slice(),conv.as_bytes().as_slice()], |r|Ok((r.get(0)?,r.get(1)?))).optional()?.unwrap_or((0,0));
-                if epoch < 0 || revision < 0 { return Err(invalid("negative mailbox watch authority")); }
-                Ok(MailboxWatchToken { store_uuid, conversation:*conv, epoch, first_seen, revision })
-            }).collect()
+            scopes
+                .iter()
+                .map(|conv| {
+                    let MailboxObservation {
+                        metadata,
+                        epoch,
+                        revision,
+                    } = self.observe_mailbox_on(c, conv)?;
+                    let short_live = crate::postoffice::opaque::RelayMailbox::short_expiry(conv)
+                        .is_none_or(|deadline| deadline > now);
+                    let retained = match self.ensure_short_scope_available(c, conv) {
+                        Ok(()) => short_live,
+                        Err(LogError::RelayMailboxUnavailable) => false,
+                        Err(error) => return Err(error),
+                    };
+                    let first_seen = metadata
+                        .filter(|m| {
+                            retained
+                                && !m.retained.retiring
+                                && durable_cutoff.is_none_or(|cutoff| m.first_seen > cutoff)
+                                && m.first_seen
+                                    .saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs())
+                                    > now
+                        })
+                        .map(|m| m.first_seen);
+                    Ok(MailboxWatchToken {
+                        store_uuid,
+                        conversation: *conv,
+                        epoch,
+                        first_seen,
+                        revision,
+                    })
+                })
+                .collect()
         })
     }
 
@@ -155,15 +182,18 @@ impl IndexedRelayState {
         conv: &ConversationId,
         cutoff: Option<u64>,
     ) -> Result<MailboxCursor, LogError> {
-        let mailbox = self.eligible_on(c, conv, cutoff)?;
+        let MailboxObservation {
+            metadata: mailbox,
+            epoch,
+            revision,
+        } = self.eligible_observation_on(c, conv, cutoff)?;
         let uuid: Vec<u8> = c
             .prepare_cached("SELECT store_uuid FROM mesh_database_metadata WHERE singleton=1")?
             .query_row([], |r| r.get(0))?;
-        let (epoch, revision): (i64, i64) = c.prepare_cached("SELECT destructive_epoch,revision FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![RELAY_EVENTS.0.as_slice(),conv.as_bytes().as_slice()], |r| Ok((r.get(0)?,r.get(1)?))).optional()?.unwrap_or((0,0));
         let after: i64 = c
             .prepare_cached("SELECT coalesce(max(commit_ordinal)+1,0) FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2")?
             .query_row(params![RELAY_EVENTS.0.as_slice(), conv.as_bytes().as_slice()], |r| r.get(0))?;
-        if epoch < 0 || revision < 0 || after < 0 {
+        if after < 0 {
             return Err(invalid("negative mailbox checkpoint authority"));
         }
         Ok(MailboxCursor {

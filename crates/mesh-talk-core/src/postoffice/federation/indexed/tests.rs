@@ -560,6 +560,237 @@ async fn cache_overwrite_after_send_keeps_actual_selected_inventory_equality() {
     );
 }
 #[tokio::test]
+async fn full_inventory_sends_the_captured_digest_then_delivers_the_late_append() {
+    use super::conditional_tests::{changes, pair_fixture_with_mailboxes, pair_round};
+    let pair = pair_fixture_with_mailboxes(0);
+    let author = DeviceIdentity::generate();
+    let recipient = DeviceIdentity::generate();
+    let first = opaque_event(1, &author, &recipient);
+    let second = opaque_event(2, &author, &recipient);
+    let now = unix_now();
+    for endpoint in [&pair.local, &pair.remote] {
+        endpoint.office.state.record(&first, now, None).unwrap();
+        prepare(&endpoint.office);
+    }
+    let state = &pair.local.office.state;
+    let view = state.inventory_view_at(now).unwrap();
+    let expected = state.inventory_page_at(&view, None, 1, now).unwrap();
+    let offered = state.conditional_inventory_stamp_at(now).unwrap().unwrap();
+    {
+        let owner = pair.local.begin_outbound(Instant::now()).unwrap();
+        let (mut tx, mut rx) = channels().await;
+        state.record(&second, now, None).unwrap();
+        assert_eq!(state.conditional_inventory_stamp_at(now).unwrap(), None);
+        assert!(
+            pair.local
+                .send_inventory(&mut tx, &owner.lease(), &view)
+                .await
+                .unwrap()
+        );
+        let received = receive_inventory_pages(&mut rx).await.unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].id, first.conversation_id);
+        assert_eq!(received[0].digest, expected.entries[0].digest);
+        assert_eq!(
+            received[0].first_seen_secs,
+            expected.entries[0].first_seen_secs
+        );
+    }
+    let has_second = || {
+        pair.remote
+            .office
+            .durable_have(&second.conversation_id, &second.id)
+            .unwrap()
+    };
+    assert!(!has_second());
+    prepare(&pair.local.office);
+    assert_ne!(
+        state.conditional_inventory_stamp_at(now).unwrap().unwrap(),
+        offered
+    );
+    assert_eq!(pair_round(&pair).await.unwrap(), 1);
+    assert!(has_second());
+    prepare(&pair.remote.office);
+    assert_eq!(pair_round(&pair).await.unwrap(), 0);
+    let settled = changes(&pair.local) + changes(&pair.remote);
+    assert_eq!(pair_round(&pair).await.unwrap(), 0);
+    assert_eq!(changes(&pair.local) + changes(&pair.remote), settled);
+}
+
+#[tokio::test]
+async fn retiring_mailbox_does_not_abort_other_federation_rounds() {
+    use super::conditional_tests::{pair_fixture_with_mailboxes, pair_round};
+    use crate::postoffice::storage::role::maintenance::RelayMaintenanceBudget;
+
+    let mut pair = pair_fixture_with_mailboxes(0);
+    let author = DeviceIdentity::generate();
+    let mut recipients = [DeviceIdentity::generate(), DeviceIdentity::generate()];
+    recipients.sort_by_key(|peer| *opaque_event(1, &author, peer).conversation_id.as_bytes());
+    let now = unix_now();
+    let first = opaque_event(1, &author, &recipients[0]);
+    let second = opaque_event(2, &author, &recipients[0]);
+    let healthy = opaque_event(1, &author, &recipients[1]);
+    for event in [&first, &second] {
+        pair.local.office.state.record(event, now, None).unwrap();
+        pair.remote.office.state.record(event, now, None).unwrap();
+    }
+    pair.remote
+        .office
+        .state
+        .record(&healthy, now, None)
+        .unwrap();
+    // Start one real pressure retirement, then restore admission headroom.
+    let state = Arc::get_mut(&mut pair.local.office.state).unwrap();
+    state.set_limits_for_test(1, 0, 1 << 24, 0).unwrap();
+    state
+        .maintenance_step_at(now, RelayMaintenanceBudget::tiny())
+        .unwrap();
+    assert!(state.next_work_at(now).unwrap().pending_retirement);
+    state.set_limits_for_test(100, 0, 1 << 24, 0).unwrap();
+    prepare(&pair.local.office);
+    prepare(&pair.remote.office);
+    assert_eq!(pair_round(&pair).await.unwrap(), 1);
+    assert!(
+        pair.local
+            .office
+            .durable_have(&healthy.conversation_id, &healthy.id)
+            .unwrap()
+    );
+    let state = &pair.local.office.state;
+    assert!(state.next_work_at(now).unwrap().pending_retirement);
+    prepare(&pair.local.office);
+    assert_eq!(pair_round(&pair).await.unwrap(), 0);
+    assert!(state.next_work_at(now).unwrap().pending_retirement);
+    // The omitted mailbox must still be compared once reclamation is done.
+    for _ in 0..16 {
+        if !state.next_work_at(now).unwrap().pending_retirement {
+            break;
+        }
+        state
+            .maintenance_step_at(now, RelayMaintenanceBudget::default())
+            .unwrap();
+    }
+    assert!(!state.next_work_at(now).unwrap().pending_retirement);
+    prepare(&pair.local.office);
+    assert_eq!(pair_round(&pair).await.unwrap(), 1);
+    for event in [&first, &second] {
+        assert!(
+            pair.local
+                .office
+                .durable_have(&event.conversation_id, &event.id)
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn reusable_exchange_defers_an_append_between_inventory_pages() {
+    use super::conditional_tests::pair_fixture_with_mailboxes;
+    use std::future::poll_fn;
+
+    let pair = pair_fixture_with_mailboxes(0);
+    let author = DeviceIdentity::generate();
+    let mut mailboxes = std::array::from_fn::<_, 2, _>(|_| {
+        let receiver = DeviceIdentity::generate();
+        (opaque_event(1, &author, &receiver), receiver)
+    });
+    mailboxes.sort_by_key(|(event, _)| *event.conversation_id.as_bytes());
+    let late = opaque_event(2, &author, &mailboxes[1].1);
+    for endpoint in [&pair.local, &pair.remote] {
+        for (event, _) in &mailboxes {
+            endpoint
+                .office
+                .state
+                .record(event, unix_now(), None)
+                .unwrap();
+        }
+        prepare(&endpoint.office);
+    }
+    // Put the two eligible mailboxes in adjacent raw slices.
+    pad_nonfederated_keys(&pair.local.office, IDS_PER_PAGE as u32 - 1);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let expected = pair.server.public();
+    let remote = pair.remote.clone();
+    let task = tokio::spawn(async move {
+        let channel = SecureChannel::accept(listener.accept().await.unwrap().0, &pair.server)
+            .await
+            .unwrap();
+        remote
+            .serve_connection_checked(channel, None)
+            .await
+            .unwrap();
+    });
+    let mut connection = FederationConnection::default();
+    let state = &pair.local.office.state;
+    {
+        let mut round = std::pin::pin!(pair.local.sync_with_relay_reusing(
+            addr,
+            &pair.client,
+            &expected,
+            &mut connection
+        ));
+        let mut appended = false;
+        let result = poll_fn(|cx| {
+            let result = round.as_mut().poll(cx);
+            // Insert at the normal page yield, without racing the socket
+            // or holding any guard across a poll.
+            if !appended
+                && state
+                    .profile()
+                    .database()
+                    .read(|c| {
+                        Ok(c.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM relay_federation_local_entries)",
+                            [],
+                            |r| r.get::<_, bool>(0),
+                        )?)
+                    })
+                    .unwrap()
+            {
+                state.record(&late, unix_now(), None).unwrap();
+                appended = true;
+            }
+            result
+        })
+        .await;
+        assert!(appended);
+        assert_eq!(result.unwrap(), 0);
+    }
+    let delivered = || {
+        pair.remote
+            .office
+            .durable_have(&late.conversation_id, &late.id)
+            .unwrap()
+    };
+    assert!(connection.is_connected() && connection.deferred_mailboxes());
+    assert!(!delivered());
+    prepare(&pair.local.office);
+    assert_eq!(
+        pair.local
+            .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(delivered() && !connection.deferred_mailboxes());
+    drop(connection);
+    task.await.unwrap();
+}
+
+// Selector-only rows skipped before repository eligibility/body lookup.
+fn pad_nonfederated_keys(office: &IndexedPostOffice, count: u32) {
+    office.state.profile().database().transaction(|c| {
+        let mut q=c.prepare("INSERT INTO relay_mailboxes(domain,conversation,first_seen,touched) VALUES(?1,?2,?3,?3)")?;
+        let now = unix_now().to_be_bytes();
+        for n in 0..count {
+            let mut key=[0u8;32]; key[28..].copy_from_slice(&n.to_be_bytes());
+            q.execute(rusqlite::params![crate::storage::profile::context::RELAY_ARRIVALS.as_slice(),key.as_slice(),now.as_slice()])?;
+        } Ok(())
+    }).unwrap();
+}
+
+#[tokio::test]
 async fn three_hundred_raw_empty_slices_emit_one_actual_terminal_frame() {
     let (_root, mut office) = compatible_office();
     let signer = DeviceIdentity::generate();
@@ -575,15 +806,7 @@ async fn three_hundred_raw_empty_slices_emit_one_actual_terminal_frame() {
     );
     office.ingest(event).unwrap();
     prepare(&office);
-    // Selector-only metadata fixture: these nonfederated rows are skipped before
-    // repository eligibility/body lookup. This isolates 300 raw 512-key slices.
-    office.state.profile().database().transaction(|c| {
-        let mut q=c.prepare("INSERT INTO relay_mailboxes(domain,conversation,first_seen,touched) VALUES(?1,?2,?3,?3)")?;
-        for n in 0..(300*512u32) {
-            let mut key=[0u8;32]; key[28..].copy_from_slice(&n.to_be_bytes());
-            q.execute(rusqlite::params![crate::storage::profile::context::RELAY_ARRIVALS.as_slice(),key.as_slice(),unix_now().to_be_bytes().as_slice()])?;
-        } Ok(())
-    }).unwrap();
+    pad_nonfederated_keys(&office, 300 * IDS_PER_PAGE as u32);
     let endpoint = IndexedRelayEndpoint::new(office.clone(), None, None);
     let owner = SessionOwner::begin(
         office.state.profile().clone(),
@@ -596,10 +819,12 @@ async fn three_hundred_raw_empty_slices_emit_one_actual_terminal_frame() {
     let view = office.state.inventory_view_at(unix_now()).unwrap();
     let (mut tx, mut rx) = channels().await;
     let receive = tokio::spawn(async move { decode_page(&rx.recv().await.unwrap()).unwrap() });
-    endpoint
-        .send_inventory(&mut tx, &lease, &view)
-        .await
-        .unwrap();
+    assert!(
+        !endpoint
+            .send_inventory(&mut tx, &lease, &view)
+            .await
+            .unwrap()
+    );
     let (entries, last) = receive.await.unwrap();
     assert_eq!(entries.len(), 1);
     assert!(last);

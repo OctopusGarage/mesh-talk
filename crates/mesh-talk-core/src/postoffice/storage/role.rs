@@ -25,6 +25,15 @@ pub(crate) struct MailboxMetadata {
     /// Physical row count/charge, preserved by future logical retirement until GC.
     pub retained: ConversationChargeMetadata,
 }
+
+// A retired mailbox can have no arrival row and still have a nonzero
+// version. Only a never-seen scope defaults to (0, 0).
+struct MailboxObservation {
+    metadata: Option<MailboxMetadata>,
+    epoch: i64,
+    revision: i64,
+}
+
 #[cfg(test)]
 impl MailboxMetadata {
     pub(crate) fn expiry_deadline(&self) -> Option<u64> {
@@ -303,6 +312,13 @@ impl IndexedRelayState {
         c: &Connection,
         conversation: &ConversationId,
     ) -> Result<Option<MailboxMetadata>, LogError> {
+        Ok(self.observe_mailbox_on(c, conversation)?.metadata)
+    }
+    fn observe_mailbox_on(
+        &self,
+        c: &Connection,
+        conversation: &ConversationId,
+    ) -> Result<MailboxObservation, LogError> {
         let arrival = self.arrival_on(c, conversation)?;
         self.mailbox_with_arrival_on(c, conversation, arrival)
     }
@@ -313,25 +329,27 @@ impl IndexedRelayState {
         c: &Connection,
         conversation: &ConversationId,
         arrival: Option<ArrivalState>,
-    ) -> Result<Option<MailboxMetadata>, LogError> {
-        let retained = self
-            .repository
-            .conversation_charge_on(c, conversation)?
-            .filter(|m| m.count > 0 || m.retiring);
-        match (arrival, retained) {
-            (None, None) => Ok(None),
+    ) -> Result<MailboxObservation, LogError> {
+        let charge = self.repository.conversation_charge_on(c, conversation)?;
+        let metadata = match (arrival, charge.filter(|m| m.count > 0 || m.retiring)) {
+            (None, None) => None,
             (Some(arrival), Some(retained)) => {
                 if arrival.pending != retained.retiring {
                     return Err(invalid("relay pending and repository lifecycle disagree"));
                 }
-                Ok(Some(MailboxMetadata {
+                Some(MailboxMetadata {
                     first_seen: arrival.first_seen,
                     touched: arrival.touched,
                     retained,
-                }))
+                })
             }
-            _ => Err(invalid("relay arrival and retained mailbox disagree")),
-        }
+            _ => return Err(invalid("relay arrival and retained mailbox disagree")),
+        };
+        Ok(MailboxObservation {
+            metadata,
+            epoch: charge.map_or(0, |scope| scope.destructive_epoch),
+            revision: charge.map_or(0, |scope| scope.revision),
+        })
     }
     /// Exact physically retained row, revalidated on the shared current connection.
     /// This does NOT assert expiry-safe positive custody; no runtime may serve it yet.

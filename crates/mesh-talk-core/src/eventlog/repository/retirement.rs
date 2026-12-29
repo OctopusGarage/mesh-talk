@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConversationChargeMetadata {
+    /// Validated in the same scope observation as the lifecycle and count,
+    /// including empty scopes left by completed retirement.
+    pub destructive_epoch: i64,
+    pub revision: i64,
     pub count: u64,
     pub stored_bytes: u64,
     pub estimated_bytes: u64,
@@ -262,6 +266,8 @@ impl EventRepository {
         let Some(scope) = scope else { return Ok(None) };
         let (stored,estimate):(i64,i64)=c.prepare_cached("SELECT stored_bytes,estimated_bytes FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
         Ok(Some(ConversationChargeMetadata {
+            destructive_epoch: scope.epoch,
+            revision: scope.revision,
             count: scope.count as u64,
             stored_bytes: nonnegative(stored)? as u64,
             estimated_bytes: nonnegative(estimate)? as u64,

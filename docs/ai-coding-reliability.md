@@ -970,6 +970,18 @@ Inject an append between selection and staging. Verify the exact durable IDs,
 reject an expanded selection, and require fresh confirmation before skipping
 the next comparison. The [federation regressions](../crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs)
 exercise both boundaries.
+When a paged inventory races an append, test both a retained digest and
+an overwritten one. A result from the original boundary can advance the
+current exchange only if its exact revision and epoch are still provable.
+Check the follow-up and return to idle in
+`full_inventory_sends_the_captured_digest_then_delivers_the_late_append`.
+When removing duplicate scope reads, preserve version evidence across
+the transition to an empty scope. Compare actual statement executions
+separately from guard counts in `mailbox_version_reads_reuse_the_validated_scope`.
+When a lifecycle rule omits a local entry from a comparison, distinguish
+temporary ineligibility from absence before requesting the remote entry.
+Exercise an unrelated transfer while the first entry is retiring and retry
+after cleanup in `retiring_mailbox_does_not_abort_other_federation_rounds`.
 Losing a final acknowledgement can leave two valid local checkpoints at
 different revisions. Exercise that asymmetric state on a populated store.
 When the responder retains a prior comparison, bind its exact stamp pair to

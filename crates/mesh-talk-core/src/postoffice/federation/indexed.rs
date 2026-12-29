@@ -415,7 +415,8 @@ impl IndexedRelayEndpoint {
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_selected_inventory(channel, &lease, &view, conditional)
+        let appended = self
+            .send_selected_inventory(channel, &lease, &view, conditional)
             .await?;
         receive_selected_inventory(channel, &lease, conditional)
             .await
@@ -428,7 +429,7 @@ impl IndexedRelayEndpoint {
                     error
                 }
             })?;
-        self.correct_origins(&lease).await?;
+        let retiring = self.correct_origins(&lease).await?;
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         self.office
             .state
@@ -460,6 +461,15 @@ impl IndexedRelayEndpoint {
             // the absolute exchange deadline/cancellation can interrupt a scan.
             tokio::task::yield_now().await;
         }
+        // The local inventory omits a retiring mailbox. The same key in
+        // the peer's inventory is a real mismatch, but requesting it would
+        // abort the entire session. Keep it in the comparison budget and
+        // out of this round's requests. Normal refresh retries after cleanup.
+        let equal = ids.is_empty() && !appended;
+        let full = ids.len() == MAX_MAILBOXES_PER_EXCHANGE;
+        if let Some(id) = retiring {
+            ids.retain(|candidate| *candidate != id);
+        }
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
         let expedited = self
             .office
@@ -488,16 +498,25 @@ impl IndexedRelayEndpoint {
             slowest = slowest.max(started.elapsed());
         }
         if let Some(proof) = conditional {
-            self.finish_conditional_client(channel, proof, ids.is_empty())
+            self.finish_conditional_client(channel, proof, equal)
                 .await?;
+        }
+        // Preserve the existing paced continuation for a full selection
+        // even when one key was skipped. A historical digest also needs it.
+        if let Some(batch) = budget {
+            batch.deferred |= appended || (full && completed < MAX_MAILBOXES_PER_EXCHANGE);
         }
         // `owner` remains live through every round and transport await. A cloned
         // store/view/lease cannot extend this authority after return/cancellation.
         drop(owner);
         Ok(completed)
     }
-    async fn correct_origins(&self, lease: &SessionLease) -> Result<(), IndexedRelayError> {
+    async fn correct_origins(
+        &self,
+        lease: &SessionLease,
+    ) -> Result<Option<ConversationId>, IndexedRelayError> {
         let mut after = None;
+        let mut retiring = None;
         loop {
             let step = self
                 .office
@@ -505,20 +524,22 @@ impl IndexedRelayEndpoint {
                 .correct_known_origins_at(lease, after.as_ref(), 512, unix_now())
                 .map_err(IndexedRelayError::from)?;
             log::trace!("relay origin correction examined {} keys", step.examined);
+            retiring = step.retiring.or(retiring);
             after = step.after;
             if after.is_none() {
-                return Ok(());
+                return Ok(retiring);
             }
             tokio::task::yield_now().await;
         }
     }
+    /// Returns whether the full inventory used a pre-append digest.
     async fn send_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         lease: &SessionLease,
         view: &InventoryView,
         proof: Option<&ProofContext>,
-    ) -> Result<(), IndexedRelayError> {
+    ) -> Result<bool, IndexedRelayError> {
         if let Some(proof) = proof
             && let Some(ids) = &proof.subset
         {
@@ -530,7 +551,7 @@ impl IndexedRelayEndpoint {
                     .state
                     .selected_inventory_subset_at(view, lease, ids, unix_now())?;
             send_frame(channel, &encode_page(&entries, true)?).await?;
-            return Ok(());
+            return Ok(false);
         }
         self.send_inventory(channel, lease, view).await
     }
@@ -542,8 +563,9 @@ impl IndexedRelayEndpoint {
         channel: &mut SecureChannel<IO>,
         lease: &SessionLease,
         view: &InventoryView,
-    ) -> Result<(), IndexedRelayError> {
+    ) -> Result<bool, IndexedRelayError> {
         let mut after = None;
+        let mut appended = false;
         let mut done = false;
         let mut frame = Vec::with_capacity(IDS_PER_PAGE);
         loop {
@@ -560,6 +582,7 @@ impl IndexedRelayEndpoint {
                     )
                     .map_err(IndexedRelayError::from)?;
                 log::trace!("relay inventory examined {} keys", page.examined);
+                appended |= page.appended;
                 frame.extend(page.entries);
                 after = page.after;
                 done = after.is_none();
@@ -578,6 +601,7 @@ impl IndexedRelayEndpoint {
                         unix_now(),
                     )
                     .map_err(IndexedRelayError::from)?;
+                appended |= page.appended;
                 next = page.entries;
                 after = page.after;
                 done = after.is_none();
@@ -591,7 +615,7 @@ impl IndexedRelayEndpoint {
                 .map_err(IndexedRelayError::from)?;
             send_frame(channel, &bytes).await?;
             if last {
-                return Ok(());
+                return Ok(appended);
             }
             frame = next;
         }
@@ -847,13 +871,14 @@ impl IndexedRelayEndpoint {
         let (limit, routed, origins) = inventory_presence_profile(request);
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         receive_selected_inventory(channel, &lease, conditional).await?;
-        self.correct_origins(&lease).await?;
+        let retiring = self.correct_origins(&lease).await?;
         let view = self
             .office
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_selected_inventory(channel, &lease, &view, conditional)
+        let appended = self
+            .send_selected_inventory(channel, &lease, &view, conditional)
             .await?;
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
@@ -867,7 +892,7 @@ impl IndexedRelayEndpoint {
                         proof,
                         &view,
                         &owner.lease(),
-                        claimed_equal,
+                        claimed_equal && !appended && retiring.is_none(),
                     )
                     .await?;
                     drop(owner);

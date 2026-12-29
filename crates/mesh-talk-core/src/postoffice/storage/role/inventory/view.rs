@@ -2,6 +2,7 @@
 use super::*;
 use crate::postoffice::{
     FederatedMailbox,
+    federation::MAX_MAILBOXES_PER_EXCHANGE,
     storage::federation::{SessionLease, local::MismatchProgress},
 };
 pub(super) const SELECT_CONDITIONAL_STAMP: &str = "SELECT m.store_uuid,d.next_commit,d.source_revision,r.inventory_visibility_epoch,r.expired_cutoff,p.phase,p.queued,p.generation,p.ready_generation,p.tail_after FROM mesh_database_metadata m CROSS JOIN relay_runtime r CROSS JOIN relay_digest_preparation p JOIN event_domains d ON d.domain=CAST(?1 AS BLOB) WHERE m.singleton=1 AND r.singleton=1 AND p.singleton=1";
@@ -16,10 +17,8 @@ pub(crate) struct InventoryCheckpoint {
 
 pub(crate) struct InventoryView {
     owner: Arc<ProfileStorage>,
-    commit: i64,
+    checkpoint: InventoryCheckpoint,
     upper: Option<Vec<u8>>,
-    cutoff: Option<u64>,
-    visibility: i64,
     token: Arc<()>,
 }
 #[derive(Clone)]
@@ -31,7 +30,106 @@ pub(crate) struct InventoryPage {
     pub entries: Vec<FederatedMailbox>,
     pub examined: usize,
     pub after: Option<InventoryCursor>,
+    /// The selected digest belongs to the captured cut. A later append
+    /// still needs a current comparison, even if this page compares equal.
+    pub appended: bool,
 }
+
+impl InventoryCheckpoint {
+    fn capture_on(c: &Connection, cutoff: Option<u64>) -> Result<Self, LogError> {
+        // Keep the join plan stable when STAT4 sees the domain rebound.
+        let (commit, source, visibility): (i64, i64, i64) = c
+            .prepare_cached(
+                "SELECT d.next_commit,d.source_revision,r.inventory_visibility_epoch
+                 FROM event_domains d JOIN relay_runtime r ON r.singleton=1
+                 WHERE d.domain=CAST(?1 AS BLOB)",
+            )?
+            .query_row([RELAY_EVENTS.0.as_slice()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+        if commit < 0 || source < 0 || visibility < 0 {
+            return Err(invalid("negative inventory checkpoint"));
+        }
+        Ok(Self {
+            commit,
+            source,
+            visibility,
+            cutoff,
+        })
+    }
+
+    // Retirements and removals advance source independently of commit.
+    // A policy or origin correction invalidates the selection even if both
+    // counters still match.
+    fn appends_to(self, current: Self, limit: usize) -> Option<std::ops::Range<i64>> {
+        let count = current.commit - self.commit;
+        (usize::try_from(count).ok()? <= limit
+            && current.source - self.source == count
+            && current.visibility == self.visibility
+            && current.cutoff == self.cutoff)
+            .then_some(self.commit..current.commit)
+    }
+}
+
+pub(super) const SELECT_APPEND_KEYS: &str =
+    "SELECT conversation FROM retained_events INDEXED BY retained_events_domain_commits
+     WHERE domain=CAST(?1 AS BLOB) AND commit_ordinal>=CAST(?2 AS INTEGER)
+     AND commit_ordinal<CAST(?3 AS INTEGER) ORDER BY commit_ordinal";
+
+// The unique (domain, commit_ordinal) key makes the row count an exact
+// continuity check. Preserve duplicates when reconstructing a revision.
+fn visit_appends_on(
+    c: &Connection,
+    range: std::ops::Range<i64>,
+    mut visit: impl FnMut(ConversationId),
+) -> Result<bool, LogError> {
+    let mut stmt = c.prepare_cached(SELECT_APPEND_KEYS)?;
+    let rows = stmt.query_map(
+        params![RELAY_EVENTS.0.as_slice(), range.start, range.end],
+        |r| r.get::<_, Vec<u8>>(0),
+    )?;
+    let mut seen = 0;
+    for row in rows {
+        visit(id(row?)?);
+        seen += 1;
+    }
+    Ok(seen == range.end - range.start)
+}
+
+impl InventoryView {
+    // Read once, and only for a full page that crossed an existing
+    // mailbox's append. Keep this inside the selecting session's transaction.
+    fn appends_on(
+        &self,
+        c: &Connection,
+        cutoff: Option<u64>,
+    ) -> Result<Vec<ConversationId>, LogError> {
+        let current = InventoryCheckpoint::capture_on(c, cutoff)?;
+        let range = self
+            .checkpoint
+            .appends_to(current, MAX_MAILBOXES_PER_EXCHANGE)
+            .ok_or(LogError::StaleCursor)?;
+        let mut ids = Vec::new();
+        if !visit_appends_on(c, range, |id| ids.push(id))? {
+            return Err(LogError::StaleCursor);
+        }
+        Ok(ids)
+    }
+}
+
+fn selected_revision(
+    tail: &[ConversationId],
+    conv: &ConversationId,
+    binding: Binding,
+) -> Result<i64, LogError> {
+    // Every committed append advances this mailbox's revision once.
+    let added = tail.iter().filter(|id| *id == conv).count();
+    if added == 0 || added as u64 >= binding.count || added as i64 >= binding.revision {
+        return Err(LogError::StaleCursor);
+    }
+    Ok(binding.revision - added as i64)
+}
+
 impl IndexedRelayState {
     /// Read-only invalidation token for a previously completed equal inventory.
     /// The endpoint supplies its own lifetime nonce and authenticated peer proof;
@@ -81,36 +179,25 @@ impl IndexedRelayState {
         })
     }
 
-    /// Appends advance both counters once; any retirement or removal advances
-    /// source independently. Require every ordinal before treating this as an
-    /// exhaustive changed set. The role visibility fence covers origin/expiry.
     pub(crate) fn inventory_append_tail(
         &self,
         base: InventoryCheckpoint,
         current: InventoryCheckpoint,
         limit: usize,
     ) -> Result<Option<Vec<ConversationId>>, LogError> {
-        let count = current.commit - base.commit;
-        if !(0..=limit as i64).contains(&count)
-            || current.source - base.source != count
-            || current.visibility != base.visibility
-            || current.cutoff != base.cutoff
-        {
+        let Some(range) = base.appends_to(current, limit) else {
             return Ok(None);
-        }
+        };
         self.profile.database().read(|c| {
-            let mut stmt = c.prepare_cached("SELECT conversation FROM retained_events INDEXED BY retained_events_domain_commits WHERE domain=CAST(?1 AS BLOB) AND commit_ordinal>=CAST(?2 AS INTEGER) AND commit_ordinal<CAST(?3 AS INTEGER) ORDER BY commit_ordinal")?;
-            let rows = stmt.query_map(params![RELAY_EVENTS.0.as_slice(), base.commit, current.commit], |r| r.get::<_, Vec<u8>>(0))?;
-            let mut seen = 0;
             let mut ids = Vec::new();
-            for row in rows {
-                seen += 1;
-                let id = id(row?)?;
-                if crate::postoffice::opaque::RelayMailbox::is_federated_id(&id) && !ids.contains(&id) {
+            let complete = visit_appends_on(c, range, |id| {
+                if crate::postoffice::opaque::RelayMailbox::is_federated_id(&id)
+                    && !ids.contains(&id)
+                {
                     ids.push(id);
                 }
-            }
-            Ok((seen == count).then_some(ids))
+            })?;
+            Ok(complete.then_some(ids))
         })
     }
 
@@ -131,7 +218,7 @@ impl IndexedRelayState {
                     "SELECT next_commit FROM event_domains WHERE domain=CAST(?1 AS BLOB)",
                 )?
                 .query_row([RELAY_EVENTS.0.as_slice()], |r| r.get(0))?;
-            if commit != view.commit {
+            if commit != view.checkpoint.commit {
                 return Err(LogError::StaleCursor);
             }
             let mut entries = Vec::with_capacity(ids.len());
@@ -157,14 +244,21 @@ impl IndexedRelayState {
     }
 
     pub(crate) fn inventory_view_at(&self, now: u64) -> Result<InventoryView, LogError> {
-        self.derived_transaction(now,|c,cutoff|{
+        self.derived_transaction(now, |c, cutoff| {
             self.start_preparation_on(c)?;
-            let commit=c.prepare_cached("SELECT next_commit FROM event_domains WHERE domain=?1")?.query_row([RELAY_EVENTS.0.as_slice()],|r|r.get(0))?;
-            let upper=c.prepare_cached("SELECT conversation FROM relay_mailboxes WHERE domain=?1 ORDER BY conversation DESC LIMIT 1")?.query_row([RELAY_ARRIVALS.as_slice()],|r|r.get(0)).optional()?;
-            let visibility=c.prepare_cached("SELECT inventory_visibility_epoch FROM relay_runtime WHERE singleton=1")?.query_row([],|r|r.get(0))?;
-            Ok(InventoryView{owner:self.profile.clone(),commit,upper,cutoff,visibility,token:Arc::new(())})
+            let checkpoint = InventoryCheckpoint::capture_on(c, cutoff)?;
+            let upper = c.prepare_cached(
+                "SELECT conversation FROM relay_mailboxes WHERE domain=?1 ORDER BY conversation DESC LIMIT 1",
+            )?.query_row([RELAY_ARRIVALS.as_slice()], |r| r.get(0)).optional()?;
+            Ok(InventoryView {
+                owner: self.profile.clone(),
+                checkpoint,
+                upper,
+                token: Arc::new(()),
+            })
         })
     }
+
     fn validate_inventory_on(
         &self,
         c: &Connection,
@@ -179,7 +273,7 @@ impl IndexedRelayState {
                 "SELECT inventory_visibility_epoch FROM relay_runtime WHERE singleton=1",
             )?
             .query_row([], |r| r.get(0))?;
-        if visibility != view.visibility || cutoff != view.cutoff {
+        if visibility != view.checkpoint.visibility || cutoff != view.checkpoint.cutoff {
             return Err(LogError::StaleCursor);
         }
         Ok(())
@@ -232,33 +326,76 @@ impl IndexedRelayState {
         if after.is_some_and(|a| !Arc::ptr_eq(&a.token, &view.token)) {
             return Err(LogError::StaleCursor);
         }
-        self.session_derived_transaction(now,session,false,|c,cutoff|{
-            self.validate_inventory_on(c,cutoff,view)?;
-            let rows={let mut q=c.prepare_cached("SELECT conversation FROM relay_mailboxes WHERE domain=?1 AND conversation>?2 AND conversation<=?3 ORDER BY conversation LIMIT ?4")?;
-                q.query_map(params![RELAY_ARRIVALS.as_slice(),after.map_or(&[][..],|a|a.after.as_slice()),view.upper,examined as i64],|r|r.get::<_,Vec<u8>>(0))?.collect::<Result<Vec<_>,_>>()?};
-            let mut entries=Vec::new();
+        self.session_derived_transaction(now, session, false, |c, cutoff| {
+            self.validate_inventory_on(c, cutoff, view)?;
+            let rows = {
+                let mut q = c.prepare_cached(
+                    "SELECT conversation FROM relay_mailboxes WHERE domain=?1
+                     AND conversation>?2 AND conversation<=?3 ORDER BY conversation LIMIT ?4",
+                )?;
+                let lower = after.map_or(&[][..], |a| a.after.as_slice());
+                q.query_map(
+                    params![RELAY_ARRIVALS.as_slice(), lower, view.upper, examined as i64],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )?.collect::<Result<Vec<_>, _>>()?
+            };
+            let mut entries = Vec::new();
+            let mut appends = None;
             for row in &rows {
-                let conv=id(row.clone())?;
-                if !super::super::super::super::opaque::RelayMailbox::is_federated_id(&conv){continue}
-                let Some(binding)=self.digest_binding_on(c,&conv,cutoff)? else{continue};
-                let commits:(Option<i64>,Option<i64>)=c.prepare_cached("SELECT (SELECT commit_ordinal FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal LIMIT 1),(SELECT commit_ordinal FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal DESC LIMIT 1)")?.query_row(params![RELAY_EVENTS.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-                let (Some(first),Some(last))=commits else{return Err(invalid("eligible inventory mailbox lacks events"))};
-                if first>=view.commit {continue}
-                if last>=view.commit{return Err(LogError::StaleCursor)}
-                let Some(cache)=self.cached_digest_on(c,&conv,binding)? else{
+                let conv = id(row.clone())?;
+                if !crate::postoffice::opaque::RelayMailbox::is_federated_id(&conv) {
+                    continue;
+                }
+                let Some(binding) = self.digest_binding_on(c, &conv, cutoff)? else {
+                    continue;
+                };
+                let commits: (Option<i64>, Option<i64>) = c.prepare_cached(
+                    "SELECT (SELECT commit_ordinal FROM retained_events INDEXED BY retained_events_commit
+                             WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal LIMIT 1),
+                            (SELECT commit_ordinal FROM retained_events INDEXED BY retained_events_commit
+                             WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal DESC LIMIT 1)",
+                )?.query_row(params![RELAY_EVENTS.0.as_slice(), conv.as_bytes().as_slice()], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+                let (Some(first), Some(last)) = commits else {
+                    return Err(invalid("eligible inventory mailbox lacks events"));
+                };
+                if first >= view.checkpoint.commit {
+                    continue;
+                }
+                let cache = if last >= view.checkpoint.commit {
+                    // Only the old, exact digest is usable here. A digest
+                    // published for a later revision requires a fresh view.
+                    let tail = match &appends {
+                        Some(ids) => ids,
+                        None => appends.insert(view.appends_on(c, cutoff)?),
+                    };
+                    let revision = selected_revision(tail, &conv, binding)?;
+                    self.cached_digest_at_revision_on(c, &conv, binding, revision)?
+                        .ok_or(LogError::StaleCursor)?
+                } else if let Some(cache) = self.cached_digest_on(c, &conv, binding)? {
+                    cache
+                } else {
                     // Active exchanges may retain a bounded derived demand.
                     // A revoked exchange must roll back even this early miss.
-                    self.demand_on(c,&conv,cutoff)?;
-                    return Err(LogError::RelayCapacityUnavailable)
+                    self.demand_on(c, &conv, cutoff)?;
+                    return Err(LogError::RelayCapacityUnavailable);
                 };
-                entries.push(FederatedMailbox{id:conv,digest:cache.federation,first_seen_secs:crate::postoffice::federation_retention_origin(&conv,binding.first)});
+                entries.push(FederatedMailbox {
+                    id: conv,
+                    digest: cache.federation,
+                    first_seen_secs: crate::postoffice::federation_retention_origin(&conv, binding.first),
+                });
             }
-            self.validate_inventory_on(c,cutoff,view)?;
-            let after=(rows.len()==examined && rows.last()!=view.upper.as_ref()).then(||InventoryCursor{after:rows.last().expect("nonzero budget").clone(),token:view.token.clone()});
-            if let Some(session)=session {
-                session.stage_local_batch_on(c,&entries,now)?;
+            self.validate_inventory_on(c, cutoff, view)?;
+            let after = (rows.len() == examined && rows.last() != view.upper.as_ref()).then(|| InventoryCursor {
+                after: rows.last().expect("nonzero budget").clone(),
+                token: view.token.clone(),
+            });
+            if let Some(session) = session {
+                session.stage_local_batch_on(c, &entries, now)?;
             }
-            Ok(InventoryPage{entries,examined:rows.len(),after})
+            Ok(InventoryPage { entries, examined: rows.len(), after, appended: appends.is_some() })
         })
     }
 }

@@ -4,6 +4,9 @@ use crate::postoffice::storage::federation::{OriginCursor, SessionLease};
 pub(crate) struct OriginCorrectionProgress {
     pub examined: usize,
     pub after: Option<OriginCursor>,
+    /// Maintenance finishes one local retirement before it selects another.
+    /// This mailbox is still advertised by the peer but cannot be opened here.
+    pub retiring: Option<ConversationId>,
 }
 impl IndexedRelayState {
     pub(crate) fn record_with_session_at(
@@ -37,16 +40,23 @@ impl IndexedRelayState {
         if !session.belongs_to(&self.profile) {
             return Err(LogError::StaleCursor);
         }
-        self.session_policy_transaction(now,session,true,|c,_|{
-            let page=session.origins_page_on(c,after,examined,now)?;
-            for (id,first) in &page.entries {
-                if let Some(prior)=self.mailbox_on(c,id)? && !prior.retained.retiring && *first<prior.first_seen {
-                    c.execute("UPDATE relay_mailboxes SET first_seen=?3 WHERE domain=?1 AND conversation=?2",params![RELAY_ARRIVALS.as_slice(),id.as_bytes().as_slice(),first.to_be_bytes().as_slice()])?;
+        self.session_policy_transaction(now, session, true, |c, _| {
+            let page = session.origins_page_on(c, after, examined, now)?;
+            let mut retiring = None;
+            for (id, first) in &page.entries {
+                let Some(prior) = self.mailbox_on(c, id)? else { continue };
+                if prior.retained.retiring {
+                    retiring = Some(*id);
+                } else if *first < prior.first_seen {
+                    c.execute(
+                        "UPDATE relay_mailboxes SET first_seen=?3 WHERE domain=?1 AND conversation=?2",
+                        params![RELAY_ARRIVALS.as_slice(), id.as_bytes().as_slice(), first.to_be_bytes().as_slice()],
+                    )?;
                     inventory::invalidate_visibility_on(c)?;
                 }
             }
-            self.advance_cutoff_on(c,now)?;
-            Ok(OriginCorrectionProgress{examined:page.entries.len(),after:page.after})
+            self.advance_cutoff_on(c, now)?;
+            Ok(OriginCorrectionProgress { examined: page.entries.len(), after: page.after, retiring })
         })
     }
 }

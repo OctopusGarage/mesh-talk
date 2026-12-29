@@ -131,13 +131,9 @@ impl IndexedRelayState {
             }
             Err(e) => return Err(e),
         };
-        let (revision,epoch):(i64,i64)=c.prepare_cached("SELECT revision,destructive_epoch FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![RELAY_EVENTS.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if revision < 0 || epoch < 0 {
-            return Err(invalid("invalid digest repository binding"));
-        }
         Ok(Some(Binding {
-            revision,
-            epoch,
+            revision: m.retained.revision,
+            epoch: m.retained.destructive_epoch,
             count: m.retained.count,
             first: m.first_seen,
         }))
@@ -147,6 +143,18 @@ impl IndexedRelayState {
         c: &Connection,
         conv: &ConversationId,
         binding: Binding,
+    ) -> Result<Option<CachedDigest>, LogError> {
+        self.cached_digest_at_revision_on(c, conv, binding, binding.revision)
+    }
+
+    // Validate stored counters against live authority even when the caller
+    // proves that an earlier revision is the exact one selected by its view.
+    fn cached_digest_at_revision_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        binding: Binding,
+        selected_revision: i64,
     ) -> Result<Option<CachedDigest>, LogError> {
         let row:Option<(i64,i64,Vec<u8>,Vec<u8>)>=c.prepare_cached("SELECT revision,destructive_epoch,digest,wire_fingerprint FROM relay_federation_digests WHERE conversation=?1")?.query_row([conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
         let Some((revision, epoch, digest, wire)) = row else {
@@ -162,7 +170,7 @@ impl IndexedRelayState {
             .try_into()
             .map_err(|_| invalid("malformed wire fingerprint"))?;
         Ok(
-            (revision == binding.revision && epoch == binding.epoch).then_some(CachedDigest {
+            (revision == selected_revision && epoch == binding.epoch).then_some(CachedDigest {
                 federation,
                 #[cfg(test)]
                 wire: _wire,

@@ -360,13 +360,25 @@ fn watch_token_expiry_is_read_only_and_destructive_recreation_changes_identity()
             .maintenance_step_at(now, RelayMaintenanceBudget::default())
             .unwrap();
     }
+    let empty = state.mailbox_watch_snapshot_at(&[conv], now).unwrap();
+    let cursor = state
+        .mailbox_delta_page_at(&conv, None, 1, now)
+        .unwrap()
+        .cursor;
+    assert_eq!(empty[0].first_seen, None);
+    assert!(empty[0].epoch > before[0].epoch);
+    assert!(empty[0].revision > before[0].revision);
+    assert_eq!(
+        (cursor.epoch, cursor.revision),
+        (empty[0].epoch, empty[0].revision)
+    );
     state
         .record(&event(&identity, conv, 2), now + 1, None)
         .unwrap();
-    assert_ne!(
-        before,
-        state.mailbox_watch_snapshot_at(&[conv], now + 1).unwrap()
-    );
+    let recreated = state.mailbox_watch_snapshot_at(&[conv], now + 1).unwrap();
+    assert_ne!(before, recreated);
+    assert_eq!(recreated[0].first_seen, Some(now + 1));
+    assert!(recreated[0].revision > empty[0].revision);
 }
 
 #[test]

@@ -1685,6 +1685,38 @@ work are needed. Exercise the same-mailbox race over TCP, a different
 mailbox and a 17-commit gap. Measure consecutive sends in each direction
 separately from single messages and offline recovery.
 
+In a full inventory page, inspect the append range only on the first
+previously populated mailbox changed since view capture. Inspect at most
+16 indexed commit keys per affected raw page, with no body reads, new
+timer or persistent state. Verify one range scan for two changed mailboxes,
+zero scans for an unchanged page and early rejection at 17 commits in
+`full_inventory_keeps_the_exact_page_across_a_bounded_append_tail`.
+Check retirement, cache replacement, delivery on the next exchange and
+zero writes after settling in `full_inventory_rejects_a_retirement_between_appends`,
+`selected_digest_is_append_stable_but_a_replaced_digest_retries` and
+`full_inventory_sends_the_captured_digest_then_delivers_the_late_append`.
+Verify a paced follow-up on the same connection in
+`reusable_exchange_defers_an_append_between_inventory_pages`. Require zero
+additional authority read authorizations on five warm passes in
+`warmed_session_guards_and_network_reads_reuse_bounded_compilation`.
+
+Carry at most one retiring ID from the current origin check, with zero
+additional SQL statements. A blocked ID uses one of the 16 comparison
+slots. It cannot prevent another selected mailbox from transferring or
+start a retry loop of its own. Exercise a mixed round, a blocked-only
+round and recovery after cleanup over TCP in
+`retiring_mailbox_does_not_abort_other_federation_rounds`.
+
+Use one validated scope observation for the retained count, lifecycle,
+destructive epoch and revision within the same transaction. The fixture in
+`mailbox_version_reads_reuse_the_validated_scope` checks 32 watch tokens
+(eight empty), an unchanged delta and 24 inventory entries. Separate
+version lookups previously ran 32, one and 24 times respectively. Require
+zero repeats and zero body reads. After expiry and physical cleanup, the
+watch token and delta cursor must agree on the surviving empty scope's
+version in `watch_token_expiry_is_read_only_and_destructive_recreation_changes_identity`.
+These statement counts do not establish fleet I/O savings or delivery time.
+
 On a missed final equality acknowledgement, retain at most one additional
 stamp pair and checkpoint per existing peer slot (256 slots). The responder
 selects one exact base before reading any tail. No additional scan, worker,

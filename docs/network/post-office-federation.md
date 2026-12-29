@@ -412,6 +412,27 @@ view still checks the commit and cached digests transactionally. Neither side
 may replace the offered stamps for the final equality check. A later round
 must confirm convergence.
 
+For a full inventory, a mailbox can receive an append after the view opens
+and before its page is selected. Keep the original commit boundary. In the
+selecting transaction, verify a contiguous append sequence of at most 16
+commits, including new and nonfederated mailboxes. Require the same change
+in source revision, unchanged visibility and unchanged expiry cutoff. Each
+append advances its mailbox revision once. Count repeated IDs separately
+and use only a prepared digest with the exact earlier revision and the
+current destructive epoch. Exclude mailboxes created after the boundary.
+An overwritten or missing digest, a larger gap or a failed check requires a
+fresh comparison. Neither endpoint may certify equality from an earlier
+digest. A scheduled V6 requester keeps a paced follow-up after the ACK.
+
+Maintenance finishes one retirement at a time. The local inventory omits
+that mailbox while a peer can still advertise it. Keep the ID observed
+during origin correction for this exchange only. Count it as a mismatch,
+omit the local request that would fail during reclamation and continue
+with other mailboxes. Preserve a full batch's continuation and withhold
+equality. A lone retiring mailbox waits for the next ordinary refresh.
+Every new exchange checks current eligibility again. A retirement that
+starts after selection still invalidates the view or the network operation.
+
 Negotiated V6 federation permits sequential inventory rounds on a bounded set
 of authenticated connections. Active and retained outbound federation work share
 eight slots. A socket expires after 60 idle seconds, five minutes of total life,

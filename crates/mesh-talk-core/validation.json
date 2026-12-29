@@ -4725,6 +4725,10 @@
         "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional_tests.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/tests.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role/inventory.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role/federation.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role/inventory/",
         "crates/mesh-talk-core/src/postoffice/storage/role.rs",
         "crates/mesh-talk-protocol/src/legacy_round.rs"
       ],
@@ -4733,6 +4737,14 @@
           "package": "mesh-talk-core",
           "filters": [
             "slow_mailbox_finishes_before_resuming_on_the_same_socket",
+            "full_inventory_keeps_the_exact_page_across_a_bounded_append_tail",
+            "full_inventory_rejects_a_retirement_between_appends",
+            "full_inventory_sends_the_captured_digest_then_delivers_the_late_append",
+            "reusable_exchange_defers_an_append_between_inventory_pages",
+            "retiring_mailbox_does_not_abort_other_federation_rounds",
+            "warmed_session_guards_and_network_reads_reuse_bounded_compilation",
+            "selected_digest_is_append_stable_but_a_replaced_digest_retries",
+            "mailbox_version_reads_reuse_the_validated_scope",
             "missed_equality_ack_keeps_the_last_shared_append_base",
             "previous_base_requires_both_exact_stamps_and_is_bounded",
             "fresh_local_mail_gets_one_turn_without_skipping_a_blocked_fair_cursor",
@@ -4756,6 +4768,14 @@
           },
           {
             "name": "Scheduled V6 rounds finish slow batches between mailboxes. Acknowledged short batches retain their actual count and pace remaining work without advancing the cursor over it.",
+            "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
+          },
+          {
+            "name": "A mailbox already known to be retiring remains a mismatch. Continue healthy transfers, withhold equality and recheck the mailbox after cleanup.",
+            "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
+          },
+          {
+            "name": "A racing full inventory can stage only the exact digest at its captured boundary. Later appends still require a current comparison.",
             "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
           },
           {

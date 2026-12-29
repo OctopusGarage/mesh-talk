@@ -3261,6 +3261,17 @@ existing members. A delivery can progress even when the original comparison
 can no longer certify equality. The [conditional inventory rules](network/post-office-federation.md#unchanged-federation-refreshes)
 keep both completion stamps fixed and reject any expansion of the selection.
 
+Preserve a full federation page across a small append race only when the
+existing digest still describes its exact original contents. Reuse the
+[append checks](network/post-office-federation.md#unchanged-federation-refreshes)
+inside the selecting transaction. Keep the new work pending and require
+fresh evidence for equality. Watch tokens, delta cursors and digest selection
+share the repository's checked scope version within each observation.
+Completed retirement can leave a version even when no mailbox remains.
+While reclamation is pending, reuse the local retirement observed during
+origin correction. Keep this mismatch out of network requests for this
+exchange, continue other transfers and withhold an equality proof.
+
 Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
 at completed rounds and committed maintenance steps. A managed observation
 uses two snapshots in the existing loop so operators can separate warmup
