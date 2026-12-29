@@ -232,6 +232,13 @@ independent sibling invitation check eligible when the device is new.
 Network changes, lagged metadata, failed selection or queue overflow retain
 broad repair. A newly started full sweep consumes older roster hints.
 
+The local recovery owner consumes at most one broadcast buffer of group
+metadata per turn. Admit those targets directly to its pending set, even
+if a continuation won the wait. Mark the current turn fresh and leave
+later arrivals for the next turn. Only external producers need to wake
+the owner for a new target. Keep the permit for external work that arrives
+during a remote exchange.
+
 ## Desktop identity recovery
 
 The main window starts hidden. Track successful native show and hide operations

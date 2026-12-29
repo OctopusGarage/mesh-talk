@@ -718,6 +718,32 @@ impl ChannelCheckpointStore {
             .database()
             .read(|c| self.check_source_on(c, source))
     }
+    /// Return the send scan only for the current account, published order
+    /// and control prefix. A miss still needs a fresh scan and checked commit.
+    pub(in crate::node) fn history_send_status(
+        &self,
+        channel: ConversationId,
+    ) -> Result<(ChannelSource, i64, Option<bool>), LogError> {
+        self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            let source = self
+                .current_source_on(c, channel)?
+                .ok_or(LogError::StaleCursor)?;
+            let stamp = Self::control_rank_on(c, &source)?;
+            let ready = c
+                .prepare_cached(
+                    "SELECT ready FROM channel_history_send_scan
+                 WHERE job=?1 AND channel=?2 AND stamp=?3",
+                )?
+                .query_row(
+                    params![source.job.as_slice(), channel.as_bytes().as_slice(), stamp],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok((source, stamp, ready))
+        })
+    }
+
     /// Ordinary messages do not invalidate current policy/permission summaries.
     /// Every control that can change membership or history does invalidate them.
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {

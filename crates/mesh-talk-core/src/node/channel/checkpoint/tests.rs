@@ -3746,6 +3746,15 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         })
         .unwrap();
 
+    let (observed, control, ready) = fixture.store.history_send_status(fixture.channel).unwrap();
+    assert!(observed == source);
+    assert_eq!(Some(control), stamp);
+    assert_eq!(ready, None);
+    assert!(matches!(
+        fixture.store.history_send_status(missing),
+        Err(LogError::StaleCursor)
+    ));
+
     // An ordinary append invalidates exact current authority immediately even
     // when the same compiled query has just returned a positive result.
     let rename = Event::new(
@@ -3771,6 +3780,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
     assert_eq!(fixture.store.state_hydrations(), decoded);
     assert!(matches!(
         fixture.store.control_stamp(&source),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        fixture.store.history_send_status(fixture.channel),
         Err(LogError::StaleCursor)
     ));
     fixture.project();
@@ -3805,6 +3818,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
     ));
     assert!(matches!(
         fixture.store.control_stamp(&renamed),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        fixture.store.history_send_status(fixture.channel),
         Err(LogError::StaleCursor)
     ));
     let current_owner = database

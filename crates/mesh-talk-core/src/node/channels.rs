@@ -2750,6 +2750,7 @@ impl Node {
             let mut discovered = false;
             let mut roster_wake = false;
             let mut input = true;
+            let mut first_change = None;
             // Share the exact wait between production and the test observer.
             // A Pending poll certifies that retained inputs have been consumed;
             // a lane's mid-turn completion cannot establish that boundary.
@@ -2761,7 +2762,7 @@ impl Node {
                             _ = network.changed() => { discovered = true; },
                             _ = self.channel_recovery_notify.notified() => {},
                             change = metadata.recv() => match change {
-                                Ok(channel) => self.schedule_channel_recovery(channel),
+                                Ok(channel) => first_change = Some(channel),
                                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => discovered = true,
                                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
                             },
@@ -2811,14 +2812,26 @@ impl Node {
                     return;
                 }
             }
-            loop {
-                match metadata.try_recv() {
-                    Ok(channel) => self.schedule_channel_recovery(channel),
+            // This owner is already awake. Queue the group directly so the
+            // remote phase cannot consume a self-issued permit as a new input.
+            // A continuation may have won select before metadata arrived.
+            for _ in 0..CHANNEL_CHANGE_CAPACITY {
+                let channel = match first_change.take().map_or_else(|| metadata.try_recv(), Ok) {
+                    Ok(channel) => channel,
                     Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
-                        discovered = true
+                        input = true;
+                        discovered = true;
+                        break;
                     }
                     Err(_) => break,
-                }
+                };
+                input = true;
+                let mut pending = self
+                    .channel_recovery_pending
+                    .lock()
+                    .expect("recovery queue not poisoned");
+                pending.enqueue(channel, None);
+                discovered |= !pending.groups.contains(&channel);
             }
             if roster_wake && self.channel_recovery_periodic_enabled(periodic) {
                 let peers = self
@@ -9721,6 +9734,62 @@ mod fanout_tests {
     #[tokio::test]
     async fn channel_custody_noop_recheck_does_not_notify_delivery_status() {
         custody_notification_probe_fixture(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_channel_owner_consumes_metadata_once_and_keeps_changes_during_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        // A removed group leaves no durable work. Isolate the wake itself.
+        let group = ConversationId::new([42; 32]);
+        let idle = Arc::new(AtomicUsize::new(0));
+        let history = Arc::new(AtomicUsize::new(0));
+        let targets = Arc::new(AtomicUsize::new(0));
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let idle = idle.clone();
+            let history = history.clone();
+            let targets = targets.clone();
+            let changes = node.channel_changes.clone();
+            move |_, phase| match phase.as_str() {
+                "channel_recovery_local_idle_wait" => {
+                    idle.fetch_add(1, Ordering::SeqCst);
+                }
+                "channel_recovery_history_entered" => {
+                    history.fetch_add(1, Ordering::SeqCst);
+                }
+                "channel_recovery_targets_begin count=1" => {
+                    if targets.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // The owner has already taken the first batch.
+                        changes.send(group).unwrap();
+                    }
+                }
+                _ => {}
+            }
+        }));
+        let worker = tokio::spawn(
+            node.clone()
+                .run_local_channel_recovery_loop(Arc::new(Notify::new()), false),
+        );
+        let settled =
+            await_owner_phase(Duration::from_secs(5), || idle.load(Ordering::SeqCst) > 0).await;
+        let before = history.load(Ordering::SeqCst);
+        let waits = idle.load(Ordering::SeqCst);
+        for _ in 0..3 {
+            node.channel_changes.send(group).unwrap();
+        }
+        let finished = await_owner_phase(Duration::from_secs(5), || {
+            targets.load(Ordering::SeqCst) >= 2 && idle.load(Ordering::SeqCst) > waits
+        })
+        .await;
+        stop_control_retry_owner(&node, worker).await;
+        assert!(settled && finished);
+        assert_eq!(targets.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            history.load(Ordering::SeqCst) - before,
+            2,
+            "each batch starts one local sweep without notifying the owner again"
+        );
     }
 
     #[tokio::test(start_paused = true)]

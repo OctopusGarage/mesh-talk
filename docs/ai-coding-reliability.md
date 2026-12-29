@@ -393,6 +393,12 @@ local turn waits for storage. Bounded network metadata preparation uses tracked
 leaf workers under its existing control/fanout owner, independently of the
 serial maintenance slot. Never hold repair capacity across a network exchange
 or make a network leaf wait for unrelated top-level maintenance.
+When the owner itself drains invalidations, enqueue them without issuing
+a second wake to the same consumer. Count both the targets and the local
+sweeps after the owner parks again. Inject a new change after the first
+batch was taken, as in
+`local_channel_owner_consumes_metadata_once_and_keeps_changes_during_work`.
+Keep external notifications eligible during the remote turn.
 Keep foreground channel acceptance independent of that serial background queue.
 The host admission regression holds an unrelated producer while sending; the
 channel regression separately holds actual repair capacity. Both retain their

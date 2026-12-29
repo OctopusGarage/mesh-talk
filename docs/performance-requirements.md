@@ -392,6 +392,19 @@ local membership against its own projection. Keep source checks before
 publication and restore fresh authority on the next page or retry. Count
 restores with `binding_transition_page_restores_one_current_projection_per_request`
 and `join_history_retry_without_live_offers_reads_no_historical_bodies`.
+For both one and 80 retained messages, allow one additional database
+read after membership restoration on a settled retry. Check the account,
+current publication, replay revision, control rank and cached send decision
+under that guard. An absent publication, pending replay or changed account
+generation must fail closed. Exercise
+`channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
+
+After the local recovery owner parks, three queued metadata changes for
+one removed group and one change during dispatch must yield two targeted
+turns and two history sweeps. No additional timer or self-notification
+is needed. Exercise
+`local_channel_owner_consumes_metadata_once_and_keeps_changes_during_work`
+and `local_channel_owner_notify_advances_local_work_without_restarting_held_remote`.
 
 Group mailbox discovery skips the roster entirely without candidate devices.
 Filter exact device key pairs before deriving IDs or copying recipients.

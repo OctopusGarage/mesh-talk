@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Consume group metadata in the current recovery turn
+
+Admit observed groups directly to the recovery owner's existing queue.
+Notifying that same owner during dispatch made one batch look like a new
+invalidation. Keep later input visible and check the current publication
+and cached history decision together on every retry. See
+[scheduled work](architecture/scheduled-work.md) and
+[performance requirements](performance-requirements.md).
+
 ## Keep public discovery independent of mailbox bridging
 
 An approved, certified phone can renew [foreground participation](network/post-office-federation.md#authorized-foreground-availability)
