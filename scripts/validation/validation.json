@@ -176,6 +176,7 @@
       "id": "relay-log-review",
       "paths": [
         "crates/mesh-talk-core/src/storage/work_summary.rs",
+        "crates/mesh-talk-core/src/node/session/session_protocol.rs",
         "scripts/diagnostics/relay-review.mjs",
         "scripts/diagnostics/relay-review.test.mjs"
       ],

@@ -15,6 +15,7 @@ use crate::identity::device::PublicIdentity;
 use crate::identity::keystore;
 use crate::node::name_directory::NameDirectory;
 use crate::node::{HistoryEntry, Node, NodeError, ReceivedDm};
+use crate::storage::work_summary::{self, Activity};
 #[cfg(test)]
 use crate::transport::net::routed_ipv6_socket;
 use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
@@ -231,6 +232,7 @@ fn profile_republish_targets<'a>(
 ) -> Vec<&'a PeerRecord> {
     let mut present_now = std::collections::HashSet::new();
     let mut targets = Vec::new();
+    let mut direct_kept = 0;
     for p in peers {
         if p.post_office {
             continue;
@@ -265,6 +267,12 @@ fn profile_republish_targets<'a>(
             );
         }
         let publication = published.get_mut(&uid).expect("observed publication");
+        // Replaced owners already carry the latest revision. Only an
+        // unchanged, directly completed recipient can retain the old one.
+        if publication.scope.relay_revision != scope.relay_revision {
+            debug_assert_eq!(publication.completed, Some(ProfileCompletion::Direct));
+            direct_kept += 1;
+        }
         publication.scope = scope;
         // Fresh-to-fresh heartbeats update the observation without granting
         // new retry credit after the original observation's deadline passes.
@@ -277,6 +285,9 @@ fn profile_republish_targets<'a>(
         present_now.insert(uid);
     }
     published.retain(|uid, _| present_now.contains(uid));
+    if direct_kept != 0 {
+        work_summary::activity_count(Activity::ProfileDirectKept, direct_kept);
+    }
     // Untouched peers precede retries, then the oldest attempt goes first.
     targets.sort_by_key(|(attempt, _)| *attempt);
     targets.into_iter().map(|(_, peer)| peer).collect()
@@ -454,7 +465,10 @@ async fn run_profile_publisher(
         let scope = profile_publication_scope(&node, &peers, &mut relay_observation, now);
         match input.observe(&peers, scope, now) {
             ProfileInputChange::Refresh => dirty = true,
-            ProfileInputChange::RelaysOnly => reconcile = true,
+            ProfileInputChange::RelaysOnly => {
+                work_summary::activity(Activity::ProfileRelayWakes);
+                reconcile = true;
+            }
             ProfileInputChange::Unchanged => {}
         }
         // Refresh leases without granting new retries or replacing owners.

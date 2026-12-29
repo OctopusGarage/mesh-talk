@@ -449,6 +449,7 @@ pub(in crate::node) async fn serve_inbound_frame<'a, IO: AsyncRead + AsyncWrite 
         InboundFrame::DurableHave => Some(InboundWork::Have),
         InboundFrame::HistoryRequest => Some(InboundWork::Request),
         InboundFrame::SignedChunk => Some(InboundWork::Chunk),
+        InboundFrame::SignedChunkAvailability => Some(InboundWork::ChunkAvailability),
         InboundFrame::Fingerprint => Some(InboundWork::Probe),
         InboundFrame::Ordinary | InboundFrame::Extension => None,
     };
@@ -653,8 +654,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             InboundFrame::classify(&availability),
-            InboundFrame::SignedChunk
+            InboundFrame::SignedChunkAvailability
         );
+        assert_eq!(&availability[..4], &34_u32.to_le_bytes());
 
         let request = AttachmentWire::SignedChunkRequest {
             file,

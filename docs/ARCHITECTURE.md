@@ -3519,6 +3519,13 @@ The desktop counts inbound frame dispatches separately from database work.
 | Ordinary history request | `frames_request` | `inbound_request` |
 | Fingerprint or capability probe | `frames_probe` | `inbound_probe` |
 | Signed chunk or availability request | `frames_chunk` | `inbound_chunk` |
+| Availability bitmap only | `frames_chunk_map` | `inbound_chunk_map` |
+| Individual chunk request only | `frames_chunk_get` | `inbound_chunk_get` |
+
+The last two rows partition the chunk totals within a window. They count
+requests, including empty or rejected ones. They reveal neither the number
+of different files nor how much content moved. Older logs can have totals
+without these fields. Keep that difference unclassified across upgrades.
 
 The first counter increments once on entry, even if validation fails or
 there is no database work. The second is a subset of `db_inbound` and can
@@ -3562,6 +3569,11 @@ record, including first contact, changed payload or eviction.
 did not qualify. Read errors propagate without counting an append. These
 aggregate counts can land in adjacent windows or drop under contention.
 The separate `publication_missing` counter concerns relay checkpoints.
+`profile_relay_wakes` counts observations where only the eligible relay
+roster changed. `profile_direct_kept` counts live recipient states retained
+on a relay change because the same revision completed directly. Other
+recipients may also change on that wake. Neither counter measures SQL
+statements, distinct contacts or delivery receipts.
 `probes` is the saturating sum of `probe_duplex`, `probe_publication` and
 `probe_file`. Count each history wrapper HAVE attempt once by mailbox intent
 before awaiting the relay. Omit zero components. A segmented wrapper can

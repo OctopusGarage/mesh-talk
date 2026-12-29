@@ -19,6 +19,7 @@ pub(super) enum InboundFrame {
     DurableHave,
     HistoryRequest,
     SignedChunk,
+    SignedChunkAvailability,
     Ordinary,
     Extension,
 }
@@ -34,7 +35,8 @@ impl InboundFrame {
             0 | 12 | 18 | 21 | 30 => Self::HistoryRequest,
             tag if tag < ATTACHMENT_WIRE_BASE => Self::Ordinary,
             _ => match attachment_variant(bytes) {
-                Some(0 | 2) => Self::SignedChunk,
+                Some(0) => Self::SignedChunk,
+                Some(2) => Self::SignedChunkAvailability,
                 Some(_) => Self::Ordinary,
                 None => Self::Extension,
             },

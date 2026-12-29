@@ -230,22 +230,29 @@ test("client keeps only the documented inbound and consent removal counters", ()
   const { totals, windows } = client([
     row("12:00:30", "inbound_have=5 inbound_request=3 frames_have=2 frames_request=1 frames_probe=1 consent_pruned=9 inbound_unknown=42 frames_unknown=7"),
     row("12:01:00", "inbound_have=1 inbound_chunk=2 inbound_probe=4 frames_have=1 frames_chunk=1 frames_probe=1 consent_evicted=1"),
+    row("12:01:30", "inbound_chunk=15 inbound_chunk_map=11 inbound_chunk_get=4 frames_chunk=3 frames_chunk_map=1 frames_chunk_get=2 profile_relay_wakes=2 profile_direct_kept=7"),
   ]);
-  assert.equal(windows, 2);
+  assert.equal(windows, 3);
   assert.equal(totals.inbound_have, 6);
   assert.equal(totals.inbound_request, 3);
-  assert.equal(totals.inbound_chunk, 2);
+  assert.equal(totals.inbound_chunk, 17);
+  assert.equal(totals.inbound_chunk_map, 11);
+  assert.equal(totals.inbound_chunk_get, 4);
   assert.equal(totals.inbound_probe, 4);
   assert.equal(totals.frames_have, 3);
   assert.equal(totals.frames_request, 1);
-  assert.equal(totals.frames_chunk, 1);
+  assert.equal(totals.frames_chunk, 4);
+  assert.equal(totals.frames_chunk_map, 1);
+  assert.equal(totals.frames_chunk_get, 2);
+  assert.equal(totals.profile_relay_wakes, 2);
+  assert.equal(totals.profile_direct_kept, 7);
   assert.equal(totals.frames_probe, 2);
   assert.equal(totals.frames_unknown, undefined);
   assert.equal(totals.consent_pruned, 9);
   assert.equal(totals.consent_evicted, 1);
   assert.equal(totals.inbound_unknown, undefined);
-  assert.equal(totals.drain_failed, 2);
-  assert.equal(totals.drain_success, 4);
+  assert.equal(totals.drain_failed, 3);
+  assert.equal(totals.drain_success, 6);
 });
 
 test("client counts skipped account relay targets across sparse mixed windows", () => {

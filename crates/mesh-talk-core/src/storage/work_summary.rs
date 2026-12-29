@@ -159,6 +159,7 @@ pub(crate) enum InboundWork {
     Have,
     Request,
     Chunk,
+    ChunkAvailability,
     Probe,
 }
 
@@ -181,7 +182,8 @@ impl InboundWork {
         let (frame, guard) = match self {
             Self::Have => (FramesHave, InboundHave),
             Self::Request => (FramesRequest, InboundRequest),
-            Self::Chunk => (FramesChunk, InboundChunk),
+            Self::Chunk => (FramesChunkGet, InboundChunkGet),
+            Self::ChunkAvailability => (FramesChunkMap, InboundChunkMap),
             Self::Probe => (FramesProbe, InboundProbe),
         };
         record_frame(frame);
@@ -572,6 +574,12 @@ impl fmt::Display for Summary {
         let budgeted = w.work[Activity::BudgetedAccountProbe as usize];
         let account_probes = w.work[Activity::AccountProbe as usize].saturating_add(budgeted);
         let profile_probes = w.work[Activity::ProfileProbe as usize];
+        // Increment only the initiating frame's bucket. Derive the existing
+        // totals from the same window even if it rolls during a request.
+        let chunk_map = w.work[Activity::InboundChunkMap as usize];
+        let chunk_get = w.work[Activity::InboundChunkGet as usize];
+        let map_frames = w.work[Activity::FramesChunkMap as usize];
+        let get_frames = w.work[Activity::FramesChunkGet as usize];
         let publication_probes = w.work[Activity::PublicationProbe as usize]
             .saturating_add(w.work[Activity::ReplayProbe as usize])
             .saturating_add(profile_probes)
@@ -711,6 +719,14 @@ impl fmt::Display for Summary {
                 w.work[Activity::ProfileMismatch as usize],
             ),
             ("profile_reused", w.work[Activity::ProfileReused as usize]),
+            (
+                "profile_relay_wakes",
+                w.work[Activity::ProfileRelayWakes as usize],
+            ),
+            (
+                "profile_direct_kept",
+                w.work[Activity::ProfileDirectKept as usize],
+            ),
             (
                 "profile_appended",
                 w.work[Activity::ProfileAppended as usize],
@@ -1105,12 +1121,16 @@ impl fmt::Display for Summary {
             ),
             ("inbound_have", w.work[Activity::InboundHave as usize]),
             ("inbound_request", w.work[Activity::InboundRequest as usize]),
-            ("inbound_chunk", w.work[Activity::InboundChunk as usize]),
+            ("inbound_chunk", chunk_map.saturating_add(chunk_get)),
             ("inbound_probe", w.work[Activity::InboundProbe as usize]),
             ("frames_have", w.work[Activity::FramesHave as usize]),
             ("frames_request", w.work[Activity::FramesRequest as usize]),
-            ("frames_chunk", w.work[Activity::FramesChunk as usize]),
+            ("frames_chunk", map_frames.saturating_add(get_frames)),
             ("frames_probe", w.work[Activity::FramesProbe as usize]),
+            ("inbound_chunk_map", chunk_map),
+            ("inbound_chunk_get", chunk_get),
+            ("frames_chunk_map", map_frames),
+            ("frames_chunk_get", get_frames),
             (
                 "file_clear_store",
                 w.work[Activity::FileClearStore as usize],
@@ -1375,6 +1395,8 @@ pub(crate) enum Activity {
     HistoricalConnectExpired,
     HistoricalSuccess,
     ProfileReused,
+    ProfileRelayWakes,
+    ProfileDirectKept,
     ProfileAppended,
     ProfileNoHint,
     ProfileOriginalMissing,
@@ -1515,11 +1537,13 @@ pub(crate) enum Activity {
     FileHistorySkipped,
     InboundHave,
     InboundRequest,
-    InboundChunk,
+    InboundChunkMap,
+    InboundChunkGet,
     InboundProbe,
     FramesHave,
     FramesRequest,
-    FramesChunk,
+    FramesChunkMap,
+    FramesChunkGet,
     FramesProbe,
     FileClearStore,
     FileClearEpoch,
@@ -2404,6 +2428,8 @@ mod tests {
                     (InboundWork::Have, 1),
                     (InboundWork::Request, 3),
                     (InboundWork::Chunk, 2),
+                    (InboundWork::ChunkAvailability, 4),
+                    (InboundWork::ChunkAvailability, 0),
                     (InboundWork::Probe, 0),
                     (InboundWork::Probe, 1),
                 ] {
@@ -2426,12 +2452,15 @@ mod tests {
         let mut window = records.into_inner();
         let summary = window.take_due(now + INTERVAL).unwrap();
         let text = summary.to_string();
-        assert!(text.contains("inbound_have=1 inbound_request=3 inbound_chunk=2 inbound_probe=1"));
-        assert!(text.contains("frames_have=1 frames_request=1 frames_chunk=1 frames_probe=2"));
-        assert!(text.contains("db_inbound=[calls=8 "));
-        assert!(text.contains("db_mailbox=[calls=5 "));
+        assert!(text.contains("inbound_have=1 inbound_request=3 inbound_chunk=6 inbound_probe=1"));
+        assert!(text.contains("frames_have=1 frames_request=1 frames_chunk=3 frames_probe=2"));
+        assert!(text.contains(
+            "inbound_chunk_map=4 inbound_chunk_get=2 frames_chunk_map=2 frames_chunk_get=1"
+        ));
+        assert!(text.contains("db_inbound=[calls=12 "));
+        assert!(text.contains("db_mailbox=[calls=7 "));
         let (pages, omitted) = summary.site_details();
-        assert_eq!(pages, ["lookup.rs:7,inbound=8,mailbox=5;"]);
+        assert_eq!(pages, ["lookup.rs:7,inbound=12,mailbox=7;"]);
         assert_eq!(omitted, 0);
         let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains("inbound_"));
@@ -2439,7 +2468,7 @@ mod tests {
         window.work[Activity::InboundHave as usize..=Activity::FramesProbe as usize].fill(u64::MAX);
         let saturated = window.take_due(now + 3 * INTERVAL).unwrap().to_string();
         let expected = format!(
-            " inbound_have={0} inbound_request={0} inbound_chunk={0} inbound_probe={0} frames_have={0} frames_request={0} frames_chunk={0} frames_probe={0}",
+            " inbound_have={0} inbound_request={0} inbound_chunk={0} inbound_probe={0} frames_have={0} frames_request={0} frames_chunk={0} frames_probe={0} inbound_chunk_map={0} inbound_chunk_get={0} frames_chunk_map={0} frames_chunk_get={0}",
             u64::MAX
         );
         assert_eq!(saturated.len(), quiet.len() + expected.len());
@@ -2689,11 +2718,16 @@ mod tests {
         w.work[Activity::ProfileOriginalMissing as usize] = 3;
         w.work[Activity::ProfileMismatch as usize] = 4;
         w.work[Activity::ProfileAppended as usize] = 9;
+        w.record_activity(Activity::ProfileRelayWakes, 1);
+        w.record_activity(Activity::ProfileDirectKept, 16);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("profile_no_hint=2 profile_original_missing=3 profile_mismatch=4"));
         assert!(text.contains("profile_appended=9"));
+        assert!(text.contains("profile_relay_wakes=1 profile_direct_kept=16"));
         assert!(!text.contains("publication_missing="));
         assert!(text.len() < 1536);
+        let quiet = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains("profile_relay_wakes") && !quiet.contains("profile_direct_kept"));
     }
 
     #[test]

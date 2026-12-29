@@ -3849,8 +3849,11 @@ fingerprint versions. Check
 `inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals`.
 Count each classified frame once at dispatch and each database callback
 separately inside the existing work window. Allow zero or many callbacks
-per frame across yields. Keep four fixed additional counters and one
-nonblocking collector update per classified frame on the desktop. Record
+per frame across yields. Use five fixed frame counters with matching callback
+counters and one nonblocking collector update per classified frame. Derive
+chunk totals from availability and individual requests in the same window.
+Two additional counters track profile relay changes and retained direct
+completions. Aggregate retained targets once per reconciliation. Record
 no payloads, peer identifiers or extra database queries.
 When live view validation fails, reuse its existing reason observations.
 Keep nine fixed counters in the ordinary summary after site sampling ends.
