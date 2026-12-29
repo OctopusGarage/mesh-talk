@@ -4949,7 +4949,8 @@ async fn account_wake_gate_precedes_commit_and_ack_on_both_transports() {
                 }
                 assert_eq!(receiver.received_wake_for_test(&source, expected), !revoke);
             };
-            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(serve, send) })
+            let exchange = async { tokio::join!(serve, send) };
+            tokio::time::timeout(Duration::from_secs(5), Box::pin(exchange))
                 .await
                 .expect("the original Wake and its receiver must retire together");
         }
