@@ -727,6 +727,14 @@ because it must also observe semantic compactions.
 Incoming repair and consent checks also use the repair component of this
 pair. Classification writes still read both raw counters in the transaction.
 
+## Check mailbox availability once per capability request
+
+An extension probe answers a question about the current mailbox. Opening
+and immediately validating an unused history view created a failure window
+when the first delivery arrived between the two transactions. Use the
+[mailbox policy owner](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+once per probe and qualify each later data request independently.
+
 ## Route sync frames before decoding optional probes
 
 Both the opening request and subsequent sync frames use the same dispatcher.

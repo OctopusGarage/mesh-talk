@@ -4884,6 +4884,8 @@
             "ready_file_export_shares_only_the_final_checkout_stamp",
             "signed_availability_loopback_reuses_the_export_on_fresh_stores",
             "postoffice::storage::role::delta::tests::",
+            "short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed",
+            "network_validation_reads_arrival_once_without_weakening_current_checks",
             "participant_history_upload_",
             "active_views_defer_profile_compaction_and_idle_plans_release_it",
             "absent_prepared_selection_does_not_observe_storage_authority",
@@ -5061,6 +5063,10 @@
         "summary": "Reconcile opaque mailboxes through finite indexed deltas and bounded on-demand participant exports, preserving current authority and durable retry evidence.",
         "guide": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization",
         "invariants": [
+          {
+            "name": "A mailbox capability probe observes current role availability once without opening a finite view. First arrival cannot invalidate the capability and each later data request checks its own authority and retention.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
           {
             "name": "A targeted confirmation for a relay-only peer publishes the federated scope before the office-local copy without skipping either custody check.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"

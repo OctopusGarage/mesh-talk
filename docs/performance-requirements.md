@@ -1644,6 +1644,16 @@ them when its window or authority ends. The socket reservation regression
 measures five logical updates for twenty consumed challenges and checks
 that eviction cannot restore spent capacity.
 
+For the native [mailbox extension](network-design-reference.md#incremental-opaque-mailbox-synchronization),
+an authenticated probe uses one policy transaction. On empty and populated
+mailboxes without due expiry, require one arrival lookup, one durable
+cutoff read, zero history view openings, zero body reads and zero row
+changes. Opening and validating a finite view uses two arrival and cutoff
+reads. Keep that stronger binding for history consumers. There is no new
+startup or idle work, cache or connection. Verify the first delivery,
+retention and storage failure with the `mailbox_probe_` regressions and
+`short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed`.
+
 Count HTTP requests through the entire challenge and response, including
 identity verification. After the initial subscription, the negotiated
 foreground fixture completes directory, presence, read and deposit work

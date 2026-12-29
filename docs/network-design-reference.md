@@ -3377,8 +3377,8 @@ it current; repository owner/epoch validation still precedes lifecycle and cutof
 interpretation. Retained/arrival consistency, missing-mailbox semantics and source
 failures remain checked on every operation. No observation survives the guard.
 
-Post offices answer capability and whole-mailbox fingerprint probes through the
-persistent event log's indexed metadata and cached digest. A probe for unchanged
+Post offices answer whole-mailbox fingerprint probes through the persistent
+event log's indexed metadata and cached digest. A probe for unchanged
 mail must not export or clone ciphertext history. Appends, retention rewrites and
 reopening retain the persistent log's existing cache invalidation rules. Unknown
 and empty mailbox probes do not populate the retained digest cache.
@@ -3623,6 +3623,14 @@ before another attempt on that observation. Busy, malformed, truncated,
 denied and timed-out requests retain ordinary fallback.
 
 ### Incremental opaque mailbox synchronization
+
+The authenticated capability probe checks current role readiness, retention,
+arrival and repository lifecycle in one policy transaction. It advertises
+support for one scope on that connection. An empty mailbox may receive its
+first event while the reply is in flight. Open no finite history view for
+this exchange and carry no eligibility result into a later request. Each
+delta page and body fetch checks current availability and its own cursor.
+Finite history views retain their original first-arrival and epoch checks.
 
 When bridge discovery is enabled and the exact recipient has only relay routes,
 publish the federated mailbox first for a targeted history confirmation. This

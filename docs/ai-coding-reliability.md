@@ -3381,6 +3381,12 @@ absent plan, a repeated request from a fresh store and a policy change while
 parked. Keep live checks at disclosure and after network waits. See
 `ready_file_export_shares_only_the_final_checkout_stamp`.
 
+For a capability reply that carries no history, let the role owner check
+availability once. A disposable view can become stale between creation and
+validation even when the capability remains available. Test first arrival
+in that gap and expiry before the data request. See
+`mailbox_probe_qualifies_once_and_first_delivery_needs_no_stable_view`.
+
 Version the private hash domain when a persisted derived fingerprint changes
 meaning, even if its serialized fields and wire layout remain identical. Changing
 from a full destructive counter to a classified counter can otherwise let an old

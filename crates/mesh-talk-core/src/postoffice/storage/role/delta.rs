@@ -176,6 +176,19 @@ impl IndexedRelayState {
         })
     }
 
+    /// An authenticated capability probe only asks whether this mailbox can
+    /// currently serve requests. No finite view or watermark survives this
+    /// check. Delta and body requests requalify their own scope.
+    pub(crate) fn check_mailbox_probe_at(
+        &self,
+        scope: &ConversationId,
+        now: u64,
+    ) -> Result<(), LogError> {
+        self.session_transaction(now, None, |c, cutoff| {
+            self.eligible_on(c, scope, cutoff).map(|_| ())
+        })
+    }
+
     fn mailbox_cursor_on(
         &self,
         c: &Connection,

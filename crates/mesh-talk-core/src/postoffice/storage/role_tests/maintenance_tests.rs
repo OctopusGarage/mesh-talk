@@ -336,6 +336,9 @@ fn short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed() {
         state.next_work_at(initial + 60).unwrap().next_expiry,
         Some(sweep)
     );
+    state
+        .check_mailbox_probe_at(&short.conversation_id, expires - 1)
+        .unwrap();
     assert!(
         state
             .durable_have_at(&short.conversation_id, &short.id, expires - 1)
@@ -345,6 +348,13 @@ fn short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed() {
         state.durable_have_at(&short.conversation_id, &short.id, expires),
         Err(LogError::RelayMailboxUnavailable)
     ));
+    assert!(matches!(
+        state.check_mailbox_probe_at(&short.conversation_id, expires),
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+    state
+        .check_mailbox_probe_at(&ordinary.conversation_id, expires)
+        .unwrap();
     assert!(
         state
             .durable_have_at(&ordinary.conversation_id, &ordinary.id, expires)
