@@ -854,6 +854,14 @@ before decoding or paging members and revalidate before returning. Independent
 loads retain their own revision lookup. See the
 [membership read budget](performance-requirements.md#current-channel-membership-reads).
 
+## Check authority facts at the point of use
+
+Use one current source check for each scalar answer or page. Recheck
+independently after a yield. Seek historical grants through the existing
+account index and request another page only when a successor exists.
+Keep membership changes authoritative without retaining a permission cache
+across calls. See the [query budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
 ## Check receiver queues before starting empty transactions
 
 For a fresh group message callback, use [indexed queue checks](performance-requirements.md#attachment-receive-discovery)

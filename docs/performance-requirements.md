@@ -426,6 +426,23 @@ connection cache.
 Each lookup checks the current source under the same guard. Exercise a miss,
 a subsequent insert and a stale revision in
 `legacy_member_pages_preserve_sparse_facts_and_source_guards`.
+For a control, device binding, revocation existence check or grant origin,
+check the source once for the answer, including a memory hit or miss. A
+modern group without legacy candidates needs one source check and no origin
+scan for its legacy closing basis. A qualifying omitted departure shares
+one scan for genesis and later origins. Each indexed origin or revocation
+page checks its own source, seeks by account and exclusive key, and returns
+at most 64 grants. Inspect one extra row for existence only. End even a full
+terminal page without scheduling an empty read. Keep graph predicates on
+their separate one-fact budget.
+
+The `channel_account_authority::facts::tests` fixtures require five source
+checks for five probes and eight guards for 512 grants. With another 512
+keys preceding the target account, a one-grant page at the head or tail
+must take fewer than 150 SQLite VM steps and no sort. Verify stale sources,
+empty and exact pages, and corruption immediately after a page boundary.
+These are per-query limits. Measure idle wake frequency separately.
+
 While preparing legacy membership, read up to eight grant revocations and
 eight distinct member lifetimes per source guard. Page these sets independently.
 For each full group of four grants run one statement with four indexed

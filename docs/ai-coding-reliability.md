@@ -2443,6 +2443,12 @@ and the [handoff contract](network/post-office-federation.md#directed-live-hando
 
 ## R06: Exact authority and stale completions
 
+When an indexed fallback validates the source on its own connection, avoid a
+separate preflight read for that same answer. Keep the check on local returns,
+including rejected proofs. Test guard counts and executed source statements
+on hits and misses, then invalidate the source and repeat both paths. See
+`authority_probes_validate_once_and_reject_stale_memory_and_indexed_answers`.
+
 A cheap revision check may rule out a redundant update. Never use its
 positive result to authorize a write or advance a receipt. Release the guard
 before eligibility work and check the revision again at commit. Exercise a

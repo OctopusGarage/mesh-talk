@@ -552,16 +552,19 @@ impl AccountAuthority {
             return None;
         }
         let account = proof.account_cert.as_ref()?.account_ed25519_pub;
+        self.has_original(public, account).then_some(account)
+    }
+    fn has_original(&self, public: &PublicIdentity, account: [u8; 32]) -> bool {
         self.originals
             .iter()
-            .any(|original| {
-                original.public() == *public
-                    && original
-                        .account_cert
-                        .as_ref()
-                        .is_some_and(|certificate| certificate.account_ed25519_pub == account)
-            })
-            .then_some(account)
+            .any(|original| Self::matches_original(original, public, account))
+    }
+    fn matches_original(original: &Announce, public: &PublicIdentity, account: [u8; 32]) -> bool {
+        original.public() == *public
+            && original
+                .account_cert
+                .as_ref()
+                .is_some_and(|certificate| certificate.account_ed25519_pub == account)
     }
     fn proof_grant(&self, public: &PublicIdentity, proof: &Announce) -> Option<&AccountGrant> {
         if proof.public() != *public
