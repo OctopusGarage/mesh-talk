@@ -550,6 +550,18 @@ impl Node {
         if !aliases.contains(&id) {
             aliases.push(id);
         }
+        self.any_message_alias_recalled(conversation, aliases, account, author_account)
+    }
+
+    /// Callers resolve the authenticated aliases once per decision. The
+    /// signed logical identity includes the logical ID as its first alias.
+    pub(super) fn any_message_alias_recalled(
+        &self,
+        conversation: ConversationId,
+        aliases: impl IntoIterator<Item = EventId>,
+        account: Option<&str>,
+        author_account: Option<&str>,
+    ) -> Result<bool, NodeError> {
         for target in aliases {
             if self
                 .recalls

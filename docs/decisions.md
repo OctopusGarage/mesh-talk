@@ -2760,7 +2760,9 @@ See [Unlimited recall](help/topics/delivery.md#unlimited-recall).
 
 An author can recall a validated attachment within the same two-minute window as
 a text message, including while transfer is pending. Recall identifies the
-message in its conversation. It does not erase copies already saved by recipients.
+message in its conversation. Apply the same verified recall to new attachment
+reads and to readers opened before recall, including readers following an
+export. It does not erase copies already saved by recipients.
 
 ## Keep direct-call summaries in each participant’s account history
 

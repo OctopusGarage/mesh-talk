@@ -2161,6 +2161,13 @@ at expiry and clear the previous identity's state on replacement. The
 [chat tests](../frontend/src/store/chat.test.ts) exercise staggered retries,
 return to idle and account replacement in the same runtime.
 
+A retained offer, earlier consent or a verified export cannot replace current
+message authority. Resolve the selected manifest in the transcript scope
+used by history and check authenticated withdrawal again after a blocking
+read. Exercise a signed recall during an outstanding read and after export
+in the [progressive playback tests](../crates/mesh-talk-core/src/node/serving/progressive.rs).
+Keep a positive read before withdrawal so a missing source cannot pass the test.
+
 Check whether a streaming request still owns its target on rejection as
 well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and

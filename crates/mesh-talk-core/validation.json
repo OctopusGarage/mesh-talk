@@ -3711,6 +3711,8 @@
             "incremental_selected_identity_control_rechecks_current_binding",
             "node::file_message_identity::",
             "node::recall::selected_lookup_tests::",
+            "node::serving::progressive::tests::recall_revokes_pending_and_retained_video_ranges",
+            "node::serving::progressive::tests::playback_uses_committed_download_when_source_has_disconnected",
             "account_file_history_deduplicates_recipient_device_manifest_copies",
             "optional_file_message_identity_exchange_keeps_metadata_out_of_history",
             "account_history_pages_reuse_one_authenticated_connection",
@@ -4512,7 +4514,7 @@
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
           {
-            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers independently recheck authority, never advance receipts, recover after cancellation and reconsider sparse sources after verified progress. Recent reads bound same-file background pull bursts until inactivity or reader release.",
+            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers reject recalled offers on admission and after pending reads, including export-backed reads. They never advance receipts, recover after cancellation and reconsider sparse sources after verified progress. Recent reads bound same-file background pull bursts until inactivity or reader release.",
             "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
           },
           {

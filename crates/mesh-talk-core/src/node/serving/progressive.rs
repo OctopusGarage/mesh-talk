@@ -74,6 +74,7 @@ impl Node {
         } else if !self.known_account_allowed(&peer) {
             return Err(unavailable());
         }
+        self.check_attachment_recall(file, Some(offer))?;
         Ok((manifest, offer, peer))
     }
 
@@ -114,6 +115,7 @@ impl Node {
         })
         .await?;
         current()?;
+        self.check_attachment_recall(file, Some(offer)).ok()?;
         if png.len() > RESPONSE {
             return None;
         }
@@ -182,7 +184,10 @@ impl Node {
             None
         };
         let offer = match local {
-            Some(row) => row.event,
+            Some(row) => {
+                self.check_attachment_recall(file, Some(row.event))?;
+                row.event
+            }
             None => self.preview_offer(file)?.1,
         };
         let mime = mime_from_name(m.name());
@@ -452,6 +457,15 @@ mod tests {
 
     #[tokio::test]
     async fn playback_uses_committed_download_when_source_has_disconnected() {
+        disconnected_playback(false).await;
+    }
+
+    #[tokio::test]
+    async fn recall_revokes_pending_and_retained_video_ranges() {
+        disconnected_playback(true).await;
+    }
+
+    async fn disconnected_playback(recall_while_downloading: bool) {
         use crate::eventlog::sync::network::NetworkSyncStore;
         let source = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
@@ -477,8 +491,18 @@ mod tests {
             .clone();
         b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
         b.process_file_events(offer.conversation_id);
+        // History authenticates the author's account through this same
+        // supplemental identity during normal account synchronization.
+        b.import_file_message_identity(a.file_message_identity_bundle(id).unwrap().unwrap())
+            .unwrap();
+        assert!(
+            b.account_history(&a.account_id(), 10)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.id == id && entry.file.is_some() && !entry.recalled)
+        );
         let author = Author::from_ed25519(ap.public().ed25519_pub);
-        let server = tokio::spawn(a.run_accept_loop(listener));
+        let server = tokio::spawn(a.clone().run_accept_loop(listener));
         let mut channel = b.privacy_sync_dial(addr, &ap.public()).await.unwrap();
         let store = b.sync_store(channel.peer_identity());
         let event = crate::node::session::request_signed_chunk(&mut channel, file, author, 0)
@@ -499,6 +523,43 @@ mod tests {
         );
         assert_eq!(read.unwrap(), [42; 16]);
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        // Deliver the real signed control only after the reader is open.
+        a.recall_account(&b.account_id(), id).await.unwrap();
+        let control = a
+            .log
+            .lock()
+            .unwrap()
+            .events(&offer.conversation_id)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == EventKind::Delete)
+            .unwrap();
+        let withdraw = || {
+            b.log.lock().unwrap().append_durable(control).unwrap();
+            b.project_private_dm_controls(offer.conversation_id)
+                .unwrap();
+            let history = b.account_history(&a.account_id(), 10).unwrap();
+            assert!(history.iter().any(|entry| entry.id == id && entry.recalled));
+        };
+        if recall_while_downloading {
+            let flight = b.signed_downloads.track(file, author, 1).unwrap();
+            let (pending, ()) = tokio::join!(biased;
+                b.video_range(file, offer.id, CHUNK_SIZE as u64, 16),
+                async {
+                    store.lock().unwrap().ingest(last).unwrap();
+                    withdraw();
+                    drop(flight);
+                }
+            );
+            assert!(pending.is_err(), "in-flight read survived recall");
+            assert!(b.video_offer(file).is_err(), "new reader after recall");
+            assert!(b.video_range(file, offer.id, 0, 4).await.is_err());
+            assert!(b.read_file(file).is_err());
+            let dest = target.path().join("withdrawn.mp4");
+            assert!(b.save_file(file, &dest).is_err());
+            assert!(!dest.exists());
+            return;
+        }
         let reader = b.watch_video_export(file).unwrap();
         store.lock().unwrap().ingest(last).unwrap();
         let downloads = tempfile::tempdir().unwrap();
@@ -513,9 +574,13 @@ mod tests {
         );
         let mut edited = vec![42; CHUNK_SIZE * 2];
         edited[CHUNK_SIZE + 20] = 33;
-        std::fs::write(saved, edited).unwrap();
+        std::fs::write(&saved, &edited).unwrap();
         assert!(b.video_range(file, offer.id, offset, 16).await.is_err());
         assert_eq!(b.video_range(file, offer.id, 0, 4).await.unwrap(), [42; 4]);
+        withdraw();
+        assert!(b.video_range(file, offer.id, 0, 4).await.is_err());
+        assert!(b.video_offer(file).is_err());
+        assert_eq!(std::fs::read(saved).unwrap(), edited);
         drop(reader);
         assert!(b.signed_downloads.export(file).is_none());
         assert!(b.video_range(file, offer.id, 0, 4).await.is_err());

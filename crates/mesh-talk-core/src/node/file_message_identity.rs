@@ -324,6 +324,81 @@ impl FileMessageIdentities {
 }
 
 impl Node {
+    /// Playback requires the exact offer. For file-only reads an independent
+    /// send can still authorize shared bytes (e.g. repeated stickers), while
+    /// every device alias of a recalled send loses authority together.
+    pub(in crate::node) fn check_attachment_recall(
+        &self,
+        file: ConversationId,
+        selected: Option<EventId>,
+    ) -> Result<(), NodeError> {
+        let unavailable = || NodeError::Authorization("attachment unavailable".into());
+        let mut offers = self
+            .files
+            .lock()
+            .expect("files lock")
+            .offers(Some(file), None)
+            .peekable();
+        // Expiry cleanup removes the offer itself. Preserve the public
+        // missing-file result so stale download cards can refresh.
+        if offers.peek().is_none() {
+            return Err(NodeError::File("unknown file".into()));
+        }
+        for offer in offers {
+            let offer = offer?;
+            if selected.is_some_and(|id| id != offer.event) {
+                continue;
+            }
+            let header = self
+                .received_files
+                .lock()
+                .expect("received files lock")
+                .header_by_ordinal(offer.ordinal)?
+                .filter(|row| row.key.as_slice() == offer.event.as_bytes())
+                .ok_or_else(unavailable)?;
+            let bundle = self
+                .file_message_identities
+                .lock()
+                .expect("file identities lock")
+                .verified_bundle(offer.event)?;
+            let recalled = if let Some(bundle) = bundle {
+                if !bundle.covers(file, offer.event)
+                    || bundle.identity.source.device_ed25519_pub != *offer.author.ed25519_pub()
+                    || bundle.identity.manifest_digest != header.plaintext_sha256
+                {
+                    return Err(unavailable());
+                }
+                // The signed host also covers earlier device-scoped rows.
+                let (author, recipient) = bundle.accounts();
+                let peer = if author == self.account_id() {
+                    &recipient
+                } else {
+                    &author
+                };
+                self.any_message_alias_recalled(
+                    bundle.identity.host(),
+                    bundle.identity.aliases,
+                    Some(peer),
+                    Some(&author),
+                )?
+            } else {
+                // Older offers lack supplemental identities. Check the actual
+                // transcript, not the device conversation carrying the envelope.
+                let author = self
+                    .historical_author(offer.author.ed25519_pub())
+                    .and_then(|proof| proof.account_id());
+                let peer = author.as_deref().filter(|peer| {
+                    account_conversation_id(&self.account_id(), peer) == header.conversation
+                });
+                self.any_message_alias_recalled(header.conversation, [offer.event], peer, peer)?
+            };
+            if !recalled {
+                return Ok(());
+            }
+        }
+        Err(unavailable())
+    }
+
     /// Resolve one authenticated manifest author. Supplemental logical identity
     /// is optional for deployed/personal cards; their retained signed original
     /// and certified device binding remain valid evidence for recall checks.
@@ -1284,8 +1359,8 @@ mod tests {
     #[tokio::test]
     async fn recall_targets_logical_message_when_only_another_device_offer_is_retained() {
         let f = Fixture::new();
-        let (first, _, first_destinations) = f.send().await;
-        let (second, _, _) = f.send().await;
+        let (first, first_file, first_destinations) = f.send().await;
+        let (second, second_file, _) = f.send().await;
         f.copy_other_device(first, &first_destinations);
         f.receiver
             .import_file_message_identity(
@@ -1328,6 +1403,15 @@ mod tests {
             .unwrap()
             .remove_where(|row| row.conversation == host && row.event_id == first)
             .unwrap();
+        assert_eq!(first_file, second_file, "repeated sticker shares bytes");
+        let retained = first_destinations
+            .iter()
+            .map(|offer| offer.event.id)
+            .find(|id| *id != first)
+            .unwrap();
+        f.receiver
+            .check_attachment_recall(first_file, Some(retained))
+            .unwrap();
         f.sender
             .recall_account(&f.receiver.account_id(), first)
             .await
@@ -1361,6 +1445,14 @@ mod tests {
             .account_history(&f.sender.account_id(), 10)
             .unwrap();
         assert_eq!(history.len(), 2);
+        assert!(
+            f.receiver
+                .check_attachment_recall(first_file, Some(retained))
+                .is_err()
+        );
+        f.receiver
+            .check_attachment_recall(second_file, None)
+            .unwrap();
         assert!(first_destinations.iter().all(|destination| {
             f.receiver
                 .private_dm_message_recalled(

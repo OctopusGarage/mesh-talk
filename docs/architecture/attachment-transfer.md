@@ -270,6 +270,11 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   route, incompatible peer, unsupported codec or exhausted budget leaves the
   normal attachment path available. Revocation prevents new access. A frame
   already delivered to a decoder cannot be recalled.
+  Resolve the offer in its transcript conversation, including account-level
+  aliases of a device manifest. Check the same authenticated recall marks
+  used by history before opening and before returning a range, including a
+  range served from a verified export. Enforce recall on ordinary attachment
+  reads and exports too. Leave previously saved recipient files untouched.
 See [measurement requirements](../performance-requirements.md#outgoing-file-preparation).
 
 ## Payload modes
