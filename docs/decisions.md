@@ -174,6 +174,11 @@ entire mandatory wake window. Count the failure and retain the normal
 cooldown for repeated closure. See the
 [document retry rules](network-design-reference.md#person-presence-contract).
 
+Repeated DM control closes can indicate a legacy device. Once that exact
+sibling has completed GroupControl, copying the DM cooldown to channel
+custody can suppress a supported exchange for five minutes. Keep the two
+cooldowns independent for that sibling.
+
 ## Keep preference admission within the policy change window
 
 When Appearance is enabled with History off, one local capacity rejection

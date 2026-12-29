@@ -469,6 +469,12 @@ If the transport closes before the first reply on a Directory v4 inventory
 page or an Optional v2 control or v3 custody page, the worker preserves the
 same page and digest for one retry after 250 ms. The first close still counts
 toward exchange backoff. A second close uses the existing domain cooldown.
+Two v2 DM control closes also defer v3 channel custody for a peer that has
+never completed authenticated GroupControl. If that exact device has already
+completed GroupControl, keep the DM cooldown and upgrade hint but leave
+custody on its own schedule. A previous GroupControl reply cannot clear
+a subsequent custody failure or authorize a custody read. The History
+policy and the authenticated v3 exchange still govern that read.
 A successful exchange restores the retry allowance. The lane retains its
 existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify

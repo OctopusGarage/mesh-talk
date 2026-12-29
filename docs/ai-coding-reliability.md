@@ -1827,6 +1827,11 @@ cooldown must not bypass acknowledgement of a document page. The
 regression in [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 checks two interrupted negotiations, independent history recovery and a signed
 Draft import while the history cooldown is active.
+For an inferred downgrade that spans domains, repeat the same fault before
+and after an authenticated capability exchange. In
+[`dm_control_closes_keep_custody_live_for_a_proven_group_peer`](../crates/mesh-talk-core/src/node/account_documents/sync.rs),
+both runs must retain the DM cooldown. Only the proven group peer can
+compare channel custody on the same Optional sweep.
 
 Keep independent retry budgets with their failure owners. In the
 [federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs),

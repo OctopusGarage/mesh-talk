@@ -39,6 +39,12 @@ header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
 
+On the Optional cursor, a DM control cooldown still suppresses the custody
+probe for an unproven peer. For a device with authenticated GroupControl
+support, retain the ordinary custody page in that sweep. Keep the existing
+single 250 ms retry and five-minute backoff for custody itself. See the
+[document retry contract](network-design-reference.md#person-presence-contract).
+
 ## Preserve interactive send and receive capacity
 
 Keep the [TCP reservations](network-design-reference.md#8-resource-budgets-compatibility-and-performance)

@@ -1293,6 +1293,9 @@
             "routed_offline_member_does_not_starve_sibling_custody_report_after_history_recovers",
             "custody_report_progresses_while_unrelated_channel_recovery_is_held",
             "channel_custody_converges_while_directory_is_held",
+            "dm_control_closes_keep_custody_live_for_a_proven_group_peer",
+            "unsupported_control_domains_do_not_pause_legacy_draft_updates",
+            "unsupported_channel_custody_does_not_pause_v2_controls_or_legacy_drafts",
             "account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions",
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",
@@ -1312,6 +1315,10 @@
         "summary": "Share exact-event group-copy observations between certified sender-account devices without inventing external-member delivery.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Repeated DM control closes retain their own cooldown and upgrade hint. An exact sibling with authenticated GroupControl support still compares channel custody in the same Optional sweep. Unproven peers retain the legacy fallback.",
+            "reference": "docs/network-design-reference.md#person-presence-contract"
+          },
           {
             "name": "Immediate direct channel fanout uses RouteProgress within the existing peer deadline. A queued dial holds no TCP permits and background custody repair retains ordinary backpressure.",
             "reference": "docs/network-design-reference.md#session-reuse-contract"
