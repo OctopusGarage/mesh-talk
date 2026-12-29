@@ -5056,7 +5056,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Each history wrapper HAVE attempt contributes to one mailbox intent. The aggregate reconciles without a second observation. Fixed source aliases distinguish media, profile and consent indexes without exposing directory names.",
+            "name": "A known two-part wrapper is checked once per part in the current exchange across publication, file and duplex intents. Every write still needs confirmation. Ineligible leading rows skip TCP window cache lookups. Each history wrapper HAVE attempt contributes to one mailbox intent. The aggregate reconciles without a second observation. Fixed source aliases distinguish media, profile and consent indexes without exposing directory names.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {

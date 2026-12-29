@@ -283,8 +283,11 @@ worker and retain the member's own backoff. See the
 
 ## Limit background group history across retries
 
-A small TCP window limits outstanding requests. It cannot bound a sequence
-of windows. The group control recovery worker shares a rolling allowance
+A small TCP window limits outstanding requests. Check that both leading
+rows are candidates before taking the wrapper cache lock. A segmented
+wrapper stays sequential and repairs missing parts within the current
+exchange. Each write still needs a durable confirmation. A window alone
+cannot bound a sequence of windows. The group control recovery worker shares a rolling allowance
 across channels, recipients and post offices. It retains only admission
 times. A refused history probe schedules its retry against both the probe
 batch and the rows still needed on the interrupted page. Preserve

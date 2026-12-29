@@ -307,6 +307,7 @@ thread_local! {
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_PROBE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static PROBE_WINDOW_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPIRE_PREPARATION: std::cell::Cell<Option<DrainPhase>> = const { std::cell::Cell::new(None) };
     pub(super) static SCALAR_RETAINED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3995,19 +3996,27 @@ impl Node {
         current: &F,
     ) -> Result<bool, session::SessionError> {
         const WINDOW: usize = 8;
+        let active = state(p);
+        // An early result or a known gap in either leading position rules
+        // out a window before any allocation or shared wrapper lookup.
         if p.intent != MailboxIntent::HistoryPublication
             || !channel.supports_small_request_window()
-            || state(p).history_ids.len() < 2
+            || active.history_ids.len() < 2
+            || active.history_ids.iter().take(2).any(|(inner, known)| {
+                known.is_none() || active.early_upload.is_some_and(|(id, _)| id == *inner)
+            })
         {
             return Ok(false);
         }
         let mailbox = p.mailbox.id();
         let mut probes = Vec::with_capacity(WINDOW);
         {
+            #[cfg(test)]
+            PROBE_WINDOW_LOOKUPS.set(PROBE_WINDOW_LOOKUPS.get() + 1);
             let cache = self.opaque_upload_cache.lock().expect("upload cache");
-            for &(inner, known) in state(p).history_ids.iter().take(WINDOW) {
+            for &(inner, known) in active.history_ids.iter().take(WINDOW) {
                 let Some(outer) = known else { break };
-                if state(p).early_upload.is_some_and(|(id, _)| id == inner)
+                if active.early_upload.is_some_and(|(id, _)| id == inner)
                     || !matches!(cache.history_wrappers.pairs.get(&(mailbox, inner)),
                         Some(pair) if pair.outer == outer && pair.shape == WrapperShape::Single)
                 {
@@ -4153,45 +4162,32 @@ impl Node {
             .get(&(mailbox, inner))
             .filter(|pair| pair.outer == outer)
             .map_or(WrapperShape::Unknown, |pair| pair.shape);
-        let tail = match shape {
+        match shape {
             WrapperShape::Unknown => {
                 if self.segmented_history(inner)? {
                     return Ok(false);
                 }
                 self.remember_wrapper_shape(mailbox, inner, outer, WrapperShape::Single);
-                None
             }
-            WrapperShape::Single => None,
-            WrapperShape::Segmented { tail }
-                if p.control_history.is_some() || p.intent == MailboxIntent::FileDispatch =>
-            {
+            WrapperShape::Single => {}
+            WrapperShape::Segmented { tail } => {
                 // Repair a missing part in place. Falling back to a fresh
                 // upload would restart the pair and repeat earlier probes.
                 self.dispatch_history_segments(channel, p, inner, [tail, outer], None, current)
                     .await?;
                 return Ok(true);
             }
-            WrapperShape::Segmented { tail } => Some(tail),
-        };
+        }
         if let Some(budget) = &p.control_history {
-            budget.admit_probes(
-                1 + usize::from(tail.is_some()),
-                state(p).retry_selection_size(),
-            )?;
+            budget.admit_probes(1, state(p).retry_selection_size())?;
         }
-        // A positive tail has no effect before the head's admission,
-        // which revalidates the view and permission after this reply.
-        for part in tail.into_iter().chain(std::iter::once(outer)) {
-            self.admit_history_probe(p, part, current)?;
-            let held = session::request_durable_have(channel, mailbox, part).await?;
-            if !held {
-                self.validate_history_probe(p, current)?;
-                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
-                return Ok(false);
-            }
-        }
+        self.admit_history_probe(p, outer, current)?;
+        let held = session::request_durable_have(channel, mailbox, outer).await?;
         self.validate_history_probe(p, current)?;
-        Ok(true)
+        if !held {
+            self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+        }
+        Ok(held)
     }
     fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
         Ok(self

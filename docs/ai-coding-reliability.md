@@ -3668,7 +3668,10 @@ Adjacent checks may coincide only when no effect or suspension intervenes.
 Exercise withdrawal both during a reply and across a yield before reusing
 an admission check, as in the private file history continuation tests.
 When a hint covers several parts, compare the actual request sequence
-on each partial hit. Distinguish preflight queries from confirmations of
+on each partial hit across all intents. Repair the missing part in the
+current exchange after revalidating both reconstructed IDs. Restarting
+the pair on fallback would repeat already answered probes. Distinguish
+preflight queries from confirmations of
 new writes, as in `file_dispatch_segment_probes_recheck_each_reply_before_progress`.
 For a fixed set of latest ranks, keep one bounded seek per kind in the same
 statement. Check missing kinds, independent replica activity and VM steps

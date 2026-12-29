@@ -3766,8 +3766,9 @@ permission and relay custody. At capacity, inserting a new pair evicts the
 oldest pair. The mappings survive upload-view eviction and expire on node exit. Each mapping may also retain the envelope shape and one tail ID from local
 segmentation. A warm two-part upload probes the tail and head independently
 under current authority. A miss returns to the selected body and repairs
-missing parts. For file dispatch, match both reconstructed IDs and continue
-in tail-first order without repeating earlier probes. Each newly written
+missing parts. For file dispatch, publication and duplex exchange, match
+both reconstructed IDs and continue in tail-first order without repeating
+earlier probes in that exchange. Each newly written
 part still needs its own durable confirmation. Eviction discards the shape
 with its mapping. File dispatch retains the last accepted row when a competing upload
 evicts its prepared view. It shares the existing 64-prefix limit with history

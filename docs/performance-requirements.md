@@ -641,7 +641,10 @@ Count one full history validation per send plus one per complete window
 (36 for four windows), retaining per-frame identity and permission checks.
 Inject a duplicate answer, revoke on the first reply and invalidate the
 database view on the eighth. Require retry from the first uncommitted row.
-An empty office still receives every body. These counts
+An empty office still receives every body. When either of the first two
+rows requires individual handling, skip the window allocation and shared
+wrapper cache lock. Count window lookups on an empty office as well as a
+full one. These counts
 measure wire ordering on loopback. Actual peer latency depends on the
 route, remote work and contention. No startup or idle task is added.
 
@@ -3563,7 +3566,8 @@ reply must stop progress. For a two-part dispatch the head admission also
 validates a positive tail reply. Exercise three checks on two positive replies,
 missing parts and withdrawal with
 `file_dispatch_segment_probes_recheck_each_reply_before_progress`.
-A cached file dispatch sends two existence probes, one per part. Count
+A cached two-part dispatch sends two existence probes, one per part, on
+file, publication and duplex paths. Count
 write confirmations separately. Both parts held, only the tail held and
 both parts missing require two, three and four HAVE requests respectively.
 Charge the second existence probe even if a tail miss prepared the pair.

@@ -4252,9 +4252,16 @@ async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
     let [tail, head] = mailbox.segment_event(&event).unwrap();
     node.log.lock().unwrap().append_durable(event).unwrap();
 
-    // The first publication learns the shape. Later offices retain only
-    // the tail or neither part, without sharing any dispatch certificate.
-    for held in [2, 1, 0] {
+    // Only the immutable envelope shape is shared across these relays.
+    for (intent, held) in [
+        (MailboxIntent::FileDispatch, 2),
+        (MailboxIntent::FileDispatch, 1),
+        (MailboxIntent::FileDispatch, 0),
+        (MailboxIntent::HistoryPublication, 1),
+        (MailboxIntent::HistoryPublication, 0),
+        (MailboxIntent::Duplex, 1),
+        (MailboxIntent::Duplex, 0),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let mut office = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(root.path()).unwrap(),
@@ -4308,7 +4315,7 @@ async fn file_dispatch_segment_probes_recheck_each_reply_before_progress() {
                     Some(conversation),
                     RelayMailbox::federated(&node.identity, &peer).unwrap(),
                     None,
-                    MailboxIntent::FileDispatch,
+                    intent,
                 )
                 .await;
             drop(channel);
@@ -4576,6 +4583,7 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
         let scope = mailbox.id();
         incremental::HISTORY_PROBE_CHECKS.set(0);
+        incremental::PROBE_WINDOW_LOOKUPS.set(0);
         let selected = node
             .opaque_mailbox_round_confirmed(
                 &mut channel,
@@ -4606,6 +4614,11 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .collect::<Vec<_>>();
         eprintln!("present={present} probe windows={windows:?}");
         assert!(windows.iter().all(|&n| n <= 8));
+        assert_eq!(
+            incremental::PROBE_WINDOW_LOOKUPS.get(),
+            windows.iter().filter(|&&size| size > 1).count(),
+            "known misses cannot form another request window",
+        );
         if present {
             assert_eq!(windows.iter().sum::<usize>(), 32);
             assert_eq!(
