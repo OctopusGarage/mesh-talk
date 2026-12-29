@@ -5098,6 +5098,10 @@
         "guide": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization",
         "invariants": [
           {
+            "name": "Cycling through completed private manifests after eviction must preserve exact target receipts under the same stamp and relay. An unrelated deletion requires fresh target confirmation. Only previously acknowledged non-target ranks can survive requalification of the relay, floors and current authorized order.",
+            "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
+          },
+          {
             "name": "A mailbox capability probe observes current role availability once without opening a finite view. First arrival cannot invalidate the capability and each later data request checks its own authority and retention.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },

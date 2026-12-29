@@ -796,7 +796,14 @@ impl Node {
                     return Ok(loaded_receipt(receipt));
                 }
                 Err((reason, prior)) => {
-                    if intent == MailboxIntent::HistoryPublication {
+                    // Only the private manifest phase writes sparse file ranks.
+                    // Never carry a dense prefix past a requested manifest.
+                    if intent == MailboxIntent::HistoryPublication
+                        || (intent == MailboxIntent::FileDispatch
+                            && prior.as_ref().is_some_and(|ranks| {
+                                ranks.dense.is_none() && ranks.sparse.is_some()
+                            }))
+                    {
                         prior_dispatch = prior;
                     }
                     reason

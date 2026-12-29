@@ -3567,6 +3567,13 @@ Validate the cursor against its own source before resuming, and keep the
 old proof out of the new result. Exercise
 `stale_file_completion_does_not_rewind_replacement_progress`.
 
+When several targets share one receipt, cycle back through them after
+evicting the in-memory owner. A last-target retry alone cannot detect
+replacement of earlier evidence. Advance an unrelated local epoch, then
+cancel before remote validation. Count both retained predecessors and
+fresh target requests on reconnect in
+`file_dispatch_sends_only_the_requested_manifest_identity`.
+
 When one item uses a shared history, keep the requested item separate from
 previously acknowledged neighbors. Re-evaluate selection on an authority
 change. Interrupt after one neighbor, complete on a new stream and evict

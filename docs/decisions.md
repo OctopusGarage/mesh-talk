@@ -294,6 +294,10 @@ authorized causal order at the selected manifest before sending any probes
 for later rows. A single bounded DM owner shares acknowledged ranks across
 requests on the same relay. Changing targets discards unfinished progress.
 Only an exact confirmed target under the current stamp can finish a retry.
+Retain earlier confirmed targets in the existing bounded receipt while the
+local stamp and relay evidence still qualify. A local deletion discards
+those targets. A fresh selection can still skip acknowledged predecessors
+whose logical order and remote storage are unchanged.
 Use a separate local key so older builds cannot mistake a prefix for full
 history. Chunk repair still covers every
 requested chunk. A private dispatch must abort on the first authorization

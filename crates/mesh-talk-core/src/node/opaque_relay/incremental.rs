@@ -640,9 +640,7 @@ impl PendingDispatch {
         floor: (i64, i64),
         order: crate::eventlog::repository::order::OrderGeneration,
     ) -> Option<Self> {
-        (self.remote == *remote
-            && self.floor.0 <= floor.0
-            && self.floor.1 <= floor.1
+        (self.remote.accepts(self.floor, remote, floor)
             && (self.dense.is_some() || self.sparse.is_some())
             && self
                 .dense
@@ -1256,6 +1254,10 @@ struct RemoteBinding {
     first_seen: Option<u64>,
 }
 impl RemoteBinding {
+    fn accepts(&self, previous: (i64, i64), remote: &Self, current: (i64, i64)) -> bool {
+        self == remote && previous.0 <= current.0 && previous.1 <= current.1
+    }
+
     // Report the first differing component without exporting its value.
     // This classification never decides whether a cursor may resume.
     fn file_clear_reason(
@@ -1320,8 +1322,9 @@ impl CompletedUpload {
         manifest.is_none_or(|id| self.targets.iter().any(|&(inner, _)| inner == id))
     }
 
-    fn accepts(&self, remote: &RemoteBinding, (upper, revision): (i64, i64)) -> bool {
-        self.remote == *remote && self.upper <= upper && self.revision <= revision
+    fn accepts(&self, remote: &RemoteBinding, floor: (i64, i64)) -> bool {
+        self.remote
+            .accepts((self.upper, self.revision), remote, floor)
     }
 
     fn remember_target(&mut self, inner: EventId, outer: EventId) {
@@ -3422,6 +3425,7 @@ impl Node {
                 let active = state_mut(p);
                 active.receipt.completed = None;
                 active.receipt.sparse = None;
+                active.prior_dispatch = None;
                 active.sparse = None;
                 active.pending_ranks.clear();
                 state_mut(p).history_checked = false;
@@ -3434,9 +3438,9 @@ impl Node {
                     // A local epoch change forces a fresh authorized selection.
                     // As with an append, each page still verifies order job and count.
                     if let Some(prior) = state_mut(p).prior_dispatch.take()
-                        && prior.remote == remote
-                        && prior.upper <= floor.0
-                        && prior.revision <= floor.1
+                        && prior
+                            .remote
+                            .accepts((prior.upper, prior.revision), &remote, floor)
                     {
                         let active = state_mut(p);
                         active.dispatched = prior.dense;
@@ -3642,15 +3646,25 @@ impl Node {
                         .as_ref() == Some(&local)
                 }
             {
-                // Keep sufficient proof unchanged when unrelated remote data grows.
-                // These bounded results came only from IDs selected by the
-                // completed upload view under this exact captured stamp.
-                let targets = p.uploaded.clone();
                 let remote = remote.clone();
-                state_mut(p).receipt.dispatched = state(p).dispatched;
+                // One DM has many file targets. Replacing its entire target list
+                // on each switch makes even two completed files evict each other.
+                let targets = if p.private_manifest_target().is_some()
+                    && let Some(mut previous) = state_mut(p).receipt.completed.take()
+                    && previous.local == local
+                    && previous.accepts(&remote, (upper, revision))
+                {
+                    for &(inner, outer) in &p.uploaded {
+                        previous.remember_target(inner, outer);
+                    }
+                    previous.targets
+                } else {
+                    p.uploaded.clone()
+                };
                 let active = state_mut(p);
+                active.receipt.dispatched = active.dispatched;
                 active.receipt.sparse = active.sparse.take().filter(|s| !s.runs.is_empty());
-                state_mut(p).receipt.completed = Some(CompletedUpload {
+                active.receipt.completed = Some(CompletedUpload {
                     local,
                     remote,
                     upper,
@@ -3779,18 +3793,23 @@ impl Node {
                 state_mut(p).history_done = true;
                 return Ok(());
             }
-            // A changed local authority observation requires a fresh selection.
-            // Reuse only acknowledged positions from a completed DM dispatch
-            // on this same relay. No partial or cross-epoch publication hints.
+            // A local deletion discards the completion and all target evidence.
+            // Only acknowledged positions can survive a fresh DM selection.
+            // The page still checks the order job, count and exact target.
             if p.private_manifest_target().is_some() && stamp.is_some() {
                 let active = state_mut(p);
-                if let (Some(completed), Some(remote), Some(floor)) = (
-                    &active.receipt.completed,
-                    &active.remote,
-                    active.remote_floor,
-                ) && completed.accepts(remote, floor)
-                {
-                    active.sparse = active.receipt.sparse.clone();
+                if let (Some(remote), Some(floor)) = (&active.remote, active.remote_floor) {
+                    if let Some(completed) = &active.receipt.completed
+                        && completed.accepts(remote, floor)
+                    {
+                        active.sparse = active.receipt.sparse.clone();
+                    } else if let Some(prior) = active.prior_dispatch.take()
+                        && prior
+                            .remote
+                            .accepts((prior.upper, prior.revision), remote, floor)
+                    {
+                        active.sparse = prior.sparse;
+                    }
                 }
             }
             if p.intent == MailboxIntent::HistoryPublication

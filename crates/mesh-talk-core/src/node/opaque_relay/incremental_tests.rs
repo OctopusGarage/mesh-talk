@@ -1510,9 +1510,41 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         DeviceIdentity::generate(),
     )
     .unwrap();
-    for (turn, target) in [0, 1, 1, 2].into_iter().enumerate() {
-        if turn == 2 {
+    let mut repeated = Vec::new();
+    for (turn, target) in [0, 1, 1, 2, 0, 1, 2, 2].into_iter().enumerate() {
+        if turn == 2 || turn >= 4 {
             node.opaque_upload_cache.lock().unwrap().clear();
+        }
+        if turn == 7 {
+            // An unrelated deletion invalidates the completion. Cancel before
+            // the new stream learns the relay binding, then start again.
+            let unrelated = ConversationId::new([0xe6; 32]);
+            {
+                let mut log = node.log.lock().unwrap();
+                log.append_durable(Event::new(
+                    &node.identity,
+                    unrelated,
+                    1,
+                    vec![],
+                    1,
+                    0,
+                    EventKind::Message,
+                    vec![3; 32],
+                ))
+                .unwrap();
+                log.drop_conversation(&unrelated).unwrap();
+            }
+            let mut interrupted = open();
+            let (mut channel, server) = connect_recording_relay(&node, empty.clone(), &relay).await;
+            assert!(
+                !node
+                    .advance_opaque_mailbox(&mut channel, &mut interrupted)
+                    .await
+                    .unwrap()
+            );
+            drop(interrupted);
+            drop(channel);
+            assert!(server.await.unwrap().1.is_empty());
         }
         let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
         let scope = mailbox.id();
@@ -1540,6 +1572,19 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         {}
         drop(channel);
         let (_, probes) = server.await.unwrap();
+        if turn >= 4 {
+            let history: Vec<_> = probes
+                .iter()
+                .filter_map(|&(_, id, held)| {
+                    first.values().any(|&old| old == id).then_some((id, held))
+                })
+                .collect();
+            if turn == 7 {
+                assert!(history.contains(&(first[&manifest], true)));
+            }
+            repeated.push((history.len(), progress.uploaded().len()));
+            continue;
+        }
         if target < 2 {
             assert_eq!(progress.uploaded().len(), usize::from(turn != 2));
         } else {
@@ -1568,6 +1613,9 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
             }
         }
     }
+    // Switching back to an acknowledged target costs nothing. After a local
+    // epoch change only the requested manifest needs fresh confirmation.
+    assert_eq!(repeated, [(0, 0), (0, 0), (0, 0), (1, 1)]);
 }
 
 #[tokio::test]

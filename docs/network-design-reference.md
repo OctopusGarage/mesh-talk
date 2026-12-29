@@ -4094,9 +4094,10 @@ fresh remote binding and nonregressing floor qualify reuse across an ordinary
 local append. After a selection gap the sender still traverses the authorized
 selection. It can skip individual selected ranks covered by acknowledged runs
 in the same order job and within the current count. A signed MTHP2 envelope
-carries these runs only for completed background history publication.
+carries these runs for completed background history publication and, under
+a separate key, the private manifest phase described below.
 When the local destructive epoch advances, reject the old completion, cursor,
-repair and target evidence. For background publication only, a signed
+repair and target evidence. A signed
 completed checkpoint with no receive or session state may contribute its
 acknowledged ranks to this attempt. Require a nonnegative earlier epoch,
 a nonregressing source, valid mailbox scope and shape, and the same remote
@@ -4109,8 +4110,8 @@ Deleting or reordering this history replaces its order job. A change in an
 unrelated conversation can preserve the job. No prior rank authorizes an
 upload, certifies completion or answers a target request. Plain
 and MTHP1 receipts retain their encodings. Unknown evidence, replaced order
-jobs, relay replacement or floor rollback require ordinary work. Neither
-duplex nor file transfers use these runs. Skipping prior dispatch returns no
+jobs, relay replacement or floor rollback require ordinary work. Duplex
+exchange, chunk and group file transfers never reuse these runs. Skipping prior dispatch returns no
 selected IDs and cannot confirm an explicit target. When cancellation splits
 a dense publication page, the exclusive upload owner may retain the last
 acknowledged rank, its order job and the observed relay binding and floors.
@@ -4149,6 +4150,11 @@ parents and recall rules. An absent target or incomplete required upload
 cannot establish completion. The DM shares one bounded local publication
 hint under a separate prefix key. Changing targets drops the interrupted
 cursor. A matching completion must contain the exact target pair.
+When retargeting, merge confirmed pairs into the same 64-entry FIFO only
+under the same current local stamp, relay binding and nonregressing floors.
+On a local epoch change discard every pair. A signed prefix receipt can
+contribute only its sparse positions after the checks above. A disconnect
+before observing the remote must leave that evidence available for retry.
 A changed local history stamp still requires current DM selection and
 parent checks. Filter previously acknowledged
 non-target ranks using the completed file dispatch's sparse runs only with a

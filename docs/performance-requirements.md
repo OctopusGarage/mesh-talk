@@ -4091,8 +4091,13 @@ manifest. Replacing the store under the same key must recover both
 predecessors when requesting the third manifest. On an empty store,
 request the first, second, second again after eviction, then the third.
 Require zero probes or uploads for later rows, zero replay for the completed
-retry and durable confirmation of each new target. Keep one bounded hint
-per existing DM and relay scope. Add no timers or startup work.
+retry and durable confirmation of each new target. After each in-memory
+eviction, cycling through the three completed targets requires zero
+history probes. Delete an unrelated conversation, cancel after negotiation
+and retry the last target. Require one target probe and zero probes for
+its 18 predecessors. Keep one bounded hint per existing DM and relay scope
+with the existing 64 target pairs and 64 rank ranges. Add no timers,
+extra checkpoint reads or startup work.
 Exercise this in
 `file_dispatch_sends_only_the_requested_manifest_identity`.
 When an old store's completion survives a replacement, check the interrupted
