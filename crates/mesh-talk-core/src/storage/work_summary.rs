@@ -848,6 +848,42 @@ impl fmt::Display for Summary {
             ("view_scope_miss", w.work[Activity::ViewScopeMiss as usize]),
             ("view_stamp_miss", w.work[Activity::ViewStampMiss as usize]),
             ("view_invalid", w.work[Activity::ViewInvalid as usize]),
+            (
+                "view_reject_repository",
+                w.work[Activity::ViewRejectRepository as usize],
+            ),
+            (
+                "view_reject_policy",
+                w.work[Activity::ViewRejectPolicy as usize],
+            ),
+            (
+                "view_changed_destructive",
+                w.work[Activity::ViewChangedDestructive as usize],
+            ),
+            (
+                "view_changed_roster",
+                w.work[Activity::ViewChangedRoster as usize],
+            ),
+            (
+                "view_changed_proofs",
+                w.work[Activity::ViewChangedProofs as usize],
+            ),
+            (
+                "view_changed_files",
+                w.work[Activity::ViewChangedFiles as usize],
+            ),
+            (
+                "view_changed_controls",
+                w.work[Activity::ViewChangedControls as usize],
+            ),
+            (
+                "view_changed_receipts",
+                w.work[Activity::ViewChangedReceipts as usize],
+            ),
+            (
+                "view_changed_members",
+                w.work[Activity::ViewChangedMembers as usize],
+            ),
             ("view_reused", w.work[Activity::ViewReused as usize]),
             ("view_not_cached", w.work[Activity::ViewNotCached as usize]),
             ("view_changed", w.work[Activity::ViewChanged as usize]),
@@ -1339,6 +1375,15 @@ pub(crate) enum Activity {
     ViewScopeMiss,
     ViewStampMiss,
     ViewInvalid,
+    ViewRejectRepository,
+    ViewRejectPolicy,
+    ViewChangedDestructive,
+    ViewChangedRoster,
+    ViewChangedProofs,
+    ViewChangedFiles,
+    ViewChangedControls,
+    ViewChangedReceipts,
+    ViewChangedMembers,
     ViewReused,
     ViewNotCached,
     ViewChanged,
@@ -2456,6 +2501,23 @@ mod tests {
         assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
         assert!(!text.contains("group_dial_timeout="));
         assert!(!text.contains("group_attempt_timeout="));
+    }
+
+    #[test]
+    fn view_validation_evidence_is_sparse_and_independent_of_checkout_counts() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.record_activity(Activity::ViewRejectPolicy, 1);
+        w.record_activity(Activity::ViewChangedControls, 2);
+        w.record_activity(Activity::ViewChangedFiles, 1);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(
+            text.contains(" view_reject_policy=1 view_changed_files=1 view_changed_controls=2")
+        );
+        assert!(!text.contains("view_changed="));
+        assert!(!text.contains("view_invalid="));
+        let next = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!next.contains("view_changed_") && !next.contains("view_reject_"));
     }
 
     #[test]

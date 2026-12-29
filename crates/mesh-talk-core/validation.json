@@ -4914,6 +4914,8 @@
             "control_retry_targets_",
             "node::channels::fanout_tests::control_metadata_",
             "host_consent_hints_exclude_incoming_control_processing",
+            "host_view_failures_keep_each_existing_validation_reason",
+            "view_validation_evidence_is_sparse_and_independent_of_checkout_counts",
             "host_replay_inputs_and_results_exclude_account_fanout",
             "cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows",
             "full_publication_queues_reclaim_the_requested_scope_before_retirement",

@@ -3404,6 +3404,10 @@ separately inside the existing work window. Allow zero or many callbacks
 per frame across yields. Keep four fixed additional counters and one
 nonblocking collector update per classified frame on the desktop. Record
 no payloads, peer identifiers or extra database queries.
+When live view validation fails, reuse its existing reason observations.
+Keep nine fixed counters in the ordinary summary after site sampling ends.
+Check independent checkout counts and per-window reset in
+`view_validation_evidence_is_sparse_and_independent_of_checkout_counts`.
 
 An empty duplex offer page needs no consent context. Keep the nonempty
 page check before hint lookup and the second check before storing a result.

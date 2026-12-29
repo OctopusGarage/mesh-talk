@@ -482,6 +482,15 @@ impl Node {
             reason::QUERY_SCOPE_MISS => activity(Activity::ViewScopeMiss),
             reason::QUERY_STAMP_MISS => activity(Activity::ViewStampMiss),
             reason::QUERY_VIEW_INVALID => activity(Activity::ViewInvalid),
+            reason::VIEW_REJECT_REPOSITORY => activity(Activity::ViewRejectRepository),
+            reason::VIEW_REJECT_POLICY => activity(Activity::ViewRejectPolicy),
+            reason::VIEW_CHANGED_DESTRUCTIVE => activity(Activity::ViewChangedDestructive),
+            reason::VIEW_CHANGED_ROSTER => activity(Activity::ViewChangedRoster),
+            reason::VIEW_CHANGED_PROOFS => activity(Activity::ViewChangedProofs),
+            reason::VIEW_CHANGED_FILES => activity(Activity::ViewChangedFiles),
+            reason::VIEW_CHANGED_CONTROLS => activity(Activity::ViewChangedControls),
+            reason::VIEW_CHANGED_RECEIPTS => activity(Activity::ViewChangedReceipts),
+            reason::VIEW_CHANGED_MEMBERS => activity(Activity::ViewChangedMembers),
             reason::QUERY_VIEW_REUSED => activity(Activity::ViewReused),
             reason::QUERY_VIEW_RETAINED => activity(Activity::ViewRetained),
             reason::CONSENT_HIT => activity(Activity::ConsentHit),
@@ -994,6 +1003,31 @@ mod tests {
                 observed(reason::FANOUT_ACCOUNT_COMPLETE + offset),
                 Some(account as usize)
             );
+        }
+    }
+
+    #[test]
+    fn host_view_failures_keep_each_existing_validation_reason() {
+        for (class, expected) in [
+            (
+                reason::VIEW_REJECT_REPOSITORY,
+                Activity::ViewRejectRepository,
+            ),
+            (reason::VIEW_REJECT_POLICY, Activity::ViewRejectPolicy),
+            (
+                reason::VIEW_CHANGED_DESTRUCTIVE,
+                Activity::ViewChangedDestructive,
+            ),
+            (reason::VIEW_CHANGED_ROSTER, Activity::ViewChangedRoster),
+            (reason::VIEW_CHANGED_PROOFS, Activity::ViewChangedProofs),
+            (reason::VIEW_CHANGED_FILES, Activity::ViewChangedFiles),
+            (reason::VIEW_CHANGED_CONTROLS, Activity::ViewChangedControls),
+            (reason::VIEW_CHANGED_RECEIPTS, Activity::ViewChangedReceipts),
+            (reason::VIEW_CHANGED_MEMBERS, Activity::ViewChangedMembers),
+        ] {
+            let mut observed = None;
+            Node::record_host_activity(class, |event| observed = Some(event as usize));
+            assert_eq!(observed, Some(expected as usize));
         }
     }
 

@@ -3339,6 +3339,13 @@ same-scope replacement. `source_kept` counts late recent or unfinished
 returns that preserve a parked source for the same cut. This counts admission
 decisions, without predicting later reuse or bytes saved. `pressure` counts
 explicit pressure eviction batches.
+Live participant validation can also fail independently of checkout.
+`view_reject_repository` counts errors reading or qualifying the repository
+and `view_reject_policy` counts a failed live policy check. When the observed
+inputs disagree, `view_changed_` reports each changed category among
+`destructive`, `roster`, `proofs`, `files`, `controls`, `receipts` and `members`.
+One failed validation can change several inputs. Never sum them to infer the
+number of new views or equate them with `view_changed` or `view_resume_miss`.
 These best-effort counters overlap and may straddle window boundaries.
 Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale
