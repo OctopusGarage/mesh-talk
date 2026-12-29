@@ -1173,7 +1173,11 @@ without admitting work. Anchor failure cooldown to actual read/attempt completio
 including after a held operation. The [profile publisher owner](../crates/mesh-talk-core/src/node/runtime.rs)
 and [runtime controls](../crates/mesh-talk-core/src/node/runtime_routed_tests.rs)
 retain real held connections, pending retries, storage recovery and a fixed repair
-that continuous irrelevant observations cannot postpone. The [badge writer tests](../frontend/src/lib/badgeSync.test.ts)
+that continuous irrelevant observations cannot postpone. When several paths
+can finish one job, retain the successful path if it determines which changes
+invalidate the result. Exercise a mixed set of successful, failed and running
+jobs on the same wake in `profile_republish_relay_change_reopens_only_dependent_work`.
+The [badge writer tests](../frontend/src/lib/badgeSync.test.ts)
 check both the native call limit and the absence of scheduled retries while every
 slot is occupied. A bound on call count alone can conceal periodic empty wakes.
 

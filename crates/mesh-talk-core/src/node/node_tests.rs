@@ -14067,7 +14067,13 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
         .contact_profile_records(&contact, prepared)
         .unwrap();
     assert_eq!(records[1].parents, vec![records[0].id]);
-    assert!(alice_node.deliver_profile_to(&contact, prepared).await);
+    assert_eq!(
+        Box::pin(alice_node.deliver_profile_observing(&contact, prepared, &Default::default()))
+            .await,
+        crate::node::profile_io::ProfilePublicationOutcome::Complete(
+            crate::node::profile_io::ProfileCompletion::Direct,
+        )
+    );
     for record in records {
         assert!(
             bob_node

@@ -3,7 +3,7 @@
 //! holds the handles. Tauri-agnostic — inbound DMs are delivered via an injected
 //! `on_dm` callback, so this is unit-testable without a GUI.
 
-use super::profile_io::PreparedProfile;
+use super::profile_io::{PreparedProfile, ProfileCompletion, ProfilePublicationOutcome};
 use super::{ParticipantConfig, ParticipantRuntime, PreparedParticipant};
 use crate::discovery::candidates::CandidateSource;
 use crate::discovery::{PeerRecord, Roster};
@@ -49,7 +49,7 @@ struct ProfilePublication {
     // A replaced or removed target cannot be settled by an older owned future.
     owner: Arc<()>,
     prepared: Option<PreparedProfile>,
-    complete: bool,
+    completed: Option<ProfileCompletion>,
     last_attempt: Option<std::time::Instant>,
     failures: u8,
     retry_at: Option<std::time::Instant>,
@@ -128,6 +128,17 @@ struct ProfilePublicationScope {
     relay_revision: u64,
 }
 
+impl ProfilePublicationScope {
+    // Relay availability changes where a pending card can go. It changes
+    // neither the local card nor a completed direct exchange with its owner.
+    fn same_policy(self, other: Self) -> bool {
+        Self {
+            relay_revision: other.relay_revision,
+            ..self
+        } == other
+    }
+}
+
 fn profile_publication_scope(
     node: &Node,
     peers: &[PeerRecord],
@@ -154,6 +165,13 @@ fn profile_publication_scope(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ProfileInputChange {
+    Unchanged,
+    RelaysOnly,
+    Refresh,
+}
+
 /// In-memory input equality keeps broad roster/UI observations away from SQL.
 /// Always retain fresh leases, even when they do not change work identity.
 #[derive(Default)]
@@ -168,7 +186,7 @@ impl ProfilePublisherInput {
         peers: &[PeerRecord],
         scope: ProfilePublicationScope,
         now: std::time::Instant,
-    ) -> bool {
+    ) -> ProfileInputChange {
         let current: std::collections::HashMap<_, _> = peers
             .iter()
             .filter(|p| !p.post_office)
@@ -182,7 +200,7 @@ impl ProfilePublisherInput {
                 )
             })
             .collect();
-        let changed = self.scope != Some(scope)
+        let refresh = self.scope.is_none_or(|old| !old.same_policy(scope))
             || current.len() != self.peers.len()
             || current.iter().any(|(id, (target, deadline))| {
                 self.peers.get(id).is_none_or(|(old, prior)| {
@@ -191,8 +209,14 @@ impl ProfilePublisherInput {
                 })
             });
         self.peers = current;
-        self.scope = Some(scope);
-        changed
+        let previous = self.scope.replace(scope);
+        if refresh {
+            ProfileInputChange::Refresh
+        } else if previous != Some(scope) {
+            ProfileInputChange::RelaysOnly
+        } else {
+            ProfileInputChange::Unchanged
+        }
     }
 }
 
@@ -216,7 +240,9 @@ fn profile_republish_targets<'a>(
         let presence_until = p.scheduling_deadline(now);
         let changed = published.get(&uid).is_none_or(|previous| {
             previous.revision != revision
-                || previous.scope != scope
+                || !previous.scope.same_policy(scope)
+                || (previous.scope.relay_revision != scope.relay_revision
+                    && previous.completed != Some(ProfileCompletion::Direct))
                 || previous.target != target
                 || (previous.presence_until.is_none_or(|at| at <= now)
                     && presence_until.is_some_and(|at| at > now))
@@ -231,7 +257,7 @@ fn profile_republish_targets<'a>(
                     presence_until,
                     owner: Arc::new(()),
                     prepared: None,
-                    complete: false,
+                    completed: None,
                     last_attempt: None,
                     failures: 0,
                     retry_at: None,
@@ -239,10 +265,11 @@ fn profile_republish_targets<'a>(
             );
         }
         let publication = published.get_mut(&uid).expect("observed publication");
+        publication.scope = scope;
         // Fresh-to-fresh heartbeats update the observation without granting
         // new retry credit after the original observation's deadline passes.
         publication.presence_until = presence_until;
-        if !publication.complete && publication.retry_at.is_none_or(|at| at <= now) {
+        if publication.completed.is_none() && publication.retry_at.is_none_or(|at| at <= now) {
             // Work equality ignores preference within the same route set. A
             // newly admitted attempt still carries the current physical route.
             targets.push((publication.last_attempt, p));
@@ -259,7 +286,7 @@ fn finish_profile_publication(
     published: &mut std::collections::HashMap<String, ProfilePublication>,
     uid: &str,
     owner: &Arc<()>,
-    complete: impl Into<super::profile_io::ProfilePublicationOutcome>,
+    result: impl Into<ProfilePublicationOutcome>,
     now: std::time::Instant,
 ) {
     let Some(publication) = published
@@ -268,20 +295,23 @@ fn finish_profile_publication(
     else {
         return;
     };
-    let outcome = complete.into();
-    publication.complete = outcome == super::profile_io::ProfilePublicationOutcome::Complete;
-    if let super::profile_io::ProfilePublicationOutcome::LimitedUntil(at) = outcome {
-        publication.retry_at = Some(at);
-    } else if outcome == super::profile_io::ProfilePublicationOutcome::QualifiedQuiet {
-        publication.retry_at = Some(now + Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS));
-    } else if publication.complete {
-        publication.failures = 0;
-        publication.retry_at = None;
-    } else {
-        let seconds = (5u64 << publication.failures.min(6)).min(300);
-        publication.failures = publication.failures.saturating_add(1);
-        publication.retry_at = Some(now + Duration::from_secs(seconds));
-    }
+    publication.completed = None;
+    publication.retry_at = match result.into() {
+        ProfilePublicationOutcome::Complete(path) => {
+            publication.completed = Some(path);
+            publication.failures = 0;
+            None
+        }
+        ProfilePublicationOutcome::LimitedUntil(at) => Some(at),
+        ProfilePublicationOutcome::QualifiedQuiet => {
+            Some(now + Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS))
+        }
+        ProfilePublicationOutcome::Retry => {
+            let seconds = (5u64 << publication.failures.min(6)).min(300);
+            publication.failures = publication.failures.saturating_add(1);
+            Some(now + Duration::from_secs(seconds))
+        }
+    };
 }
 
 fn prepare_profile_publication(
@@ -312,7 +342,7 @@ fn pending_profile_retry_deadline(
     }
     published
         .iter()
-        .filter(|(id, p)| !p.complete && !in_flight.contains(*id))
+        .filter(|(id, p)| p.completed.is_none() && !in_flight.contains(*id))
         .filter_map(|(_, p)| p.retry_at)
         .min()
 }
@@ -333,14 +363,7 @@ async fn run_profile_publisher(
     // catch-up across peers, both mailbox generations and all route wakes.
     let history = super::opaque_relay::ControlHistoryBudget::default();
     let mut attempts: FuturesUnordered<
-        BoxFuture<
-            'static,
-            (
-                String,
-                Arc<()>,
-                super::profile_io::ProfilePublicationOutcome,
-            ),
-        >,
+        BoxFuture<'static, (String, Arc<()>, ProfilePublicationOutcome)>,
     > = FuturesUnordered::new();
     // Subscribe before the initial reconciliation; watch generations retain races.
     let mut roster_changes = node.subscribe_roster_changes();
@@ -429,7 +452,11 @@ async fn run_profile_publisher(
             node.trace_account_client(&node.identity.public(), || "profile_publisher_names".into());
         }
         let scope = profile_publication_scope(&node, &peers, &mut relay_observation, now);
-        dirty |= input.observe(&peers, scope, now);
+        match input.observe(&peers, scope, now) {
+            ProfileInputChange::Refresh => dirty = true,
+            ProfileInputChange::RelaysOnly => reconcile = true,
+            ProfileInputChange::Unchanged => {}
+        }
         // Refresh leases without granting new retries or replacing owners.
         for peer in &peers {
             if let Some(p) = published.get_mut(&peer.public.user_id())
@@ -503,7 +530,7 @@ async fn run_profile_publisher(
                         &mut published,
                         &uid,
                         &owner,
-                        false,
+                        ProfilePublicationOutcome::Retry,
                         std::time::Instant::now(),
                     );
                     continue;

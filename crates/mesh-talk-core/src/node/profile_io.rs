@@ -90,15 +90,26 @@ pub(super) struct LocalProfilePublication<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum ProfileCompletion {
+    Direct,
+    Relay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum ProfilePublicationOutcome {
-    Complete,
+    Complete(ProfileCompletion),
     QualifiedQuiet,
     LimitedUntil(std::time::Instant),
     Retry,
 }
+#[cfg(test)]
 impl From<bool> for ProfilePublicationOutcome {
     fn from(value: bool) -> Self {
-        if value { Self::Complete } else { Self::Retry }
+        if value {
+            Self::Complete(ProfileCompletion::Direct)
+        } else {
+            Self::Retry
+        }
     }
 }
 
@@ -111,7 +122,7 @@ fn profile_relay_outcome(
 ) -> ProfilePublicationOutcome {
     match observation {
         super::opaque_relay::PublicationObservation::SelectedResults => {
-            ProfilePublicationOutcome::Complete
+            ProfilePublicationOutcome::Complete(ProfileCompletion::Relay)
         }
         super::opaque_relay::PublicationObservation::QualifiedUnchanged
             if node.publication_proofs_current(&proofs).unwrap_or(false) =>
@@ -289,8 +300,10 @@ impl Node {
         peer: &PeerRecord,
         prepared: PreparedProfile,
     ) -> bool {
-        Box::pin(self.deliver_profile_observing(peer, prepared, &Default::default())).await
-            == ProfilePublicationOutcome::Complete
+        matches!(
+            Box::pin(self.deliver_profile_observing(peer, prepared, &Default::default())).await,
+            ProfilePublicationOutcome::Complete(_)
+        )
     }
 
     // A contact may have more missing history than a single compatibility
@@ -429,6 +442,7 @@ impl Node {
             outcome
         };
         tokio::pin!(direct, relay);
+        let direct_success = ProfilePublicationOutcome::Complete(ProfileCompletion::Direct);
         // Give fast, recently observed routes a bounded head start. Unknown
         // or penalized routes keep the concurrent relay path.
         if let Some(cost) = self.sessions.routing_cost(&peer.public, peer.addr)
@@ -436,7 +450,7 @@ impl Node {
         {
             let grace = (cost * 2).max(std::time::Duration::from_millis(20));
             match tokio::time::timeout(grace, &mut direct).await {
-                Ok(true) => return ProfilePublicationOutcome::Complete,
+                Ok(true) => return direct_success,
                 Ok(false) => return finish_relay(relay.await),
                 Err(_) => {}
             }
@@ -445,12 +459,13 @@ impl Node {
         // future closes its channel; retries reconstruct any round-local state.
         tokio::select! {
             delivered = &mut direct => {
-                if delivered { ProfilePublicationOutcome::Complete } else { finish_relay(relay.await) }
+                if delivered { direct_success } else { finish_relay(relay.await) }
             },
             published = &mut relay => {
-                if published.0 == super::opaque_relay::PublicationObservation::SelectedResults || direct.await {
-                    ProfilePublicationOutcome::Complete
-                } else { finish_relay(published) }
+                if published.0 == super::opaque_relay::PublicationObservation::SelectedResults {
+                    return finish_relay(published);
+                }
+                if direct.await { direct_success } else { finish_relay(published) }
             },
         }
     }

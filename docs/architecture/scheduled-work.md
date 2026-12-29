@@ -200,7 +200,11 @@ observers. No scheduling hint survives restart.
 
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
-database commits supply no profile wake. Background profile relay attempts
+database commits supply no profile wake. A change only to the eligible relay
+roster reconciles pending and relay-dependent targets against the last local
+revision. It does not invalidate a successful direct exchange. A simultaneous
+source, policy or recipient change still takes precedence, including revival
+after the recipient's scheduling lease expired. Background profile relay attempts
 share one history window across contacts. On local exhaustion, use the
 existing retry deadline. A direct success can still finish the attempt.
 Preserve the owner check and revalidate any quiet proof after the last wait.

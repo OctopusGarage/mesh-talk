@@ -254,8 +254,11 @@ Keep journal refills separate from network retries. An already selected
 revision can retry without reopening unrelated local maintenance. Share
 one extra admission across queued and active groups to prevent repeated
 eviction and immediate redispatch when both workers defer.
-The profile publisher keeps its own window. Carry the prepared contact
-record IDs through retries so a modern relay can check current membership
+The profile publisher keeps its own window. Remember whether the current
+recipient completed directly or via a relay. A relay roster change can
+restore a missed route, but cannot invalidate an unchanged direct exchange.
+Retire both paths with their recipient and policy owner. Carry the prepared
+contact record IDs through retries so a relay can check current membership
 and publish them without replaying a long DM. An explicit status clear
 is part of the publication. Only the history owner may advance DM ranks.
 See the [relay contract](network-design-reference.md).

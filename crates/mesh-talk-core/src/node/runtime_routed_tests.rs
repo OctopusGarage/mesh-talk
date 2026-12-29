@@ -743,6 +743,88 @@ fn profile_republish_recent_failure_waits_while_new_revision_remains_prompt() {
 }
 
 #[test]
+fn profile_republish_relay_churn_preserves_direct_completions() {
+    let peers: Vec<_> = (0..16).map(|_| fake_peer(false)).collect();
+    let mut published = std::collections::HashMap::new();
+    let now = std::time::Instant::now();
+    let mut scope = ProfilePublicationScope::default();
+    let mut repeated = 0;
+    for change in 0..=32 {
+        scope.relay_revision = change;
+        let selected = profile_republish_targets(&mut published, &peers, 1, scope, now);
+        if change == 0 {
+            assert_eq!(selected.len(), peers.len());
+        } else {
+            repeated += selected.len();
+        }
+        for peer in selected {
+            let uid = peer.public.user_id();
+            let owner = published[&uid].owner.clone();
+            finish_profile_publication(
+                &mut published,
+                &uid,
+                &owner,
+                ProfilePublicationOutcome::Complete(ProfileCompletion::Direct),
+                now,
+            );
+        }
+    }
+    assert_eq!(repeated, 0, "a relay change cannot undo direct delivery");
+    assert_eq!(
+        profile_republish_targets(&mut published, &peers, 2, scope, now).len(),
+        peers.len()
+    );
+}
+
+#[test]
+fn profile_republish_relay_change_reopens_only_dependent_work() {
+    use ProfilePublicationOutcome::{Complete, LimitedUntil, QualifiedQuiet, Retry};
+    let now = std::time::Instant::now();
+    let mut scope = ProfilePublicationScope::default();
+    let mut published = std::collections::HashMap::new();
+    let outcomes = [
+        Some(Complete(ProfileCompletion::Direct)),
+        Some(Complete(ProfileCompletion::Relay)),
+        Some(QualifiedQuiet),
+        Some(LimitedUntil(now + Duration::from_secs(30))),
+        Some(Retry),
+        None, // Still in flight.
+    ];
+    let peers: Vec<_> = outcomes.iter().map(|_| fake_peer(false)).collect();
+    let ids: Vec<_> = peers.iter().map(|p| p.public.user_id()).collect();
+    profile_republish_targets(&mut published, &peers, 1, scope, now);
+    let owners: Vec<_> = ids.iter().map(|id| published[id].owner.clone()).collect();
+    for ((id, owner), outcome) in ids.iter().zip(&owners).zip(outcomes) {
+        if let Some(result) = outcome {
+            finish_profile_publication(&mut published, id, owner, result, now);
+        }
+    }
+    scope.relay_revision += 1;
+    let targets = profile_republish_targets(&mut published, &peers, 1, scope, now);
+    assert_eq!(targets.len(), peers.len() - 1);
+    assert!(Arc::ptr_eq(&owners[0], &published[&ids[0]].owner));
+    for (id, owner) in ids.iter().zip(&owners).skip(1) {
+        assert!(!Arc::ptr_eq(owner, &published[id].owner));
+        finish_profile_publication(
+            &mut published,
+            id,
+            owner,
+            Complete(ProfileCompletion::Direct),
+            now,
+        );
+        assert!(published[id].completed.is_none());
+    }
+    // A policy change in the very same wake must still invalidate direct work.
+    scope.privacy += 1;
+    scope.relay_revision += 1;
+    assert_eq!(
+        profile_republish_targets(&mut published, &peers, 1, scope, now).len(),
+        peers.len()
+    );
+    assert!(!Arc::ptr_eq(&owners[0], &published[&ids[0]].owner));
+}
+
+#[test]
 fn profile_republish_targets_fires_on_first_sight_and_on_reconnect() {
     let bob = fake_peer(false);
     let mut published = std::collections::HashMap::new();
@@ -2019,7 +2101,7 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
             );
             let state = &published[&uid];
             assert!(Arc::ptr_eq(&state.owner, &owner));
-            assert_eq!(state.complete, complete);
+            assert_eq!(state.completed.is_some(), complete);
             assert_eq!(state.retry_at, retry);
             assert_eq!(state.failures, failures);
             assert_eq!(state.prepared, Some(conversation));
@@ -2182,6 +2264,72 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
 }
 
 #[tokio::test]
+async fn profile_publisher_relay_only_wakes_skip_revision_reads() {
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    let root = tempfile::tempdir().unwrap();
+    let (node, names) = profile_publisher_fixture(root.path());
+    let relay = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_post_office_with_account(
+        &relay,
+        &Account::generate(),
+        "Relay",
+        21213,
+    );
+    assert!(node.relay_send_allowed(&relay.public()));
+    let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if matches!(
+            phase.as_str(),
+            "profile_publisher_names" | "profile_publisher_read"
+        ) {
+            let _ = sent.send(phase);
+        }
+    }));
+    let owner = tokio::spawn(run_profile_publisher(
+        node.clone(),
+        node.roster.clone(),
+        names,
+        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+    ));
+    // Every roster observation snapshots the peers before the names hook.
+    // Its next pass is a barrier for the previous revision decision.
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut reads = 0;
+        for change in 0..=9 {
+            loop {
+                match events.recv().await.as_deref() {
+                    Some("profile_publisher_names") => break,
+                    Some("profile_publisher_read") => reads += 1,
+                    _ => panic!("profile publisher stopped"),
+                }
+            }
+            // One final wake fences the eighth relay change.
+            if change == 9 {
+                break;
+            }
+            if change % 2 == 0 {
+                node.roster.lock().unwrap().update(
+                    &proof,
+                    "127.0.0.1".parse().unwrap(),
+                    &node.user_id(),
+                );
+            } else {
+                node.roster.lock().unwrap().forget(&relay.public());
+            }
+        }
+        reads
+    })
+    .await;
+    owner.abort();
+    let _ = owner.await;
+    assert_eq!(
+        observed.unwrap(),
+        1,
+        "only startup reads the local revision"
+    );
+}
+
+#[tokio::test]
 async fn profile_publisher_repair_is_not_postponed_by_irrelevant_observations() {
     let root = tempfile::tempdir().unwrap();
     let (node, names) = profile_publisher_fixture(root.path());
@@ -2274,42 +2422,63 @@ fn profile_publisher_semantic_input_retains_heartbeats_and_detects_actual_reviva
     });
     let mut input = ProfilePublisherInput::default();
     let scope = ProfilePublicationScope::default();
-    assert!(input.observe(std::slice::from_ref(&peer), scope, now));
+    assert_eq!(
+        input.observe(std::slice::from_ref(&peer), scope, now),
+        ProfileInputChange::Refresh
+    );
     // Refresh a lease before the original expires, then cross its old deadline.
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(20));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(5)
-    ));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(11)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(5)
+        ),
+        ProfileInputChange::Unchanged
+    );
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(11)
+        ),
+        ProfileInputChange::Unchanged
+    );
     // A brief public evidence gap does not reset publication work.
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(21)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(21)
+        ),
+        ProfileInputChange::Unchanged
+    );
     peer.routes[0].last_seen = now + Duration::from_secs(22);
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(40));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(22)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(22)
+        ),
+        ProfileInputChange::Unchanged
+    );
     let now = now + Duration::from_secs(143);
     peer.routes[0].last_seen = now;
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(15));
-    assert!(input.observe(std::slice::from_ref(&peer), scope, now));
+    assert_eq!(
+        input.observe(std::slice::from_ref(&peer), scope, now),
+        ProfileInputChange::Refresh
+    );
     peer.public.x25519_pub[0] ^= 1;
-    assert!(input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(22)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(22)
+        ),
+        ProfileInputChange::Refresh
+    );
 }
 
 #[tokio::test]
@@ -2643,7 +2812,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     let history = super::super::opaque_relay::ControlHistoryBudget::default();
     assert_eq!(
         Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await,
-        super::super::profile_io::ProfilePublicationOutcome::Complete
+        ProfilePublicationOutcome::Complete(ProfileCompletion::Relay)
     );
     let second =
         Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await;
@@ -2761,7 +2930,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     direct_owner.abort();
     let _ = direct_owner.await;
-    assert!(!published[&uid].complete);
+    assert!(published[&uid].completed.is_none());
     assert_eq!(
         published[&uid].retry_at,
         Some(now + Duration::from_secs(300))
@@ -2789,9 +2958,9 @@ fn profile_publication_quiet_retains_recovery_and_rejects_stale_owner() {
     );
     assert_eq!(published[&uid].retry_at, Some(at));
     assert_eq!(published[&uid].failures, 0);
-    assert!(!published[&uid].complete);
+    assert!(published[&uid].completed.is_none());
     finish_profile_publication(&mut published, &uid, &owner, QualifiedQuiet, now);
-    assert!(!published[&uid].complete);
+    assert!(published[&uid].completed.is_none());
     assert_eq!(published[&uid].failures, 0);
     assert!(
         profile_republish_targets(

@@ -760,6 +760,13 @@ require 40, 15 and zero probes with no repeated confirmed wrapper.
 These are local admission bounds. Measure time to catch up separately
 for long histories, especially across churn and slow routes.
 
+In `profile_republish_relay_churn_preserves_direct_completions`, 32 relay
+roster changes after direct success for 16 devices must select zero repeat
+targets. Require only the startup revision read across eight relay changes
+in `profile_publisher_relay_only_wakes_skip_revision_reads`. Keep the same
+live-recipient bound. Verify pending work, relay recovery and policy changes
+with `profile_republish_relay_change_reopens_only_dependent_work`.
+
 Apply the same two rolling limits independently to the runtime profile
 publisher. The two concurrent attempts share capacity across peers and
 retries. A refusal keeps the current revision pending until the actual
