@@ -306,7 +306,7 @@ thread_local! {
     static SHAPE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(super) static HISTORY_PROBE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(in crate::node) static HISTORY_PROBE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static PROBE_WINDOW_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPIRE_PREPARATION: std::cell::Cell<Option<DrainPhase>> = const { std::cell::Cell::new(None) };
     pub(super) static SCALAR_RETAINED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1019,12 +1019,15 @@ impl OpaqueMailboxProgress {
         matches!(&self.incremental, Mode::Active(state) if state.wrote)
     }
 
+    fn private_file_dispatch(&self) -> bool {
+        self.intent == MailboxIntent::FileDispatch && self.dispatch_identity.is_some()
+    }
+
     /// With negotiation, delta and controls out of the way, the first work
     /// after yielding is the private file's live history admission check.
     /// This describes the next step and conveys no permission itself.
     pub(in crate::node) fn private_file_history_continuation(&self) -> bool {
-        self.intent == MailboxIntent::FileDispatch
-            && self.dispatch_identity.is_some()
+        self.private_file_dispatch()
             && self.conversation.is_some()
             && matches!(&self.incremental, Mode::Active(active)
                 if active.remote_done
@@ -1852,6 +1855,21 @@ impl Node {
     ) -> bool {
         current() && self.relay_send_allowed(&p.relay)
     }
+    // A duplex round can finish its receive work with uploads disabled.
+    // A private file turn cannot skip a required stage. Even a transient
+    // refusal must reach the transfer owner before another read can succeed.
+    fn optional_upload_permitted<F: Fn() -> bool + Sync>(
+        &self,
+        p: &OpaqueMailboxProgress,
+        current: &F,
+    ) -> Result<bool, session::SessionError> {
+        let allowed = self.upload_permitted(p, current);
+        if !allowed && p.private_file_dispatch() {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        Ok(allowed)
+    }
+
     fn validate_mailbox_history(&self, p: &OpaqueMailboxProgress) -> Result<(), LogError> {
         self.observe_mailbox_work(reason::HISTORY_AUTHORITY_CHECK, None);
         let owner = self.sync_store(&p.recipient);
@@ -1868,7 +1886,11 @@ impl Node {
         current: &F,
         history: bool,
     ) -> Result<EventId, session::SessionError> {
-        if !self.upload_permitted(p, current) {
+        // Private history was admitted before selecting the body. Wrapping
+        // it is synchronous and local. Controls can cross a HAVE wait with
+        // an already prepared body and still need their own admission.
+        let admitted = history && p.private_file_dispatch();
+        if !admitted && !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
         }
         let id = event.id;
@@ -1876,11 +1898,11 @@ impl Node {
             .mailbox
             .wrap(&event)
             .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
-        if !self.upload_permitted(p, current) {
-            return Err(session::SessionError::UnexpectedMessage);
-        }
         if history {
             self.validate_mailbox_history(p)?;
+        }
+        if !self.upload_permitted(p, current) {
+            return Err(session::SessionError::UnexpectedMessage);
         }
         let outer = wrapper.id;
         if !mailbox::upload(channel, wrapper).await? {
@@ -3437,7 +3459,7 @@ impl Node {
             state_mut(p).retry = None;
             return Ok(Some(false));
         }
-        if done && self.upload_permitted(p, current) {
+        if done && self.optional_upload_permitted(p, current)? {
             observe.phase(DrainPhase::Receipt);
             // Receive-only drains have no conversation to certify. Keep the
             // receipt save below, but skip the upload lease and stamp copies.
@@ -3563,10 +3585,8 @@ impl Node {
             self.finish_history_page_if_empty(p);
             return Ok(());
         }
-        if !self.upload_permitted(p, current) {
-            // A refused continuation must abort its transfer, never settle a
-            // partial selection or let a second read hide the first failure.
-            if p.private_file_history_continuation() || contact.is_some() {
+        if !self.optional_upload_permitted(p, current)? {
+            if contact.is_some() {
                 return Err(session::SessionError::UnexpectedMessage);
             }
             state_mut(p).history_done = true;
@@ -4299,12 +4319,19 @@ impl Node {
         }
         self.admit_history_probe(p, outer, current)?;
         let held = session::request_durable_have(channel, mailbox, outer).await?;
-        self.validate_history_probe(p, current)?;
-        if !held {
-            self.observe_publication_miss(p, outer);
-            return self.upload_history_event(channel, p, inner, current).await;
+        // On a private miss, check live consent at the reply. The selected
+        // body reader validates the same history view before and after the
+        // read. Nothing may yield or advance the cursor between these checks.
+        if held || !p.private_file_dispatch() {
+            self.validate_history_probe(p, current)?;
+        } else if !self.upload_permitted(p, current) {
+            return Err(session::SessionError::UnexpectedMessage);
         }
-        Ok(Some(outer))
+        if held {
+            return Ok(Some(outer));
+        }
+        self.observe_publication_miss(p, outer);
+        self.upload_history_event(channel, p, inner, current).await
     }
     fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
         Ok(self

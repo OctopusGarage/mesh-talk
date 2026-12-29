@@ -1301,6 +1301,50 @@ async fn file_dispatch_sends_only_the_requested_manifest_identity() {
         files.push((file, manifest, mailbox.wrap(&bundle).unwrap().id));
     }
     let (file, manifest, identity) = files[0];
+    // A failed decision read can be transient. Neither initial discovery
+    // nor admission of the selected identity may treat failure as "absent".
+    // A fresh round below must still send this exact identity.
+    for reject_at in [1, 2] {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let checks = AtomicUsize::new(0);
+        let mut attempt = OpaqueMailboxProgress::new_file_dispatch(
+            &relay.public(),
+            &remote.public(),
+            file,
+            RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap(),
+            Some((file, manifest)),
+        );
+        let (mut channel, server) = connect_recording_relay(&node, office.clone(), &relay).await;
+        // Negotiation is a separate turn and never consults the file guard.
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut attempt)
+                .await
+                .unwrap()
+        );
+        let result = node
+            .advance_opaque_mailbox_if(&mut channel, &mut attempt, &|| {
+                checks.fetch_add(1, Ordering::Relaxed) + 1 != reject_at
+            })
+            .await;
+        assert_eq!(
+            checks.load(Ordering::Relaxed),
+            reject_at,
+            "must abort at the first denial"
+        );
+        assert!(
+            matches!(
+                result,
+                Err(crate::node::session::SessionError::UnexpectedMessage)
+            ),
+            "unexpected turn result: {result:?}"
+        );
+        assert!(attempt.uploaded().is_empty());
+        assert!(!office.durable_have(&mailbox.id(), &identity).unwrap());
+        drop(channel);
+        server.await.unwrap();
+    }
     let mut progress = OpaqueMailboxProgress::new_file_dispatch(
         &relay.public(),
         &remote.public(),

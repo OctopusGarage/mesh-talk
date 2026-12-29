@@ -567,7 +567,7 @@ impl Node {
             expire_preparation_for_test(DrainPhase::Control).await;
             return Ok(control_deadline);
         };
-        if !self.upload_permitted(p, current) {
+        if !self.optional_upload_permitted(p, current)? {
             return Ok(control_deadline);
         }
         let known = match &body {
@@ -750,14 +750,14 @@ impl Node {
         observe: RoundObservation<'_>,
         reset: bool,
         pending: &mut Vec<Offer>,
-    ) -> Result<Option<(SelectedOpaqueControl, ControlBody)>, LogError> {
+    ) -> Result<Option<(SelectedOpaqueControl, ControlBody)>, session::SessionError> {
         if state(p).controls.is_none() {
             if p.intent == MailboxIntent::FileDispatch {
                 // Dispatch already names its manifest. Resolve the live guarded
                 // binding once, at admission, with no deferred descriptor.
                 let mut control = None;
                 if let Some((file, manifest)) = p.dispatch_identity
-                    && self.upload_permitted(p, current)
+                    && self.optional_upload_permitted(p, current)?
                     && let Some(event) = self
                         .sync_store(&p.recipient)
                         .lock()

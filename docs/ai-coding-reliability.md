@@ -3857,6 +3857,11 @@ scalar and grouped execution in `selection_lookup_plans_reuse_indexed_statements
 Adjacent checks may coincide only when no effect or suspension intervenes.
 Exercise withdrawal both during a reply and across a yield before reusing
 an admission check, as in the private file history continuation tests.
+When an operation requires an upload, abort on the first failed permission
+read. Treating the stage as empty lets a later successful check certify
+skipped work. Refuse once during selection and once before sending, then
+retry with a fresh transfer in
+`file_dispatch_sends_only_the_requested_manifest_identity`.
 When a hint covers several parts, compare the actual request sequence
 on each partial hit across all intents. Repair the missing part in the
 current exchange after revalidating both reconstructed IDs. Restarting

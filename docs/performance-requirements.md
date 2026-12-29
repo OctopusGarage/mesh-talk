@@ -3992,11 +3992,13 @@ already finished, run live admission immediately after the cooperative
 yield, ahead of any payload or wire work. Preserve the checks at every
 external boundary. A declined or failed check aborts the transfer.
 `private_file_history_continuation_rechecks_consent_after_yield_before_io`
-checks four consent guards on a cold continuation, two on a cached single
-wrapper hit and one when admission fails after yielding. The live checks
-immediately before HAVE and after its reply still apply. Only immutable
-wrapper shape can select the shorter path. A refusal during the
-reply must stop progress. For a two-part dispatch the head admission also
+checks three consent reads on a cold single wrapper, two on a cached hit,
+four on a cached miss and one on refusal after yielding. Recheck consent
+at the HAVE reply. On a miss the selected body reader checks the history
+view before and after loading. Local wrapping adds no consent read. Check
+both the view and live permission before sending and after acknowledgement.
+A refusal or a stale view at the reply must leave the remote and the
+cursor unchanged. For a two-part dispatch the head admission also
 validates a positive tail reply. Exercise three checks on two positive replies,
 missing parts and withdrawal with
 `file_dispatch_segment_probes_recheck_each_reply_before_progress`.

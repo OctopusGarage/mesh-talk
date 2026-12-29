@@ -3951,6 +3951,8 @@
       "id": "core-group-file-relay",
       "paths": [
         "crates/mesh-talk-core/src/file/directory.rs",
+        "crates/mesh-talk-core/src/node/delivery_file.rs",
+        "crates/mesh-talk-core/src/node/opaque_relay/incremental/controls.rs",
         "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
         "crates/mesh-talk-core/src/node/account_sync/selection_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery.rs",
