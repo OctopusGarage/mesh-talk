@@ -2,6 +2,7 @@
 use super::*;
 use crate::node::relay_call;
 mod conditional;
+mod live;
 mod reusable;
 use crate::{
     node::session::{
@@ -159,6 +160,7 @@ pub struct IndexedRelayEndpoint {
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
     budget: RemoteHaveBudget,
+    live_permits: Arc<tokio::sync::Semaphore>,
     watch_permits: Arc<tokio::sync::Semaphore>,
     call_routes: Arc<Mutex<CallRoutes>>,
     call_forwards: Arc<tokio::sync::Semaphore>,
@@ -205,6 +207,7 @@ impl IndexedRelayEndpoint {
             directory,
             trust,
             budget: RemoteHaveBudget::default(),
+            live_permits: Arc::new(tokio::sync::Semaphore::new(2)),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             call_routes: Default::default(),
             call_forwards: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -660,6 +663,7 @@ impl IndexedRelayEndpoint {
             if !is_inventory_request(&first)
                 && first != REQUEST_V5
                 && first != REQUEST_V6
+                && first != live::REQUEST
                 && !relay_call::is_forward(&first)
             {
                 return Err("expected authorized federation inventory request".into());
@@ -716,7 +720,11 @@ impl IndexedRelayEndpoint {
             send_frame(&mut channel, &reply).await?;
             return Ok(());
         }
-        if is_inventory_request(&first) || first == REQUEST_V5 || first == REQUEST_V6 {
+        if is_inventory_request(&first)
+            || first == REQUEST_V5
+            || first == REQUEST_V6
+            || first == live::REQUEST
+        {
             if !network_authorized
                 && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()))
             {
@@ -724,6 +732,14 @@ impl IndexedRelayEndpoint {
                     send_frame(&mut channel, conditional::DENIED).await?;
                 }
                 return Err("federation peer is not authorized".into());
+            }
+            if first == live::REQUEST {
+                return tokio::time::timeout_at(
+                    deadline.min(tokio::time::Instant::now() + Duration::from_secs(3)),
+                    self.serve_live_mail(&mut channel),
+                )
+                .await
+                .map_err(|_| "live federation deadline exceeded")?;
             }
             if first == REQUEST_V6 {
                 return self.serve_reusing(&mut channel, started).await;

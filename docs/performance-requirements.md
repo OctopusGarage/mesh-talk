@@ -1648,6 +1648,18 @@ the page has more work. No idle scans or timers are added. Exercise 64
 pending mailboxes with a continuously changing last mailbox and a delayed
 retry. This measures scheduling fairness independently of network latency.
 
+[Directed handoff](network/post-office-federation.md#directed-live-handoff)
+uses one volatile ring of 64 committed IDs, at most eight pending IDs per
+admitted route, 256 learned next hops with a two-minute lifetime and no
+periodic discovery work. Bound the separate handoff to one outbound job
+with two sequential 1.2-second attempts and two inbound handlers with a
+three-second handshake budget. Regular inventory retains its eight slots.
+Check `live_mail_overtakes_a_frozen_inventory_on_the_same_peer`,
+`live_handoff_requires_current_outlet_and_preserves_history_and_origin`
+and the Worker custody test for contiguous delivery without a read, gaps
+and legacy notifications. These tests do not measure device wake time or
+a sustained load percentile.
+
 Apply the headless CPU and private-memory targets to the dedicated post-office
 process, including its attributable helpers. A relay stays available to receive
 connections, serve mailbox requests and maintain required protocol leases while

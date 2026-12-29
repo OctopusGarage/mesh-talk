@@ -450,6 +450,80 @@ Resource regressions measure actual SQLite row/page mutations and unchanged
 expiry/media selection work, separately from native release CPU, RSS, disk and
 network measurements. Functional delivery alone does not certify idle efficiency.
 
+### Directed live handoff
+
+Each participant keeps its own observations per verified device. Direct
+multicast, routed discovery and office introductions have different
+lifetimes. Prefer an authenticated LAN endpoint when reachable. Keep the
+observing office, origin distance where known, recent dial cost and retry
+state separate. A nearby office is useful only for the destination it can
+reach. Presence neither authenticates a new next hop nor authorizes mail.
+Never publish LAN addresses or a global account-to-mailbox map.
+
+The current implementation has two different views of a route.
+
+| Observer | Evidence available locally | Limit |
+| --- | --- | --- |
+| Sending device | The [roster](../../crates/mesh-talk-core/src/discovery/roster.rs) retains independent endpoint sources and deadlines. [Relay selection](../../crates/mesh-talk-core/src/node/postbox.rs) can use an introducing office, its reported distance, recent cost, retry state and user preference. | These observations say nothing about another device's current path. |
+| Forwarding office | The [federation scheduler](../../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs) can use an active local export or a recent successful neighbour for one opaque mailbox. | A bidirectional mailbox can carry replies in either direction. An accepted transfer cannot identify the destination device, prove it is online or establish the shortest path. |
+| Public office | A currently authenticated subscription identifies an eligible receiving session for a mailbox. | A successful socket write establishes neither a durable receipt nor a route back through a particular LAN office. |
+
+Directed forwarding beyond one neighbour remains open. It would need
+destination-scoped, expiring reachability evidence that each hop can
+verify and withdraw without disclosing the contact list. Forwarders
+would have to bound the path, reject loops, recheck grants at handoff
+and try another eligible path on failure. Test a cold route, two devices
+on separate networks, a failed preferred outlet and a cyclic topology.
+Distinguish live acceptance at each hop from later inventory recovery
+and verify the final recipient copy independently. A successful repair
+alone cannot certify the live path.
+
+A certified sibling is a candidate to carry the account's own traffic.
+The phone already evaluates the paired gateway and other authorized
+signed-in desktops independently. Use the available gateway after its
+device proof, subject to withdrawal, local access and the device's sync
+settings. An asleep or unreachable sibling must not block office delivery.
+A desktop offering custody to other accounts has a second, optional role.
+The existing [client mailbox](../network-design-reference.md#client-mailboxes)
+accepts LAN deposits for a named sender, helper and recipient under a
+time-limited grant. Its relay-specific ciphertext and grant cannot be
+republished to the federation. Full service currently uses a dedicated
+office with a separate identity, storage and service grants. Embedding
+that service in the desktop would require explicit opt-in, separate
+limits, advertised availability, withdrawal on stop and a way to drain
+existing custody. Signing in alone never advertises that service.
+
+A regular MTF3 locator is opaque and bidirectional. A new local append
+publishes a volatile locator and event ID after commit. A connected
+account or transit writer advertises its armed scopes locally only after
+inventory and export activation. Disconnection clears this hint. An
+available local outlet takes precedence. Otherwise the scheduler considers
+up to two recent, healthy authenticated neighbours, preferring the last
+successful handoff for the exact locator. A transport failure cools the
+candidate for 30 seconds. An inventory cursor retry does not block this
+operation. A cold cache cannot determine a global shortest path.
+
+On a fresh authenticated Noise channel require the existing mutual
+membership proof or peer pin. Negotiate `MTFL1Q` and `MTFL1S` before
+sending the 32-byte scope. A peer with an active outlet answers `MTFL1R`.
+A miss returns `MTFL1N`. Send the earliest eight-byte big-endian origin in
+seconds and one signed opaque envelope. Check the scope and current
+outlet again before normal storage admission. Acknowledge eligible custody
+with `MTFL1A` and the exact ID. Stop on acceptance. A lost acknowledgement
+can leave an authorized duplicate. This single hop never creates a second
+federation handoff. Outside the live path, authorized inventory repair
+still covers older peers, intermediate offices, queue pressure, unknown
+routes and short-lived attachments. A peer can learn that another member
+offers a route for a locator, without learning the account or outlet.
+
+Only the existing upstream writer can publish to the public service.
+It rechecks its own permission, activation floor, exclusions, expiry and
+remote signature. An ahead-of-cursor success records a skip marker for
+that upstream and event only. Ordinary history visits every older row and
+consumes the marker, which is also reclaimed with the underlying event.
+A missed hint or failed push retains the ordinary scan. A custody reply
+never completes the recipient's delivery or read state.
+
 ## Failure behavior and verification
 
 Clients retain direct delivery and order relay alternatives. A failed relay can
@@ -1370,6 +1444,20 @@ After the greeting, resume from at most 256 retained mailbox heads, newest
 first. Compare each hinted cursor with the local checkpoint before fetching.
 A committed deposit wakes other eligible devices. Exclude the primary scope
 which already has its own notifications. Recheck the writer role on publish.
+
+A certified account phone can also negotiate `inboxPush: 1` by signing
+`{"subscribe":true,"inbox":1,"push":1}`. On a new committed deposit the
+public owner rechecks the device's current role and excludes the sender.
+It sends a `push` object with mailbox, predecessor (`after`), cursor, ID,
+expiry and hex ciphertext for envelopes up to 16 KiB. Larger envelopes
+use the ordinary hint. Account-global cursor numbers can have gaps
+within a mailbox. Compare the actual preceding retained mailbox cursor
+to the local durable cursor. Use the pushed item only on an exact live
+session, office, account, device, scope and cursor match. Keep at most
+eight encrypted items in memory per session. Ordinary envelope and
+reply verification and the atomic inbox commit are unchanged. Resume
+with authenticated paging on mismatch, loss or reconnect. The legacy
+subscription remains hint-only.
 
 Native offices advertise `inbox: 2` for account grants. The signed packet
 contains `inbox-v1/` and the unpadded base64url concatenation of up to 63

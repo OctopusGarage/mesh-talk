@@ -76,6 +76,7 @@ pub(crate) struct IndexedRelayState {
     changes: tokio::sync::watch::Sender<u64>,
     limits: capacity::RelayLimits,
     work_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::postoffice) live: crate::postoffice::live::LiveMail,
     federation_order: std::sync::Mutex<FederationOrder>,
     ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
     pub(in crate::postoffice) counters: Option<Box<RelayCounters>>,
@@ -102,6 +103,7 @@ impl IndexedRelayState {
             changes: tokio::sync::watch::channel(0).0,
             limits: capacity::RelayLimits::default(),
             work_changes: tokio::sync::watch::channel(0).0,
+            live: Default::default(),
             federation_order: Default::default(),
             ingest_health: Default::default(),
             counters: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
@@ -360,10 +362,19 @@ impl IndexedRelayState {
         self.observe_ingest(&result);
         let id = event.conversation_id;
         if matches!(result, Ok(AppendOutcome::Appended))
-            && origin.is_none()
             && super::super::opaque::RelayMailbox::is_federated_id(&id)
             && super::super::opaque::RelayMailbox::short_expiry(&id).is_none()
         {
+            // Only direct deposits and single-hop handoffs enter this queue.
+            // Inventory imports, upstream echoes and duplicates do not circulate.
+            let _ = self.live.arrivals.send(crate::postoffice::live::Arrival {
+                mailbox: id,
+                id: event.id,
+                local: origin.is_none(),
+            });
+            if origin.is_some() {
+                return result;
+            }
             let mut order = self
                 .federation_order
                 .lock()

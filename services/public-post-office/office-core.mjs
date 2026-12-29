@@ -67,6 +67,8 @@ const actions = [
 ];
 // Transport a single-use proof in the upgrade header, never in the URL.
 // Each operation on the upgraded socket still requires a fresh proof.
+const pushInbox = '{"subscribe":true,"inbox":1,"push":1}';
+const inboxPacket = packet => packet === accountInbox || packet === pushInbox;
 const accountInbox = '{"subscribe":true,"inbox":1}';
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
@@ -81,7 +83,7 @@ function subscription(request) {
         header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
       ),
     );
-    if (validId(proof?.account) && (proof.packet === '{"subscribe":true}' || proof.packet === accountInbox))
+    if (validId(proof?.account) && (proof.packet === '{"subscribe":true}' || inboxPacket(proof.packet)))
       return proof;
   } catch {
     return;
@@ -337,7 +339,7 @@ export function accountClass(Base, checks) {
           (phone ? 202 : 200)
       )
         return response({}, 403);
-      if (b.packet === accountInbox &&
+      if (inboxPacket(b.packet) &&
           (pathname !== "/v1/events" || !(await certified(b)) || this.writer(b) !== "AccountPhone"))
         return response({}, 403);
       const tag = b.device + "/" + b.mailbox;
@@ -370,9 +372,9 @@ export function accountClass(Base, checks) {
         // Earlier scopes may have changed role while verifying later ones.
         if (![b, ...(b.also ?? [])].every((scope) => checks.publicPhoneWriter(this.writer(scope))))
           return response({}, 403);
-        if (b.packet === accountInbox) {
+        if (inboxPacket(b.packet)) {
           if (this.writer(b) !== "AccountPhone") return response({}, 403);
-          tags.push("inbox");
+          tags.push(b.packet === pushInbox ? "push-inbox" : "inbox");
         }
         tags.push("phone");
       } else {
@@ -405,7 +407,7 @@ export function accountClass(Base, checks) {
       tags.push("account/" + b.account);
       // Snapshot and registration are synchronous under the same account owner.
       // The primary mailbox already catches up on heartbeat.
-      const catchup = tags.includes("inbox")
+      const catchup = inboxPacket(b.packet)
         ? this.sql.exec(
             "SELECT mailbox, MAX(cursor) AS tail FROM mail WHERE expires>? GROUP BY mailbox ORDER BY tail DESC LIMIT 256",
             Date.now(),
@@ -998,6 +1000,7 @@ export function accountClass(Base, checks) {
             events: 1,
             multi: 1,
             inbox: Number(writer === "AccountPhone"),
+            ...(writer === "AccountPhone" && permitted ? { inboxPush: 1 } : {}),
             live: Number(checks.publicPhoneWriter(writer)),
             accountAccess: writer === "AccountPhone",
           },
@@ -1485,10 +1488,42 @@ export function accountClass(Base, checks) {
         return mobile(this.ctx, this.config, b, data,
           () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin);
       }
+      if (wire && answer[0] === 201) {
+        // A signed account subscription opts into live ciphertext. One query
+        // for the actual predecessor, since other mailboxes share the counter.
+        let frame;
+        for (const socket of this.ctx.getWebSockets("push-inbox")) {
+          const tags = this.ctx.getTags(socket);
+          const device = tags.find(tag => tag.startsWith("device/"))?.slice(7);
+          if (!device || device === b.device || socket.readyState !== 1 ||
+              this.writer({device, mailbox: b.mailbox}) !== "AccountPhone") continue;
+          try {
+            const { id, cursor, expires } = answer[1];
+            if (wire.byteLength > 16 * 1024 || expires <= Date.now()) {
+              this.sendSocket(socket, "inbox/" + b.mailbox);
+              continue;
+            }
+            if (!frame) {
+              const after = sql.exec(
+                "SELECT cursor FROM mail WHERE mailbox=? AND cursor<? ORDER BY cursor DESC LIMIT 1",
+                b.mailbox, cursor,
+              ).toArray()[0]?.cursor ?? 0;
+              frame = JSON.stringify({ push: {
+                mailbox: b.mailbox, after, cursor, expires, id, event: hex(wire),
+              } });
+            }
+            this.sendSocket(socket, frame);
+          } catch {
+            // Reconnect reconciles the durable mailbox after a failed write.
+            socket.close(1011, "Resume inbox");
+          }
+        }
+      }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
           if (
             socket.readyState !== 1 ||
+            this.ctx.getTags(socket).includes("push-inbox") ||
             (action === "presence" &&
               this.ctx.getTags(socket).includes("phone")) ||
             this.ctx.getTags(socket).includes("device/" + b.device)

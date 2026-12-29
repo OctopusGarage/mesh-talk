@@ -2427,6 +2427,13 @@ quiet only after checking that no pending, projected or retirement owner needs
 work. Keep this absence check off the ordinary prepared-source path; recheck it
 on each demand and retain the normal committed-source discovery recovery.
 
+For expedited mail, keep live eligibility independent of historical page
+progress. The upstream writer can acknowledge one verified item ahead of
+a blocked scan only under its current scope. Never jump over earlier rows
+or suppress their export to another upstream. Exercise
+`live_handoff_requires_current_outlet_and_preserves_history_and_origin`
+and the [handoff contract](network/post-office-federation.md#directed-live-handoff).
+
 ## R06: Exact authority and stale completions
 
 A cheap revision check may rule out a redundant update. Never use its

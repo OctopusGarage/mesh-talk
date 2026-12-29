@@ -607,6 +607,51 @@ impl OfficeUpstream {
         Ok(())
     }
 
+    async fn export_arrival(
+        self: &Arc<Self>,
+        arrival: mesh_talk_core::postoffice::live::Arrival,
+        stop: &mut watch::Receiver<bool>,
+    ) -> io::Result<()> {
+        if !self.publish || arrival.mailbox.as_bytes() != &self.mailbox_id {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.check_mail_authority()?;
+        let store = self.store.clone();
+        let checkpoint = self.progress.clone();
+        let item = tokio::task::spawn_blocking(move || {
+            let cursor = checkpoint.export_cursor()?;
+            if checkpoint.export_excluded(arrival.id.as_bytes())? {
+                return Ok(None);
+            }
+            Ok::<_, mesh_talk_core::eventlog::LogError>(
+                store
+                    .live_mail(&arrival)?
+                    .filter(|item| item.cursor > cursor),
+            )
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        let Some(item) = item else { return Ok(()) };
+        let mut socket = None;
+        tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(()),
+            result = self.deposit(&item.id, &item.wire, item.expires_ms, &mut socket) => result?,
+        }
+        let upstream = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            upstream.with_mail_authority(|| {
+                upstream
+                    .progress
+                    .exported_ahead(&item.id, item.cursor)
+                    .map_err(io::Error::other)
+            })
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
     async fn export_page(
         self: &Arc<Self>,
         stop: &mut watch::Receiver<bool>,

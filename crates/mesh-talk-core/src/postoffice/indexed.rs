@@ -118,6 +118,13 @@ impl IndexedPostOffice {
         self.state.browser_mail_receipt(scope, id)
     }
 
+    pub fn live_mail(
+        &self,
+        arrival: &super::live::Arrival,
+    ) -> Result<Option<super::browser_mail_page::BrowserMail>, LogError> {
+        self.state.live_mail(&arrival.mailbox, &arrival.id)
+    }
+
     pub fn browser_mail_page(
         &self,
         scope: &ConversationId,

@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub mod diagnostics;
 mod indexed;
+pub mod live;
 pub(crate) mod mailbox_service;
 mod maintenance;
 pub use indexed::{

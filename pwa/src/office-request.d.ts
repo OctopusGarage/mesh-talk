@@ -1,6 +1,8 @@
 import type { Announcement } from "./recipient.js";
 // The browser-facing portion of the shared JS request adapter.
+export const pushInbox: string;
 export interface Office {
+  pushMail?: boolean;
   key: string;
   url: string;
   presence?: boolean;
@@ -41,6 +43,7 @@ export function attachOfficeSession(
   signal: AbortSignal,
   fail: () => void,
   supersede: () => void,
+  wake?: (mailbox: string) => void,
 ): (data: string) => void;
 
 /** One WSS-only visit. The caller supplies ciphertext or a one-use receiver. */

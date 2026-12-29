@@ -12,9 +12,10 @@ import { fingerprint, hex, unhex, utf8, verify } from "./wire.js";
 // One foreground socket per selected office. Only an idle, exact-scope
 // session may take a request. A lost reply never triggers an implicit resend.
 const sessions = new Map();
+export const pushInbox = '{"subscribe":true,"inbox":1,"push":1}';
 const phoneMetadata = (action) => action === "directory" || action === "presence";
 export function attachOfficeSession(
-  office, proof, socket, signal, fail, supersede = fail,
+  office, proof, socket, signal, fail, supersede = fail, wake,
 ) {
   signal.throwIfAborted();
   const boxes = [
@@ -74,13 +75,29 @@ export function attachOfficeSession(
       }
     });
   };
-  const session = { send, supersede };
+  // Bounded by eight small encrypted envelopes per foreground session.
+  // No decrypted data or new cursor survives session replacement.
+  const pushed = new Map();
+  function take(route, account, device, mailbox, after) {
+    if (signal.aborted || socket.readyState !== 1 || route.url !== office.url ||
+        route.lifetimeSignal !== office.lifetimeSignal || account !== proof.account ||
+        device !== proof.device || sessions.get(office.key) !== session) return;
+    const key = mailbox + "/" + after;
+    const item = pushed.get(key);
+    if (!item) return;
+    pushed.delete(key);
+    if (Date.now() >= item.expires) return;
+    const { id, cursor, event } = item;
+    return { items: [{ id, cursor, event }], more: pushed.has(mailbox + "/" + cursor) };
+  }
+  const session = { send, supersede, take, pushed };
   const previous = sessions.get(office.key);
   sessions.set(office.key, session);
   signal.addEventListener(
     "abort",
     () => {
       clearPermit();
+      pushed.clear();
       if (sessions.get(office.key) === session) sessions.delete(office.key);
       if (pending) {
         pending.finish();
@@ -97,7 +114,19 @@ export function attachOfficeSession(
     if (signal.aborted || sessions.get(office.key) !== session) return;
     try {
       if (typeof data !== "string" || data.length > 144 * 1024) return fail();
-      const { id, status, value, live } = JSON.parse(data);
+      const { id, status, value, live, push } = JSON.parse(data);
+      if (push) {
+        if (proof.packet !== pushInbox || !wake || !/^[a-f0-9]{64}$/.test(push.mailbox) ||
+            !Number.isSafeInteger(push.after) || push.after < 0 ||
+            !Number.isSafeInteger(push.cursor) || push.cursor <= push.after ||
+            !Number.isSafeInteger(push.expires) || typeof push.event !== "string" ||
+            push.event.length > 32768 || push.event.length % 2 ||
+            !/^[a-f0-9]{64}$/.test(push.id) || !push.event.startsWith(push.id) ||
+            !/^[a-f0-9]+$/.test(push.event)) return fail();
+        if (pushed.size >= 8) pushed.delete(pushed.keys().next().value);
+        pushed.set(push.mailbox + "/" + push.after, push);
+        return wake(push.mailbox);
+      }
       if (live) {
         const current = permit;
         if (!current || Date.now() >= current.expires) return;
@@ -228,7 +257,7 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxPush, inboxFrame, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (office.transitOnly && (action !== "directory" || transit !== 1 || accountAccess !== true))
@@ -247,7 +276,7 @@ export async function mailProof(
   let watchFrame;
   if (action === "events") {
     if (office.inbox && inbox === 1 && accountAccess === true && device.certificate)
-      value = '{"subscribe":true,"inbox":1}';
+      value = inboxPush === 1 && office.pushMail ? pushInbox : '{"subscribe":true,"inbox":1}';
     if (typeof office.inbox === "function" && inbox === 2 && accountAccess === true && device.certificate) {
       // MTF3 is constant. A single signed watch set fits the 4096-byte upgrade limit.
       const ids = await office.inbox();
@@ -334,6 +363,21 @@ export async function mailRequest(
   action,
   value,
 ) {
+  if (action === "read" && device.certificate && !office.accountOnly &&
+      !office.availabilityOnly && !office.notesOnly && !office.transitOnly) {
+    const session = sessions.get(office.key);
+    if (session?.pushed.size) {
+      const pub = hex(new Uint8Array(await crypto.subtle.exportKey("raw", device.signing.publicKey)));
+      office.lifetimeSignal?.throwIfAborted();
+      office.signal?.throwIfAborted();
+      office.beforeRequest?.();
+      const page = session.take(office, account, pub, mailbox, value);
+      if (page) {
+        office.capability?.("events");
+        return page;
+      }
+    }
+  }
   const capabilities = {};
   const proof = await mailProof(
     office,

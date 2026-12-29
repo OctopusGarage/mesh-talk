@@ -1854,6 +1854,25 @@ test("custody survives process replacement, retries and account revocation", asy
       const inboxGreeting = nextHint();
       inboxSocket.accept();
       assert.equal((await inboxGreeting)[0].data, "heartbeat-v1");
+      // The same certified device may opt in independently on a new socket.
+      // The existing connection above must continue to receive hints only.
+      const signingSibling = { signing: sibling, certificate: { signature } };
+      const pushProof = await mailProof(
+        { ...remote, inbox: true, pushMail: true }, signingSibling,
+        owner, mailbox, "events", '{"subscribe":true}',
+      );
+      assert.equal(pushProof.packet, '{"subscribe":true,"inbox":1,"push":1}');
+      const pushUpgrade = await runtime.dispatchFetch("https://office.test/v1/events", {
+        headers: { Origin: "https://example.org", Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify(pushProof)).toString("base64url") },
+      });
+      assert.equal(pushUpgrade.status, 101);
+      const pushSocket = pushUpgrade.webSocket;
+      const nextPush = () => once(pushSocket, "message", {signal: AbortSignal.timeout(5000)});
+      const pushGreeting = nextPush();
+      pushSocket.accept();
+      assert.equal((await pushGreeting)[0].data, "heartbeat-v1");
+      const pushed = nextPush();
       const discovered = message();
       const old = mailbox;
       mailbox = secondBox;
@@ -1881,6 +1900,28 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await call("deposit", owner, envelope)).status, 201);
       assert.equal((await incoming)[0].data, "mail/" + secondBox);
       assert.equal((await hinted)[0].data, "inbox/" + secondBox);
+      {
+        const frame = (await pushed)[0].data;
+        const {push} = JSON.parse(frame);
+        assert.equal(push.event, wire);
+        assert.equal(push.mailbox, secondBox);
+        const lifetime = new AbortController();
+        const notices = [];
+        const acceptFrame = attachOfficeSession(remote, pushProof, pushSocket, lifetime.signal,
+          () => assert.fail("valid push closed the socket"), undefined, box => notices.push(box));
+        acceptFrame(frame);
+        assert.deepEqual(notices, [secondBox]);
+        const before = calls.length;
+        const page = await mailRequest(remote, signingSibling, owner, secondBox, "read", push.after);
+        assert.deepEqual(page, {items:[{id: wire.slice(0,64), cursor:push.cursor, event:wire}], more:false});
+        assert.equal(calls.length, before, "contiguous pushes require no round trip");
+        acceptFrame(JSON.stringify({ push: {...push, after:push.cursor, cursor:push.cursor+2} }));
+        const repaired = await mailRequest(remote, signingSibling, owner, secondBox, "read", push.after);
+        assert.ok(calls.length > before && repaired.items.some(item => item.event === wire),
+          "a missing predecessor requires the authenticated page");
+        lifetime.abort();
+        pushSocket.close();
+      }
       inboxSocket.close();
       assert.deepEqual((await query()).mailboxes, [secondBox]);
       const revoked = message();

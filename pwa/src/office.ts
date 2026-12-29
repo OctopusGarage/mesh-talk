@@ -1,4 +1,4 @@
-import { attachOfficeSession, mailRequest } from "./office-request.js";
+import { attachOfficeSession, mailRequest, pushInbox } from "./office-request.js";
 export { checkOffice, mailProof, mailRequest } from "./office-request.js";
 
 import type { Office, SigningDevice, Subscription } from "./office-request.js";
@@ -273,6 +273,7 @@ export function officeListener(
         !!subscription?.packet?.startsWith("inbox-v1/");
       link.inbox =
         link.watchesDirectory ||
+        subscription?.packet === pushInbox ||
         subscription?.packet === '{"subscribe":true,"inbox":1}';
       link.mailboxes = subscription
         ? [
@@ -346,6 +347,9 @@ export function officeListener(
             controller.signal,
             fail,
             supersede,
+            (mailbox) => {
+              if (current()) changed(link.office, "inbox", mailbox);
+            },
           );
           if (!current()) return;
         }

@@ -1,6 +1,6 @@
 //! Finite append-only mailbox prefixes qualified by current relay policy.
 use super::*;
-use crate::postoffice::browser_mail_page::BrowserMailPage;
+use crate::postoffice::browser_mail_page::{BrowserMail, BrowserMailPage};
 use mesh_talk_protocol::mailbox::delta::{DeltaError, DeltaSelection};
 
 use mesh_talk_protocol::mailbox::rpc::{MailboxCursor, MailboxDeltaPage};
@@ -16,6 +16,16 @@ impl IndexedRelayState {
         scope: &ConversationId,
         id: &EventId,
     ) -> Result<Option<(i64, u64)>, LogError> {
+        Ok(self
+            .browser_mail_entry(scope, id)?
+            .map(|(_, cursor, expires)| (cursor, expires)))
+    }
+
+    fn browser_mail_entry(
+        &self,
+        scope: &ConversationId,
+        id: &EventId,
+    ) -> Result<Option<(Event, i64, u64)>, LogError> {
         let now = crate::postoffice::network::unix_now();
         self.session_transaction(now, None, |connection, cutoff| {
             let Some(mailbox) = self.eligible_on(connection, scope, cutoff)? else {
@@ -30,16 +40,32 @@ impl IndexedRelayState {
             let Some(ordinal) = ordinal else {
                 return Ok(None);
             };
-            if self.repository.get_on(connection, id)?.is_none() {
-                return Err(LogError::StaleCursor);
-            }
+            let event = self.repository.get_on(connection, id)?.ok_or(LogError::StaleCursor)?;
             let expires = mailbox
                 .first_seen
                 .saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs())
                 .saturating_mul(1000);
             let next = ordinal.checked_add(1).ok_or(LogError::RepositoryCounterExhausted)?;
-            Ok(Some((next, expires)))
+            Ok(Some((event, next, expires)))
         })
+    }
+
+    /// One exact, still eligible row. Never page or move a history cursor here.
+    pub(crate) fn live_mail(
+        &self,
+        scope: &ConversationId,
+        id: &EventId,
+    ) -> Result<Option<BrowserMail>, LogError> {
+        let Some((event, cursor, expires_ms)) = self.browser_mail_entry(scope, id)? else {
+            return Ok(None);
+        };
+        Ok(Some(BrowserMail {
+            id: *id.as_bytes(),
+            cursor,
+            wire: bincode::serialize(&event)
+                .map_err(|_| invalid("invalid stored mailbox event"))?,
+            expires_ms,
+        }))
     }
 
     pub(crate) fn browser_mail_page(

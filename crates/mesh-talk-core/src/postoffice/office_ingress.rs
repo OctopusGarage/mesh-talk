@@ -260,6 +260,28 @@ impl OfficeIngress {
         })
     }
 
+    /// A verified deposit ahead of the cursor belongs only to this exact upstream.
+    /// The regular scan consumes the marker, or retention removes it with the row.
+    pub fn exported_ahead(&self, id: &[u8; 32], cursor: i64) -> Result<(), LogError> {
+        self.profile.database().transaction(|db| {
+            if self.export_cursor_on(db)? < cursor {
+                db.prepare_cached(
+                    "INSERT OR IGNORE INTO office_export_echo(scope,domain,id)
+                     SELECT ?1,domain,id FROM retained_events
+                     WHERE domain=?2 AND id=?3 AND conversation=?4 AND commit_ordinal=?5",
+                )?
+                .execute(params![
+                    self.scope.as_slice(),
+                    RELAY_EVENTS.0.as_slice(),
+                    id.as_slice(),
+                    &self.scope[64..],
+                    cursor.checked_sub(1).ok_or(LogError::StaleCursor)?
+                ])?;
+            }
+            Ok(())
+        })
+    }
+
     /// Advance after verifying remote custody or encountering a local exclusion.
     pub fn advance_export(
         &self,

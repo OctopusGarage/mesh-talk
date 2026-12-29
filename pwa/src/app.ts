@@ -4299,6 +4299,7 @@ async function maintainLinks(
                   ...office,
                   signal,
                   live,
+                  pushMail: true,
                   inbox: async () => {
                     const lookup = lookupInbox(binding);
                     const entries = await lookup;

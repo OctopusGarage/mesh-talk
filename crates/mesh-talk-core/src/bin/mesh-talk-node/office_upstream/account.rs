@@ -8,7 +8,11 @@ use super::{
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::{
     eventlog::ConversationId,
-    postoffice::{IndexedPostOffice, office_ingress::MAX_ACCOUNT_ROUTES},
+    postoffice::{
+        IndexedPostOffice,
+        live::{Arrival, Outlet},
+        office_ingress::MAX_ACCOUNT_ROUTES,
+    },
 };
 use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
 use rand_core::{OsRng, RngCore};
@@ -92,6 +96,7 @@ impl Work {
 
 struct Route {
     pending: Work,
+    live: std::collections::VecDeque<Arrival>,
     transfer: Option<Arc<OfficeUpstream>>,
     armed: bool,
     urgent: bool,
@@ -110,6 +115,7 @@ struct Hints {
 
 #[derive(Default)]
 struct Wake {
+    outlet: Option<Outlet>,
     directory: Option<mpsc::Sender<String>>,
     broadcasts: Option<watch::Sender<Option<u64>>>,
     hints: Mutex<Hints>,
@@ -122,6 +128,9 @@ impl Wake {
             changes.send_replace(None);
         }
         let mut hints = self.hints.lock().expect("upstream wake");
+        if !connected && let Some(outlet) = &self.outlet {
+            outlet.clear();
+        }
         if hints.connected != connected {
             hints.connected = connected;
             hints.reconcile = true;
@@ -177,6 +186,18 @@ impl Wake {
         }
         self.changed.notify_one();
         Ok(())
+    }
+
+    fn publish_routes(&self, routes: &BTreeMap<Mailbox, Route>) {
+        let Some(outlet) = &self.outlet else { return };
+        let hints = self.hints.lock().expect("upstream wake");
+        if hints.connected && !hints.denied && !hints.discover && !hints.reconcile {
+            outlet.replace(routes.iter().filter_map(|(id, route)| {
+                (route.armed && route.transfer.is_some()).then_some(*id)
+            }));
+        } else {
+            outlet.clear();
+        }
     }
 
     fn drain(&self) -> Hints {
@@ -238,6 +259,7 @@ impl AccountUpstream {
         let (directory, mut interests) = mpsc::channel(8);
         let (broadcasts, hints) = watch::channel(None);
         let wake = Wake {
+            outlet: (self.publish && self.gate.is_none()).then(|| self.store.live_outlet()),
             broadcasts: self.federation.as_ref().map(|_| broadcasts),
             directory: (self.publish && self.gate.is_none() && !self.remote.transit)
                 .then_some(directory),
@@ -505,6 +527,7 @@ impl AccountUpstream {
         for id in ids {
             let route = routes.entry(id).or_insert_with(|| Route {
                 pending: Work::all(self.publish),
+                live: Default::default(),
                 transfer: None,
                 armed: self.gate.is_none(),
                 urgent: false,
@@ -555,6 +578,7 @@ impl AccountUpstream {
         &self,
         id: Mailbox,
         route: &mut Route,
+        expedited: bool,
         stop: &mut watch::Receiver<bool>,
     ) -> io::Result<()> {
         self.check_account()?;
@@ -585,6 +609,17 @@ impl AccountUpstream {
             .transfer
             .as_ref()
             .expect("discovered transfer initialized");
+        if expedited
+            && route.armed
+            && let Some(arrival) = route.live.pop_front()
+        {
+            // A committed arrival may overtake old pages. Keep ordinary work
+            // pending even on failure or cancellation.
+            route.pending.outbound = true;
+            route.urgent |= !route.live.is_empty();
+            transfer.export_arrival(arrival, stop).await?;
+            return Ok(());
+        }
         if self.remote.transit {
             route.pending.presence = false;
         }
@@ -606,17 +641,23 @@ impl AccountUpstream {
             route.pending = Work::default();
             return Ok(());
         }
+        let mut inbound_failure = None;
         if route.pending.inbound {
-            route.pending.inbound = transfer.import_page(stop, &mut None).await?;
+            match transfer.import_page(stop, &mut None).await {
+                Ok(more) => route.pending.inbound = more,
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
+                Err(error) => inbound_failure = Some(error),
+            }
         }
-        if route.pending.outbound {
+        if route.pending.outbound && !*stop.borrow() {
             route.pending.outbound = transfer.export_page(stop, &mut None).await?;
         }
-        Ok(())
+        inbound_failure.map_or(Ok(()), Err)
     }
 
     async fn write(&self, wake: &Wake, stop: &mut watch::Receiver<bool>) {
         let mut local = self.store.subscribe_changes();
+        let mut arrivals = self.store.subscribe_arrivals();
         let mut denials = self.office.subscribe_denials();
         let mut routes = BTreeMap::<Mailbox, Route>::new();
         let mut previous = CONTROL;
@@ -632,6 +673,15 @@ impl AccountUpstream {
                 break;
             }
             let now = Instant::now();
+            if self.publish {
+                for _ in 0..64 {
+                    match arrivals.try_recv() {
+                        Ok(arrival) => queue_arrival(&mut routes, arrival),
+                        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            }
             if self.publish && !routes.is_empty() && local.has_changed().unwrap_or(false) {
                 local.borrow_and_update();
                 if !observe {
@@ -655,6 +705,9 @@ impl AccountUpstream {
                 }
             }
             if refresh && now >= refresh_at {
+                if let Some(outlet) = &wake.outlet {
+                    outlet.clear();
+                }
                 match self
                     .inventory(&mut routes, reconcile || !hints.connected, stop)
                     .await
@@ -664,6 +717,7 @@ impl AccountUpstream {
                         refresh = !hints.connected;
                         refresh_at = Instant::now() + RECOVER;
                         observe = self.publish;
+                        wake.publish_routes(&routes);
                     }
                     Err(error) if error.kind() == io::ErrorKind::PermissionDenied => break,
                     Err(_) => {
@@ -684,7 +738,8 @@ impl AccountUpstream {
                 }
             }
             if ready && let Some((id, route)) = priority.select(&mut routes, &mut previous, now) {
-                if let Err(error) = self.transfer(id, route, stop).await {
+                let initializing = route.transfer.is_none();
+                if let Err(error) = self.transfer(id, route, priority.yield_to_scan, stop).await {
                     if error.kind() == io::ErrorKind::PermissionDenied {
                         // Recheck account authority and retire denied mailbox work.
                         refresh = true;
@@ -692,6 +747,11 @@ impl AccountUpstream {
                         refresh_at = Instant::now() + RETRY;
                     }
                     route.retry = Instant::now() + RETRY;
+                    if reconcile && let Some(outlet) = &wake.outlet {
+                        outlet.clear();
+                    }
+                } else if initializing {
+                    wake.publish_routes(&routes);
                 }
                 continue;
             }
@@ -724,6 +784,9 @@ impl AccountUpstream {
                         }
                     }
                 }
+                Ok(arrival) = arrivals.recv(), if self.publish => {
+                    queue_arrival(&mut routes, arrival);
+                }
                 _ = local.changed(), if self.publish && !routes.is_empty() => {
                     if !observe {
                         observe = true;
@@ -740,6 +803,19 @@ impl AccountUpstream {
                 }
             }
         }
+    }
+}
+
+fn queue_arrival(routes: &mut BTreeMap<Mailbox, Route>, arrival: Arrival) {
+    if let Some(route) = routes.get_mut(arrival.mailbox.as_bytes())
+        && route.armed
+    {
+        if route.live.len() == 8 {
+            route.live.pop_front();
+        }
+        route.live.push_back(arrival);
+        route.urgent = true;
+        route.pending.outbound = true;
     }
 }
 
@@ -779,7 +855,7 @@ impl Priority {
             *previous
         };
         let route = routes.get_mut(&id)?;
-        route.urgent = false;
+        route.urgent = !route.live.is_empty();
         Some((id, route))
     }
 }
@@ -797,6 +873,7 @@ mod tests {
                 [n; 32],
                 Route {
                     pending: Work::all(true),
+                    live: Default::default(),
                     transfer: None,
                     armed: true,
                     urgent: false,

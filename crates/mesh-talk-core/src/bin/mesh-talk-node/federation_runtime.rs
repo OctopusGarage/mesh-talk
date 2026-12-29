@@ -384,6 +384,10 @@ async fn run_federation_loop_inner(
     #[cfg(test)] control: Option<Arc<LoopTestControl>>,
 ) -> Result<(), IndexedRelayError> {
     let mut mail = store.subscribe_changes();
+    let mut arrivals = store.subscribe_arrivals();
+    let mut live = FuturesUnordered::new();
+    let mut learned = HashMap::new();
+    let mut unavailable = HashMap::new();
     let mut presence = directory.subscribe_changes();
     let mut presence_baseline = *presence.borrow();
     let mut mail_dirty = false;
@@ -548,6 +552,57 @@ async fn run_federation_loop_inner(
             tokio::time::Instant::now() + next.saturating_duration_since(Instant::now())
         });
         tokio::select! {
+            result = arrivals.recv(), if live.is_empty() => {
+                let Ok(arrival) = result else { continue };
+                if !arrival.local || store.has_live_outlet(&arrival.mailbox) {
+                    continue;
+                }
+                // A single paced handoff can run even while a history lease is
+                // blocked. Respect address failures independently of local SQL
+                // retries. Never forward a neighbour's handoff to a third office.
+                let now = Instant::now();
+                learned.retain(|_, (_, until)| *until > now);
+                unavailable.retain(|key, until| *until > now && edges.contains_key(key));
+                let previous = learned.get(&arrival.mailbox).map(|(key,_)| *key);
+                let mut candidates = edges.iter()
+                    .filter(|(key, edge)| !unavailable.contains_key(*key)
+                        && edge.last_success.is_some_and(|last| now.duration_since(last) < Duration::from_secs(120))
+                        && edge.routes.values().any(|route| route.retry_at <= now))
+                    .map(|(key, edge)| (*key, edge))
+                    .collect::<Vec<_>>();
+                candidates.sort_unstable_by_key(|(key, edge)| (
+                    Some(*key) != previous,
+                    std::cmp::Reverse(edge.last_success),
+                    *key,
+                ));
+                let offers = candidates.into_iter().take(2)
+                    .map(|(key, edge)| (key, edge.next_route(now), edge.peer.clone()))
+                    .collect::<Vec<_>>();
+                let endpoint = endpoint.clone();
+                let identity = identity.clone();
+                live.push(async move {
+                    let mut failed = Vec::new();
+                    for (key, addr, peer) in offers {
+                        match tokio::time::timeout(Duration::from_millis(1200),
+                            endpoint.offer_live_mail(addr, &identity, &peer, arrival)).await {
+                            Ok(Ok(true)) => return (arrival.mailbox, Some(key), failed),
+                            Ok(Ok(false)) => {}
+                            _ => failed.push(key),
+                        }
+                    }
+                    (arrival.mailbox, None, failed)
+                });
+            }
+            Some((mailbox, accepted, failed)) = live.next(), if !live.is_empty() => {
+                for key in failed {
+                    unavailable.insert(key, Instant::now() + Duration::from_secs(30));
+                }
+                learned.remove(&mailbox);
+                if let Some(key) = accepted {
+                    if learned.len() >= 256 { learned.clear(); }
+                    learned.insert(mailbox, (key, Instant::now() + Duration::from_secs(120)));
+                }
+            }
             result = exchanges.next(), if !exchanges.is_empty() => {
                 let Some((key, addr, result, connection, started)) = result else { return Ok(()); };
                 let edge = edges.get_mut(&key).expect("active edge remains installed");
@@ -1273,6 +1328,119 @@ mod tests {
             "a healthy edge must process new mail before the silent edge's thirty-second deadline"
         );
         assert!(silent_still_active);
+    }
+
+    #[tokio::test]
+    async fn live_mail_overtakes_a_frozen_inventory_on_the_same_peer() {
+        use mesh_talk_core::eventlog::{ConversationId, Event, EventKind};
+        use mesh_talk_core::postoffice::opaque::RelayMailbox;
+        use mesh_talk_core::transport::SecureChannel;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let mut origin = local_store(&a);
+        let target = local_store(&b);
+        let (_stop, rx) = tokio::sync::watch::channel(false);
+        let maintain = target.clone();
+        let maintenance = tokio::spawn(async move { maintain.run_maintenance(rx).await });
+        let client = DeviceIdentity::generate();
+        let server = DeviceIdentity::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut roster = Roster::default();
+        roster.update(
+            &Announce::new_post_office(&server, "relay", addr.port()),
+            addr.ip(),
+            &client.user_id(),
+        );
+        let sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let seed = FederationSeed {
+            id: server.user_id(),
+            discovery: sink.local_addr().unwrap(),
+        };
+        let remote = IndexedRelayEndpoint::new(
+            target.clone(),
+            Some(FederationDirectory::new()),
+            Some(IndexedRelayTrust::Pinned(Arc::new(HashSet::from([
+                client.user_id()
+            ])))),
+        );
+        let (freeze, mut frozen) = tokio::sync::oneshot::channel();
+        let worker = tokio::spawn(async move {
+            // The first request to a cold office schedules preparation and
+            // can close before a reusable history connection is established.
+            let _paused = loop {
+                let history = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
+                    .await
+                    .unwrap();
+                let mut serving = Box::pin(remote.serve_connection_checked(history, None));
+                tokio::select! {
+                    result = &mut serving => {
+                        assert!(matches!(result, Err(IndexedRelayError::PreparationPending)),
+                                "history connection closed before pause: {result:?}");
+                    },
+                    _ = &mut frozen => break serving,
+                }
+            };
+            // Keep the first authenticated socket alive without polling its
+            // next round. Only the next connection can deliver the new mail.
+            let live = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
+                .await
+                .unwrap();
+            remote.serve_connection_checked(live, None).await.unwrap();
+        });
+        let (observations, mut observed) = tokio::sync::watch::channel(LoopObservations::default());
+        let runner = tokio::spawn(run_federation_loop_with_control(
+            Arc::new(Mutex::new(roster)),
+            vec![seed],
+            client,
+            origin.clone(),
+            FederationDirectory::new(),
+            None,
+            Some(Arc::new(LoopTestControl {
+                disable_fallback: true,
+                observations,
+            })),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while observed.borrow().quiescent_dirty_baseline.is_none() {
+                observed.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("initial authenticated exchange");
+        let sender = DeviceIdentity::generate();
+        let mailbox =
+            RelayMailbox::federated(&sender, &DeviceIdentity::generate().public()).unwrap();
+        let message = mailbox
+            .wrap(&Event::new(
+                &sender,
+                ConversationId::new([7; 32]),
+                1,
+                vec![],
+                1,
+                0,
+                EventKind::Message,
+                vec![42],
+            ))
+            .unwrap();
+        let id = message.id;
+        let outlet = target.live_outlet();
+        outlet.replace(std::iter::once(*message.conversation_id.as_bytes()));
+        let mut incoming = target.subscribe_arrivals();
+        freeze.send(()).unwrap();
+        origin.ingest(message).unwrap();
+        let hint = tokio::time::timeout(Duration::from_secs(2), incoming.recv())
+            .await
+            .expect("live handoff blocked by inventory")
+            .unwrap();
+        assert!(!hint.local);
+        assert_eq!(hint.id, id);
+        assert_eq!(target.live_mail(&hint).unwrap().unwrap().id, *id.as_bytes());
+        worker.await.unwrap();
+        runner.abort();
+        maintenance.abort();
+        let _ = runner.await;
+        let _ = maintenance.await;
     }
 
     #[tokio::test]

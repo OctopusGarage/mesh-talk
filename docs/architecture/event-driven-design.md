@@ -141,6 +141,14 @@ periodic loops for cases where an existing component cannot meet the documented
 contract. Verify that an empty or unchanged result parks, real work wakes
 promptly, and failures retain bounded retry and recovery.
 
+The [live mailbox handoff](../network/post-office-federation.md#directed-live-handoff)
+uses the relay storage owner's post-commit notifications. A bounded
+broadcast carries exact IDs alongside the existing change watch. The
+federation loop consumes local appends only. Account writers consume
+local appends and single-hop arrivals for their own activated scopes.
+Dropping the owner retires hints and outlet registrations. Lag falls
+back to the existing change watch and inventory repair.
+
 ## Schedule work by purpose
 
 See [Scheduled work and recovery](scheduled-work.md) for existing components,

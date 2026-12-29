@@ -13,6 +13,17 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate live handoff from authorized repair
+
+Prefer direct local reachability and a certified gateway for the user's
+own traffic. An ordinary desktop may volunteer custody for others only
+under separate explicit service and forwarding grants. An account device
+does not inherit those grants. Use [one live handoff](network/post-office-federation.md#directed-live-handoff)
+to an authenticated neighbour with an active authorized outlet for the
+opaque mailbox. Preserve existing reconciliation, expiry and signed
+recipient evidence. A foreground device may explicitly subscribe to
+contiguous encrypted mail on an authenticated public socket.
+
 ## Preserve each receiving device after account confirmation
 
 A relay hold ends the upload retry for that envelope. Keep the device
