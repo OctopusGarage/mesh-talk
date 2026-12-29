@@ -1093,6 +1093,8 @@ completion of the whole attempt. Preserve failures across a successful dial
 and intermediate frames on unchanged routes. Exercise fail, reconnect, clean
 frame and fail again with a synthetic clock. Check both immediate continuation
 and increasing delay in `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
+At retirement check both notification streams. A private destination affects
+sender progress only after commit and cannot reopen group file discovery.
 
 When an online transition is consumed once, retain the selected device and scan
 cursor across transient local errors. Exercise recovery with the original device

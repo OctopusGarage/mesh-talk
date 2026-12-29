@@ -692,6 +692,10 @@ headers together and match by exact ID, since the repository can return
 an unordered subset. On batch failure resume point reads in order. Drop
 the remaining hints whenever admission stops.
 
+Private send completion updates the file progress stream. Keep the group
+discovery generation unchanged because retiring a private destination and
+reclaiming its private snapshot leave group offers and replicas intact.
+
 Group file discovery checks the durable consent source once for up to 16
 manifest and recipient pairs. Only adjacent manifests from the same group
 and sender can share a page. Match the pending devices again at consumption.

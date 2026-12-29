@@ -2234,6 +2234,9 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Stop at the first incomplete admission and discard unused results.
    In `group_file_sparse_repair_batches_authored_headers_in_transcript_order`,
    32 additional missing headers cost two additional database reads.
+   Private destination retirement must leave the quiet deadline intact.
+   Exercise stale, failed and committed retirement in
+   `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
    Keep the same quiet deadline and test reactivation with
    `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`.
    Each download turn checks its owner once and selects at most eight jobs

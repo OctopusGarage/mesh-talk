@@ -6212,6 +6212,8 @@ mod diagnostic_tests {
             .reserve(key, routes.clone(), due)
             .unwrap()
             .0;
+        let progress = node.subscribe_file_changes();
+        let group = node.group_file_changes.subscribe();
         let mut replacement_routes = routes.clone();
         replacement_routes.custody = !replacement_routes.custody;
         let replacement = scheduler
@@ -6236,6 +6238,8 @@ mod diagnostic_tests {
         );
         assert!(node.file_destination_current(&card, &destination));
         assert!(scheduler.retries.owns(&key, replacement));
+        assert!(!progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
         scheduler.retries.complete(&key, replacement, true, due);
         // This injects the scheduler persistence boundary, not crypto acceptance.
         scheduler.transfers.clear();
@@ -6274,6 +6278,8 @@ mod diagnostic_tests {
         );
         assert!(node.file_destination_current(&card, &destination));
         assert!(!scheduler.retries.ready(&key, &routes, due));
+        assert!(!progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
         node.delivery
             .lock()
             .unwrap()
@@ -6301,6 +6307,8 @@ mod diagnostic_tests {
             recovered,
         );
         assert!(!node.file_destination_current(&card, &destination));
+        assert!(progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
     }
 
     #[tokio::test]

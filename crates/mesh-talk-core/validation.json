@@ -4047,6 +4047,7 @@
             "relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers",
             "file_completion_reuses_only_an_unchanged_negative_lookup",
             "file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal",
+            "file_scheduler_preserves_candidates_and_clean_same_phase_boundaries",
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
             "private_file_history_continuation_rechecks_consent_after_yield_before_io",
             "file_dispatch_segment_probes_recheck_each_reply_before_progress",
@@ -4133,7 +4134,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Completed group-file discovery parks for 300 seconds only with unchanged pre/post source and semantic inputs. Fresh eligibility changes and exact receiver demand remain prompt; finite preparation is distinct from blocked discovery, actual checkpoint/authorization readiness reaches discovery before job admission and survives concurrent failures, expired waits cannot leave zero-delay source-error loops, and errors or overflow never acknowledge EOF.",
+            "name": "Completed group-file discovery parks for 300 seconds only with unchanged pre/post source and semantic inputs. Retiring a private file destination publishes sender progress without invalidating group discovery. Fresh eligibility changes and exact receiver demand remain prompt; finite preparation is distinct from blocked discovery, actual checkpoint/authorization readiness reaches discovery before job admission and survives concurrent failures, expired waits cannot leave zero-delay source-error loops, and errors or overflow never acknowledge EOF.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
