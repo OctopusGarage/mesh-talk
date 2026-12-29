@@ -34,10 +34,22 @@ change restores the allowance. Bulk history keeps immediate peer denial.
 The `preference_only_history_` tests cover release and saturation without
 an extra worker, socket or idle timer.
 
+For a mixed first page with no known digest, use the existing connection
+to send each enabled preference once before archive selection. Keep one
+snapshot for the combined digest. Preserve the unchanged-digest shortcut,
+continuation rules, page deadline and history backoff. A failed archive
+must not schedule an additional preference pull.
+
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
+
+On the Optional cursor, a DM control cooldown still suppresses the custody
+probe for an unproven peer. For a device with authenticated GroupControl
+support, retain the ordinary custody page in that sweep. Keep the existing
+single 250 ms retry and five-minute backoff for custody itself. See the
+[document retry contract](network-design-reference.md#person-presence-contract).
 
 ## Preserve interactive send and receive capacity
 
@@ -1202,6 +1214,11 @@ two attachment slots. After local admission contention, retain the worker
 deadline through the next attempt so repeated contention cannot renew the
 first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
+
+For [Control capability recovery](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+use the current page result and selected peer set. A capability gain may set
+the existing local maintenance bit once. Repeated positive probes must leave
+it clear. Do not add journal scans on every reply or periodic refresh work.
 
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome

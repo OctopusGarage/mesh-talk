@@ -105,6 +105,9 @@ The [reference action fixture](ai-coding-reliability.md#connection-state-and-fix
 qualifies both executors before each admission. GroupControl can retire a
 previously authenticated capability while the public effect is in flight.
 Only a fresh authenticated observation can restore missing support.
+When it does, the [Control owner](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+must reconsider withheld requests for the selected executor even if no document
+changed. Coalesce that work locally so recovery does not depend on UI polling.
 
 ## Keep first recovery within the active operation
 
@@ -171,7 +174,18 @@ entire mandatory wake window. Count the failure and retain the normal
 cooldown for repeated closure. See the
 [document retry rules](network-design-reference.md#person-presence-contract).
 
+Repeated DM control closes can indicate a legacy device. Once that exact
+sibling has completed GroupControl, copying the DM cooldown to channel
+custody can suppress a supported exchange for five minutes. Keep the two
+cooldowns independent for that sibling.
+
 ## Keep preference admission within the policy change window
+
+A policy change clears the receiver's history cursor and digest. On that
+fresh request, a concurrent archive invalidation could delay an independently
+authorized preference through successive history retries. Send the
+[preference frames](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+before archive selection and keep the history retry budget unchanged.
 
 When Appearance is enabled with History off, one local capacity rejection
 could consume the entire five-second observation window. Give that peer one
@@ -1547,8 +1561,10 @@ time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage
 Allow one targeted PR retry when GitHub confirms a lost runner during Linux
 archive production and the dependent tests never started. Also allow a confirmed
 macOS Host allocation failure when all archive lanes passed and only their
-collector rejected the missing Host. Keep main and
-completed test failures outside this recovery path.
+collector rejected the missing Host. For a confirmed macOS archive allocation
+failure, require a successful Host, an unexpanded skipped test matrix and
+only the collector rejecting the missing archive. Keep main and completed
+test failures outside this recovery path.
 
 ## Separate macOS dependency caches by compilation profile
 

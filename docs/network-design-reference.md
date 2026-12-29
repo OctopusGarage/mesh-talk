@@ -469,6 +469,12 @@ If the transport closes before the first reply on a Directory v4 inventory
 page or an Optional v2 control or v3 custody page, the worker preserves the
 same page and digest for one retry after 250 ms. The first close still counts
 toward exchange backoff. A second close uses the existing domain cooldown.
+Two v2 DM control closes also defer v3 channel custody for a peer that has
+never completed authenticated GroupControl. If that exact device has already
+completed GroupControl, keep the DM cooldown and upgrade hint but leave
+custody on its own schedule. A previous GroupControl reply cannot clear
+a subsequent custody failure or authorize a custody read. The History
+policy and the authenticated v3 exchange still govern that read.
 A successful exchange restores the retry allowance. The lane retains its
 existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify
@@ -2320,6 +2326,14 @@ domain. Old unscoped preference journals are preserved rather than guessed to
 belong to an adopted account. Explicit source preparation republishes its saved
 portable choices; a joining device cannot seed unrelated local defaults.
 
+On a first history page with no known digest, send mutually enabled Appearance
+and Contacts preferences after the device certificates and before selecting
+the archive. Recheck the exact sibling, policy revision and recall state on
+every frame. The receiver still checks the author and local policy at commit.
+If the archive changes, retain accepted preferences and fail the page without
+advancing history. A known digest still requires comparison before sending
+preferences. Continuations never repeat them.
+
 The device dialog names the enrollment direction before either action: the code
 issuer keeps its account, and the code submitter adopts it. The submitter sees the
 selected device, current/target account IDs, and explicit consent to replace this
@@ -2494,6 +2508,14 @@ neither retires protocol support nor reports a network failure. An active select
 executor is not restarted by repeated status polling. Terminal operations retire
 that priority, allowing unrelated sibling metadata to resume. Accepted mutations
 are never cancelled by this scheduling rule, and worker/TCP limits do not increase.
+
+A Control reply can restore an operation capability without changing any
+document. Compare the authenticated kinds with the same device's unexpired
+60-second observation. When the reply adds support and a local request selects
+that executor, the sync owner schedules one coalesced local maintenance turn.
+The publisher rechecks current support before including a request body.
+Renewals with unchanged live kinds, deferred pages and unselected devices
+do not request this work. Only a changed publication needs a new sibling Wake.
 
 An initial Control dial timeout owns no response bytes or continuation. If the
 original operation still selects that full device identity, a strictly newer

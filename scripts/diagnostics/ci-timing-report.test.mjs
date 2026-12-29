@@ -60,13 +60,20 @@ test("pagination exhausts all pages, deduplicates IDs later and rejects API trun
   assert.equal(rows.length, 101);
   assert.match(calls[1], /page=2/);
   await assert.rejects(readPages(async () => ({ total_count: 101, jobs: [] }), "jobs", "jobs"), /incomplete/);
+  const overlaps = [[{ id: 1 }], [{ id: 1 }, { id: 2 }], [{ id: 3 }]];
+  const inventory = await readPages(() => ({ total_count: 3, jobs: overlaps.shift() }), "jobs", "jobs");
+  assert.deepEqual([...new Set(inventory.map(item => item.id))], [1, 2, 3]);
+  await assert.rejects(readPages(() => ({ total_count: 2, jobs: [{ id: 1 }] }), "jobs", "jobs"), /incomplete/);
 });
 
 test("collector uses attempt endpoint and bounds historical records while keeping raw evidence", async () => {
   const requests = [];
-  const current = run({ run_attempt: 2 });
+  const current = run({ run_attempt: 2, run_started_at: stamp(100) });
   const report = await collectReport("o/r", run().head_sha, { history: 3, get: async endpoint => {
     requests.push(endpoint);
+    if (endpoint.endsWith("/attempts/1")) return run({ conclusion: "failure" });
+    if (endpoint.includes("/attempts/1/jobs")) return { total_count: 1, jobs: [job(9, 0, 10, 90, { conclusion: "failure" })] };
+    if (endpoint.endsWith("/actions/runs/1")) return current;
     if (endpoint.includes("/attempts/2/jobs")) return { total_count: 1, jobs: [job(1, 100, 110, 120)] };
     if (endpoint.includes("/workflows/10/runs")) return { workflow_runs: [run({ id: 2 })] };
     if (endpoint.includes("/actions/runs?")) return { total_count: 1, workflow_runs: [current, current] };
@@ -74,7 +81,10 @@ test("collector uses attempt endpoint and bounds historical records while keepin
     if (endpoint.includes("/statuses?")) return [];
     throw new Error(endpoint);
   } });
-  assert.equal(requests.filter(value => value.includes("/attempts/")).length, 1);
+  assert.deepEqual(requests.filter(value => value.includes("/jobs?")).map(value => value.split("/attempts/")[1][0]), ["1", "2"]);
+  assert.equal(report.raw.runs[0].previousAttempts[0].jobs[0].id, 9);
+  assert.equal(report.knownRunnerMinutes, 90 / 60);
+  assert.equal(report.rerunRunnerMinutes, 10 / 60);
   assert.ok(requests.some(value => value.includes("per_page=3") && value.includes("status=completed")));
   assert.equal(report.raw.runs[0].jobs.length, 1);
   assert.equal(report.runs[0].attempt, 2);
@@ -181,6 +191,8 @@ test("same-head rerun invalidates a failure while collecting the report", async 
 });
 
 test("classify the operation and exclude jobs associated with another PR on the same SHA", () => {
+  assert.equal(stepArea("Execute the exact archive cohort"), "tests");
+  assert.equal(stepArea("Run validated serial shard and export partial coverage"), "tests");
   assert.equal(stepArea("Install nextest"), "environment");
   assert.equal(stepArea("Build test archive"), "build");
   assert.equal(stepArea("Run ESLint"), "static");
@@ -191,6 +203,113 @@ test("classify the operation and exclude jobs associated with another PR on the 
   const result = inspect([unrelated], [{ id: 20, name: "test", status: "completed", conclusion: "failure" }]);
   assert.equal(result.action, "await-evidence");
   assert.deepEqual(result.issues, []);
+});
+
+test("a copied skip keeps its original completion when GitHub replaces the start time", () => {
+  const skipped = job(1, 8, 8, 8, {
+    name: "verified-workspace", conclusion: "skipped", runner_id: null, runner_name: null,
+    labels: ["ubuntu-latest"], steps: [],
+  });
+  const copy = { ...skipped, id: 11, created_at: stamp(102), started_at: stamp(102) };
+  const earlier = run({ jobs: [skipped, job(2, 0, 10, 80)] });
+  const reportFor = item => buildReport({ checks: [], statuses: [], runs: [run({
+    run_attempt: 2, run_started_at: stamp(100), previousAttempts: [earlier],
+    jobs: [item, job(12, 100, 105, 115)],
+  })] });
+  const report = reportFor(copy);
+  assert.equal(report.complete, true);
+  assert.equal(report.attempts[1].copiedJobs, 1);
+  assert.equal(report.attempts[1].unknownJobs, 0);
+  assert.equal(report.runs[0].counts.skipped, 1);
+  assert.equal(report.knownRunnerMinutes, 80 / 60);
+  const fresh = reportFor({ ...copy, completed_at: stamp(102) });
+  assert.equal(fresh.attempts[1].copiedJobs, 0);
+  assert.equal(fresh.attempts[1].counts.skipped, 1);
+  for (const change of [
+    { name: "another" }, { labels: ["macos-latest"] }, { completed_at: stamp(9) },
+    { runner_id: 17 }, { runner_name: "runner" }, { steps: [{ name: "setup" }] },
+    { conclusion: "success" },
+  ]) {
+    const ambiguous = reportFor({ ...copy, ...change });
+    assert.equal(ambiguous.complete, false);
+    assert.equal(ambiguous.attempts[1].unknownJobs, 1);
+  }
+});
+
+test("partial reruns retain earlier verdicts but only charge each actual execution once", () => {
+  const measured = { runner_id: 19, labels: ["macos-latest"], steps: [
+    { name: "Run tests", started_at: stamp(15), completed_at: stamp(50), conclusion: "success" },
+  ] };
+  const first = job(1, 0, 10, 60, measured);
+  const blocked = job(2, 5, 6, 90, { runner_id: 0, runner_name: "", steps: [], conclusion: "cancelled" });
+  const retry = job(12, 100, 105, 120, { ...measured, name: blocked.name, conclusion: "failure" });
+  const latest = run({ run_attempt: 3, run_started_at: stamp(130), conclusion: "failure",
+    previousAttempts: [
+      run({ jobs: [first, blocked], conclusion: "failure" }),
+      run({ run_attempt: 2, run_started_at: stamp(100), jobs: [{ ...first, id: 11 }, retry], conclusion: "failure" }),
+    ],
+    jobs: [{ ...first, id: 21 }, { ...retry, id: 22 }, job(23, 130, 135, 145, { ...measured, name: first.name })],
+  });
+  const report = buildReport({ runs: [latest], checks: [], statuses: [] });
+  assert.equal(report.knownRunnerMinutes, 75 / 60);
+  assert.equal(report.rerunRunnerMinutes, 25 / 60);
+  assert.equal(report.unallocatedWaitSeconds, 85);
+  assert.deepEqual(report.attempts.map(row => row.copiedJobs), [0, 1, 2]);
+  assert.equal(report.raw.runs[0].jobs.length, 3);
+  assert.equal(report.runs[0].counts.failure, 1);
+  assert.equal(triage(report, 7).issues[0].job, 22);
+
+  latest.jobs[0] = { ...first, id: 24, steps: [] };
+  const uncertain = buildReport({ runs: [latest], checks: [], statuses: [] });
+  assert.equal(uncertain.knownRunnerMinutes, 75 / 60);
+  assert.equal(uncertain.complete, false);
+  assert.equal(uncertain.attempts[2].unknownJobs, 1);
+});
+
+test("a job ending at the rerun boundary is charged once and evidence is scoped to the run", () => {
+  const first = job(1, 0, 5, 60, { runner_id: 12 });
+  const previous = run({ jobs: [first] });
+  const current = run({ run_attempt: 2, run_started_at: stamp(60), previousAttempts: [previous],
+    jobs: [{ ...first, id: 8 }, job(9, 60, 60, 65, { runner_id: 12 })] });
+  const report = buildReport({ runs: [current, { ...previous, id: 2 }], checks: [], statuses: [] });
+  assert.equal(report.knownRunnerMinutes, 115 / 60);
+  assert.equal(report.rerunRunnerMinutes, 5 / 60);
+  assert.deepEqual(report.attempts.map(row => row.copiedJobs).sort(), [0, 0, 1]);
+  for (const earlier of [{ ...previous, id: 2 }, { ...previous, run_attempt: 2 }, { ...previous, head_sha: "b".repeat(40) }]) {
+    assert.throws(() => buildReport({ runs: [{ ...current, previousAttempts: [earlier] }], checks: [], statuses: [] }), /attempt source/i);
+  }
+  const gap = buildReport({ runs: [{ ...current, previousAttempts: [{ ...previous, jobs: [] }] }], checks: [], statuses: [] });
+  assert.equal(gap.complete, false);
+  assert.equal(gap.attempts[1].unknownJobs, 1);
+  const missingStart = buildReport({ runs: [{ ...current, run_started_at: null }], checks: [], statuses: [] });
+  assert.equal(missingStart.complete, false);
+  assert.equal(missingStart.attempts[1].unknownJobs, 2);
+  assert.equal(missingStart.rerunRunnerMinutes, 0);
+});
+
+test("an unallocated cancellation remains visible alongside independent test failures", () => {
+  const cancelled = job(1, 0, 1, 200, { conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [] });
+  const failed = job(2, 0, 20, 30, { conclusion: "failure",
+    steps: [{ name: "Execute the exact archive cohort", conclusion: "failure" }] });
+  const report = buildReport({ runs: [run({ conclusion: "failure", jobs: [cancelled, failed] })], checks: [], statuses: [] });
+  const diagnosis = triage(report, 7);
+  assert.equal(diagnosis.action, "diagnose");
+  assert.equal(diagnosis.interrupted, true);
+  assert.equal(diagnosis.issues[0].area, "tests");
+  assert.equal(report.unallocatedWaitSeconds, 200);
+  assert.equal(report.knownRunnerMinutes, 10 / 60);
+});
+
+test("a changed attempt during cost collection invalidates the measurement", async () => {
+  const current = run({ run_attempt: 2, run_started_at: stamp(100) });
+  const get = endpoint => {
+    if (endpoint.includes("/actions/runs?")) return { workflow_runs: [current] };
+    if (endpoint.endsWith("/attempts/1")) return run();
+    if (endpoint.includes("/jobs?")) return { jobs: [job(1, 0, 10, 40)] };
+    if (endpoint.endsWith("/actions/runs/1")) return run({ run_attempt: 3 });
+    throw Error(endpoint);
+  };
+  await assert.rejects(collectReport("o/r", current.head_sha, { get }), /attempt changed/);
 });
 
 test("event coordination reserves overlapping paths, respects dependencies and routes repairs to the originating PR", async () => {

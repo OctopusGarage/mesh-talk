@@ -197,10 +197,11 @@ export async function resolveScope({
   expectedFull = "auto",
   upstreamResult = "success",
 } = {}) {
-  if (!["auto", "true", "false"].includes(expectedFull))
-    throw Error("expected-full must be auto, true or false");
+  // A cancelled producer can leave its full output empty. Report the cause first.
   if (upstreamResult !== "success")
     throw Error(`Upstream scope did not succeed: ${upstreamResult}`);
+  if (!["auto", "true", "false"].includes(expectedFull))
+    throw Error("expected-full must be auto, true or false");
   const deadline = Date.now() + 30000;
   const run = (args) => git(root, args, deadline);
   let decision = {
