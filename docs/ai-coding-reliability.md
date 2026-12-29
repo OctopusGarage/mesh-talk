@@ -3197,6 +3197,11 @@ loopback regression covers the real serving path; the participant incremental
 `active_views_defer_profile_compaction_and_idle_plans_release_it` control checks
 active preparation, idle release, stale checkout and abandoned-view cleanup.
 Privacy and destructive authority changes must still reject an active view.
+For a synchronous range preparation step, let `range_prepare` validate
+at entry. Avoid an identical check immediately before the call. Keep
+separate checks after preparing a root, before sending a response and
+after any yield between file fragments. Test both the check count on a
+warm continuation and immediate rejection after a policy change.
 
 For a candidate selected by scope, separate the captured source cutoff from
 the live checkout decision. Avoid computing a fresh stamp on release when

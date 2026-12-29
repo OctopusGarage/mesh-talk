@@ -277,8 +277,13 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     let mut meter = mesh_talk_protocol::legacy_round::ExportMeter::default();
     let response = {
         let source = store.lock().expect("store lock");
-        source.validate_view(view)?;
-        let response = if open.is_some() || bytes.starts_with(b"MRB1") {
+        let preparing = open.is_some() || bytes.starts_with(b"MRB1");
+        // range_prepare owns the entry check for this synchronous turn.
+        // All responses still revalidate after encoding, before publication.
+        if !preparing {
+            source.validate_view(view)?;
+        }
+        let response = if preparing {
             match source.range_prepare(view) {
                 Err(error) if crate::eventlog::sync::range::is_index_capacity_error(&error) => {
                     [b"MRL1".as_slice(), conversation.as_bytes()].concat()
@@ -1358,6 +1363,57 @@ mod production_tests {
         }
         crate::node::test_support::settle_group_metadata(&right, group);
         (dirs, left, right, group)
+    }
+
+    #[tokio::test]
+    async fn range_continuation_checks_entry_once_and_rejects_policy_changes() {
+        let (_dirs, left, right, group) = group_pair().await;
+        let (a, b) = tokio::io::duplex(65536);
+        let expected = left.identity.public();
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &right.identity, Some(&expected)),
+            SecureChannel::accept(b, &left.identity),
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        let store = left.serve_sync_store(server.peer_identity());
+        let view = {
+            let mut source = store.lock().unwrap();
+            source.bind_session_peer(server.peer_identity());
+            let view = source.open_view(&group).unwrap();
+            assert!((0..64).any(|_| matches!(
+                source.range_prepare(&view).unwrap(),
+                RangeProgress::Ready { .. }
+            )));
+            view
+        };
+        let mut state = Service {
+            view: Some((group, view)),
+            ..Default::default()
+        };
+        let request = [b"MRB1".as_slice(), group.as_bytes()].concat();
+        let checks = || store.lock().unwrap().qualification_counts().1;
+        let before = checks();
+        serve(&mut server, &store, &mut state, &request)
+            .await
+            .unwrap()
+            .expect("handled continuation");
+        assert_eq!(
+            checks() - before,
+            3,
+            "entry, prepared root and encoded reply"
+        );
+        assert!(client.recv().await.unwrap().starts_with(b"MRR1"));
+
+        left.privacy
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let before = checks();
+        assert!(matches!(
+            serve(&mut server, &store, &mut state, &request).await,
+            Err(SessionError::Store(crate::eventlog::LogError::StaleCursor))
+        ));
+        assert_eq!(checks() - before, 1, "reject before touching the range");
     }
 
     #[tokio::test]

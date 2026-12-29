@@ -3395,6 +3395,12 @@ observer certificates across pages of 32, 32 and one. This keeps cold selection 
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
 
+For a ready inbound range continuation, the participant adapter owns
+the initial live check. A ready root requires three checks in total, at
+entry, after preparing the root and after encoding the reply. An expired
+policy must fail at the first check. See
+`range_continuation_checks_entry_once_and_rejects_policy_changes`.
+
 For inbound sync, skip unrelated extension decoders on ordinary frames.
 Preserve the original range and file capability flags across all five
 fingerprint versions. Check

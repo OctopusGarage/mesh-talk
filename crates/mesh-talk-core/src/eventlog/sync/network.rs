@@ -379,10 +379,13 @@ pub trait NetworkSyncStore {
     ) -> Result<RecentPage, LogError> {
         Ok(RecentPage::status(RecentStatus::Unsupported))
     }
+    /// Validate the live view at entry before accessing any range state.
+    /// The session separately rechecks the encoded reply before sending it.
     fn range_prepare(
         &self,
-        _view: &Self::View,
+        view: &Self::View,
     ) -> Result<crate::eventlog::sync::range::RangeProgress, LogError> {
+        self.validate_view(view)?;
         Ok(crate::eventlog::sync::range::RangeProgress::Unsupported)
     }
     fn range_receiver_prepare(
