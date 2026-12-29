@@ -2171,6 +2171,13 @@ negative HAVE. Check the exact probes and local reads, absence of stale
 uploads and the original expiry. See
 `duplex_control_miss_rechecks_a_replaced_consent_before_upload` and
 `quiet_consent_recheck_updates_only_the_live_confirmation_without_renewing_it`.
+For ordered probe windows, verify frame order on a guarded TCP connection.
+Check the last reply failing after a valid prefix and reconnect against
+the same source. Share a final source check only after validating the
+whole window. Each miss must reopen its current binding at its own upload
+turn. The consent regression
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet` covers truncation,
+duplicate replies and two independent repairs.
 Exercise mixed capacity as well as complete exhaustion. Alternate two keys
 through the last primary slot, clear the runtime owner and count replay on
 the next authenticated requests. See

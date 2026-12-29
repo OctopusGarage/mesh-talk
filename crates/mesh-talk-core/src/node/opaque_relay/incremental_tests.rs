@@ -823,31 +823,123 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             "unrelated relay traffic must not rewrite local selection or checkpoint progress"
         );
 
+        // Drain and conversation scopes must not borrow each other's hints.
+        let drain = || async {
+            let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+            let peer = sender.public();
+            let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+            node.opaque_mailbox_round_confirmed(
+                &mut channel,
+                &peer,
+                None,
+                mailbox,
+                None,
+                MailboxIntent::Duplex,
+            )
+            .await
+            .unwrap();
+            drop(channel);
+            task.await.unwrap().1
+        };
+        assert_eq!(drain().await.len(), expected.len());
+        assert!(drain().await.is_empty());
         // Growth in A requires real custody probes. Local source and
         // authorization inputs remain unchanged during these probes.
-        let same_inner = Event::new(
-            &sender,
-            conversation,
-            99,
-            vec![],
-            99,
-            1,
-            EventKind::Message,
-            crate::dm::seal(
+        let growth = |seq| {
+            Event::new(
                 &sender,
-                &node.identity.public().x25519_pub,
-                b"same mailbox growth",
+                conversation,
+                seq,
+                vec![],
+                seq,
+                1,
+                EventKind::Message,
+                crate::dm::seal(
+                    &sender,
+                    &node.identity.public().x25519_pub,
+                    b"same mailbox growth",
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        );
-        NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&same_inner).unwrap()).unwrap();
+        };
+        NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&growth(99)).unwrap()).unwrap();
         let same = office
             .mailbox_delta_page(&mailbox.id(), None, 64)
             .unwrap()
             .cursor;
         assert!(same.revision > after.revision && same.after > after.after);
         super::super::file_consent::offered_observations::reset();
-        let (_, probes, _) = recorded_scope_exchange(
+        let expected_ids: Vec<_> = expected
+            .iter()
+            .map(|control| mailbox.wrap(control).unwrap().id)
+            .collect();
+        // Neither a short window nor an out-of-order reply may certify
+        // even the valid prefix. The next connection must retry all eight.
+        for fault in [WindowReply::Truncated, WindowReply::Duplicate] {
+            confirmed_consent_drain(
+                &node,
+                office.clone(),
+                &relay,
+                &sender.public(),
+                &expected_ids,
+                fault,
+            )
+            .await;
+        }
+        // Invalidate only the in-memory session comparisons before each
+        // run. Both connections still find all eight durable wrappers.
+        use crate::storage::database::observations::READ_GUARDS;
+        let cold_progress = |salt| {
+            node.opaque_receive_cache
+                .lock()
+                .unwrap()
+                .remember_session(other_mailbox.id(), &[EventId::new([salt; 32])]);
+            READ_GUARDS.get()
+        };
+        let start = cold_progress(0xf1);
+        let probes = confirmed_consent_drain(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            &expected_ids,
+            WindowReply::Stored,
+        )
+        .await;
+        let window_reads = READ_GUARDS.get() - start;
+        assert_eq!(super::super::file_consent::offered_observations::count(), 0);
+        for control in &expected {
+            let confirmed = (mailbox.id(), mailbox.wrap(control).unwrap().id, true);
+            assert_eq!(
+                probes.iter().filter(|&&probe| probe == confirmed).count(),
+                1
+            );
+        }
+        assert!(
+            drain().await.is_empty(),
+            "the next drain must reuse the complete window"
+        );
+        NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&growth(100)).unwrap()).unwrap();
+        let start = cold_progress(0xf2);
+        confirmed_consent_drain(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            &expected_ids,
+            WindowReply::SingleRequest,
+        )
+        .await;
+        let serial_reads = READ_GUARDS.get() - start;
+        // Both peers run on this test thread and serve the same requests.
+        // Eight cold TEMP comparisons now share one read callback.
+        println!(
+            "consent drain read callbacks (both peers) serial={serial_reads} window={window_reads}"
+        );
+        assert!(serial_reads >= window_reads + 7);
+        assert!(drain().await.is_empty());
+        // The conversation scope still needs its own independent probes.
+        let (_, conversation_probes, _) = recorded_scope_exchange(
             &node,
             office.clone(),
             &relay,
@@ -858,11 +950,13 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             MailboxIntent::Duplex,
         )
         .await;
-        assert_eq!(super::super::file_consent::offered_observations::count(), 0);
         for control in &expected {
             let confirmed = (mailbox.id(), mailbox.wrap(control).unwrap().id, true);
             assert_eq!(
-                probes.iter().filter(|&&probe| probe == confirmed).count(),
+                conversation_probes
+                    .iter()
+                    .filter(|&&p| p == confirmed)
+                    .count(),
                 1
             );
         }
@@ -884,6 +978,33 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             assert!(!repeated.iter().any(|&(_, id, _)| id == outer));
         }
         assert_eq!(super::super::file_consent::offered_observations::count(), 0);
+        NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&growth(101)).unwrap()).unwrap();
+        confirmed_consent_drain(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            &expected_ids,
+            WindowReply::TwoMissing,
+        )
+        .await;
+        assert_eq!(super::super::file_consent::offered_observations::count(), 2);
+        assert!(
+            drain().await.is_empty(),
+            "no repeated probes after both repairs"
+        );
+        NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&growth(102)).unwrap()).unwrap();
+        confirmed_consent_drain(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            &expected_ids,
+            WindowReply::ReplaceDuringRepair,
+        )
+        .await;
+        node.set_attachment_global_auto(true).unwrap();
+        expected = node.file_consent_events(&sender.public()).unwrap();
     }
     let replacement_directory = tempfile::tempdir().unwrap();
     let replacement_office = IndexedPostOffice::open_with_lease(
@@ -1797,6 +1918,183 @@ async fn counted_scope_exchange_with_intent(
     )
     .await;
     (frames, probes.len(), uploaded)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowReply {
+    SingleRequest,
+    Stored,
+    Truncated,
+    Duplicate,
+    TwoMissing,
+    ReplaceDuringRepair,
+}
+
+async fn confirmed_consent_drain(
+    node: &std::sync::Arc<Node>,
+    office: IndexedPostOffice,
+    relay: &DeviceIdentity,
+    peer: &PublicIdentity,
+    expected: &[EventId],
+    reply: WindowReply,
+) -> Vec<(ConversationId, EventId, bool)> {
+    use crate::node::session::{self, durable_have_query_for_test, durable_have_response_for_test};
+    use crate::transport::SecureChannel;
+    use mesh_talk_protocol::legacy_wire::SyncWire;
+    use tokio::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let keys = relay.secret_bytes();
+    let targets = expected.to_vec();
+    let local = node.clone();
+    let task = tokio::spawn(async move {
+        let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut channel = SecureChannel::accept(socket, &identity).await.unwrap();
+        let store = Mutex::new(office);
+        let budget = crate::node::session::RemoteHaveBudget::default();
+        let mut authorized = None;
+        let mut requests = Vec::new();
+        let mut uploads = Vec::new();
+        while let Ok(bytes) = channel.recv().await {
+            if let Some((conversation, id)) = durable_have_query_for_test(&bytes)
+                && targets.contains(&id)
+            {
+                requests.push(id);
+                let (event_id, stored) = match (reply, requests.len()) {
+                    (WindowReply::Truncated, 8) => break,
+                    (WindowReply::Duplicate, 8) => (requests[6], true),
+                    (WindowReply::TwoMissing | WindowReply::ReplaceDuringRepair, 2 | 6) => {
+                        (id, false)
+                    }
+                    _ => (id, true),
+                };
+                if !stored || event_id != id {
+                    let frame = SyncWire::DurableHaveResponse {
+                        conversation,
+                        event_id,
+                        stored,
+                    };
+                    channel
+                        .send(&session::encode(&frame).unwrap())
+                        .await
+                        .unwrap();
+                    continue;
+                }
+            } else if let Ok(SyncWire::Followup(batch)) = session::decode(&bytes) {
+                uploads.extend(batch.events.iter().map(|event| event.id));
+                if reply == WindowReply::ReplaceDuringRepair && uploads.len() == 1 {
+                    // Change both decisions before acknowledging the first
+                    // repair. The second ID must never authorize its old body.
+                    local.set_attachment_global_auto(false).unwrap();
+                }
+            }
+            crate::postoffice::mailbox_service::serve(
+                &mut channel,
+                &store,
+                &bytes,
+                &budget,
+                &mut authorized,
+            )
+            .await
+            .unwrap();
+        }
+        if reply == WindowReply::ReplaceDuringRepair {
+            assert_eq!(requests.len(), 9);
+            assert_eq!(uploads, [requests[1]]);
+            assert_eq!(requests[8], requests[1]);
+        } else if reply == WindowReply::TwoMissing {
+            // Each actual upload still requires its own durable receipt.
+            assert_eq!(requests.len(), 10);
+            assert_eq!(uploads, [requests[1], requests[5]]);
+            assert_eq!(&requests[8..], uploads.as_slice());
+        } else {
+            assert_eq!(requests.len(), 8);
+            assert!(uploads.is_empty());
+        }
+    });
+    let mut channel = SecureChannel::connect(
+        TcpStream::connect(addr).await.unwrap(),
+        &node.identity,
+        Some(&relay.public()),
+    )
+    .await
+    .unwrap();
+    // A generic secure channel has no transport window opt-in.
+    if reply != WindowReply::SingleRequest {
+        node.guard_channel(
+            &mut channel,
+            node.privacy
+                .generation
+                .load(std::sync::atomic::Ordering::SeqCst),
+        );
+    }
+    let trace = std::sync::Arc::new(Mutex::new((Vec::new(), Vec::new())));
+    let seen = trace.clone();
+    let expected = expected.to_vec();
+    channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+        let mut seen = seen.lock().unwrap();
+        if sent {
+            if let Some((_, outer)) = durable_have_query_for_test(bytes)
+                && expected.contains(&outer)
+            {
+                seen.0.push(true);
+            }
+        } else if let Some(reply) = durable_have_response_for_test(bytes)
+            && expected.contains(&reply.1)
+        {
+            seen.0.push(false);
+            seen.1.push(reply);
+        }
+    }));
+    let mailbox = RelayMailbox::federated(&node.identity, peer).unwrap();
+    incremental::CONTROL_SCOPE_READS.with(|n| n.set(0));
+    let budget = DrainBudget::new(std::time::Duration::from_secs(30));
+    let idle = *budget.idle.lock().unwrap();
+    let attempt = node.opaque_mailbox_round_confirmed_observing(
+        &mut channel,
+        peer,
+        None,
+        mailbox,
+        None,
+        MailboxIntent::Duplex,
+        RoundObservation::Drain(&budget, None),
+    );
+    let result = budget.run(attempt).await.unwrap();
+    assert_eq!(
+        *budget.idle.lock().unwrap(),
+        idle,
+        "control work cannot renew a drain"
+    );
+    drop(channel);
+    task.await.unwrap();
+    let mut trace = trace.lock().unwrap();
+    if matches!(reply, WindowReply::Truncated | WindowReply::Duplicate) {
+        assert!(result.is_err());
+        assert_eq!(incremental::CONTROL_SCOPE_READS.with(|n| n.get()), 9);
+        return Vec::new();
+    }
+    result.unwrap();
+    if reply == WindowReply::SingleRequest {
+        assert_eq!(trace.0, [true, false].repeat(8));
+        assert_eq!(incremental::CONTROL_SCOPE_READS.with(|n| n.get()), 17);
+        return std::mem::take(&mut trace.1);
+    }
+    let mut order = [vec![true; 8], vec![false; 8]].concat();
+    let repairs = match reply {
+        WindowReply::TwoMissing => 2,
+        WindowReply::ReplaceDuringRepair => 1,
+        _ => 0,
+    };
+    for _ in 0..repairs {
+        order.extend([true, false]);
+    }
+    assert_eq!(trace.0, order);
+    assert_eq!(
+        incremental::CONTROL_SCOPE_READS.with(|n| n.get()),
+        10 + repairs
+    );
+    std::mem::take(&mut trace.1)
 }
 
 async fn connect_recording_relay(

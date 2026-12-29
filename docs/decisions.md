@@ -1067,6 +1067,12 @@ advance only that offer's remote observation. Keep the original five-minute
 local check deadline. A missing wrapper requires a live signed selection
 before upload.
 
+Avoid serial round trips for consecutive confirmed offers at the end
+of a guarded TCP drain. Use the existing ordered HAVE frames, bounded
+by the eight-offer page. Keep selection live per send and share one
+final local observation after all replies match. An interrupted window
+leaves every offer due. See the [network contract](network-design-reference.md).
+
 Use dispersed eviction ranks when confirmed offers fill the quiet consent
 cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
 each next offer before reuse. Keep the same expiry and authorization fences.

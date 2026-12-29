@@ -18,6 +18,9 @@ type Offer = (ConversationId, EventId);
 pub(super) struct ControlQueue {
     identities: VecDeque<SelectedOpaqueControl>,
     offers: Vec<Offer>,
+    // A negative HAVE nominates only the exact IDs to reopen on a later
+    // turn. These replace dequeued offers within the same eight slots.
+    repairs: VecDeque<(Offer, EventId)>,
     identity_due: bool,
     // A reset invalidates hints for the entire discovery page, including
     // later turns where the delta frame is no longer available.
@@ -26,7 +29,7 @@ pub(super) struct ControlQueue {
 
 impl ControlQueue {
     pub(super) fn is_empty(&self) -> bool {
-        self.identities.is_empty() && self.offers.is_empty()
+        self.identities.is_empty() && self.offers.is_empty() && self.repairs.is_empty()
     }
 
     // A slow series of identity HAVE requests can exhaust the entire drain
@@ -93,6 +96,7 @@ enum ConsentTurn {
 
 enum ControlBody {
     Prepared(Event),
+    Repair(Event),
     Recheck(ConsentRecheck),
 }
 
@@ -558,7 +562,7 @@ impl Node {
             if !pending.is_empty() {
                 self.trace_account_client(&p.recipient, || "pending_controls_checked".into());
             }
-            self.remember_control_results(p, None, &pending)?;
+            self.remember_control_results(p, &[], &pending)?;
             #[cfg(test)]
             expire_preparation_for_test(DrainPhase::Control).await;
             return Ok(control_deadline);
@@ -568,9 +572,29 @@ impl Node {
         }
         let known = match &body {
             ControlBody::Prepared(_) => self.known_upload_wrapper(p.mailbox.id(), selected.id),
+            ControlBody::Repair(_) => None,
             ControlBody::Recheck(proof) => Some(proof.outer),
         };
         observe.check_preparation(control_deadline)?;
+        // Only a drain with no competing work can spend this turn on a
+        // window. Keep generic streams and mixed queues one request at a time.
+        if let ControlBody::Recheck(proof) = &body
+            && let SelectedOpaqueControlKind::Consent(file, manifest) = &selected.kind
+            && pending.is_empty()
+            && p.intent == MailboxIntent::Duplex
+            && p.conversation.is_none()
+            && channel.supports_small_request_window()
+            && state(p).remote_done
+            && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
+            && state(p)
+                .controls
+                .as_ref()
+                .is_some_and(|queue| queue.identities.is_empty() && !queue.offers.is_empty())
+        {
+            return self
+                .recheck_consent_window(channel, p, current, observe, ((*file, *manifest), *proof))
+                .await;
+        }
         if known.is_some() {
             observe.phase(DrainPhase::ControlHaveSend);
         }
@@ -586,7 +610,7 @@ impl Node {
             }
             let proof = match body {
                 ControlBody::Recheck(proof) => Some(proof),
-                ControlBody::Prepared(_) => None,
+                ControlBody::Prepared(_) | ControlBody::Repair(_) => None,
             };
             (outer, proof)
         } else {
@@ -594,7 +618,8 @@ impl Node {
             // revoked or replaced. Reopen only the selected binding after the
             // wait. A new decision belongs to the next ordinary selection.
             // A recheck carries no body and cannot authorize an upload.
-            let event = if let ControlBody::Prepared(prepared) = body
+            let event = if let ControlBody::Prepared(prepared) | ControlBody::Repair(prepared) =
+                body
                 && (known.is_none() || p.intent != MailboxIntent::Duplex)
             {
                 prepared
@@ -627,12 +652,12 @@ impl Node {
         if let SelectedOpaqueControlKind::Consent(file, manifest) = selected.kind {
             self.remember_control_results(
                 p,
-                Some(ConfirmedControl {
+                &[ConfirmedControl {
                     offer: (file, manifest),
                     id: selected.id,
                     outer,
                     recheck,
-                }),
+                }],
                 &pending,
             )?;
         }
@@ -640,6 +665,81 @@ impl Node {
             .lock()
             .expect("opaque cache")
             .remember_session(p.mailbox.id(), &[outer]);
+        Ok(deadline)
+    }
+
+    async fn recheck_consent_window<IO, F>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+        observe: RoundObservation<'_>,
+        first: (Offer, ConsentRecheck),
+    ) -> Result<Option<tokio::time::Instant>, session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    {
+        // Same small, ordered frames as the history HAVE window. Select
+        // each subsequent ID only after the previous send has completed.
+        const WINDOW: usize = 8;
+        let mailbox = p.mailbox.id();
+        let mut probes = Vec::with_capacity(WINDOW);
+        let mut next = first;
+        loop {
+            if !channel.io_admitted() || !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            observe.phase(DrainPhase::ControlHaveSend);
+            session::send_durable_have(channel, mailbox, next.1.outer).await?;
+            probes.push(next);
+            if probes.len() == WINDOW {
+                break;
+            }
+            let deadline = observe.start_preparation(DrainPhase::Control);
+            let turn = self.consent_turn(p)?;
+            observe.check_preparation(deadline)?;
+            let ConsentTurn::Recheck(proof) = turn else {
+                break;
+            };
+            let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+            next = (queue.offers.remove(0), proof);
+        }
+
+        // No effects for a partial, mismatched or cancelled window. The
+        // session owner retires the stream on any error.
+        observe.phase(DrainPhase::ControlHave);
+        let mut held = [false; WINDOW];
+        for ((_, proof), present) in probes.iter().zip(&mut held) {
+            *present = session::receive_durable_have(channel, mailbox, proof.outer).await?;
+            if !channel.io_admitted() || !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+        }
+        let deadline = observe.start_preparation(DrainPhase::ControlRecheck);
+        let mut confirmed = Vec::with_capacity(probes.len());
+        let mut wrappers = Vec::with_capacity(probes.len());
+        let queue = state_mut(p).controls.as_mut().expect("discovered controls");
+        for ((offer, proof), present) in probes.into_iter().zip(held) {
+            if present {
+                confirmed.push(ConfirmedControl {
+                    offer,
+                    id: proof.id,
+                    outer: proof.outer,
+                    recheck: Some(proof),
+                });
+                wrappers.push(proof.outer);
+            } else {
+                queue.repairs.push_back((offer, proof.id));
+            }
+        }
+        if !confirmed.is_empty() {
+            self.remember_control_results(p, &confirmed, &[])?;
+            self.opaque_receive_cache
+                .lock()
+                .expect("opaque cache")
+                .remember_session(mailbox, &wrappers);
+        }
         Ok(deadline)
     }
 
@@ -724,6 +824,17 @@ impl Node {
         if reset {
             queue.allow_recheck = false;
         }
+        if let Some(((file, manifest), id)) = queue.repairs.pop_front() {
+            let selected = SelectedOpaqueControl {
+                id,
+                kind: SelectedOpaqueControlKind::Consent(file, manifest),
+            };
+            // Every repair sees the current decision, including changes
+            // during a previous upload. Never probe a known miss twice.
+            return Ok(self
+                .selected_opaque_control(p, &selected, current)?
+                .map(|event| (selected, ControlBody::Repair(event))));
+        }
         if let Some(selected) = queue.next_identity() {
             return Ok(self
                 .selected_opaque_control(p, &selected, current)?
@@ -778,10 +889,10 @@ impl Node {
     fn remember_control_results(
         &self,
         p: &OpaqueMailboxProgress,
-        confirmed: Option<ConfirmedControl>,
+        confirmed: &[ConfirmedControl],
         pending: &[Offer],
     ) -> Result<(), LogError> {
-        if confirmed.is_none() && pending.is_empty() {
+        if confirmed.is_empty() && pending.is_empty() {
             return Ok(());
         }
         let Some(before) = state(p).control_scope.as_ref() else {
@@ -794,31 +905,36 @@ impl Node {
         {
             let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
             let now = Instant::now();
-            let remembered = confirmed.is_some_and(
-                |ConfirmedControl {
-                     offer,
-                     id,
-                     outer,
-                     recheck,
-                 }| {
-                    if let Some(proof) = recheck {
+            // Share the live producer observation only at this commit point.
+            // Each ID, previous floor and original expiry must still match.
+            let mut learned = 0;
+            let mut rechecked = 0;
+            for &ConfirmedControl {
+                offer,
+                id,
+                outer,
+                recheck,
+            } in confirmed
+            {
+                if let Some(proof) = recheck {
+                    rechecked += u64::from(
                         cache
                             .quiet_consents
-                            .record_recheck(before, offer, proof, now)
-                    } else {
-                        cache.quiet_consents.remember_outcome(
-                            before,
-                            offer,
-                            now,
-                            QuietConsentKind::Confirmed {
-                                id,
-                                outer,
-                                floor: before.floor,
-                            },
-                        )
-                    }
-                },
-            );
+                            .record_recheck(before, offer, proof, now),
+                    );
+                } else if cache.quiet_consents.remember_outcome(
+                    before,
+                    offer,
+                    now,
+                    QuietConsentKind::Confirmed {
+                        id,
+                        outer,
+                        floor: before.floor,
+                    },
+                ) {
+                    learned += 1;
+                }
+            }
             for &offer in pending {
                 cache.quiet_consents.remember_outcome(
                     before,
@@ -831,18 +947,16 @@ impl Node {
             let evicted = std::mem::take(&mut cache.quiet_consents.evicted);
             drop(cache);
             crate::storage::work_summary::consent_removals(pruned, evicted);
-            if remembered {
-                if confirmed.is_some_and(|control| control.recheck.is_some()) {
-                    use crate::storage::work_summary::{self, Activity};
-                    work_summary::activity(Activity::ConsentRechecked);
-                } else {
-                    self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
-                }
+            if rechecked != 0 {
+                use crate::storage::work_summary::{self, Activity};
+                work_summary::activity_count(Activity::ConsentRechecked, rechecked);
             }
-        } else if confirmed.is_some() {
-            self.observe_mailbox_work(reason::CONSENT_PREPARE_MOVED, None);
-            if let Some(after) = after.as_ref() {
-                let class = if !before.work_stamp.unchanged_since(&after.work_stamp) {
+            for _ in 0..learned {
+                self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
+            }
+        } else if !confirmed.is_empty() {
+            let class = after.as_ref().map(|after| {
+                if !before.work_stamp.unchanged_since(&after.work_stamp) {
                     reason::CONSENT_MAIN_CHANGED
                 } else if before.source != after.source {
                     reason::CONSENT_POLICY_CHANGED
@@ -850,10 +964,15 @@ impl Node {
                     reason::CONSENT_REMOTE_CHANGED
                 } else {
                     reason::CONSENT_FLOOR_CHANGED
-                };
+                }
+            });
+            for _ in confirmed {
+                self.observe_mailbox_work(reason::CONSENT_PREPARE_MOVED, None);
                 // Keep the trace's failure breakdown without counting the
                 // post-upload check as another desktop offer lookup.
-                self.record_work_trace(class, None);
+                if let Some(class) = class {
+                    self.record_work_trace(class, None);
+                }
             }
         }
         Ok(())

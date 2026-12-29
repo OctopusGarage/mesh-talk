@@ -3958,6 +3958,17 @@ Drop superseded selections. Missing evidence, rollback, expiry or replacement
 restore ordinary preparation. External files and elapsed time remain
 subject to the original finite local recheck interval.
 
+At the end of a duplex drain on a guarded TCP connection, the client
+may pipeline up to eight consecutive confirmed consent probes once
+incoming work, retries and identity controls have drained. Select each
+ID against the live producer after the preceding send. Consume every
+reply in request order and verify its mailbox and wrapper. Retire an
+incomplete or mismatched stream without advancing any offer in the window.
+Share one final producer observation across the positive replies, matching
+each original proof separately. Queue only the offer and exact decision ID
+for each miss. Reopen one per turn and skip a superseded decision.
+Other streams and competing queues retain single-request turns.
+
 The fingerprint includes certificate and runtime
 policy generations. An owner-qualified runtime work clock observes the current profile's MAIN file
 version and non-reset dirty-page write count under its exclusive connection

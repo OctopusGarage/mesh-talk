@@ -3688,6 +3688,18 @@ only the first pending hint and append again. Require one local preparation
 and one probe for the still-confirmed control. Check all eight previously
 confirmed wrappers in
 `unrelated_relay_mailbox_keeps_send_only_consent_quiet`.
+On a guarded TCP drain with no competing work, send those eight probes
+before consuming a reply. Require ten producer observations for the
+all-positive case (discovery, eight selections and one final check),
+one session progress page and no repeated probe at the same revision.
+With cold session comparisons the loopback fixture measured ten read
+callbacks across both peers in single-request mode and three in window
+mode. Require at least seven saved callbacks on equivalent requests.
+Retry all eight after truncation or a duplicate reply. Two misses cost
+two fresh offer preparations and exactly two uploads while both decisions
+remain live. Replace the second during the first upload and require only
+one upload. No probe or repair renews the drain deadline. Count frames
+and producer checks separately from SQL callbacks and physical disk reads.
 Allow two IDs and a remote floor per live confirmation within the 512-offer
 limit. Keep no bodies. Check replacement during a wait, independent floors
 and the original five-minute deadline in
