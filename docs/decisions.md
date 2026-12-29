@@ -73,6 +73,14 @@ Merge those updates at its first release before preparing group history.
 Keep uncertainty and direct member changes eligible through the
 [control recovery owner](network-design-reference.md).
 
+## Qualify a ready file export during exclusive checkout
+
+The final exact history stamp on an independent checkout also qualifies the
+empty-Have export plan for that request. Keep the participant check after
+that stamp. A missing or incompatible plan still needs bounded preparation.
+No proof travels with the parked view or survives a store handoff. See the
+[checkout limits](performance-requirements.md).
+
 ## Resolve selected file aliases a page at a time
 
 History selections and direct reaction continuations can ask about the same

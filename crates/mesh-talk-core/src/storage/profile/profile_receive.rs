@@ -12,8 +12,12 @@ use std::sync::{Arc, Mutex};
 
 mod retry;
 type PendingRetryRow = ((i64, EventId), Candidate);
-const PROCESSED_SQL: &str =
-    "SELECT EXISTS(SELECT 1 FROM profile_receive_processed WHERE account=?1 AND id=?2)";
+const ACTIVE_ACCOUNT_SQL: &str = "SELECT account FROM participant_profile WHERE singleton=1";
+// Only a matching owner can probe the fact. Return the live account too so a
+// stale handle or corrupt account cannot look like an unprocessed event.
+const PROCESSED_SQL: &str = "SELECT account, CASE WHEN account=?1 THEN
+    EXISTS(SELECT 1 FROM profile_receive_processed WHERE account=?1 AND id=?2)
+    ELSE 0 END FROM participant_profile WHERE singleton=1";
 const SCHEMA: &str = "CREATE TABLE profile_receive_scan(account BLOB PRIMARY KEY CHECK(length(account)=32), after_commit INTEGER CHECK(after_commit IS NULL OR after_commit>=0), next_ticket INTEGER NOT NULL CHECK(next_ticket>0));
 CREATE TABLE profile_receive_pending(account BLOB NOT NULL CHECK(length(account)=32), id BLOB NOT NULL CHECK(length(id)=32), conversation BLOB NOT NULL CHECK(length(conversation)=32), ticket INTEGER NOT NULL CHECK(ticket>0), PRIMARY KEY(account,id));
 CREATE INDEX profile_receive_retry ON profile_receive_pending(account,ticket);
@@ -116,14 +120,16 @@ impl ProfileStorage {
 fn invalid(message: &str) -> LogError {
     LogError::CorruptFile(message.into())
 }
+fn decode_account(bytes: Vec<u8>) -> Result<[u8; 32], LogError> {
+    bytes
+        .try_into()
+        .map_err(|_| invalid("invalid profile receive account"))
+}
 fn active(c: &Connection) -> Result<[u8; 32], LogError> {
-    c.query_row(
-        "SELECT account FROM participant_profile WHERE singleton=1",
-        [],
-        |r| r.get::<_, Vec<u8>>(0),
-    )?
-    .try_into()
-    .map_err(|_| invalid("invalid profile receive account"))
+    decode_account(
+        c.prepare_cached(ACTIVE_ACCOUNT_SQL)?
+            .query_row([], |r| r.get(0))?,
+    )
 }
 pub(crate) struct ProfileReceiveWork {
     profile: Arc<ProfileStorage>,
@@ -220,11 +226,14 @@ impl ProfileReceiveWork {
     /// retirement fact; never retained custody or new event admission.
     pub fn processed(&self, id: EventId) -> Result<bool, LogError> {
         self.profile.database().read(|c| {
-            self.check(c)?;
-            Ok(c.prepare_cached(PROCESSED_SQL)?.query_row(
+            let (account, processed) = c.prepare_cached(PROCESSED_SQL)?.query_row(
                 params![self.account.as_slice(), id.as_bytes().as_slice()],
-                |r| r.get(0),
-            )?)
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if decode_account(account)? != self.account {
+                return Err(LogError::StaleCursor);
+            }
+            Ok(processed)
         })
     }
     #[cfg(test)]
@@ -687,6 +696,45 @@ mod tests {
         }
         assert_eq!(seen.len(), 79);
         assert!(!seen.contains(&first[0].id));
+    }
+    #[test]
+    fn processed_lookup_checks_owner_and_fact_in_one_statement() {
+        use rusqlite::StatementStatus;
+
+        let (_dir, work, _) = fixture();
+        let id = EventId::new([1; 32]);
+        work.complete(id).unwrap();
+        let db = work.profile.database();
+        let runs = |sql: &str| {
+            db.read(|c| Ok(c.prepare_cached(sql)?.reset_status(StatementStatus::Run)))
+                .unwrap()
+        };
+        runs(ACTIVE_ACCOUNT_SQL);
+        runs(PROCESSED_SQL);
+        for _ in 0..2 {
+            work.check_local_echo_owner().unwrap();
+            assert!(work.processed(id).unwrap());
+            assert!(!work.processed(EventId::new([2; 32])).unwrap());
+        }
+        assert_eq!(
+            runs(ACTIVE_ACCOUNT_SQL),
+            2,
+            "only local echoes need a separate owner lookup"
+        );
+        assert_eq!(runs(PROCESSED_SQL), 4);
+
+        db.transaction(|c| {
+            c.execute_batch("CREATE TEMP VIEW participant_profile AS SELECT 1 AS singleton, zeroblob(1) AS account")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(work.processed(id), Err(LogError::CorruptFile(_))));
+        db.transaction(|c| {
+            c.execute_batch("DROP VIEW temp.participant_profile")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(work.processed(id).unwrap());
     }
     #[test]
     fn exact_processed_fact_survives_same_account_reopen_without_matching_other_ids() {

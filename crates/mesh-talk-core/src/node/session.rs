@@ -524,8 +524,7 @@ async fn serve_wire_backend<B: SessionBackend>(
             }
             let mut view = None;
             let availability = if backend.supports_file_chunk_scope(&file)? {
-                let prepared = open_prepared_view(backend, &file).await?;
-                prepare_outgoing_selection(backend, &prepared, &Default::default()).await?;
+                let prepared = open_file_export(backend, &file).await?;
                 let answer = backend.available_file_chunks(&prepared, author, start, count)?;
                 // Own the final check for every backend, including an absent bitmap.
                 // The participant has released its selection and storage locks.
@@ -564,8 +563,7 @@ async fn serve_wire_backend<B: SessionBackend>(
                     .await?;
                 return Ok(Served::Handled(file));
             }
-            let view = open_prepared_view(backend, &file).await?;
-            prepare_outgoing_selection(backend, &view, &Default::default()).await?;
+            let view = open_file_export(backend, &file).await?;
             let event = backend.export_file_chunk(&view, author, index, MAX_PLAINTEXT)?;
             let reply = |event| {
                 encode_attachment(&AttachmentWire::SignedChunkResponse { file, index, event })
@@ -3303,10 +3301,7 @@ pub(super) async fn authorized_thumbnail<S: NetworkSyncStore>(
     if !backend.supports_file_chunk_scope(&file).ok()? {
         return None;
     }
-    let view = open_prepared_view(&backend, &file).await.ok()?;
-    prepare_outgoing_selection(&backend, &view, &Default::default())
-        .await
-        .ok()?;
+    let view = open_file_export(&backend, &file).await.ok()?;
     backend
         .export_file_chunk(&view, author, 0, MAX_PLAINTEXT)
         .ok()??;

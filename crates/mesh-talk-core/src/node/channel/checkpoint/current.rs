@@ -2,6 +2,8 @@
 pub(super) const CURRENT_STATE_SQL: &str =
     "SELECT source_job,source_revision,state FROM channel_current
     WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB) AND known_local=1";
+const LOCAL_CHECKPOINT_SQL: &str =
+    "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND known_local=1)";
 pub(super) const VISIBLE_STATE_SQL: &str = "SELECT state,known_local FROM channel_current
     WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
 pub(super) const VISIBLE_PUBLICATION_SQL: &str =
@@ -157,11 +159,8 @@ impl ChannelCheckpointStore {
         c: &Connection,
         channel: ConversationId,
     ) -> Result<bool, LogError> {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND known_local=1)",
-            [channel.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+        Ok(c.prepare_cached(LOCAL_CHECKPOINT_SQL)?
+            .query_row([channel.as_bytes().as_slice()], |r| r.get(0))?)
     }
 
     /// Frozen history copies do not consume a sender chain. Their validated
@@ -790,5 +789,40 @@ impl ChannelCheckpointStore {
             }
         }
         Ok((control, replica))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::StatementStatus;
+
+    #[test]
+    fn local_checkpoint_reuses_statement_and_observes_changes() {
+        let fixture = super::super::tests::Fixture::new(0);
+        fixture.project();
+        let db = fixture.store.profile.database();
+        let runs = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(LOCAL_CHECKPOINT_SQL)?
+                    .reset_status(StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        runs();
+        let lookup = |id| fixture.store.has_local_channel_checkpoint(id).unwrap();
+        assert!(lookup(fixture.channel));
+        assert!(!lookup(ConversationId::new([18; 32])));
+        assert!(lookup(fixture.channel));
+        assert_eq!(runs(), 3);
+        db.transaction(|c| {
+            c.execute(
+                "UPDATE channel_current SET known_local=0 WHERE channel=?1",
+                [fixture.channel.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!lookup(fixture.channel));
     }
 }

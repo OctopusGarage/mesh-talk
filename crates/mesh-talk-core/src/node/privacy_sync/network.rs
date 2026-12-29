@@ -609,6 +609,24 @@ impl GuardedSyncStore<'_> {
             denied: self.denied,
         }
     }
+    /// The caller owns the prepared view and has just matched the exact
+    /// history stamp. Recheck live authority before consulting its export.
+    fn bind_ready_export(
+        &self,
+        view: &ParticipantView,
+        have: &HashSet<EventId>,
+    ) -> Result<bool, LogError> {
+        let needs_have = self.export_preparation_needs_have(view)?;
+        let fingerprint = crate::eventlog::sync::fingerprint(have.iter().copied().collect());
+        let mut prepared = view.export_have.lock().expect("view export lock");
+        let reusable = prepared.is_some() && (!needs_have || *prepared == Some(fingerprint));
+        if reusable {
+            // The plan is unchanged, but subsequent pages still bind the fresh
+            // query and reject a cursor from any other Have set.
+            *prepared = Some(fingerprint);
+        }
+        Ok(reusable)
+    }
     fn checkout_custody_view(
         &mut self,
         conversation: &ConversationId,
@@ -2085,6 +2103,18 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<Option<Self::View>, LogError> {
         self.checkout_custody_view(conversation, CustodyCheckout::RequireReady)
     }
+    fn take_ready_file_export(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        // RequireReady ends with an exact stamp after live validation.
+        // Only this synchronous checkout can use it for export qualification.
+        let Some(view) = self.take_ready_custody_view(conversation)? else {
+            return Ok(None);
+        };
+        let ready = self.bind_ready_export(&view, &HashSet::new())?;
+        Ok(Some((view, ready)))
+    }
     fn range_reverse_required(&self) -> bool {
         !self.pull_only
     }
@@ -2385,18 +2415,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             self.validate_view(view)?;
             return Ok(false);
         }
-        // This validates live authority after both source observations and
-        // before using the selection, even for a Have-independent plan.
-        let needs_have = self.export_preparation_needs_have(view)?;
-        let fingerprint = crate::eventlog::sync::fingerprint(have.iter().copied().collect());
-        let mut prepared = view.export_have.lock().expect("view export lock");
-        let reusable = prepared.is_some() && (!needs_have || *prepared == Some(fingerprint));
-        if reusable {
-            // The plan is unchanged, but subsequent pages still bind the fresh
-            // query and reject a cursor from any other Have set.
-            *prepared = Some(fingerprint);
-        }
-        Ok(reusable)
+        self.bind_ready_export(view, have)
     }
     fn export_preparation_needs_have(&self, view: &Self::View) -> Result<bool, LogError> {
         self.validate_view(view)?;
@@ -4721,6 +4740,103 @@ mod tests {
             dropped += node.drain_profile_compaction().unwrap().unwrap_or(0);
         }
         dropped
+    }
+
+    #[tokio::test]
+    async fn signed_availability_loopback_reuses_the_export_on_fresh_stores() {
+        use crate::{
+            node::session::{Served, request_signed_chunk_availability, serve_one_paged},
+            storage::database::observations::READ_GUARDS,
+            transport::SecureChannel,
+        };
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let remote = peer.public();
+        let local = node.identity.public();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut channel = SecureChannel::accept(socket, &node.identity).await.unwrap();
+            for turn in 0..4 {
+                let owner = node.serve_sync_store(&remote);
+                let before = READ_GUARDS.get();
+                let (stamps, checks) = owner.lock().unwrap().qualification_counts();
+                assert!(matches!(
+                    serve_one_paged(&mut channel, &owner).await.unwrap(),
+                    Served::Handled(id) if id == file
+                ));
+                if turn >= 2 {
+                    let (after, validated) = owner.lock().unwrap().qualification_counts();
+                    assert_eq!(
+                        (
+                            after - stamps,
+                            validated - checks,
+                            READ_GUARDS.get() - before
+                        ),
+                        (3, 5, 15),
+                        "include final authority and post-send retention on each request"
+                    );
+                }
+            }
+        };
+        let client = async {
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut channel = SecureChannel::connect(socket, &peer, Some(&local))
+                .await
+                .unwrap();
+            for _ in 0..4 {
+                assert_eq!(
+                    request_signed_chunk_availability(&mut channel, file, author, 0, 2)
+                        .await
+                        .unwrap(),
+                    Some(vec![true, false])
+                );
+            }
+        };
+        tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn ready_file_export_shares_only_the_final_checkout_stamp() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+        // The first preparation may advance the raw control index.
+        drop(open_prepared(&store, &file));
+        let view = open_prepared(&store, &file);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        let (view, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(!ready, "checkout alone does not prepare an export");
+        prepare_export(&store, &view, &HashSet::new());
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+
+        let (stamps, checks) = store.qualification_counts();
+        let before = READ_GUARDS.get();
+        let (view, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(ready);
+        let (after, validated) = store.qualification_counts();
+        assert_eq!(
+            (
+                after - stamps,
+                validated - checks,
+                READ_GUARDS.get() - before
+            ),
+            (2, 2, 7),
+            "activation, two independent observation pairs and both live checks"
+        );
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        assert_eq!(
+            store.available_file_chunks(&view, author, 0, 2).unwrap(),
+            Some(vec![true, false])
+        );
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
     }
 
     #[tokio::test]

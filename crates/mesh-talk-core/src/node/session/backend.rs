@@ -77,6 +77,12 @@ pub(super) trait SessionBackend {
     ) -> Result<Option<Self::View>, LogError> {
         Ok(None)
     }
+    fn take_ready_file_export(
+        &self,
+        _conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        Ok(None)
+    }
     fn take_legacy_view(
         &self,
         _conversation: &ConversationId,
@@ -501,6 +507,15 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .take_ready_custody_view(c)
+    }
+    fn take_ready_file_export(
+        &self,
+        c: &ConversationId,
+    ) -> Result<Option<(S::View, bool)>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .take_ready_file_export(c)
     }
     fn take_legacy_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
         self.0
@@ -943,12 +958,26 @@ impl<B: SessionBackend> mesh_replication::session::ExportSource for SessionExpor
     }
 }
 
-pub(super) async fn prepare_outgoing_selection<B: SessionBackend>(
+/// File requests always use an empty Have set. A cached selection may
+/// still lack an export plan, or carry one bound to another Have.
+pub(super) async fn open_file_export<B: SessionBackend>(
     backend: &B,
-    view: &B::View,
-    have: &HashSet<EventId>,
-) -> Result<(), SessionError> {
-    prepare_outgoing(backend, view, have, None).await
+    file: &ConversationId,
+) -> Result<B::View, SessionError> {
+    let have = HashSet::new();
+    let (view, ready) = match backend.take_ready_file_export(file)? {
+        Some(checked) => checked,
+        None => {
+            let view = backend.open_view(file)?;
+            prepare_view(backend, &view).await?;
+            let ready = backend.reusable_export(&view, &have)?;
+            (view, ready)
+        }
+    };
+    if !ready {
+        prepare_outgoing(backend, &view, &have, None).await?;
+    }
+    Ok(view)
 }
 
 async fn prepare_outgoing<B: SessionBackend>(
@@ -965,41 +994,39 @@ async fn prepare_outgoing<B: SessionBackend>(
         }
         None => Ok(()),
     };
-    if !backend.reusable_export(view, have)? {
-        loop {
-            charge()?;
-            if backend
-                .reset_export_step(view, PreparationBudget::default())?
-                .ready
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
+    loop {
+        charge()?;
+        if backend
+            .reset_export_step(view, PreparationBudget::default())?
+            .ready
+        {
+            break;
         }
-        if backend.export_preparation_needs_have(view)? {
-            let mut have_batch = Vec::with_capacity(PreparationBudget::default().rows);
-            for id in have {
-                have_batch.push(*id);
-                if have_batch.len() == PreparationBudget::default().rows {
-                    backend.stage_export_have(view, &have_batch)?;
-                    have_batch.clear();
-                    tokio::task::yield_now().await;
-                }
-            }
-            if !have_batch.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    if backend.export_preparation_needs_have(view)? {
+        let mut have_batch = Vec::with_capacity(PreparationBudget::default().rows);
+        for id in have {
+            have_batch.push(*id);
+            if have_batch.len() == PreparationBudget::default().rows {
                 backend.stage_export_have(view, &have_batch)?;
+                have_batch.clear();
+                tokio::task::yield_now().await;
             }
         }
-        loop {
-            charge()?;
-            if backend
-                .prepare_export_step(view, have, PreparationBudget::default())?
-                .ready
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
+        if !have_batch.is_empty() {
+            backend.stage_export_have(view, &have_batch)?;
         }
+    }
+    loop {
+        charge()?;
+        if backend
+            .prepare_export_step(view, have, PreparationBudget::default())?
+            .ready
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
     }
     Ok(())
 }
@@ -1033,7 +1060,9 @@ async fn select_export<B: SessionBackend>(
     if records == 0 || bytes == 0 {
         return Err(SessionError::ResourceUnavailable);
     }
-    prepare_outgoing(backend, view, have, budget.map(|_| 4)).await?;
+    if !backend.reusable_export(view, have)? {
+        prepare_outgoing(backend, view, have, budget.map(|_| 4)).await?;
+    }
 
     let limits = ExportLimits {
         frames: max_frames,

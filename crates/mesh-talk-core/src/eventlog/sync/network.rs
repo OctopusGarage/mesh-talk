@@ -236,6 +236,18 @@ pub trait NetworkSyncStore {
             _ => Ok(None),
         }
     }
+    /// Check out an independent file view and qualify its empty-Have export
+    /// before releasing the store. A false result still needs preparation.
+    fn take_ready_file_export(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        let Some(view) = self.take_ready_custody_view(conversation)? else {
+            return Ok(None);
+        };
+        let ready = self.reusable_export(&view, &HashSet::new())?;
+        Ok(Some((view, ready)))
+    }
     /// Only the legacy preparation owner may resume this partial selection.
     fn take_legacy_view(
         &mut self,

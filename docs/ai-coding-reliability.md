@@ -3354,6 +3354,13 @@ separately from optional fingerprints. Change privacy while parked and
 require rejection before any continuation is returned. See the participant range
 regression `range_partial_preparation_survives_reconnection`.
 
+When adjacent steps qualify the same source, combine them only if the
+existing owner can finish both under one synchronous lease. A ready view
+does not imply that it has an export plan for this request. Exercise an
+absent plan, a repeated request from a fresh store and a policy change while
+parked. Keep live checks at disclosure and after network waits. See
+`ready_file_export_shares_only_the_final_checkout_stamp`.
+
 Version the private hash domain when a persisted derived fingerprint changes
 meaning, even if its serialized fields and wire layout remain identical. Changing
 from a full destructive counter to a classified counter can otherwise let an old

@@ -323,6 +323,16 @@ validation before the prepared selection is used. Release the plan mutex
 before either operation. Keep Have binding, later page checks and
 independent checkout validation. Exercise
 `participant_export_reuse_checks_only_completed_plans_and_revalidates_authority`.
+For signed file requests, qualify a cached empty-Have plan under the same
+store lease as independent checkout. Its final stamp supplies the two
+observations for export reuse. Keep both live participant checks. An
+unchanged node-owned selection takes seven connection reads through plan
+qualification, including activation. The fresh-store availability loopback
+requires 15 reads, three stamps and five live checks per warm request,
+including admission, the answer and post-send retention. Keep the work local
+to the request and release the view normally on failure. Exercise
+`ready_file_export_shares_only_the_final_checkout_stamp` and
+`signed_availability_loopback_reuses_the_export_on_fresh_stores`.
 A signed file availability request reads up to 32 consecutive sequence
 slots in one repository read, preserving gaps and per-event outgoing
 authority. Check the participant once before selection. Release the storage
