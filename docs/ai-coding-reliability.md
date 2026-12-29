@@ -3775,7 +3775,11 @@ as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
 in the incremental mailbox control owner. For batched SQL, count both
 preflight calls and distinct keys when alternating owners exceed capacity
 by one page, as in `retained_hint_rotation_keeps_alternating_mailboxes_warm` in
-the opaque receive cache.
+the opaque receive cache. For paged lookups, spreading individual cold
+keys across many otherwise warm pages can still require a lookup on every
+page. Count affected pages as well as keys and keep a page of new admissions
+usable across replacement counter wrap. See
+`history_wrapper_replay_avoids_cyclic_page_misses_after_overflow`.
 
 When a page filters an ordered index, bound the candidate range before
 limiting the result. Count visits for empty domains beside a full unrelated

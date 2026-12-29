@@ -3823,10 +3823,14 @@ skips the separate guarded cleanup transaction. Outgoing history warms authentic
 16 selected IDs. The page holds both hits and misses to avoid a second
 storage lookup. Misses expire with the page. Selected controls and history
 share up to 12,288 mailbox/inner/outer ID mappings (2,048 per admitted owner
-in a single lazily allocated FIFO) from
+in a single lazily allocated cache) from
 authenticated mappings or accepted uploads. Both paths recheck current
-permission and relay custody. At capacity, inserting a new pair evicts the
-oldest pair. The mappings survive upload-view eviction and expire on node exit. Each mapping may also retain the envelope shape and one tail ID from local
+permission and relay custody. At capacity, each new pair replaces one
+slot. Disperse replacement groups across alternating halves of the cache
+and keep up to 16 consecutive replacements together. Hits and changes to
+an existing mapping leave the replacement position unchanged. The mappings
+survive upload-view eviction and expire on node exit. Each mapping may
+also retain the envelope shape and one tail ID from local
 segmentation. A warm two-part upload probes the tail and head independently
 under current authority. A miss returns to the selected body and repairs
 missing parts. For file dispatch, publication and duplex exchange, match

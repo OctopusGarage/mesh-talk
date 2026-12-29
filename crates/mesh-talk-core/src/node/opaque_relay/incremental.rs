@@ -428,12 +428,13 @@ impl UploadCache {
         });
     }
 }
-/// Immutable mappings span transient upload views. Keep FIFO ownership separate
+/// Immutable mappings span transient upload views. Keep cache ownership separate
 /// from selection, permission and relay custody, which are always checked live.
 #[derive(Default)]
 struct HistoryWrappers {
     pairs: std::collections::HashMap<(ConversationId, EventId), HistoryWrapper>,
-    order: VecDeque<(ConversationId, EventId)>,
+    slots: Vec<(ConversationId, EventId)>,
+    replacements: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -447,15 +448,40 @@ enum WrapperShape {
 struct HistoryWrapper {
     outer: EventId,
     shape: WrapperShape,
-    // A signed hint was read or accepted during this FIFO entry's lifetime.
+    // A signed hint was read or accepted during this entry's lifetime.
     // This is never evidence of current storage, selection or custody.
     hint_recorded: bool,
 }
 
 impl HistoryWrappers {
     // Six bounded upload/receive owners can interleave their scans. Keep a
-    // shared FIFO rather than reserving memory for inactive owners.
+    // shared allocation without reserving memory for inactive owners.
     const CAPACITY: usize = (MAX_VIEWS + MAX_RECEIVE_OWNERS) * 2048;
+
+    // Sequential eviction at capacity + one page makes every page cold.
+    // Keep replacements together so a miss doesn't scatter across 16 SQL
+    // lookups. Alternate halves so even an unaligned page of new mappings
+    // cannot evict one of its own earlier insertions.
+    fn replacement_slot(&mut self) -> usize {
+        const HALF: usize = HistoryWrappers::CAPACITY / 2;
+        const { assert!(HALF.is_multiple_of(WRAPPER_PAGE_IDS)) };
+        let index = self.replacements as usize;
+        self.replacements = self.replacements.wrapping_add(1);
+        let page = index / WRAPPER_PAGE_IDS;
+        // Disperse groups within each half. Fold the low bits into the
+        // high bits to avoid repeating the same order on longer sweeps.
+        let phase = (page as u32).wrapping_mul(0x9e37_79b9);
+        let fraction = u64::from(phase ^ (phase << 16));
+        let group = (fraction * (HALF / WRAPPER_PAGE_IDS) as u64) >> 32;
+        (page % 2) * HALF + group as usize * WRAPPER_PAGE_IDS + index % WRAPPER_PAGE_IDS
+    }
+
+    fn missing(&self, mailbox: ConversationId, ids: &[EventId]) -> Vec<EventId> {
+        ids.iter()
+            .copied()
+            .filter(|id| !self.pairs.contains_key(&(mailbox, *id)))
+            .collect()
+    }
 
     fn remember(
         &mut self,
@@ -469,12 +495,15 @@ impl HistoryWrappers {
             shape: WrapperShape::Unknown,
             hint_recorded: false,
         };
-        if self.order.len() == Self::CAPACITY && !self.pairs.contains_key(&key) {
-            let oldest = self.order.pop_front().expect("full wrapper cache");
-            self.pairs.remove(&oldest);
+        if self.slots.len() == Self::CAPACITY && !self.pairs.contains_key(&key) {
+            let slot = self.replacement_slot();
+            let victim = std::mem::replace(&mut self.slots[slot], key);
+            let removed = self.pairs.remove(&victim);
+            debug_assert!(removed.is_some());
+            return self.pairs.entry(key).or_insert_with(fresh);
         }
         let pair = self.pairs.entry(key).or_insert_with(|| {
-            self.order.push_back(key);
+            self.slots.push(key);
             fresh()
         });
         if pair.outer != outer {
@@ -486,7 +515,7 @@ impl HistoryWrappers {
 
 #[cfg(test)]
 #[test]
-fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded() {
+fn history_wrapper_cache_is_mailbox_scoped_and_duplicate_observations_are_bounded() {
     let mut hints = HistoryWrappers::default();
     let mailbox = ConversationId::new([1; 32]);
     let other = ConversationId::new([2; 32]);
@@ -502,8 +531,9 @@ fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded
     }
     assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
     assert!(hints.pairs.capacity() <= 16_384);
-    assert!(hints.order.capacity() <= 16_384);
-    assert_eq!(hints.order.len(), hints.pairs.len());
+    assert!(hints.slots.capacity() <= 16_384);
+    assert_eq!(hints.slots.len(), hints.pairs.len());
+    assert_eq!(hints.replacements, 1);
     assert!(!hints.pairs.contains_key(&(mailbox, first)));
     assert_eq!(
         hints.pairs.get(&(other, first)),
@@ -513,6 +543,69 @@ fn history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded
             hint_recorded: false
         })
     );
+
+    // A page may straddle the replacement counter wrap. Keep its entire
+    // prefix, discard a replaced mapping's shape and leave hits in place.
+    hints.replacements = u32::MAX - 7;
+    let ids: Vec<_> = (0..WRAPPER_PAGE_IDS)
+        .map(|i| EventId::new([i as u8 + 10; 32]))
+        .collect();
+    for &id in &ids {
+        let pair = hints.remember(other, id, outer);
+        pair.hint_recorded = true;
+        pair.shape = WrapperShape::Single;
+    }
+    assert!(hints.missing(other, &ids).is_empty());
+    let before = hints.replacements;
+    let pair = hints.remember(other, ids[0], first);
+    assert_eq!(pair.outer, first);
+    assert!(!pair.hint_recorded);
+    assert_eq!(pair.shape, WrapperShape::Unknown);
+    assert_eq!(hints.replacements, before);
+}
+
+#[cfg(test)]
+#[test]
+fn history_wrapper_replay_avoids_cyclic_page_misses_after_overflow() {
+    const PAGES: usize = HistoryWrappers::CAPACITY / WRAPPER_PAGE_IDS;
+    for (pages, limit) in [
+        (PAGES, 0),
+        (PAGES + 1, 4),
+        (PAGES + 24, 96),
+        (2 * PAGES, 1300),
+    ] {
+        let mut hints = HistoryWrappers::default();
+        let mailbox = ConversationId::new([1; 32]);
+        let outer = EventId::new([2; 32]);
+        // A single cold key requires a lookup even if all others are hot.
+        let ids: Vec<_> = (0..pages * WRAPPER_PAGE_IDS)
+            .map(|rank| {
+                let mut bytes = [0; 32];
+                bytes[..8].copy_from_slice(&(rank as u64).to_le_bytes());
+                EventId::new(bytes)
+            })
+            .collect();
+        let mut misses = Vec::new();
+        for _ in 0..5 {
+            let mut cold_pages = 0;
+            for page in ids.chunks(WRAPPER_PAGE_IDS) {
+                let missing = hints.missing(mailbox, page);
+                cold_pages += usize::from(!missing.is_empty());
+                for inner in missing {
+                    hints.remember(mailbox, inner, outer);
+                }
+                assert!(hints.missing(mailbox, page).is_empty());
+            }
+            assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
+            misses.push(cold_pages);
+        }
+        eprintln!("history wrapper cold pages {pages}: {misses:?}");
+        assert_eq!(misses[0], pages);
+        assert!(
+            misses[1..].iter().all(|&count| count <= limit),
+            "{pages} pages: {misses:?}"
+        );
+    }
 }
 
 struct UnselectedTarget {
@@ -1590,7 +1683,7 @@ impl Node {
     }
 
     /// Snapshot each optional lookup once per selected page, including misses.
-    /// Only authenticated hits enter the shared FIFO. A miss takes the normal
+    /// Only authenticated hits enter the shared cache. A miss takes the normal
     /// selected-body path and never suppresses later pages or other operations.
     fn history_wrapper_page(
         &self,
@@ -1648,10 +1741,7 @@ impl Node {
     fn warm_history_wrappers(&self, mailbox: ConversationId, ids: &[EventId]) {
         let missing: Vec<_> = {
             let cache = self.opaque_upload_cache.lock().expect("upload cache");
-            ids.iter()
-                .copied()
-                .filter(|id| !cache.history_wrappers.pairs.contains_key(&(mailbox, *id)))
-                .collect()
+            cache.history_wrappers.missing(mailbox, ids)
         };
         if missing.is_empty() {
             return;

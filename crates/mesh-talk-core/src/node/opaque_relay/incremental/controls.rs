@@ -1102,7 +1102,7 @@ mod tests {
                 node.file_consent_offers(&sender.public()).unwrap(),
                 vec![(file, offer.id)]
             );
-            // Leave the wrapper FIFO cold. Only the previous confirmation
+            // Leave the wrapper cache cold. Only the previous confirmation
             // can nominate this wrapper, even after its mapping is evicted.
             let (work_stamp, source) = node
                 .consent_control_source(&sender.public())

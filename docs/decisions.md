@@ -1094,6 +1094,14 @@ the front. A pending prefix cannot authorize a send or renew a confirmation.
 An observed history publication can certify an empty
 round, so its context still covers identity discovery.
 
+## Disperse history wrapper replacements by page
+
+An ordered sweep one page larger than the authenticated mapping cache
+can evict the next page on every admission. Replace consecutive slots in
+groups of one lookup page and alternate halves of the existing allocation.
+No cached mapping authorizes an upload or proves custody. See the
+[read budget](performance-requirements.md).
+
 ## Preserve confirmed mailbox keys across overflow
 
 Retire one dispersed group of 128 keys when the open profile reaches

@@ -2228,10 +2228,18 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    when rebinding the cached full page. Reversed and scattered pages may add
    at most two pager misses over that order's indexed baseline.
    For exact target lookups, verify live membership before consulting
-   the existing authenticated wrapper FIFO. A repeated selected target
+   the existing authenticated wrapper cache. A repeated selected target
    needs zero additional hint opens in
    `completion_does_not_promote_new_append_or_cancelled_final_probe`.
    Measure disordered pages separately. They still require exact seeks.
+   In `history_wrapper_replay_avoids_cyclic_page_misses_after_overflow`,
+   replay 768, 769, 792 and 1,536 ordered 16-ID pages four times after
+   filling the cache. Allow at most 0, 4, 96 and 1,300 pages respectively
+   with any missing mapping per replay. Count lookup candidates separately
+   from SQL statements and physical reads. Keep 12,288 mappings and slots,
+   one replacement counter and constant work per eviction. No new startup
+   or idle work. Check duplicate observations, counter wrap and envelope
+   changes in `history_wrapper_cache_is_mailbox_scoped_and_duplicate_observations_are_bounded`.
    For runtime session progress, keep at most 128 confirmed comparisons per
    open receive cache. After cleanup and the first exact confirmation, a
    repeat within the same source and TEMP progress generations adds zero
