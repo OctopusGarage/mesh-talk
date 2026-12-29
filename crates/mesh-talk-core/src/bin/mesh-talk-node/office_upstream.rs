@@ -391,7 +391,14 @@ impl Remote {
         let payload = hex::encode(Sha256::digest(packet.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
         body["packet"] = json!(packet);
-        self.http.post("presence-bridge", &body).await
+        match self
+            .account_socket
+            .negotiated("presence-bridge", &body)
+            .await?
+        {
+            Some(reply) => Ok(reply),
+            None => self.http.post("presence-bridge", &body).await,
+        }
     }
 }
 

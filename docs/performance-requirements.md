@@ -1625,8 +1625,8 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
-Charge an authenticated empty read for its single durable challenge attempt
-on the JS office. Keep at most 128 unspent proofs per active account and
+Charge each HTTPS challenge attempt durably on the JS office. Keep at most
+128 unspent proofs per active account and
 256 device counters in SQLite. Reuse an existing device row across UTC
 minutes and reclaim stale rows on admission of a new device. Expire proofs
 on demand. The steady-state read itself must write zero rows when there is
@@ -1637,14 +1637,32 @@ same run on a fresh scoped bridge measured 21 writes including the initial
 device index entry. Production billing, fan-out and reconnect traffic need
 separate observation.
 
+On an authenticated socket, reserve at most four attempts per device in
+one durable update. All transports spend from that allowance. Retain at
+most three unused attempts per device in the current writer and discard
+them when its window or authority ends. The socket reservation regression
+measures five logical updates for twenty consumed challenges and checks
+that eviction cannot restore spent capacity.
+
 Count HTTP requests through the entire challenge and response, including
 identity verification. After the initial subscription, the negotiated
 foreground fixture completes directory, presence, read and deposit work
 with zero extra HTTP requests on an idle matching socket. An ordinary
 authenticated operation still uses two request frames including the challenge.
-Share the existing single in-flight slot and its deadline. Verify the
-inventory and broadcast paths independently of the phone. No additional
+Allow one complementary presence or availability frame to wait for the
+existing in-flight slot under its own deadline. Drop it on cancellation
+or session replacement. Check negotiated mailbox presence, inventory and
+broadcast paths independently of the phone. No additional
 connection, repeating task or persistent session cache is needed.
+
+For a participating viewer, reuse the current signed directory page only
+for accounts covered beyond the next foreground renewal. In six steady
+seven-second turns with five mutually visible phones and three LAN offices,
+the isolated Worker avoided 120 individual account lookups and all 62
+extra phone HTTP requests. Verify 20 observations on every turn and check
+missing, expired and revoked records separately. Allow at most one lookup
+per uncovered authorized interest, with four in flight. Measure
+startup, recovery, message volume and production duration separately.
 
 On a [storage outage](network/post-office-federation.md#foreground-phone-notifications),
 reuse the existing listener or delivery deadline. Retain at most sixteen

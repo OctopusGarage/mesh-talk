@@ -22,7 +22,7 @@ import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
-import { DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
+import { Availability, DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
 import { checks } from "./node-office-verifier.mjs";
@@ -331,6 +331,46 @@ test("capacity rejections cost attempts and stale rate slots are reclaimed on de
   assert.equal(sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n, 0);
 });
 
+test("socket challenge reservations bound durable writes and never refund attempts on eviction", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const { sql } = storage;
+  sql.exec(
+    "CREATE TABLE challenge(nonce TEXT); CREATE TABLE rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER);",
+  );
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const changes = () => sql.exec("SELECT total_changes() AS n").one().n;
+  const now = 1_800_000_000_000;
+  let writer = new AccountChallenges(sql, checks);
+  function take(socket = true, time = now) {
+    const nonce = writer.issue(scope, time, socket);
+    assert.ok(nonce);
+    assert.equal(writer.consume({ ...scope, nonce }, time), 200);
+    assert.equal(writer.consume({ ...scope, nonce }, time), 403);
+  }
+  const start = changes();
+  for (let i = 0; i < 20; i++) take();
+  assert.equal(changes() - start, 5);
+  take();
+  take(false);
+  assert.equal(changes() - start, 6);
+  writer = new AccountChallenges(sql, checks);
+  // The two unused attempts from the previous writer are already charged.
+  for (let i = 24; i < 60; i++) take(i % 2 === 0);
+  assert.equal(writer.issue(scope, now, true), undefined);
+  assert.equal(writer.issue(scope, now), undefined);
+  const next = now + checks.challengeWindowMs;
+  for (let i = 0; i < 60; i++) take(true, next);
+  assert.equal(writer.issue(scope, next), undefined);
+  for (let i = 0; i < 16; i++)
+    assert.ok(writer.issue(scope, next + checks.challengeWindowMs, true));
+  for (let i = 16; i < 60; i++)
+    assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
+  writer.invalidate();
+  assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
+});
+
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
   const { checkOffice } = await import("../../packages/web-protocol/office-request.js");
   const issuer = await crypto.subtle.generateKey("Ed25519", true, [
@@ -426,6 +466,102 @@ test("a socket challenge must stay in scope and prove the pinned key on every re
   assert.deepEqual(await read(), { items: [], more: false });
   await assert.rejects(read(), /identity changed/);
   assert.deepEqual(calls, ["challenge", "read", "challenge"]);
+});
+
+test("paired phone renewals share one negotiated socket and cancel before dispatch", async (t) => {
+  const { attachOfficeSession, mailRequest } =
+    await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { key, url: "https://office.test" };
+  const scope = {
+    account: "ab".repeat(32),
+    device: key,
+    mailbox: "4d544633" + "cd".repeat(28),
+  };
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  const frames = [],
+    sent = Array.from({ length: 5 }, () => Promise.withResolvers());
+  const http = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected fallback");
+  });
+  const receive = attachOfficeSession(
+    route,
+    { ...scope, socketProof: 1 },
+    {
+      readyState: 1,
+      send(data) {
+        frames.push(JSON.parse(data));
+        sent[frames.length - 1].resolve();
+      },
+    },
+    lifetime.signal,
+    () => lifetime.abort(),
+  );
+  const renew = (action, signal = AbortSignal.timeout(3000), beforeRequest) =>
+    mailRequest(
+      { ...route, signal, availabilityOnly: action === "directory", beforeRequest },
+      { signing },
+      scope.account,
+      scope.mailbox,
+      action,
+      "{}",
+    );
+  async function reply(frame) {
+    const { id, action, body } = frame;
+    const value = {};
+    if (action === "challenge") {
+      const sig = await crypto.subtle.sign(
+        "Ed25519",
+        signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + body.client),
+      );
+      Object.assign(value, {
+        signature: hex(new Uint8Array(sig)),
+        nonce: "de".repeat(32),
+        directory: 1,
+        phoneSocket: 1,
+        accountAccess: true,
+        availability: 1,
+      });
+    }
+    receive(JSON.stringify({ id, status: 200, value }));
+  }
+  const started = Promise.withResolvers();
+  const first = renew("presence");
+  await sent[0].promise;
+  const pair = Promise.all([first, renew("directory", undefined, started.resolve)]);
+  await started.promise;
+  assert.equal(frames.length, 1);
+  for (let i = 0; i < 4; i++) {
+    await Promise.race([sent[i].promise, pair]);
+    assert.equal(frames.length, i + 1);
+    await reply(frames[i]);
+  }
+  await pair;
+  assert.deepEqual(frames.map((f) => f.action).sort(), [
+    "challenge",
+    "challenge",
+    "directory",
+    "presence",
+  ]);
+  const held = renew("presence");
+  await sent[4].promise;
+  const controller = new AbortController();
+  const waiting = Promise.withResolvers();
+  const queued = renew("directory", controller.signal, waiting.resolve);
+  await waiting.promise;
+  controller.abort();
+  await assert.rejects(queued, { name: "AbortError" });
+  assert.ok(!lifetime.signal.aborted);
+  const last = Promise.withResolvers();
+  const stale = renew("directory", undefined, last.resolve);
+  await last.promise;
+  lifetime.abort();
+  await Promise.all([held, stale].map((p) => assert.rejects(p, /Cannot verify HTTPS/)));
+  assert.equal(frames.length, 5);
+  assert.equal(http.mock.callCount(), 0);
 });
 
 test("phone socket capability preserves HTTPS fallback and the caller deadline", async (t) => {
@@ -2211,6 +2347,14 @@ test("custody survives process replacement, retries and account revocation", asy
         assert.ok(page.items.some((item) => item.event === wire));
         await socketRequest("read", read, 403);
         await socketRequest("read", await proofFor(unknown, "read", 0), 403);
+        const leaseScope = await proofFor(secondBox, "presence-bridge", "{}");
+        const offered = await socketRequest("challenge", {
+          account: owner, device: leaseScope.device, mailbox: secondBox, client: "ef".repeat(32),
+        }, 200);
+        assert.equal(offered.bridgePresence, 1);
+        await socketRequest("presence-bridge", leaseScope, 200);
+        await socketRequest("presence-bridge", leaseScope, 403);
+        await socketRequest("presence-bridge", await proofFor(unknown, "presence-bridge", "{}"), 403);
         const closed = once(inventory, "close", {
           signal: AbortSignal.timeout(5000),
         });
@@ -4565,6 +4709,95 @@ test("directory coverage requires a current pinned responder even for an empty a
   assert.deepEqual(read(), { coverage: "pending" });
   directory.clear();
   assert.equal(directory.accept("source", sent[0], []), false);
+});
+
+test("participant turns query only accounts missing fresh public evidence and fence late replies", async (t) => {
+  const now = 1_900_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const owner = "ff".repeat(32),
+    device = "ef".repeat(32);
+  const members = Array.from({ length: 5 }, (_, i) =>
+    (i + 1).toString().padStart(2, "0").repeat(32),
+  );
+  const calls = [];
+  const env = {
+    ACCOUNT_KEYS: [owner, ...members].join(","),
+    MAIL: {
+      getByName: (id) => ({
+        readAvailability: (account, viewer) => {
+          assert.equal(viewer, owner);
+          assert.equal(account, id);
+          calls.push(id);
+          return { signature: id };
+        },
+      }),
+    },
+  };
+  const office = new Availability({
+    participantReference: (_, key) => key,
+    reference: (_, key) => key,
+    lease: () => true,
+    participant: () => true,
+    grant: () => true,
+  });
+  let sequence = 0;
+  const renew = (federated, options) => {
+    calls.length = 0;
+    const data = {
+      lease: ["test", owner, device, 1, now + 120, "session", ++sequence, now + 15].join("\n"),
+      signature: "signature",
+      grants: members.slice(0, 4).map((key) => [key, "dps", "proof"]),
+      availability: 2,
+      preferAnnouncements: true,
+      ...options,
+    };
+    return office.exchange(env, { account: owner, device }, data, () => true, federated);
+  };
+  const announcement = (key, ttl = 12) => ({
+    announce: { account_cert: { account_ed25519_pub: [...bytes(key, 32)] } },
+    expires_at_secs: now + ttl,
+  });
+  const full = async () => ({
+    coverage: "federated",
+    peers: members.slice(0, 4).map((key) => announcement(key)),
+  });
+  const [status, result] = await renew(full);
+  assert.equal(status, 200);
+  assert.equal(result.peers.length, 4);
+  assert.deepEqual(result.proofs, []);
+  assert.deepEqual(calls, []);
+  await renew(async () => ({
+    coverage: "federated",
+    peers: [
+      announcement(members[0]),
+      announcement(members[1], 7),
+      announcement(members[2], 0),
+      announcement(members[3], 16),
+      announcement(members[4]),
+    ],
+  }));
+  assert.deepEqual(calls.sort(), members.slice(1, 4));
+  for (const carrier of [
+    async () => ({ coverage: "syncing" }),
+    async () => {
+      throw Error("offline");
+    },
+  ]) {
+    const [code, page] = await renew(carrier);
+    assert.equal(code, 200);
+    assert.equal(page.proofs.length, 4);
+    assert.deepEqual(calls.sort(), members.slice(0, 4));
+  }
+  await renew(full, { preferAnnouncements: undefined });
+  assert.equal(calls.length, 4);
+  await renew(full, { availability: 1 });
+  assert.equal(calls.length, 4);
+  const delayed = Promise.withResolvers();
+  const pending = renew(() => delayed.promise);
+  office.revoke(device);
+  delayed.resolve({ coverage: "unavailable" });
+  assert.deepEqual(await pending, [403, {}]);
+  assert.deepEqual(calls, []);
 });
 
 test("public announcements merge by device, expire at origin and survive loss of one source", (t) => {

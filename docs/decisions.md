@@ -13,6 +13,17 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Reuse verified directory observations during phone renewal
+
+A participating phone can accept a current, signed public observation for
+an account it follows. Use the [event-fed directory](network/post-office-federation.md#authorized-foreground-availability)
+first for those viewers. Query individual account owners for gaps. Keep
+the original observation lifetime and reciprocal proof checks. Pair the
+two foreground operations on the existing socket, and let account bridges
+negotiate mailbox presence on their inventory connection. Reserve a small
+number of challenge attempts before use so losing volatile state cannot
+restore spent quota.
+
 ## Separate office identity from mailbox availability
 
 Keep the attempt budget across JS office restarts and spend one-use proofs

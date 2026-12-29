@@ -1332,7 +1332,16 @@ expired entries on the next read or publication. A device revocation
 invalidates that publisher independently of its siblings.
 
 The current pilot sends up to 64 interests with the active chat and visible
-rows first. For reciprocal phone proofs the Worker can contact at
+rows first. A version 2 viewer that verifies public announcements can sign
+`preferAnnouncements: true` in its availability packet. The JS office
+consults the existing directory populated by signed registration and
+federation changes. Skip a reciprocal lookup only for an exact account in
+the returned, verified public page whose original deadline extends beyond
+the next seven-second turn. No negative result is cached. Recheck viewer
+authority after the directory call and before returning. Missing, truncated
+or expiring observations and unavailable carriers still use the independent
+account lookup. Other viewers retain the parallel proof path. For reciprocal
+phone proofs the Worker can contact at
 most 64 admitted account owners per turn, four at a time. The native host
 bounds retained registrations to 64 per account and 4,096 per process.
 Existing bridge introductions remain available for native desktops. Verify
@@ -1535,16 +1544,16 @@ checkpoint a pending receipt with its originating office before upload.
 
 Office endpoints use `mt-mail-v2`. The bridge subscribes to `/v1/wake`
 without a browser Origin and reuses the connection only for its exact
-remote mailbox. An account bridge on the control mailbox can issue only
-`presence-bridge` with the exact signed `{"discover":true}` packet.
+remote mailbox. An account bridge looks up inventory with the exact signed
+`{"discover":true}` packet on the control mailbox.
 Each lookup consumes a new nonce. HTTPS and WSS return the same signed
 revocation notices. Inventory hints grant no read or deposit access.
 Account-mode reads and deposits use the authenticated inventory socket
 with separate mailbox proofs. HTTPS handles recovery, local watches and
-bridge presence exchange.
+presence exchange without a negotiated connection.
 The desktop gateway still uses receive-only `mt-wake-v1` for its UI
 invalidation notifications. The reverse proxy forwards the subprotocol for
-the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
+the endpoint it fronts. First contact uses HTTPS for identity and a fresh nonce. Each
 nonce is valid for the issuing account, device and mailbox for at most 30 seconds.
 Both public hosts allow 16 outstanding proofs per exact scope and 128 per
 account. Each account admits 256 distinct devices per UTC minute and charges
@@ -1554,8 +1563,14 @@ the proof slot without refunding an attempt. A different scope cannot spend
 the proof. The native process also bounds aggregate state across accounts
 at 256 live proofs and 4,096 rate entries. Expired entries are reclaimed on
 demand without a background sweep. Native counters are process-local while
-Worker counters live in the account object's SQLite store. The Worker and
-self-hosted JS service keep the outstanding nonces only in the active writer.
+Worker counters live in the account object's SQLite store. The JS office
+may charge up to four attempts at once for an authenticated socket. All
+transports share the same remaining device allowance in the active writer.
+Unused reservations are discarded on eviction or invalidation, with at most
+three attempts lost per affected device each time. A reservation grants no
+operation or reusable nonce. The next minute starts with a fresh allowance.
+The Worker and self-hosted JS service keep outstanding nonces only in
+the active writer.
 Recheck the current grant and consume a matching nonce synchronously in the
 custody turn. Revocation or a change to the effective forwarding audience
 invalidates the affected proofs. An interrupted exchange can require a fresh
@@ -1587,8 +1602,12 @@ and signed custody checks. Hints and heartbeats can interleave with replies.
 With `phoneSocket: 1` in the challenge, a public office also accepts signed
 `directory` and `presence` operations on an idle phone socket for that exact
 account, device and subscribed mailbox. A bridge has no such access. Use
-HTTPS when the socket is unavailable, busy or outside scope. Preserve the
-caller deadline and never resend an in-flight request on a lost reply.
+HTTPS when the socket is unavailable, busy or outside scope. On a negotiated
+connection a signed presence renewal and its companion availability query
+for the same mailbox may wait one frame for each other. Release that slot
+on reply or cancellation. Recheck the current session and caller guard
+before dispatch. Preserve the caller deadline and never resend an in-flight
+request on a lost reply.
 
 When the subscription challenge advertises `socketProof: 1`, the session
 can carry a `challenge` frame with the same account, device, mailbox and
@@ -1606,6 +1625,13 @@ partition. A negotiated `directory-v3` inventory session can transfer signed
 broadcast pages through `presence-bridge` on its control mailbox. Recheck
 the pinned publisher, account and current grant for every exchange. A stale
 signature, rejected scope or lost frame ends the attempt.
+
+An inventory challenge advertising `bridgePresence: 1` also allows signed
+`presence-bridge` reads and lease results on active account mailboxes.
+The bridge learns this capability separately on each connection. A missing
+advertisement permits HTTPS before submitting the protected request. The
+office checks the current bridge role, exact mailbox, live route and fresh
+proof. A network transit socket has no access to these leases.
 
 When the challenge advertises `live: 1`, the shared client adapter can use
 `liveRequest` on a phone socket. Both devices must already share an authorized

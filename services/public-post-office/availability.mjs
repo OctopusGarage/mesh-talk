@@ -1,6 +1,27 @@
-// One ephemeral publisher set per admitted account. The only cross-account
-// operation returns a single live proof specifically authorized for the viewer.
+import { hex } from "../../packages/web-protocol/envelope.js";
+
 const seconds = () => BigInt(Math.floor(Date.now() / 1000));
+const renewalSeconds = 7;
+
+// A directory hit covers only the current viewer and turn. Never suppress a
+// lookup based on overall coverage, a missing record, or an expiring device.
+// The carrier returns only verified rows which fit the actual response page.
+function publicAccounts(page) {
+  const covered = new Set();
+  if (page?.coverage === "federated") {
+    const now = Number(seconds());
+    for (const peer of page.peers ?? []) {
+      const key = peer.announce?.account_cert?.account_ed25519_pub;
+      if (key?.length === 32 && Number.isSafeInteger(peer.expires_at_secs) &&
+          peer.expires_at_secs > now + renewalSeconds && peer.expires_at_secs <= now + 15)
+        covered.add(hex(Uint8Array.from(key)));
+    }
+  }
+  return covered;
+}
+
+// One ephemeral publisher set per admitted account. Reciprocal proofs always
+// come from the current publisher, independently of the public directory.
 export class Availability {
   #devices = new Map();
   #routing;
@@ -151,13 +172,35 @@ export class Availability {
     const proofs = [];
     const active = () =>
       this.#devices.get(device) === current && expires > seconds() && allowed();
-    const pending = grants.filter(([, rights]) => rights.includes("s"));
+    const result = { proofs };
+    const preferPublic = participant && data.preferAnnouncements === true;
+    const directory = async () => {
+      try {
+        const page = await federated({ lease, signature, grants });
+        result.coverage = page?.coverage ?? "unavailable";
+        if (page?.peers) result.peers = page.peers;
+        if (preferPublic) return publicAccounts(page);
+      } catch {
+        result.coverage = "unavailable";
+      }
+    };
+    // Older viewers may depend on receiving reciprocal proofs even when
+    // there is an announcement. Keep their parallel, independent requests.
+    const lookups = [];
+    let covered;
+    if (participant && grants.length && federated && active()) {
+      if (preferPublic) covered = await directory();
+      else lookups.push(directory());
+    }
+    const pending = [];
+    for (const [tag, rights] of grants) {
+      const peer = routes.get(tag);
+      if (peer && rights.includes("s") && !covered?.has(peer)) pending.push(peer);
+    }
     // Limit concurrent calls separately from the total authorized interest set.
     const run = async () => {
       while (pending.length && active()) {
-        const [tag] = pending.pop();
-        const peer = routes.get(tag);
-        if (!peer) continue;
+        const peer = pending.pop();
         try {
           const proof = await env.MAIL.getByName(peer).readAvailability(
             peer,
@@ -169,22 +212,8 @@ export class Availability {
         }
       }
     };
-    const result = { proofs };
-    const lookups = Array.from({ length: Math.min(pending.length, 4) }, run);
-    if (participant && grants.length && active() && federated) {
-      lookups.push(
-        federated({ lease, signature, grants })
-          .then((page) => {
-            // Transport coverage is independent of the number of published
-            // peers. Only a live, verified announcement can establish presence.
-            result.coverage = page?.coverage ?? "unavailable";
-            if (page?.peers) result.peers = page.peers;
-          })
-          .catch(() => {
-            result.coverage = "unavailable";
-          }),
-      );
-    }
+    const workers = Math.min(pending.length, 4);
+    for (let i = 0; i < workers; i++) lookups.push(run());
     await Promise.all(lookups);
     return active() ? [200, result] : [403, {}];
   }

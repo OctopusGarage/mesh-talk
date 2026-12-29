@@ -62,11 +62,10 @@ export function attachOfficeSession(
     permit?.signal?.removeEventListener("abort", clearPermit);
     permit = undefined;
   }
-  const send = (route, action, body, listen, deadline = route.signal) => {
+  const send = (route, action, body, listen, deadline = route.signal, operation = action) => {
     const phone = phoneMetadata(action);
     const challenge = action === "challenge" && proof.socketProof === 1;
     if (
-      pending ||
       signal.aborted ||
       socket.readyState !== 1 ||
       (route.signal && !phone && !challenge) ||
@@ -81,6 +80,36 @@ export function attachOfficeSession(
     )
       return;
     deadline?.throwIfAborted();
+    // Foreground renewal starts a presence and an availability request
+    // together. Allow just their complementary frame to wait for this reply.
+    // Never queue chat, live signaling, writes, or a second renewal turn.
+    const renewal = proof.socketProof === 1 && deadline &&
+      (operation === "presence" || (operation === "directory" && route.availabilityOnly));
+    if (pending) {
+      const current = pending;
+      if (!renewal || !current.renewal || current.renewal === operation ||
+          current.mailbox !== body.mailbox || current.waiter) return;
+      return new Promise((resolve, reject) => {
+        const cancel = () => {
+          current.waiter = undefined;
+          reject(deadline.reason);
+        };
+        deadline.addEventListener("abort", cancel, { once: true });
+        current.waiter = (error) => {
+          deadline.removeEventListener("abort", cancel);
+          if (error) return reject(error);
+          try {
+            const url = requestRoute(route);
+            const next = sessions.get(office.key) === session &&
+              send(route, action, body, listen, deadline, operation);
+            if (!next) throw new ConnectionProblem(url.origin);
+            resolve(next);
+          } catch (cause) {
+            reject(cause);
+          }
+        };
+      });
+    }
     const id = ++sequence;
     const frame = JSON.stringify({ id, action, body });
     if (utf8(frame).length > 128 * 1024) return;
@@ -93,7 +122,8 @@ export function attachOfficeSession(
       const timer = setTimeout(fail, 15000);
       deadline?.addEventListener("abort", fail, { once: true });
       pending = {
-        id, listen, resolve, reject,
+        id, listen, resolve, reject, mailbox: body.mailbox,
+        renewal: renewal && operation,
         finish() {
           clearTimeout(timer);
           deadline?.removeEventListener("abort", fail);
@@ -131,8 +161,10 @@ export function attachOfficeSession(
       pushed.clear();
       if (sessions.get(office.key) === session) sessions.delete(office.key);
       if (pending) {
+        const error = new ConnectionProblem(new URL(office.url).origin);
         pending.finish();
-        pending.reject(new ConnectionProblem(new URL(office.url).origin));
+        pending.reject(error);
+        pending.waiter?.(error);
         pending = undefined;
       }
     },
@@ -200,9 +232,11 @@ export function attachOfficeSession(
         permit.signal?.addEventListener("abort", clearPermit, { once: true });
         expiry = setTimeout(clearPermit, permit.expires - Date.now());
       }
-      pending.finish();
-      pending.resolve(reply);
+      const completed = pending;
       pending = undefined;
+      completed.finish();
+      completed.resolve(reply);
+      completed.waiter?.();
     } catch {
       fail();
     }
@@ -283,7 +317,7 @@ async function socketChallenge(office, context, action) {
       action === "deposit" || action === "presence-bridge")) return;
   requestRoute(office);
   const client = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const pending = session.send(office, "challenge", { ...context, client });
+  const pending = session.send(office, "challenge", { ...context, client }, undefined, office.signal, action);
   if (!pending) return;
   // Only an unsent frame can fall back to HTTPS. A rejected or lost reply
   // ends the exchange without submitting the protected operation.

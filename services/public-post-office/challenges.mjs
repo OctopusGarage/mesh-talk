@@ -6,6 +6,8 @@ export class AccountChallenges {
   #pending = new Map();
   #issued = new Set();
   #coldUntil;
+  #window;
+  #reserved = new Map();
 
   constructor(sql, checks) {
     this.sql = sql;
@@ -16,9 +18,22 @@ export class AccountChallenges {
     sql.exec("DELETE FROM challenge");
   }
 
-  issue({ device, mailbox }, now) {
+  // Charge before use. A live socket can reserve its next few attempts in
+  // one write. The durable value is an upper bound even if the writer is
+  // evicted between frames. HTTP and all sockets share the same device slot.
+  #charge(device, now, socket) {
     const { sql, checks } = this;
     const window = Math.floor(now / checks.challengeWindowMs);
+    if (window !== this.#window) {
+      this.#reserved.clear();
+      this.#window = window;
+    }
+    const remaining = this.#reserved.get(device);
+    if (remaining) {
+      if (remaining === 1) this.#reserved.delete(device);
+      else this.#reserved.set(device, remaining - 1);
+      return true;
+    }
     const prior = sql.exec("SELECT window,attempts FROM rate WHERE device=?", device)
       .toArray()[0];
     // Reuse a device's row across minute boundaries. Only a new device needs
@@ -29,18 +44,32 @@ export class AccountChallenges {
       devices = sql.exec("SELECT COUNT(*) AS n FROM rate").one().n;
     }
     const attempts = checks.challengeAttempt(devices, prior?.window === window ? prior.attempts : 0);
-    if (attempts == null) return;
+    if (attempts == null) return false;
+    let charged = attempts;
+    if (socket) {
+      for (let extra = 0; extra < 3; extra++) {
+        const next = checks.challengeAttempt(devices, charged);
+        if (next == null) break;
+        charged = next;
+      }
+    }
     sql.exec(
       "INSERT INTO rate(device,window,attempts) VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET attempts=excluded.attempts,window=excluded.window",
-      device, window, attempts,
+      device, window, charged,
     );
+    if (charged > attempts) this.#reserved.set(device, charged - attempts);
+    return true;
+  }
+
+  issue({ device, mailbox }, now, socket = false) {
+    if (!this.#charge(device, now, socket)) return;
     // Capacity failures still cost an attempt. No timer or storage sweep.
     let scoped = 0;
     for (const [key, entry] of this.#pending) {
       if (entry.expires <= now) this.#pending.delete(key);
       else if (entry.device === device && entry.mailbox === mailbox) scoped++;
     }
-    const lifetime = checks.challengeLifetimeMs(this.#pending.size, scoped);
+    const lifetime = this.checks.challengeLifetimeMs(this.#pending.size, scoped);
     if (lifetime == null) return;
     const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
     this.#pending.set(nonce, { device, mailbox, expires: now + lifetime });
@@ -67,5 +96,7 @@ export class AccountChallenges {
   invalidate(matches = () => true) {
     for (const [key, entry] of this.#pending)
       if (matches(entry)) this.#pending.delete(key);
+    for (const device of this.#reserved.keys())
+      if (matches({ device })) this.#reserved.delete(device);
   }
 }

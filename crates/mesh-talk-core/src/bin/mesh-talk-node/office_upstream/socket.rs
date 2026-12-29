@@ -17,6 +17,7 @@ pub(super) struct MailSocket {
     next_id: u64,
     changed: bool,
     presence: bool,
+    bridge_presence: bool,
     active: bool,
 }
 
@@ -115,6 +116,7 @@ impl MailSocket {
             next_id: 1,
             changed: false,
             presence: false,
+            bridge_presence: false,
             active: false,
         }
     }
@@ -145,16 +147,27 @@ impl MailSocket {
         body: &Value,
         inventory_notice: InventoryNotice<'_>,
     ) -> RequestResult {
+        // A new connection starts without the mailbox extension. Control
+        // discovery and broadcasts have their own existing negotiation.
+        if action == "presence-bridge"
+            && !self.bridge_presence
+            && body["mailbox"] != hex::encode(super::account::CONTROL)
+        {
+            return Ok(None);
+        }
         let id = self.next_id;
         let frame = json!({"id":id,"action":action,"body":body}).to_string();
         if frame.len() > MAX_REQUEST {
             return Ok(None);
         }
         self.next_id += 1;
-        timeout(IO_TIMEOUT, self.exchange(id, frame, inventory_notice))
+        let reply = timeout(IO_TIMEOUT, self.exchange(id, frame, inventory_notice))
             .await
-            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
-            .map(Some)
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+        if action == "challenge" {
+            self.bridge_presence = reply.status == 200 && reply.value["bridgePresence"] == 1;
+        }
+        Ok(Some(reply))
     }
 
     async fn exchange(
@@ -201,6 +214,58 @@ impl MailSocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mailbox_presence_waits_for_this_connections_challenge() {
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::protocol::Role};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connect = TcpStream::connect(listener.local_addr().unwrap());
+        let (client, server) = tokio::join!(connect, listener.accept());
+        let mut socket = MailSocket::new(
+            Socket::from_raw_socket(MaybeTlsStream::Plain(client.unwrap()), Role::Client, None)
+                .await,
+        );
+        let mut peer =
+            WebSocketStream::from_raw_socket(server.unwrap().0, Role::Server, None).await;
+        let body = json!({"mailbox": "4d544633".to_owned() + &"cd".repeat(28), "packet":"{}"});
+        let client = async {
+            for supported in [false, true, false] {
+                assert!(
+                    socket
+                        .request("challenge", &body, None)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                let reply = socket
+                    .request("presence-bridge", &body, None)
+                    .await
+                    .unwrap();
+                assert_eq!(reply.is_some(), supported);
+            }
+        };
+        let server = async {
+            for (action, value) in [
+                ("challenge", json!({})),
+                ("challenge", json!({"bridgePresence":1})),
+                ("presence-bridge", json!({})),
+                ("challenge", json!({})),
+            ] {
+                let message = peer.next().await.unwrap().unwrap();
+                let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!(frame["action"], action);
+                let reply = json!({"id":frame["id"],"status":200,"value":value});
+                peer.send(Message::Text(reply.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+        };
+        timeout(IO_TIMEOUT, async { tokio::join!(client, server) })
+            .await
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn account_requests_retire_with_their_socket_generation() {

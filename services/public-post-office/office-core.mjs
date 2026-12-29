@@ -491,6 +491,9 @@ export function accountClass(Base, checks) {
           (body.packet === '{"discover":true}' ||
             (tags.includes("directory-v3") && typeof body.packet === "string" &&
               JSON.parse(body.packet)?.broadcast === 1));
+        const bridgePresence = inventory && action === "presence-bridge" &&
+          mailboxId(body?.mailbox) && body.mailbox !== control &&
+          body.account !== transitNetwork(this.config)?.id;
         const mail =
           ["read", "deposit"].includes(action) &&
           (inventory
@@ -502,6 +505,7 @@ export function accountClass(Base, checks) {
           !(
             challenge ||
             lookup ||
+            bridgePresence ||
             mail ||
             (checks.phoneSocketAction(action) &&
               tags.includes("phone") &&
@@ -516,7 +520,7 @@ export function accountClass(Base, checks) {
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
-        let [status, value] = await this.handle(action, body, inventory);
+        let [status, value] = await this.handle(action, body, inventory ? "inventory" : "mail");
         if (challenge && status === 200)
           value.signature = await officeSignature(this.config, body.client);
         if (action === "live" && status === 202)
@@ -793,7 +797,7 @@ export function accountClass(Base, checks) {
       }
       this.sql.exec("DELETE FROM transit_wake WHERE ticket=?",wake.ticket);
     }
-    async handle(action, b, inventorySocket = false, requestOrigin = null, forwarded = null, delivery = null) {
+    async handle(action, b, socket = null, requestOrigin = null, forwarded = null, delivery = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       const network = transitNetwork(this.config);
@@ -993,19 +997,20 @@ export function accountClass(Base, checks) {
       // Check authority after crypto and again in the storage transaction.
       const allowed = () =>
         recipient ? permitted && this.accountAccess(recipient) && this.writer(recipient) === "AccountPhone"
-          : inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
+          : socket === "inventory" ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
       let registration;
       if (action === "challenge") {
         const writer = this.writer(b);
-        const nonce = this.challenges.issue(b, now);
+        const nonce = this.challenges.issue(b, now, socket === "inventory" || socket === "mail");
         if (!nonce) return [429, {}];
         return [
           200,
           {
             nonce,
             socketProof: 1,
+            ...(socket === "inventory" && !member ? { bridgePresence: 1 } : {}),
             directory: 1,
             ...(permitted && accountAccess() && writer === "AccountPhone" &&
               directAccounts(this.config).includes(b.account) ? { direct: 1 } : {}),
@@ -1053,6 +1058,10 @@ export function accountClass(Base, checks) {
         try {
           packet = JSON.parse(b.packet);
           if (!packet || typeof packet !== "object") return [400, {}];
+          if (socket === "inventory" && action === "presence-bridge" && b.mailbox !== control &&
+              b.packet !== "{}" && !(Object.keys(packet).length === 2 &&
+                typeof packet.lease === "string" && packet.result && typeof packet.result === "object"))
+            return [400, {}];
           if (action === "presence") {
             const lease = JSON.parse(packet.lease);
             if (
@@ -1184,7 +1193,8 @@ export function accountClass(Base, checks) {
             (!accountAccess() || writer !== "AccountPhone" || explicit())) return [403, {}];
         const publish = subscribed && writer === "AccountPhone" && !explicit();
         if (
-          (action === "read" || action === "deposit") &&
+          (action === "read" || action === "deposit" ||
+            (socket === "inventory" && action === "presence-bridge" && b.mailbox !== control)) &&
           writer === "AccountBridge" && !forwarded && !delivery &&
           !sql.exec(
             "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",

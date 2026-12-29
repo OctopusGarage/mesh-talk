@@ -668,6 +668,14 @@ seconds while file metadata rounds elapsed time, so a timer observation cannot
 predict the saved duration. Verify restoration after a failed send too.
 See [voice input](../frontend/e2e/voice-message.spec.ts).
 
+Exercise related operations together when claiming that a live socket
+eliminates polling overhead. Sequential requests can hide contention for
+the same slot. Count fallback calls as well as frames, cancel the waiting
+caller and retire the connection before a late reply. The
+[office custody tests](../services/public-post-office/custody.test.mjs)
+cover paired renewals. For directory fan-out, compare the identities
+observed on a complete page with a partial page and expired evidence.
+
 For bridge cursor handoff, stop the subscription, local polls and retry
 chains together. Wait for the admitted storage and network work to retire
 before reporting that the replacement may start. Guard cursor publication

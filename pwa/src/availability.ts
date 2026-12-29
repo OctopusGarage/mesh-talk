@@ -183,6 +183,9 @@ export async function availabilityTurn(
   );
   const packet = JSON.stringify({
     availability: participant ? 2 : 1,
+    // This viewer verifies signed public announcements as well as proofs.
+    // Older offices ignore the preference and still return both.
+    preferAnnouncements: participant || undefined,
     lease,
     signature,
     grants,

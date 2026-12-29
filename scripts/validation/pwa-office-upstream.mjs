@@ -718,11 +718,23 @@ fixture: try {
           403,
         );
         const before = endpoint.broadcastDownloads;
+        let mailboxPresence = false;
+        if (!transit) {
+          endpoint.trackSocketReply = (frame) => {
+            if (frame.action === "presence-bridge" && frame.mailbox === mailbox &&
+                frame.device === third.key && frame.status === 200)
+              mailboxPresence = true;
+          };
+        }
         await roaming.renew({ watchTag: tag });
         await awaitValue(
           () => endpoint.broadcastDownloads >= before + 2,
           "Public registration pushed to both LANs",
         );
+        if (!transit) {
+          await awaitValue(() => mailboxPresence, "Mailbox presence over the account inventory socket");
+          endpoint.trackSocketReply = undefined;
+        }
         for (const post of [localPost, secondPost]) {
           const remote = await awaitValue(
             async () =>
