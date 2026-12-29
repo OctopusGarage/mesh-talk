@@ -1179,18 +1179,20 @@ impl Node {
                 || self.legacy_group_leave_ready(&source.device))
     }
 
+    fn current_remote_operation_kinds(&self, device: &PublicIdentity) -> u16 {
+        self.group_operation_versions
+            .lock()
+            .expect("operation versions mutex")
+            .get(&device.user_id())
+            .map_or(0, |support| {
+                support.current_kinds(device, std::time::Instant::now())
+            })
+    }
+
     pub(in crate::node) fn legacy_group_leave_ready(&self, device: &PublicIdentity) -> bool {
         device == &self.identity.public()
-            || self
-                .group_operation_versions
-                .lock()
-                .expect("operation versions mutex")
-                .get(&device.user_id())
-                .is_some_and(|support| {
-                    support.public == *device
-                        && support.kinds & legacy_wire::LEGACY_LEAVE_CAPABILITY != 0
-                        && support.observed_at.elapsed() < std::time::Duration::from_secs(60)
-                })
+            || self.current_remote_operation_kinds(device) & legacy_wire::LEGACY_LEAVE_CAPABILITY
+                != 0
     }
 
     pub(in crate::node) fn account_group_operation_ready_for(
@@ -1199,15 +1201,6 @@ impl Node {
         kind: AccountGroupOperationKind,
     ) -> bool {
         device == &self.identity.public() && kind.supported_here()
-            || self
-                .group_operation_versions
-                .lock()
-                .expect("operation versions mutex")
-                .get(&device.user_id())
-                .is_some_and(|support| {
-                    support.public == *device
-                        && support.kinds & kind.capability_bit() != 0
-                        && support.observed_at.elapsed() < std::time::Duration::from_secs(60)
-                })
+            || self.current_remote_operation_kinds(device) & kind.capability_bit() != 0
     }
 }

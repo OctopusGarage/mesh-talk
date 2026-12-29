@@ -936,6 +936,7 @@
             "reference_member_send_finishes_cold_control_before_role_page_budget",
             "reference_member_sends_over_noise_without_public_membership_or_optional_history",
             "failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption",
+            "old_operation_source_never_receives_an_unsupported_send_body",
             "incoming_selected_source_request_overtakes_another_siblings_held_control_over_noise",
             "profile_recovery_requires_the_matching_retry_and_preserves_control_failure",
             "reverse_file_demand_waits_for_the_live_page_and_never_proves_readiness",
@@ -1030,6 +1031,10 @@
           {
             "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
             "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
+          },
+          {
+            "name": "Newly authenticated operation support for a selected executor rechecks withheld requests without polling. Unchanged renewals and deferred pages cannot replay that scheduling signal.",
+            "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
             "name": "Account-maintenance peer waits cannot block bounded local channel preparation or mandatory Directory publication; one parent owns local recovery, account maintenance and custody futures, independent wake subscriptions preserve local demand, and cancellation joins the complete lifetime. The existing serial three-second custody turn progresses during unrelated history/fallback waits; that custody turn adds no task or transport allowance. Selected public peer exchanges retain separately owned bounded children under the participant retirement barrier.",
@@ -1329,6 +1334,9 @@
             "routed_offline_member_does_not_starve_sibling_custody_report_after_history_recovers",
             "custody_report_progresses_while_unrelated_channel_recovery_is_held",
             "channel_custody_converges_while_directory_is_held",
+            "dm_control_closes_keep_custody_live_for_a_proven_group_peer",
+            "unsupported_control_domains_do_not_pause_legacy_draft_updates",
+            "unsupported_channel_custody_does_not_pause_v2_controls_or_legacy_drafts",
             "account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions",
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",
@@ -1348,6 +1356,10 @@
         "summary": "Share exact-event group-copy observations between certified sender-account devices without inventing external-member delivery.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Repeated DM control closes retain their own cooldown and upgrade hint. An exact sibling with authenticated GroupControl support still compares channel custody in the same Optional sweep. Unproven peers retain the legacy fallback.",
+            "reference": "docs/network-design-reference.md#person-presence-contract"
+          },
           {
             "name": "Immediate direct channel fanout uses RouteProgress within the existing peer deadline. A queued dial holds no TCP permits and background custody repair retains ordinary backpressure.",
             "reference": "docs/network-design-reference.md#session-reuse-contract"
@@ -1763,6 +1775,7 @@
             "node::account_sync::selection_tests::foreign_public_profile_documents_cross_certified_loopback_with_profile_consent",
             "node::account_sync::personal_replay_tests::",
             "node::lifecycle::personal_scope_tests::",
+            "old_operation_source_never_receives_an_unsupported_send_body",
             "node::delivery_runtime_tests::owned_read_failure_text_erasure_does_not_reconcile_unrelated_files",
             "late_group_clear_preserves_only_fresh_lifetime_ancestry",
             "known_role_digest_does_not_block_a_new_terminal_result_behind_repeated_role_headers",
@@ -1861,6 +1874,7 @@
             "node::account_sync_wire::",
             "account_sync_attachment_preparation_releases_commit_guards_and_rechecks_changes",
             "account_sync_attachment_selection_does_not_park_document_scheduler",
+            "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
             "indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names",
             "exact_file_page_seeks_past_unrelated_names_without_statistics",
             "account_history_failure_after_favorites_failure_retains_backoff",
@@ -1872,6 +1886,10 @@
         "summary": "Distinguish unavailable sibling file copies from transfer failures without starving ordinary history, documents or later available files.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "On an initial history request with no known digest, a certified sibling can receive mutually enabled preferences before archive selection. An invalidated archive cannot publish history completion or advance the cursor.",
+            "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
+          },
           {
             "name": "Sibling selection batches at most 32 indexed media IDs per statement. Validate locators before use and check regular files outside the connection, preserve ordered fallback for ambiguous results and reacquire presence on subsequent selections.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
@@ -4423,6 +4441,7 @@
             "unresolved_complete_receive_pages_preserve_tickets_but_partial_pages_rotate",
             "node::node::participant_storage_tests::public_account_history_rejects_incomplete_ready_selector_without_hanging",
             "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
+            "node::account_sync::selection_tests::fresh_preferences_survive_an_invalidated_history_export",
             "node::node::tests::auto_enrolls_certified_sibling_with_owner_signed_invitation",
             "node::account_sync::selection_tests::account_sync_pending_channel_requester_receives_no_archive_or_file_bytes",
             "node::node::tests::ready_history_",

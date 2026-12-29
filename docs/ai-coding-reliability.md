@@ -1066,6 +1066,13 @@ cover host-aborted sockets, retained page deadlines and rejection of malformed
 input. A local abort says nothing about optional protocol support. Keep
 authorization and terminal page validation in force across interruptions.
 
+Exercise capability recovery with a pending operation after its publisher has
+returned to idle. A status query can itself wake the publisher. In
+[`old_operation_source_never_receives_an_unsupported_send_body`](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
+hold the authenticated response through the first signed publication, then
+require the same request to appear in the next signed document with periodic
+repair and status polling disabled. Check that a plain renewal stays idle.
+
 When an owner streams retained history through a smaller transport envelope,
 handle permanently unrepresentable records separately from retryable storage
 errors. The mailbox-only DM recovery test starts with an oversized parent held only by its sender. It requires
@@ -1820,6 +1827,11 @@ cooldown must not bypass acknowledgement of a document page. The
 regression in [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 checks two interrupted negotiations, independent history recovery and a signed
 Draft import while the history cooldown is active.
+For an inferred downgrade that spans domains, repeat the same fault before
+and after an authenticated capability exchange. In
+[`dm_control_closes_keep_custody_live_for_a_proven_group_peer`](../crates/mesh-talk-core/src/node/account_documents/sync.rs),
+both runs must retain the DM cooldown. Only the proven group peer can
+compare channel custody on the same Optional sweep.
 
 Keep independent retry budgets with their failure owners. In the
 [federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs),
@@ -1836,6 +1848,12 @@ checks real admission contention, retained work and the unchanged history backof
 When only preferences can transfer on that lane, cover one short local retry,
 sustained pressure and reset on progress with
 `preference_only_admission_has_one_short_retry_until_progress`.
+When independently committed records share a response, interrupt the
+dependent selection and check both results. In
+[`fresh_preferences_survive_an_invalidated_history_export`](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs),
+a local suppression changes the archive during export. The opted-in theme
+must arrive, the history page must fail and the retry must respect the erasure.
+
 When a local reservation can consume an entire delivery window, test transient
 and sustained pressure separately. The
 `directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in
@@ -4146,6 +4164,10 @@ uses the existing version fixture while retaining real stage and output-limit
 children, original watchdogs and verified completion receipts. Confirm the probes
 were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
+When the [stage test](../scripts/diagnostics/validation-stage.test.mjs)
+calls a stage directly, isolate version probes in the process that performs
+them and restore the original spawn function after the test. Recovery must
+reclaim the same lease, execute the real child and retire the lease.
 
 For a restart test that reopens persistent state, keep one executable for
 the lifetime of that profile. A concurrent Cargo build can replace a shared
@@ -5153,6 +5175,19 @@ against the actual queue head. Follow the
 [validation protocol](testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
 and keep unresolved native, cross-platform and stress obligations explicit.
 
+An empty selector output can mean its producer never finished. Check the
+producer result before interpreting that output or requesting native runners.
+Keep the required failure visible on a cheaper runner. Start a dependent
+matrix only after its build succeeds, as in the
+[Windows checks](../scripts/diagnostics/ci-latency.test.mjs).
+An unexpanded skipped matrix records that consumers never started. Preserve
+that distinction when deciding whether to retry an unallocated producer.
+The [PR recovery tests](../scripts/diagnostics/pr-first-failure.test.mjs)
+and [manual main recovery tests](../scripts/diagnostics/main-first-failure.test.mjs)
+require the same provider evidence for a lost macOS archive and reject
+conflicting execution records. Preserve each workflow's separate trigger
+and source checks.
+
 Bounded subprocess output discovery must fail on truncation, not infer an empty
 patch from a saturated buffer. Size Git diff transport for the supported source
 boundary and exercise a real committed patch above the default buffer. Accepted
@@ -5172,6 +5207,15 @@ this check for Linux and macOS. The
 [workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
 [coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
 cover these dependencies.
+
+For CI measurements, distinguish the latest reported verdict from the execution
+that produced it. A partial rerun can give an old job a new ID. Check execution
+identity within the same workflow run before adding runner time. A copied
+skip can carry a synthetic start later than its completion. A confirmed
+wait without a runner can extend elapsed time without adding execution.
+The [timing report](../scripts/diagnostics/ci-timing-report.test.mjs)
+and [latency report](../scripts/diagnostics/validation-latency.test.mjs)
+exercise overlapping pages, repeated executions and ambiguous intervals.
 
 Dependency verification scope must bind identity to the actual tested merge and
 consumer boundary, not only a bot author or version label. Independently revalidate
