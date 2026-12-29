@@ -84,6 +84,9 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
     node.set_bridge_discovery_enabled(true);
     node.set_attachment_global_auto(false).unwrap();
     node.cached_peer_snapshot_async().await.unwrap();
+    let unrelated = DeviceIdentity::generate().public();
+    node.append_profile_publication(&unrelated, b"initial", None)
+        .unwrap();
     let conversation =
         super::super::conversation::dm_conversation_id(&sender.public(), &node.identity.public());
     let mut offers = Vec::new();
@@ -249,6 +252,8 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
         .advance_offer_scan(&relay.public().ed25519_pub, 0, 1)
         .unwrap();
     assert_eq!(database.successful_write_commits(), commits + 1);
+    node.append_profile_publication(&unrelated, b"updated", None)
+        .unwrap();
     super::super::file_consent::offered_observations::reset();
     incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
     let (_, custody, _) = counted_scope_exchange(
@@ -523,6 +528,9 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
     }
     node.set_attachment_global_auto(true).unwrap();
     node.cached_peer_snapshot_async().await.unwrap();
+    let unrelated = DeviceIdentity::generate().public();
+    node.append_profile_publication(&unrelated, b"initial", None)
+        .unwrap();
     let conversation =
         super::super::conversation::dm_conversation_id(&sender.public(), &node.identity.public());
     for index in 1..=8u8 {
@@ -729,6 +737,31 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         assert_eq!(
             custody, 0,
             "unchanged confirmed controls must not repeat HAVE before sparse repair"
+        );
+        let before = database.work_hint_stamp().unwrap().unwrap();
+        let changes = database.subscribe_source_changes();
+        node.append_profile_publication(&unrelated, b"updated", None)
+            .unwrap();
+        assert!(changes.has_changed().unwrap());
+        assert_ne!(database.work_hint_stamp().unwrap(), Some(before));
+        super::super::file_consent::offered_observations::reset();
+        let (_, custody, _) = counted_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            conversation,
+            true,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (
+                super::super::file_consent::offered_observations::count(),
+                custody
+            ),
+            (0, 0),
+            "a local profile append must not reopen confirmed attachment controls"
         );
         // Continue from the original check time. A quiet read must not renew it:
         // 75 + 226 seconds crosses the finite 300-second repair deadline.

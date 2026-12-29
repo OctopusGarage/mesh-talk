@@ -3976,6 +3976,17 @@ two commits and zero repeat selections or HAVE requests at 75 seconds.
 Preserve source notifications, real policy changes and five-minute repair.
 These counts cover one fixture. Measure disk activity independently.
 
+On a warm database, appending an unrelated local profile must also keep
+those eight offers quiet. In the same loopback at 75 seconds, repeated
+preparations and HAVE requests each fell from eight to zero. The pending
+case in `incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`
+needs one current scope read, down from two. Retain one extra generation
+per work stamp and clock. Charge it to the existing scope byte limit.
+Observe the publication under the existing connection guard, with one
+temporary flag and no additional SQL or polling. First-time schema creation,
+unexpected writes and reopening still invalidate the hints. A quiet lookup
+cannot postpone the five-minute repair.
+
 For a page of at most eight consent controls, restore a repeated group's
 projection once per unchanged source. At most four groups can repeat.
 Release the projections at page exit, including errors. Recheck each manifest's

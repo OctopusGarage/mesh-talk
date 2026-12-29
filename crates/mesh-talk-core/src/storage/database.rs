@@ -797,6 +797,17 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::ReactionQuery), operation)
     }
+    /// A source commit, even when only the consent offer comparison survives.
+    #[track_caller]
+    pub(crate) fn profile_publication(
+        &self,
+        publication: crate::eventlog::repository::ProfilePublication<'_>,
+    ) -> Result<crate::eventlog::AppendOutcome, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::ProfilePublication), |tx| {
+            publication.apply(tx)
+        })
+    }
+
     /// Intermediate profile scan progress has a local continuation. It cannot
     /// publish a source revision, alter request eligibility or remove events.
     #[track_caller]
@@ -871,7 +882,19 @@ impl EncryptedDatabase {
                     // any required source notification before reporting it.
                     let observation_error = if purpose.is_some() {
                         let stamp = self.checked_operation(Self::main_write_stamp_on(&connection));
-                        connection.acknowledge_derived(stamp.as_ref().ok().copied().flatten());
+                        let observed = stamp.as_ref().ok().copied().flatten();
+                        if matches!(purpose, Some(selection_work::Purpose::ProfilePublication)) {
+                            if work_guard
+                                .as_ref()
+                                .is_some_and(selection_work::Guard::isolated_profile_append)
+                            {
+                                connection.observe_profile_append(observed);
+                            } else {
+                                connection.observe_work(observed);
+                            }
+                        } else {
+                            connection.acknowledge_derived(observed);
+                        }
                         stamp.err()
                     } else {
                         None
@@ -890,7 +913,13 @@ impl EncryptedDatabase {
                         u64::try_from(after.checked_sub(before)?).ok()
                     });
                     let source_changed = rows != 0
-                        && matches!(purpose, None | Some(selection_work::Purpose::MediaLocator));
+                        && matches!(
+                            purpose,
+                            None | Some(
+                                selection_work::Purpose::MediaLocator
+                                    | selection_work::Purpose::ProfilePublication
+                            )
+                        );
                     if source_changed {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }

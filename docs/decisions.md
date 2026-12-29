@@ -379,6 +379,15 @@ Keep the source wake and restrict the work clock exemption to direct
 Reserve the destination and part together so capacity refusal cannot strand
 a new locator. Complete both after the durable rename.
 
+## Keep settled attachment offers quiet across local profile publication
+
+Publishing a profile changes retained history and wakes source observers.
+It cannot change an existing attachment decision on its own. Preserve the
+previous check time only for the same offer, relay and policy when the
+repository proves an isolated append. Unknown writes force a fresh check.
+Keep the full source comparison for new work, authorization and publication.
+See the [mailbox work clock](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Check an attachment offer during chunk admission
 
 Use the first live offer for the account and file to check scope presence.

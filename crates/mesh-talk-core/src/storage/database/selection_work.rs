@@ -1,7 +1,8 @@
-//! Closed write boundaries for derived profile work.
+//! Closed write boundaries for derived work and observation of profile appends.
 //! The database mutex owns this guard through commit/rollback and restoration.
 use super::{Connection, LogError, context};
 use rusqlite::ffi;
+use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 
 #[derive(Clone, Copy)]
@@ -14,10 +15,12 @@ pub(super) enum Purpose {
     ChannelScheduling,
     ReactionQuery,
     ProfileScan,
+    ProfilePublication,
 }
 impl Purpose {
     fn tables(self) -> &'static [&'static [u8]] {
         match self {
+            Self::ProfilePublication => &[], // Observed only, never a derived writer.
             Self::Selection => &[
                 b"participant_sync_views",
                 b"participant_sync_cache_charge",
@@ -212,10 +215,150 @@ unsafe extern "C" fn authorize(
     }
 }
 
-pub(super) struct Guard(*mut ffi::sqlite3);
+// A publication is a business write. Observe its SQL footprint without
+// rejecting valid writes or rolling back a publication on an unfamiliar schema.
+// The repository alone supplies the operation and checks the event kind.
+fn profile_append_action(
+    action: c_int,
+    table: &[u8],
+    column: &[u8],
+    origin: Option<&[u8]>,
+) -> bool {
+    use ffi::{SQLITE_DELETE as DELETE, SQLITE_INSERT as INSERT, SQLITE_UPDATE as UPDATE};
+    if let Some(origin) = origin {
+        return origin == b"participant_kind_revision_insert"
+            && matches!(
+                (action, table, column),
+                (
+                    INSERT,
+                    b"participant_kind_revisions" | b"participant_policy_revisions",
+                    _
+                ) | (
+                    UPDATE,
+                    b"participant_kind_revisions"
+                        | b"participant_policy_revisions"
+                        | b"participant_kind_scan",
+                    b"ordinal"
+                )
+            );
+    }
+    match action {
+        INSERT => matches!(
+            table,
+            b"event_conversations"
+                | b"retained_events"
+                | b"retained_event_parents"
+                | b"event_author_max"
+                | b"event_order_rows"
+                | b"profile_publication_hints"
+        ),
+        DELETE => matches!(table, b"event_order_current" | b"profile_publication_hints"),
+        UPDATE => match table {
+            b"event_author_max" => column == b"max_seq",
+            b"event_conversations" => matches!(
+                column,
+                b"revision"
+                    | b"event_count"
+                    | b"stored_bytes"
+                    | b"max_lamport"
+                    | b"v2_count"
+                    | b"v3_count"
+                    | b"v4_count"
+                    | b"estimated_bytes"
+            ),
+            b"event_domains" => matches!(
+                column,
+                b"next_commit" | b"source_revision" | b"estimated_bytes" | b"event_count"
+            ),
+            b"event_order_jobs" => matches!(
+                column,
+                b"phase" | b"next_rank" | b"target_count" | b"source_revision"
+            ),
+            b"event_order_current" => column == b"source_revision",
+            b"profile_publication_hints" => column == b"event_id",
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+unsafe extern "C" fn observe_publication(
+    context: *mut c_void,
+    action: c_int,
+    table: *const c_char,
+    column: *const c_char,
+    database: *const c_char,
+    origin: *const c_char,
+) -> c_int {
+    // SAFETY: Guard owns this stable allocation throughout the transaction.
+    // The exclusive connection guard serializes every callback.
+    let isolated = unsafe { &*context.cast::<Cell<bool>>() };
+    if !isolated.get()
+        || matches!(
+            action,
+            ffi::SQLITE_SELECT
+                | ffi::SQLITE_READ
+                | ffi::SQLITE_FUNCTION
+                | ffi::SQLITE_TRANSACTION
+                | ffi::SQLITE_RECURSIVE
+        )
+    {
+        return ffi::SQLITE_OK;
+    }
+    let bytes = |p: *const c_char| {
+        if p.is_null() {
+            return &[][..];
+        }
+        // SAFETY: SQLite supplies NUL-terminated names valid for this callback.
+        unsafe { CStr::from_ptr(p).to_bytes() }
+    };
+    isolated.set(
+        bytes(database) == b"main"
+            && profile_append_action(
+                action,
+                bytes(table),
+                bytes(column),
+                (!origin.is_null()).then(|| bytes(origin)),
+            ),
+    );
+    ffi::SQLITE_OK
+}
+
+pub(super) struct Guard {
+    database: *mut ffi::sqlite3,
+    isolated_profile: Option<Box<Cell<bool>>>,
+}
 impl Guard {
+    pub(super) fn isolated_profile_append(&self) -> bool {
+        self.isolated_profile
+            .as_ref()
+            .is_some_and(|isolated| isolated.get())
+    }
+
     /// Caller must retain the exclusive live connection until this guard drops.
     pub(super) fn install(connection: &Connection, purpose: Purpose) -> Result<Self, LogError> {
+        if matches!(purpose, Purpose::ProfilePublication) {
+            let isolated = Box::new(Cell::new(true));
+            // SAFETY: the Box lives until the authorizer is removed on drop.
+            let database = unsafe { connection.handle() };
+            let result = unsafe {
+                ffi::sqlite3_set_authorizer(
+                    database,
+                    Some(observe_publication),
+                    std::ptr::from_ref(&*isolated).cast_mut().cast(),
+                )
+            };
+            if result != ffi::SQLITE_OK {
+                return Err(context(
+                    "observe profile publication",
+                    rusqlite::Error::SqliteFailure(ffi::Error::new(result), None),
+                ));
+            }
+            return Ok(Self {
+                database,
+                isolated_profile: Some(isolated),
+            });
+        }
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
         static MEDIA_LOCATOR: Purpose = Purpose::MediaLocator;
@@ -233,6 +376,7 @@ impl Guard {
             Purpose::ReactionQuery => &REACTION_QUERY,
             Purpose::ChannelScheduling => &CHANNEL_SCHEDULING,
             Purpose::ProfileScan => &PROFILE_SCAN,
+            Purpose::ProfilePublication => unreachable!(),
         } as *const Purpose;
         // SAFETY: connection is live and exclusively locked by the owner. This
         // owner has no other authorizer. SQLite expires previously prepared
@@ -247,15 +391,23 @@ impl Guard {
                 rusqlite::Error::SqliteFailure(ffi::Error::new(result), None),
             ));
         }
-        Ok(Self(database))
+        Ok(Self {
+            database,
+            isolated_profile: None,
+        })
     }
 }
 impl Drop for Guard {
     fn drop(&mut self) {
         // SAFETY: lexical transaction ownership drops this before releasing the
         // mutex, including rollback and unwinding. Restores ordinary authority.
-        unsafe {
-            ffi::sqlite3_set_authorizer(self.0, None, std::ptr::null_mut());
+        let removed =
+            unsafe { ffi::sqlite3_set_authorizer(self.database, None, std::ptr::null_mut()) };
+        if removed != ffi::SQLITE_OK
+            && let Some(context) = self.isolated_profile.take()
+        {
+            // Never free a callback context still referenced by SQLite.
+            Box::leak(context);
         }
     }
 }

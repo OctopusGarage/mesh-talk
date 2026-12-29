@@ -3139,6 +3139,83 @@ fn profile_publication_lookup_distinguishes_absent_and_incompatible_schema() {
 }
 
 #[test]
+fn profile_publication_preserves_only_settled_offers_under_exact_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let stamp = || db.work_hint_stamp().unwrap().unwrap();
+    let publish = |seq: u64| {
+        let next = event(&identity, seq, vec![], seq, EventKind::Profile);
+        repo.append_profile_publication(&next, &[1; 32]).unwrap();
+        assert_eq!(
+            repo.profile_publication_id(&[1; 32]).unwrap(),
+            Some(next.id)
+        );
+    };
+    let cold = stamp();
+    publish(1);
+    let initial = stamp();
+    assert!(
+        !cold.settled_offers_unchanged_since(&initial),
+        "schema creation"
+    );
+    let changes = db.subscribe_source_changes();
+    publish(2);
+    publish(3);
+    let warm = stamp();
+    assert!(changes.has_changed().unwrap());
+    assert!(!initial.unchanged_since(&warm));
+    assert!(initial.settled_offers_unchanged_since(&warm));
+
+    // No observation separates this ordinary source append and the publication.
+    let ordinary = event(&identity, 4, vec![], 4, EventKind::Message);
+    assert!(
+        repo.append_profile_publication(&ordinary, &[1; 32])
+            .is_err()
+    );
+    repo.append(&ordinary).unwrap();
+    publish(5);
+    assert!(!warm.settled_offers_unchanged_since(&stamp()));
+
+    db.transaction(|c| {
+        c.execute_batch(
+            "CREATE TABLE side_effect(value INTEGER);
+            CREATE TEMP TRIGGER profile_side_effect AFTER INSERT ON retained_events
+            BEGIN INSERT INTO side_effect VALUES (1); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let before = stamp();
+    publish(6);
+    assert_eq!(
+        db.read(|c| Ok(
+            c.query_row("SELECT count(*) FROM side_effect", [], |row| row
+                .get::<_, i64>(0))?
+        ))
+        .unwrap(),
+        1
+    );
+    assert!(
+        !before.settled_offers_unchanged_since(&stamp()),
+        "trigger effect"
+    );
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER profile_side_effect")?;
+        Ok(())
+    })
+    .unwrap();
+    let recovered = stamp();
+    publish(7);
+    assert!(recovered.settled_offers_unchanged_since(&stamp()));
+    drop(repo);
+    drop(db);
+    let reopened = database(&dir).work_hint_stamp().unwrap().unwrap();
+    assert!(!recovered.settled_offers_unchanged_since(&reopened));
+}
+
+#[test]
 fn profile_publication_provenance_rolls_back_with_failed_hint_and_bounds_eviction() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);

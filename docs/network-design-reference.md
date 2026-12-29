@@ -4031,6 +4031,17 @@ retain the default fence. A transport checkpoint is not an authoritative deliver
 receipt: saving another mailbox's cursor must not force settled consent offers
 through history preparation again. The real mailbox regression advances such an
 independent checkpoint while retaining policy and remote-reset controls.
+
+The local profile publisher is a source writer. Its checked Profile append
+advances the general work clock and wakes subscribers. Only the lookup of
+an already checked attachment offer can ignore that change. The repository
+supplies the typed operation and the connection observes direct and trigger
+writes through commit. Schema creation or an unexpected action invalidates
+the offer too. An intervening ordinary write remains visible. Still compare
+owner, offer evidence, policy, remote progress and expiry. Keep the full
+clock for learning a decision, revalidation and publication. A hit never
+renews the five-minute repair deadline.
+
 Restore normal SQL authority before releasing the
 connection; commit/rollback failure preserves the database fault fence.
 Unknown observations, owner changes or exhausted runtime generations cannot

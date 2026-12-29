@@ -28,6 +28,7 @@ pub(crate) mod retirement;
 mod schema;
 pub(crate) use metadata::ConversationMetadata;
 pub(crate) use metadata::DomainChargeMetadata;
+pub(crate) use metadata::ProfilePublication;
 pub(crate) use retirement::ConversationChargeMetadata;
 #[cfg(test)]
 mod tests;

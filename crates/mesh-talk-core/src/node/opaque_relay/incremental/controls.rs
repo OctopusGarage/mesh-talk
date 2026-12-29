@@ -202,7 +202,13 @@ impl QuietConsentCache {
         else {
             return reason::CONSENT_ABSENT;
         };
-        if !hint.scope.work_stamp.unchanged_since(&scope.work_stamp) {
+        // An isolated local profile append can leave a settled offer quiet.
+        // Keep full comparisons for rechecks, new evidence and publication.
+        if !hint
+            .scope
+            .work_stamp
+            .settled_offers_unchanged_since(&scope.work_stamp)
+        {
             reason::CONSENT_MAIN_CHANGED
         } else if hint.scope.source != scope.source {
             reason::CONSENT_POLICY_CHANGED

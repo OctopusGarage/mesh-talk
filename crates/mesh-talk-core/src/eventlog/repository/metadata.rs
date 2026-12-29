@@ -74,6 +74,30 @@ fn publication_table_present(c: &Connection) -> Result<bool, LogError> {
     Ok(true)
 }
 
+// The connection owner must never accept an arbitrary SQL closure as a
+// profile append. Only this module can construct the checked operation.
+pub(crate) struct ProfilePublication<'a> {
+    repository: &'a EventRepository,
+    event: &'a Event,
+    key: &'a [u8; 32],
+}
+impl ProfilePublication<'_> {
+    pub(crate) fn apply(self, c: &Connection) -> Result<AppendOutcome, LogError> {
+        let Self {
+            repository,
+            event,
+            key,
+        } = self;
+        let outcome = repository.append_on(c, event)?;
+        if !publication_table_present(c)? {
+            c.execute_batch(PROFILE_PUBLICATIONS)?;
+        }
+        c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![repository.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
+        c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
+        Ok(outcome)
+    }
+}
+
 impl EventRepository {
     /// Exact retained kind cardinality, without fetching encrypted event bodies.
     pub(crate) fn count_kind(
@@ -315,12 +339,10 @@ impl EventRepository {
         if event.kind != EventKind::Profile {
             return Err(corrupt("profile publication requires a Profile event"));
         }
-        self.database.transaction(|c| {
-            let outcome = self.append_on(c, event)?;
-            if !publication_table_present(c)? { c.execute_batch(PROFILE_PUBLICATIONS)?; }
-            c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![self.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
-            c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
-            Ok(outcome)
+        self.database.profile_publication(ProfilePublication {
+            repository: self,
+            event,
+            key,
         })
     }
 

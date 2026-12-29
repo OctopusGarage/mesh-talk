@@ -3634,6 +3634,15 @@ selection preparation/retirement, transport checkpoint advancement, actual
 authority invalidation and rollback. Optional transport hints have their own
 closed table set; they cannot acquire selection or business-write authority.
 
+A source write may preserve a narrower scheduling decision only if the
+writer proves which operation ran and observes its complete write set.
+Keep source notifications and full invalidation for all other comparisons.
+Observe earlier writes under the same guard. On an unexpected trigger or
+schema change, let the business operation run and invalidate the decision.
+Exercise this distinction with
+`profile_publication_preserves_only_settled_offers_under_exact_writes` and
+`incremental_mailbox_revalidates_only_the_selected_consent_offer`.
+
 Selected reaction queries follow the same rule with a separate six-table
 allowlist. Check account ownership inside both the read and write guards and
 repeat lookup after moving from a read miss to a write. Exercise the warmed
