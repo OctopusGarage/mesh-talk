@@ -1866,7 +1866,7 @@ impl Node {
             return Err(session::SessionError::NoProgress);
         }
         if history {
-            self.observe_publication_ack(p, outer);
+            self.history_upload_acknowledged(p, outer);
             self.validate_mailbox_history(p)?;
         }
         if !self.upload_permitted(p, current) {
@@ -4134,8 +4134,11 @@ impl Node {
         Ok(())
     }
 
-    fn observe_publication_ack(&self, p: &OpaqueMailboxProgress, part: EventId) {
+    fn history_upload_acknowledged(&self, p: &OpaqueMailboxProgress, part: EventId) {
         use crate::storage::work_summary::Activity;
+        if let Some(budget) = &p.control_history {
+            budget.note_upload();
+        }
         if self.order_work_observation.is_none()
             || p.intent != MailboxIntent::HistoryPublication
             || p.control_history.is_none()
@@ -4321,7 +4324,7 @@ impl Node {
             if !mailbox::upload(channel, parts[index].take().expect("selected segment")).await? {
                 return Err(session::SessionError::NoProgress);
             }
-            self.observe_publication_ack(p, id);
+            self.history_upload_acknowledged(p, id);
             state_mut(p).wrote = true;
         }
         self.validate_history_probe(p, current)

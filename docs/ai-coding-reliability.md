@@ -1751,6 +1751,12 @@ the old ranks against current inputs. See
 
 ### Unfinished pages and fairness across turns
 
+When a background allowance can shrink, preserve all existing reservations.
+Test expiry with more occupied slots than the new limit in every affected
+queue, including the work needed on reconnect. Check changes of pace using
+actual protocol responses. See
+`control_history_budget_repair_expires_without_resetting_either_lane`.
+
 When recovery regularly spans multiple budgets, test a full close and
 reopen after a successful prefix. In-memory retries alone can hide a
 restart that spends the next allowance on the same prefix. Keep partial

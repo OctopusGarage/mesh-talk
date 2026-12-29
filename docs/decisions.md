@@ -29,6 +29,14 @@ The peer directory tracks the last change relevant to selection under its
 existing writer lock. Exact roster checks and persisted completion stamps
 keep their full evidence. See the [network contract](network-design-reference.md).
 
+## Pace historical checks by acknowledged uploads
+
+Account and channel recovery use separate bounded sliding windows. Start
+at two pages each. Only an acknowledged upload temporarily enables the
+four-page allowance. This trades slower traversal of already held history
+for fewer checks during quiet periods. Preserve live requests, whole
+batches and existing progress. See the [limits](performance-requirements.md).
+
 ## Separate office membership from account delegation
 
 [Trusted network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)

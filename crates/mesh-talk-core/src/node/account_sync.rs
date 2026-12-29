@@ -3090,7 +3090,7 @@ impl Node {
             HashMap::new();
         let mut attachment_unsupported: HashMap<String, tokio::time::Instant> = HashMap::new();
         let mut revision = self.device_sync_policy_snapshot().1;
-        let mut fanout = fanout::FanoutQueue::default();
+        let mut fanout = fanout::FanoutQueue::new();
         let mut fanout_cursor = 0u64;
         let mut fanout_tasks = tokio::task::JoinSet::new();
         let mut fanout_owners = HashMap::new();

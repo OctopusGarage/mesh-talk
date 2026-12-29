@@ -3640,6 +3640,107 @@ fn cold_history(
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_repair_expires_without_resetting_either_lane() {
+    use tokio::time::{Duration, Instant, advance};
+    let recovery = ControlHistoryBudget::background();
+    let sibling = recovery.new_attempt();
+    let start = Instant::now();
+    let page = incremental::WRAPPER_PAGE_IDS;
+    for _ in 0..2 {
+        recovery.admit(HistoryBatch::Selected(page)).unwrap();
+        sibling.admit_probes(page, page).unwrap();
+    }
+    assert!(sibling.new_attempt().admit_probes(1, 1).is_err());
+    assert!(
+        recovery
+            .new_attempt()
+            .admit(HistoryBatch::Selected(1))
+            .is_err()
+    );
+    advance(ControlHistoryBudget::WINDOW).await;
+    // Acknowledged work enables a burst shared by both workers. Stagger
+    // reservations so they outlive the upload that granted the burst.
+    sibling.note_upload();
+    for i in 1..=4 {
+        advance(Duration::from_secs(1)).await;
+        recovery.admit(HistoryBatch::Selected(page)).unwrap();
+        sibling.admit_probes(page, page).unwrap();
+        assert_eq!(recovery.window.lock().unwrap().selected.len(), i * page);
+    }
+    let early = recovery.new_attempt();
+    assert!(early.admit_probes(2, 1).is_err());
+    let due = start + Duration::from_secs(63);
+    assert_eq!(early.refused_at(), Some(due));
+    assert_eq!(recovery.resume_at(), Some(due));
+    advance(Duration::from_secs(26)).await;
+    // Once quiet, the next page needs three old pages to expire. A new
+    // attempt cannot erase reservations or revive an already refused one.
+    let selection = sibling.new_attempt();
+    let probes = recovery.new_attempt();
+    assert!(
+        selection
+            .admit(HistoryBatch::DensePage { following: 16 })
+            .is_err()
+    );
+    assert!(probes.admit_probes(2, page).is_err());
+    assert_eq!(selection.refused_at(), Some(due));
+    assert_eq!(probes.refused_at(), Some(due));
+    advance(Duration::from_secs(3)).await;
+    assert!(probes.blocked());
+    assert!(!recovery.new_attempt().blocked());
+    recovery
+        .new_attempt()
+        .admit(HistoryBatch::Selected(page))
+        .unwrap();
+    sibling.new_attempt().admit_probes(page, page).unwrap();
+    assert!(sibling.new_attempt().admit_probes(1, 1).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_keeps_a_usable_release_before_the_repair_deadline() {
+    use tokio::time::{Duration, Instant, advance};
+    let budget = ControlHistoryBudget::background();
+    let start = Instant::now();
+    let page = incremental::WRAPPER_PAGE_IDS;
+    budget.admit(HistoryBatch::Selected(page)).unwrap();
+    advance(Duration::from_millis(200)).await;
+    budget.note_upload();
+    advance(Duration::from_millis(100)).await;
+    for _ in 0..3 {
+        budget.admit(HistoryBatch::Selected(page)).unwrap();
+    }
+    let refused = budget.new_attempt();
+    assert!(
+        refused
+            .admit(HistoryBatch::DensePage { following: page })
+            .is_err()
+    );
+    assert_eq!(
+        refused.refused_at(),
+        Some(start + ControlHistoryBudget::WINDOW)
+    );
+    advance(Duration::from_millis(29_700)).await;
+    budget
+        .new_attempt()
+        .admit(HistoryBatch::Selected(page))
+        .unwrap();
+    assert!(refused.blocked());
+
+    let account = ControlHistoryBudget::background();
+    let sibling = account.new_attempt();
+    account.admit(HistoryBatch::Selected(2 * page)).unwrap();
+    assert!(sibling.admit(HistoryBatch::Selected(page)).is_err());
+    assert!(account.new_attempt().blocked());
+    account.note_upload();
+    assert!(sibling.blocked());
+    assert!(!account.new_attempt().blocked());
+    account
+        .new_attempt()
+        .admit(HistoryBatch::Selected(page))
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_shares_sliding_limits_without_partial_windows() {
     let first = ControlHistoryBudget::default();
     let other = first.clone();
@@ -4146,6 +4247,12 @@ async fn control_history_budget_reopens_after_confirmed_prefix_without_claiming_
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_paces_held_rows_but_keeps_upload_capacity() {
+    assert_history_budget_continuation(HistoryRetry::Background).await;
+    assert_history_budget_continuation(HistoryRetry::BackgroundUpload).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
     assert_history_budget_continuation(HistoryRetry::Control).await;
     assert_history_budget_continuation(HistoryRetry::Profile).await;
@@ -4154,6 +4261,8 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
 }
 
 enum HistoryRetry {
+    Background,
+    BackgroundUpload,
     Reopen,
     ReopenAfterUpload,
     Control,
@@ -4176,7 +4285,10 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     )
     .unwrap();
     let peer = remote.public();
-    if matches!(retry, HistoryRetry::ReopenAfterUpload) {
+    if matches!(
+        retry,
+        HistoryRetry::ReopenAfterUpload | HistoryRetry::BackgroundUpload
+    ) {
         // Establish the mailbox incarnation but leave the entire initial
         // budget for real uploads. Acknowledgements must survive reopening.
         let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
@@ -4203,10 +4315,22 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         .await;
     }
     let relay = DeviceIdentity::generate();
-    let budget = ControlHistoryBudget::default();
+    let budget = if matches!(
+        retry,
+        HistoryRetry::Background | HistoryRetry::BackgroundUpload
+    ) {
+        ControlHistoryBudget::background()
+    } else {
+        ControlHistoryBudget::default()
+    };
     let account = ControlHistoryBudget::default();
     let mut checked = HashSet::new();
-    for (turn, expected) in [limit, 7, 0].into_iter().enumerate() {
+    let turns: &[usize] = if matches!(retry, HistoryRetry::Background) {
+        &[32, 32, 7, 0]
+    } else {
+        &[limit, 7, 0]
+    };
+    for (turn, &expected) in turns.iter().enumerate() {
         use crate::node::channels::ControlReplayTargets;
         let handoff = matches!(retry, HistoryRetry::AccountHandoff) && turn == 1;
         let replay = if handoff {
@@ -4243,7 +4367,8 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
                 "a prior acknowledged row was probed again"
             );
         }
-        if turn == 0 {
+        let interrupted = turn + 2 < turns.len();
+        if interrupted {
             assert!(matches!(
                 result,
                 Err(crate::node::session::SessionError::ResourceUnavailable)
@@ -4294,7 +4419,7 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         } else {
             assert!(result.is_ok());
         }
-        if handoff || (turn == 0 && !matches!(retry, HistoryRetry::AccountHandoff)) {
+        if handoff || (interrupted && !matches!(retry, HistoryRetry::AccountHandoff)) {
             tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         }
     }

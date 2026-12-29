@@ -3618,6 +3618,10 @@ reserve actual probes again.
 
 For modern group control recovery, the worker admits at most 64 selected
 history IDs and 64 pre-upload wrapper checks per rolling 30 seconds in total.
+Start both limits at 32. Only an acknowledged history upload permits the
+full allowance for the next 30 seconds. Retain both queues on every rate
+change, even when occupancy exceeds the reduced allowance. A successful
+existence probe alone leaves the lower rate in force.
 Reserve an entire batch before the first request, including both parts
 of a segmented record on first upload or repair. Each newly written part
 still requires its own durable HAVE acknowledgement outside the check

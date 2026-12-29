@@ -225,6 +225,29 @@ struct ControlHistoryWindow {
     selected: VecDeque<tokio::time::Instant>,
     probes: VecDeque<tokio::time::Instant>,
     resume_at: Option<tokio::time::Instant>,
+    pace: HistoryPace,
+}
+
+#[derive(Default)]
+enum HistoryPace {
+    #[default]
+    Standard,
+    Recovery {
+        last_upload: Option<tokio::time::Instant>,
+    },
+}
+
+impl HistoryPace {
+    fn limit(&self, now: tokio::time::Instant) -> usize {
+        match self {
+            Self::Recovery { last_upload }
+                if last_upload.is_none_or(|at| at + ControlHistoryBudget::WINDOW <= now) =>
+            {
+                2 * incremental::WRAPPER_PAGE_IDS
+            }
+            _ => ControlHistoryBudget::LIMIT,
+        }
+    }
 }
 
 enum HistoryBatch {
@@ -238,6 +261,37 @@ impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
     const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub(in crate::node) fn background() -> Self {
+        Self {
+            window: std::sync::Arc::new(Mutex::new(ControlHistoryWindow {
+                pace: HistoryPace::Recovery { last_upload: None },
+                ..Default::default()
+            })),
+            refusal: Default::default(),
+        }
+    }
+
+    // Only a successful upload can raise the background allowance. A probe,
+    // reconnect or new job cannot renew it or erase either sliding queue.
+    fn note_upload(&self) {
+        let mut window = self.window.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let was_quiet = window.pace.limit(now) < Self::LIMIT;
+        if let HistoryPace::Recovery { last_upload } = &mut window.pace {
+            *last_upload = Some(now);
+        }
+        // A sibling may have been refused while this upload was in flight.
+        // Its attempt remains terminal. Let new attempts use the extra room
+        // only when a whole page can fit in both lanes.
+        if was_quiet
+            && window.resume_at.is_some()
+            && window.selected.len().max(window.probes.len()) + incremental::WRAPPER_PAGE_IDS
+                <= Self::LIMIT
+        {
+            window.resume_at = None;
+        }
+    }
 
     // Admission is shared. A refusal belongs to the particular attempt even
     // if capacity becomes available while its channel is being released.
@@ -261,7 +315,13 @@ impl ControlHistoryBudget {
 
     #[cfg(test)]
     pub(in crate::node) fn exhaust_selection_for_test(&self) {
-        self.admit(HistoryBatch::Selected(Self::LIMIT)).unwrap();
+        let limit = self
+            .window
+            .lock()
+            .unwrap()
+            .pace
+            .limit(tokio::time::Instant::now());
+        self.admit(HistoryBatch::Selected(limit)).unwrap();
         assert!(self.admit(HistoryBatch::Selected(1)).is_err());
     }
 
@@ -284,9 +344,12 @@ impl ControlHistoryBudget {
     fn release_for(
         admitted: &VecDeque<tokio::time::Instant>,
         count: usize,
+        limit: usize,
     ) -> Option<tokio::time::Instant> {
-        debug_assert!(count <= Self::LIMIT);
-        let index = (admitted.len() + count).checked_sub(Self::LIMIT + 1)?;
+        debug_assert!(count <= limit);
+        // After a repair burst expires, the queue can exceed the quiet
+        // limit. Wait for the whole excess and the next batch to fit.
+        let index = (admitted.len() + count).checked_sub(limit + 1)?;
         Some(admitted[index] + Self::WINDOW)
     }
 
@@ -303,6 +366,7 @@ impl ControlHistoryBudget {
         }
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
+        let limit = window.pace.limit(now);
         let admitted = if reselect.is_some() {
             &mut window.probes
         } else {
@@ -314,42 +378,55 @@ impl ControlHistoryBudget {
         {
             admitted.pop_front();
         }
-        if let Some(mut release) = Self::release_for(admitted, count) {
-            // A rejected probe ends the stream. A retry of the same page
-            // must select its unfinished suffix again. Consult that lane
-            // only on refusal, since the active stream already paid for it.
-            if let Some(rows) = reselect
-                && let Some(at) = Self::release_for(&window.selected, rows)
-            {
-                release = release.max(at);
-            }
-            // A saturated long run can otherwise reopen a stream for every
-            // page in the preceding burst. Wait only for whole pages already
-            // due close to the first release. Never chain the grace period.
-            if let HistoryBatch::DensePage { following } = batch
-                && window.selected.len() == Self::LIMIT
-            {
-                let cutoff = release + Self::COALESCE;
-                let wanted = count + following.min(Self::LIMIT - count);
-                for rows in (2 * count..=wanted).step_by(count) {
-                    let Some(at) = Self::release_for(&window.selected, rows) else {
-                        break;
-                    };
-                    if at > cutoff {
-                        break;
-                    }
-                    release = at;
-                }
-            }
-            window.resume_at = Some(release);
-            let _ = self.refusal.set(release);
-            drop(window);
-            use crate::storage::work_summary::{Activity, activity};
-            activity(Activity::ControlHistoryLimited);
-            return Err(super::session::SessionError::ResourceUnavailable);
+        if admitted.len() + count <= limit {
+            admitted.extend(std::iter::repeat_n(now, count));
+            return Ok(());
         }
-        admitted.extend(std::iter::repeat_n(now, count));
-        Ok(())
+        // A rejected probe ends the stream. Only its retry must reserve
+        // both the probes and the unfinished selection again.
+        let release_at = |limit| {
+            let lane = if reselect.is_some() {
+                &window.probes
+            } else {
+                &window.selected
+            };
+            let at = Self::release_for(lane, count, limit).expect("saturated history lane");
+            reselect
+                .filter(|&rows| rows > 0)
+                .and_then(|rows| Self::release_for(&window.selected, rows, limit))
+                .map_or(at, |other| at.max(other))
+        };
+        let mut release = release_at(limit);
+        // During a wait the pace can only fall. Account for that one
+        // transition before reconnecting, including a later reselect.
+        let next_limit = window.pace.limit(release);
+        if next_limit < limit {
+            release = release_at(next_limit);
+        }
+        // A saturated long run can otherwise reopen a stream for every
+        // page in the preceding burst. Wait only for whole pages already
+        // due close to the first release. Never chain the grace period.
+        if let HistoryBatch::DensePage { following } = batch
+            && window.selected.len() >= next_limit
+        {
+            let cutoff = release + Self::COALESCE;
+            let wanted = count + following.min(next_limit - count);
+            for rows in (2 * count..=wanted).step_by(count) {
+                let Some(at) = Self::release_for(&window.selected, rows, next_limit) else {
+                    break;
+                };
+                if at > cutoff || window.pace.limit(at) < next_limit {
+                    break;
+                }
+                release = at;
+            }
+        }
+        window.resume_at = Some(release);
+        let _ = self.refusal.set(release);
+        drop(window);
+        use crate::storage::work_summary::{Activity, activity};
+        activity(Activity::ControlHistoryLimited);
+        Err(super::session::SessionError::ResourceUnavailable)
     }
 }
 

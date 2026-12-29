@@ -718,7 +718,7 @@ impl ChannelControlReplay {
     fn new() -> Self {
         Self {
             targets: HashMap::new(),
-            history: Default::default(),
+            history: super::opaque_relay::ControlHistoryBudget::background(),
             active: false,
             upper: None,
             after: None,

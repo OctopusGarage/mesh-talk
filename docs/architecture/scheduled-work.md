@@ -101,6 +101,10 @@ New account operations, dirty inputs and repair deadlines remain independent.
 Only a matching live request takes the immediate send path. A recovered
 confirmation target can be old. After a local refusal, schedule the pending
 revision at the rolling window's release without advancing failure backoff.
+The account queue and channel control worker each apply the
+[background history limits](../performance-requirements.md) when reserving
+work. Recompute capacity from the last acknowledged upload at admission.
+Do not arm a timer for the rate change or reset charges on a route wake.
 A refused history probe ends its stream. Use the later release for the
 probe batch and the expected selection on reconnect. A dense resume
 starts after the acknowledged rank and can fill the page with later rows

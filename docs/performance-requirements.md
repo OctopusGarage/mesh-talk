@@ -582,7 +582,8 @@ across member devices, both mailbox generations, office changes and retries.
 Admit at most four pages worth of selected IDs (64) and separately reserve
 at most 64 pre-upload history HAVE probes. Reserve a whole pipeline or segmented
 pair before sending. A failed attempt consumes its reservation. Keep at
-most 128 monotonic admission times plus one retry deadline. Reuse the
+most 128 monotonic admission times, one retry deadline and the time of the
+last acknowledged upload. Reuse the
 existing scheduler. No timer runs for an empty worker. Count explicit
 targeted sends separately. The legacy full exchange and identity controls
 are separate from these incremental history checks. A new upload requires a
@@ -590,8 +591,24 @@ durable acknowledgement per part. It uses the same opcode but confirms a
 write and does not spend a second existence probe. Verify the exact four
 responses for two missing parts in
 `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`.
-When all 64 slots are in use, a denied dense page of 16 on the account
-or control path can combine up to three further page releases. Require
+At startup and after 30 seconds without an acknowledged history upload,
+each background worker queue uses two pages (32 selections and 32 probes).
+Only an actual upload acknowledgement enables four pages for that queue
+for the next 30 seconds. A positive existence check, failed upload, route
+change or retry cannot extend this allowance. Keep all prior admissions on
+both transitions. A held backlog can take twice as many windows to visit.
+Verify 71 already held items across 32, 32, 7 and 0 probes, and the same
+size history needing writes across 64, 7 and 0 in
+`control_history_budget_paces_held_rows_but_keeps_upload_capacity`.
+Exercise expiry with both lanes still above 32 in
+`control_history_budget_repair_expires_without_resetting_either_lane`.
+Use the limit at the proposed release time. Do not coalesce across a rate
+drop or block a new attempt after a sibling upload frees a full page of
+capacity. Check both transitions in
+`control_history_budget_keeps_a_usable_release_before_the_repair_deadline`.
+
+At saturation, a denied dense page of 16 on the account
+or control path can combine later releases up to the current allowance. Require
 space in the order and an existing release no later than 500 ms after the
 first. Skip this adjustment on active priority targets, sparse pages,
 short tails, profiles, file dispatch and probe refusals.
@@ -3121,8 +3138,9 @@ before the first overflow retries.
 
 On startup and during retries the two account workers together admit at
 most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.
-This window is independent of the channel control worker. Keep two bounded
-timestamp queues and one deadline for the account queue, one fixed-size
+This window is independent of the channel control worker. Apply the same
+two-page background pace and upload rule. Keep two bounded timestamp queues,
+one last upload time and one deadline for the account queue, one fixed-size
 relay cursor per pending group and at most two active decisions. The cursor
 retains a count and source binding for up to five minutes without renewal.
 A multi-recipient recovery can read one channel source before selection.

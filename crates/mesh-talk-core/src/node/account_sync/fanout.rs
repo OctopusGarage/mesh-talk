@@ -217,6 +217,13 @@ impl FanoutRoutes {
 }
 
 impl FanoutQueue {
+    pub(super) fn new() -> Self {
+        Self {
+            history: ControlHistoryBudget::background(),
+            ..Default::default()
+        }
+    }
+
     fn ready_index(&self) -> Option<usize> {
         let now = tokio::time::Instant::now();
         self.queued
@@ -532,7 +539,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn account_fanout_retirement_does_not_rescan_a_settled_journal() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let mut cursor = 0;
         queue.observe_page(&mut cursor, 0, vec![(1, group(1))], false, vec![]);
         for progress in [
@@ -564,7 +571,7 @@ mod tests {
 
     #[test]
     fn account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let mut cursor = 0;
         let full = || (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
         queue.observe_page(&mut cursor, 0, full(), true, vec![]);
@@ -605,7 +612,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn journal_refill_cannot_starve_behind_unfinished_groups() {
         for all_cooling in [false, true] {
-            let mut queue = FanoutQueue::default();
+            let mut queue = FanoutQueue::new();
             let mut cursor = 0;
             let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
             queue.observe_page(&mut cursor, 0, page, true, vec![]);
@@ -642,7 +649,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn journal_refill_cannot_borrow_again_while_the_first_group_runs() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let mut cursor = 0;
         let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
         queue.observe_page(&mut cursor, 0, page, true, vec![]);
@@ -715,7 +722,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn journal_refill_refreshes_pending_revisions_past_an_admission_gap() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let mut cursor = 0;
         let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
         queue.observe_page(&mut cursor, 0, page, false, vec![]);
@@ -740,7 +747,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn deferred_revision_waits_without_blocking_ready_groups_and_dedupes_success() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         let second = group(2);
         assert!(queue.observe(first, 1));
@@ -798,7 +805,7 @@ mod tests {
 
         // The second recipient starts before the first refusal. The next
         // refusal lands between recipients. Neither case reopens the prefix.
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         assert!(queue.observe(group, sequence));
         for index in 0..peers.len() {
             assert_eq!(queue.start_next(), Some(group));
@@ -839,7 +846,7 @@ mod tests {
             "target", "order", "key", "expired", "route", "active", "failure", "policy",
             "revision", "wake",
         ] {
-            let mut queue = FanoutQueue::default();
+            let mut queue = FanoutQueue::new();
             assert!(queue.observe(group, sequence));
             assert_eq!(queue.start_next(), Some(group));
             let turn = queue.recovery_targets(group);
@@ -888,7 +895,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let (first, other) = (group(1), group(2));
         for group in [first, other] {
             assert!(queue.observe(group, 1));
@@ -949,7 +956,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn account_recovery_shares_history_limits_and_rotates_only_attempted_relays() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let (first, other) = (group(1), group(2));
         for group in [first, other] {
             assert!(queue.observe(group, 1));
@@ -1004,7 +1011,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bounded_progress_keeps_its_owner_without_spending_failure_backoff() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         queue.observe(first, 1);
         for _ in 0..4 {
@@ -1037,7 +1044,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn repeated_deferral_backs_off_without_identical_observation_reset() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         queue.observe(first, 2);
         for seconds in [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300] {
@@ -1061,7 +1068,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn newer_revision_and_semantic_wake_override_old_deferred_completion() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         queue.observe(first, 1);
         queue.start_next();
@@ -1091,7 +1098,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn roster_churn_cannot_reset_failing_group_backoff_or_hide_new_work() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let g = group(1);
         queue.observe(g, 1);
         assert_eq!(queue.start_next(), Some(g));
@@ -1194,7 +1201,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn unrelated_peer_wake_preserves_other_group_cooldown() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         let second = group(2);
         for group in [first, second] {
@@ -1213,7 +1220,7 @@ mod tests {
 
     #[test]
     fn deferred_overflow_returns_same_revision_to_the_durable_cursor() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(CAPACITY + 1);
         assert!(queue.observe(first, 1));
         assert_eq!(queue.start_next(), Some(first));
@@ -1230,7 +1237,7 @@ mod tests {
 
     #[test]
     fn full_queue_preserves_the_oldest_unobserved_revision_for_retry() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         for index in 0..CAPACITY {
             assert!(queue.observe(group(index), 1));
         }
@@ -1256,7 +1263,7 @@ mod tests {
 
     #[test]
     fn queued_updates_coalesce_and_active_updates_request_one_followup() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let first = group(1);
         let second = group(2);
         assert!(queue.observe(first, 1));
@@ -1293,7 +1300,7 @@ mod tests {
 
     #[test]
     fn an_unqueued_new_revision_is_not_lost_when_the_queue_is_full() {
-        let mut queue = FanoutQueue::default();
+        let mut queue = FanoutQueue::new();
         let previous = group(CAPACITY + 1);
         assert!(queue.observe(previous, 1));
         assert_eq!(queue.start_next(), Some(previous));
