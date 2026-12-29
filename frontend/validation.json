@@ -3170,6 +3170,7 @@
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
         "frontend/src/store/directCallHistory.ts",
         "frontend/src/store/callPressure.ts",
+        "frontend/src/store/videoBudget.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.test.ts",
@@ -3222,7 +3223,7 @@
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
           {
-            "name": "Connected WebRTC legs share one owner-scoped upload hint and release it after recovery or disconnect.",
+            "name": "WebRTC and distributed voice share the lowest fresh upload target per owner. Video yields to voice, preserves stricter caps and restores them on recovery or disconnect.",
             "reference": "docs/performance-requirements.md#call-and-file-upload-contention"
           },
           {
@@ -4835,6 +4836,7 @@
         "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/e2e/helpers/group-fanout-room.html",
         "frontend/src/store/callPressure.ts",
+        "frontend/src/store/videoBudget.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",

@@ -416,7 +416,7 @@ async fn call_pressure_paces_file_push_and_preserves_loopback_bytes() {
             .map(|n| ((n + index) % 251) as u8)
             .collect();
         std::fs::write(&source, &bytes).unwrap();
-        sender.report_call_pressure(true);
+        sender.set_call_upload_limit(Some(128));
         let start = Instant::now();
         let file = if plain {
             sender
@@ -447,9 +447,9 @@ async fn call_pressure_paces_file_push_and_preserves_loopback_bytes() {
         .await
         .unwrap();
         sender.report_call_pressure(false);
-        // Four chunks require at least three 250 ms dispatch intervals.
+        // Four chunks require at least three 375 ms dispatch intervals.
         assert!(
-            start.elapsed() >= Duration::from_millis(750),
+            start.elapsed() >= Duration::from_millis(1125),
             "unpaced upload, plain={plain}"
         );
         recipient.save_file(file, &export).unwrap();
@@ -697,6 +697,8 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     alice_node.test_flush_file_by_conv(file_conv_raw).await;
     assert_eq!(observed_plaintext.load(Ordering::Acquire), 0);
     std::fs::remove_dir(&part).unwrap();
+    // A call is sharing the sender before the proxy interrupts the upload.
+    alice_node.set_call_upload_limit(Some(512));
 
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while !paused.load(Ordering::Acquire) {
@@ -757,16 +759,28 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     );
     let alice_accept = tokio::spawn(Arc::clone(&alice_node).run_accept_loop(alice_listener));
     let bob_accept = tokio::spawn(Arc::clone(&bob_node).run_accept_loop(bob_listener));
+    // Re-establish pressure on the new runtime. The old lease is ephemeral,
+    // while the verified prefix survives restart. Hang up during recovery.
+    alice_node.set_call_upload_limit(Some(128));
     paused.store(false, Ordering::Release);
 
-    tokio::time::timeout(std::time::Duration::from_secs(90), async {
+    let resume = async {
         while !raw_storage_path.exists() {
             alice_node.test_flush_file_by_conv(file_conv_raw).await;
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+    };
+    let hangup = async {
+        while observed_plaintext.load(Ordering::Acquire) <= before_resume {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        alice_node.set_call_upload_limit(None);
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        tokio::join!(resume, hangup);
     })
     .await
-    .expect("PlainTcp transfer recovered and published");
+    .expect("PlainTcp transfer recovered and published after hangup");
 
     let observed = observed_plaintext.load(Ordering::Acquire);
     assert!(

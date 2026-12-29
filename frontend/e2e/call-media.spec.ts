@@ -350,6 +350,29 @@ for (const scenario of [
             videoTracks: scenario.remoteVideo[index],
           });
       }
+      if (scenario.name === "video") {
+        const limits = () =>
+          a.evaluate(() => window.__callMediaHarness.videoLimit());
+        const initial = await limits();
+        await a.evaluate(() => window.__callMediaHarness.injectAudioLoss(0.25));
+        await expect
+          .poll(limits, { timeout: 12000 })
+          .toEqual({ bitrate: 160000, fps: 8, upload: 56 });
+        const remote = () =>
+          b.evaluate(() => window.__callMediaHarness.stats());
+        const before = await remote();
+        await expect
+          .poll(async () => {
+            const current = await remote();
+            return (
+              Number(current.audioSamples) > Number(before.audioSamples) &&
+              Number(current.videoFrames) > Number(before.videoFrames)
+            );
+          })
+          .toBe(true);
+        await a.evaluate(() => window.__callMediaHarness.injectAudioLoss(0));
+        await expect.poll(limits, { timeout: 10000 }).toEqual(initial);
+      }
       if ("legacyCaller" in scenario) {
         for (const page of [a, b]) {
           await expect(page.getByTestId("whiteboard-invite")).toHaveCount(0);

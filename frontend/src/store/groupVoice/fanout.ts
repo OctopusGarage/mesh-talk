@@ -1,6 +1,7 @@
 import type { VoiceRelay } from "@/lib/types";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { uploadHint } from "../callPressure";
 import { openGroupAudio } from "./audioCodec";
 import {
   createVoiceKey,
@@ -101,6 +102,26 @@ export async function openVoiceFanout(
   let recoverAfter = 0;
   let eligibleSince: number | undefined;
   let pressure = 0;
+  // A qualified loss window belongs to one authenticated listener and grant.
+  // Bound its influence to this publication and the room's health clock.
+  const hint = uploadHint(scope.owner);
+  const loss = new Map<string, number>();
+  let localUntil = 0;
+  function refreshUpload() {
+    const time = now();
+    for (const [device, at] of loss)
+      if (time - at >= 15000) loss.delete(device);
+    let affected = 0;
+    for (const at of loss.values()) if (time - at < 7500) affected++;
+    if (closed || !roster.size) hint();
+    else if (localUntil > time || affected > 1) hint(64);
+    else if (affected) hint(128);
+    else hint();
+  }
+  function noteLocalPressure() {
+    localUntil = now() + 5000;
+    refreshUpload();
+  }
   function congestion() {
     eligibleSince = undefined;
     recoverAfter = now() + 20000;
@@ -147,6 +168,7 @@ export async function openVoiceFanout(
       .then((status) => {
         if (closed || epoch !== policyEpoch || !roster.size) return;
         const fresh = now() - lastSample < 5000;
+        if (fresh && status?.congested && localTracks.size) noteLocalPressure();
         if (automatic) {
           if (status?.congested) congestion();
           const ok =
@@ -210,7 +232,10 @@ export async function openVoiceFanout(
       return;
     }
     if (inFlight >= 6) {
-      if (++pressure >= 3) congestion();
+      if (++pressure === 3) {
+        noteLocalPressure();
+        congestion();
+      }
       return;
     }
     inFlight++;
@@ -345,6 +370,9 @@ export async function openVoiceFanout(
     dropRetiring();
     if (publication) cleanupPublication(publication);
     publication = undefined;
+    loss.clear();
+    localUntil = 0;
+    hint();
   }
   function schedule(delay = 180) {
     if (closed) return;
@@ -526,6 +554,8 @@ export async function openVoiceFanout(
       const old = publication;
       p.revision = ++revision;
       publication = p;
+      loss.clear();
+      refreshUpload();
       building = undefined;
       dropRetiring();
       if (old) {
@@ -584,6 +614,8 @@ export async function openVoiceFanout(
         // wraps and never resend the previous admission's cached grant.
         version++;
         publication?.messages.delete(from);
+        loss.delete(from);
+        refreshUpload();
         demand.set(from, request);
         schedule();
         return;
@@ -593,6 +625,15 @@ export async function openVoiceFanout(
         if (m.generation !== undefined && m.generation < cached.generation) {
           await send(from, cached);
           return;
+        }
+        if (
+          m.degraded &&
+          m.generation === cached.generation &&
+          previous?.receiverKey === m.receiverKey &&
+          now() - (loss.get(from) ?? -Infinity) >= 15000
+        ) {
+          loss.set(from, now());
+          refreshUpload();
         }
         const currentHost = publication.routes.get(from);
         const failure = listenerFailures.get(from);
@@ -804,6 +845,7 @@ export async function openVoiceFanout(
   function checkHealth() {
     if (!roster.size) return;
     pressure = 0;
+    refreshUpload();
     if (
       [...subscriptions.values()].some(
         (s) => s.last > 0 && now() - s.last > expire,

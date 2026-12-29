@@ -47,10 +47,11 @@ when it signs back in after the call ends. While the caller is still ringing, a 
 
 ## File uploads during a call
 
-If outgoing audio or video keeps losing packets or slowing down, the desktop
-app temporarily slows file uploads from this device. Files keep moving and
-the app lifts the limit when the connection recovers or you hang up. This
-applies to direct calls and WebRTC group calls with up to four devices.
+During direct calls and group voice meetings with up to eight devices, the
+desktop app can slow file uploads from this device when the connection
+struggles. Files continue to make progress. On supported devices, outgoing
+video may also become less detailed or less smooth to keep voices clear.
+The app lifts these limits when the connection recovers or you hang up.
 Downloads and uploads from other devices can still compete for bandwidth.
 
 ## Direct call history

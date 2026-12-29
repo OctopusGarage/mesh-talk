@@ -400,8 +400,10 @@ distributed audio for larger groups. Keep the one-call override available.
 
 ## Calls and file transfers on shared networks
 
-**Status:** Desktop WebRTC calls have [sender-side file pacing](performance-requirements.md#call-and-file-upload-contention)
-and a deterministic queue regression. Validate the effect on real shared
+**Status:** Desktop calls now use [adaptive file pacing](performance-requirements.md#call-and-file-upload-contention),
+including eight-device distributed voice. WebRTC video can reduce its bitrate
+and frame rate to protect audio. Queue simulations, browser feedback injection
+and loopback transfers cover local recovery. Validate the effect on real shared
 uplinks, including relay and cross-site traffic. Preserve the separate
 [delivery requirements](architecture/communication-channels.md#choose-by-delivery-requirements)
 for messages, attachments, signaling and live media.

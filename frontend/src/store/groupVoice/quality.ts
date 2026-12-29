@@ -50,7 +50,7 @@ export function monitorCallQuality(
   trial?: (route: MediaRoute) => void,
   interval = 4000,
 ) {
-  const pressure = callPressure(owner);
+  const pressure = callPressure(owner, pc);
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
   let previous: Sample | null = null,

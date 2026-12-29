@@ -129,14 +129,15 @@
         }
       ],
       "escalation": [
-        "Run cargo test -p mesh-talk-core --test raw_file_transfer call_pressure_paces_file_push_and_preserves_loopback_bytes for both encrypted and plaintext file pushes."
+        "Run cargo test -p mesh-talk-core --test raw_file_transfer call_pressure_paces_file_push_and_preserves_loopback_bytes for both encrypted and plaintext file pushes.",
+        "Run cargo test --locked -p mesh-talk-core --test raw_file_transfer plain_tcp_and_encrypted_16mib_loopback -- --ignored to verify interruption and resume under changing limits."
       ],
       "capability": {
-        "summary": "Coordinate file payload dispatch during sustained outgoing WebRTC pressure.",
+        "summary": "Coordinate file payload dispatch during sustained outgoing call pressure.",
         "guide": "docs/performance-requirements.md#call-and-file-upload-contention",
         "invariants": [
           {
-            "name": "File producers share one expiring budget. Release wakes waiters, cancellation incurs no debt and the original bytes still arrive.",
+            "name": "File producers share one expiring budget. Rate changes reschedule waiters, release wakes them, cancellation incurs no debt and resumed files retain their original bytes.",
             "reference": "docs/performance-requirements.md#call-and-file-upload-contention"
           }
         ]

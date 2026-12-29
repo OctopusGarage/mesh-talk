@@ -2162,7 +2162,7 @@ mod tests {
         let report = |owner: &str, congested: bool| {
             fixture.invoke(
                 "report_call_pressure",
-                serde_json::json!({ "owner": owner, "congested": congested }),
+                serde_json::json!({ "owner": owner, "congested": congested, "uploadKib": 80 }),
             )
         };
         report("alice", true).unwrap();
