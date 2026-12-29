@@ -2229,7 +2229,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .map(|header| header.is_some())
                 .collect()
         };
-        self.validate_view(view)?;
+        // This bitmap is provisional. The serving session validates the view
+        // after releasing the store mutex, immediately before encoding it.
         Ok(Some(available))
     }
 
@@ -4704,6 +4705,37 @@ mod tests {
             dropped += node.drain_profile_compaction().unwrap().unwrap_or(0);
         }
         dropped
+    }
+
+    #[tokio::test]
+    async fn participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check() {
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let upload = store.open_history_upload(&file).unwrap();
+        prepare_upload(&store, &upload);
+        let view = &upload.view;
+        prepare_export(&store, view, &HashSet::new());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let (_, before) = store.qualification_counts();
+        let answer = store.available_file_chunks(view, author, 0, 2).unwrap();
+        assert_eq!(answer, Some(vec![true, false]));
+        assert_eq!(store.qualification_counts().1, before + 1);
+        drop(store);
+
+        // As in the serving session, reacquire the store after selection.
+        // The selected bits must never survive a policy change as authority.
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        let store = owner.lock().unwrap();
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, view),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(store.qualification_counts().1, before + 2);
+        assert!(matches!(
+            store.available_file_chunks(view, author, 0, 2),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[tokio::test]

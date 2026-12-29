@@ -527,6 +527,8 @@ async fn serve_wire_backend<B: SessionBackend>(
                 let prepared = open_prepared_view(backend, &file).await?;
                 prepare_outgoing_selection(backend, &prepared, &Default::default()).await?;
                 let answer = backend.available_file_chunks(&prepared, author, start, count)?;
+                // Own the final check for every backend, including an absent bitmap.
+                // The participant has released its selection and storage locks.
                 backend.validate_view(&prepared)?;
                 view = Some(prepared);
                 answer

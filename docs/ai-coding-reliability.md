@@ -2128,6 +2128,9 @@ or I/O. A cached stamp alone may suppress redundant admission only if
 the caller validates and returns its own finite result independently.
 The `participant_probe_metadata_` regressions check the read budget,
 changed authorization, appends and fresh transport sessions.
+Treat a selected availability bitmap as provisional until the session checks
+the participant after releasing the store lock. Exercise the policy race in
+`participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`.
 The selection-owner regression
 checks quiet park/reactivation, preserved capacity and rejection by another
 repository owner. Runtime retirement closes publication before extracting cached

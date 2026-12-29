@@ -276,8 +276,11 @@ independent checkout validation. Exercise
 `participant_export_reuse_checks_only_completed_plans_and_revalidates_authority`.
 A signed file availability request reads up to 32 consecutive sequence
 slots in one repository read, preserving gaps and per-event outgoing
-authority. Release the guard before revalidating the participant and sending.
-Exercise `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
+authority. Check the participant once before selection. Release the storage
+and store guards before the session performs the final live check, including
+an absent result. Keep the separate checks on actual chunk export.
+Exercise `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,
+`chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
 and `exact_chunk_lookup_requires_outgoing_authority`.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.
