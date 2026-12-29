@@ -62,11 +62,22 @@ others to join** means an invitation was sent. The other member still needs to
 open the group and join. If no other group device is reachable, the app explains
 this before opening the microphone.
 
-Select the phone button to start group voice. The app automatically chooses
-a call for up to four devices, or up to eight when at least four other devices
-are available. These limits include your device.
+Select the phone button to start group voice. The app counts reachable
+accounts, counting linked devices once when it knows the account. It normally
+uses WebRTC for up to four participants and distributed audio for five to
+eight. Both limits include you. All eligible devices can still receive an
+invitation, but only one device per account can join.
+
+If distributed audio cannot start or has no local publication route, the app
+uses WebRTC when available. When you call the same group with the same
+reachable devices again within ten minutes, a small turnout, trouble receiving
+audio or a participant reporting missing audio support can also favor WebRTC.
+This uses only the last meeting in this app session.
+
 The eight-device mode requires every participant to support the updated
-audio key exchange. The mode stays fixed after the invitation is sent.
+audio key exchange. The app cannot detect every older client in advance.
+The mode stays fixed after the invitation is sent. If someone cannot join,
+end the meeting and retry with **Call with older clients**.
 
 To choose for one call, right-click the phone button. Choose **Start a group
 call** for up to eight devices, or **Call with older clients** for up to four

@@ -11,7 +11,11 @@ const { authState, voiceEntry } = vi.hoisted(() => ({
     user: null as { id: string; display_name: string; username: string } | null,
     generation: 0,
   },
-  voiceEntry: vi.fn((_props: { memberDevices: () => string[] }) => null),
+  voiceEntry: vi.fn(
+    (_props: {
+      memberDevices: () => Pick<PeerInfo, "user_id" | "account_id">[];
+    }) => null,
+  ),
 }));
 
 const { chatState, policyState } = vi.hoisted(() => ({
@@ -273,7 +277,11 @@ it("starts group voice with direct or office-reachable accepted member devices",
     { ...peer("relay", "member"), post_office: true },
     peer("other", null),
   ];
-  expect(memberDevices()).toEqual(["legacy", "new-device", "remote"]);
+  expect(memberDevices()).toEqual([
+    { user_id: "legacy", account_id: null },
+    { user_id: "new-device", account_id: "member" },
+    { user_id: "remote", account_id: "member" },
+  ]);
 });
 
 beforeEach(async () => {

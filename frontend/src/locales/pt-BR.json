@@ -3314,6 +3314,7 @@
   "groupVoice": {
     "startHint": "Iniciar chamada em grupo · Botão direito ou Shift+F10 para opções",
     "distributed": "Chamada em grupo · Até 8 dispositivos",
+    "retryCompatible": "Alguém não consegue entrar? Encerre a reunião, clique com o botão direito no telefone e escolha “Para versões anteriores” (até 4 dispositivos).",
     "compatible": "Para versões anteriores · Até 4 dispositivos",
     "shareMedia": "Compartilhar minha conexão",
     "relayOff": "Desativado",

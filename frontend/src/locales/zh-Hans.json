@@ -3324,6 +3324,7 @@
   "groupVoice": {
     "startHint": "发起群语音 · 右键单击或按 Shift+F10 查看选项",
     "distributed": "发起多人语音 · 最多 8 台设备",
+    "retryCompatible": "有人无法加入？结束会议后，右键点击电话按钮，选择“兼容旧版客户端”（最多 4 台设备）。",
     "compatible": "兼容旧版客户端 · 最多 4 台设备",
     "shareMedia": "共享我的网络转发语音",
     "relayOff": "关闭",

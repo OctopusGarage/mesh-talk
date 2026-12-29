@@ -1977,9 +1977,23 @@ show an active call once a peer connection is connected. Check both independent
 browser participants for advancing inbound audio samples when changing this
 flow. For an indirect pair, keep the original devices as the WebRTC endpoints. A participating member can carry their sealed signaling and offer a scoped UDP candidate. The original offerer owns recovery of that pair. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
-The group header has one voice action. Start automatically by device count,
-or join when invited. The start button’s context menu offers a one-call
-override for larger groups or older clients without changing future calls.
+Start automatically by distinct reachable accounts. Count each unknown device
+separately. Retain per-device membership checks, the 64-target bound and the
+one-call context menu override. Only an automatic host can reuse capture and
+fall back to WebRTC on missing local support, failed distributed setup or no
+publication candidate. A local publisher counts as a candidate. Never switch
+a received or announced meeting.
+
+Keep at most one retry hint in memory for ten minutes, scoped to the local
+user, device, group and sorted target devices. A compatible join may carry
+an optional boolean `supportsDistributed` for basic Web Audio and Web Crypto
+support. Use explicit negatives only after admission. Missing fields and
+unanswered invitations give no version evidence. For distributed meetings,
+prefer WebRTC on retry if fewer than four attended after 30 seconds from
+first audio, congestion occurred in the last 20 seconds or no audio arrived
+within 20 seconds of admission by meeting end. Preserve capacity when more
+than four attended. Clear on session teardown. Use existing media observations
+without polling, probing peers or storing call records.
 
 Distributed meetings use a separate signaling version and per-speaker encrypted
 audio. A site delegate can subscribe once and distribute that track to local

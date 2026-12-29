@@ -2319,6 +2319,14 @@ late and cannot retry capture or fail the next call. The [call store
 tests](../frontend/src/store/calls.test.ts) defer capture success and rejection
 across same-ID replacement for both caller and callee.
 
+A provisional roster entry can survive a withdrawal while the final roster
+send is pending. The [group voice host](../frontend/src/store/groupVoice/index.ts)
+checks the room, account and pending cancellation again after delivery before
+starting media or recording attendance and capabilities. The [lifecycle
+tests](../frontend/src/store/groupVoice/groupVoice.lifecycle.test.ts) hold
+that send across leave and stop, then verify timer cleanup and the next call’s
+mode.
+
 Capture the owner's exact session/runtime installation and relevant revision at
 entry. Revalidate through the existing atomic commit seam before side effects
 and before publishing private results. Treat frontend generation guards as UI

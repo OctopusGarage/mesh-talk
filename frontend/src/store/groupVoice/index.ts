@@ -17,6 +17,14 @@ import {
   type MemberMediaAddress,
 } from "./mediaRoute";
 import { useAuth } from "../auth";
+import {
+  VoiceSelection,
+  clearVoiceSelection,
+  audience,
+  deviceId,
+  supportsDistributedAudio,
+  type VoiceTarget,
+} from "./selection";
 import { openVoiceFanout } from "./fanout";
 import { DISTRIBUTED_CAPACITY } from "./trackPacket";
 import { useSettings } from "../settings";
@@ -61,6 +69,7 @@ type Leg = {
   timer: ReturnType<typeof setTimeout>;
 };
 type Session = {
+  selection?: VoiceSelection;
   fanout?: Awaited<ReturnType<typeof openVoiceFanout>>;
   invite: Invite;
   self: string;
@@ -82,7 +91,7 @@ type Session = {
   roster: Map<string, string>;
   invited: Set<string>;
   pending: Set<string>;
-  joinQueue: Map<string, string>;
+  joinQueue: Map<string, { account: string; supportsDistributed?: boolean }>;
   canceledJoin?: string;
   revision: number;
   confirm?: (sender: string, revision: number) => void;
@@ -445,6 +454,8 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   closingCarrier = null;
   pendingInvites.clear();
   session = null;
+  if (notify && room?.selection) room.selection.finish(!!room.invite.extended);
+  else clearVoiceSelection();
   if (room) {
     room.fanout?.close();
     retireMedia(room);
@@ -510,7 +521,12 @@ export function muteGroupVoice() {
   useGroupVoice.setState({ muted });
 }
 
-async function openRoom(invite: Invite, self: string, owner: string) {
+async function openRoom(
+  invite: Invite,
+  self: string,
+  owner: string,
+  selection?: VoiceSelection,
+) {
   if (
     !self ||
     !owner ||
@@ -520,6 +536,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
   )
     return null;
   const room: Session = {
+    selection,
     invite,
     self,
     owner,
@@ -558,6 +575,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
       throw new Error("Admission denied");
     if (session !== room) return null;
     room.roster.set(self, account);
+    if (selection?.distributed(account)) invite.extended = true;
     let microphone: MediaStream;
     try {
       microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -589,8 +607,10 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           if (
             session === room &&
             connected !== useGroupVoice.getState().connected
-          )
+          ) {
+            if (connected) selection?.heard();
             useGroupVoice.setState({ connected });
+          }
         },
         (relayEligible, forwardingAudio) => {
           const current = useGroupVoice.getState();
@@ -601,16 +621,28 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           )
             useGroupVoice.setState({ relayEligible, forwardingAudio });
         },
-      );
+        selection && {
+          requireCandidate: selection.canFallback,
+          congested: () => selection.congested(),
+        },
+      ).catch((error) => {
+        if (!selection?.canFallback) throw error;
+        return null;
+      });
       if (session !== room) {
-        fanout.close();
+        fanout?.close();
         return null;
       }
-      room.fanout = fanout;
-      const prefs = useSettings.getState();
-      if (prefs.owner === owner && prefs.voiceRelay !== "off")
-        applyRelayMode(prefs.voiceRelay);
-      useGroupVoice.setState({ extended: true });
+      if (!fanout) {
+        // No invitation has left the host yet. Reuse the same capture.
+        delete invite.extended;
+      } else {
+        room.fanout = fanout;
+        const prefs = useSettings.getState();
+        if (prefs.owner === owner && prefs.voiceRelay !== "off")
+          applyRelayMode(prefs.voiceRelay);
+        useGroupVoice.setState({ extended: true });
+      }
     }
     let checking = false;
     let dirty = false;
@@ -652,24 +684,17 @@ export async function startGroupVoice(
   group: string,
   self: string,
   owner: string,
-  members: string[],
+  members: VoiceTarget[],
   mode: "auto" | "mesh" | "distributed" = "auto",
 ) {
   const invite: Invite = {
-    ...(mode === "distributed" ||
-    (mode === "auto" &&
-      new Set(members.filter((d) => d !== self)).size >= CAPACITY)
-      ? { extended: true }
-      : {}),
     group,
     host: self,
     meeting: crypto.randomUUID(),
     expires: 0,
   };
-  const targets = [
-    ...new Set(members.filter((device) => device !== self)),
-  ].slice(0, ANNOUNCEMENT_LIMIT);
-  if (!targets.length) {
+  const targets = audience(members, self);
+  if (!targets.size) {
     if (
       !session &&
       useSettings.getState().callsEnabled &&
@@ -678,10 +703,15 @@ export async function startGroupVoice(
       useGroupVoice.setState({ error: "groupVoice.noPeers" });
     return;
   }
-  const room = await openRoom(invite, self, owner);
+  const room = await openRoom(
+    invite,
+    self,
+    owner,
+    new VoiceSelection(owner, self, group, targets, mode),
+  );
   if (!room || session !== room) return;
   let announced = false;
-  for (const device of targets) {
+  for (const device of targets.keys()) {
     if (session !== room) return;
     if (!(await member(group, device)) || session !== room) continue;
     try {
@@ -705,7 +735,7 @@ export async function joinGroupVoice(
   invite: Invite,
   self: string,
   owner: string,
-  reachable: string[] = [],
+  reachable: VoiceTarget[] = [],
 ) {
   if (Date.now() >= invite.expires) {
     useGroupVoice.setState({
@@ -715,11 +745,18 @@ export async function joinGroupVoice(
   }
   const room = await openRoom(invite, self, owner);
   if (!room || session !== room) return;
-  for (const id of reachable.slice(0, ANNOUNCEMENT_LIMIT))
+  for (const id of reachable.slice(0, ANNOUNCEMENT_LIMIT).map(deviceId))
     if (id !== self && id !== invite.host) room.referrals.add(id);
   room.timer = setTimeout(() => fail(room, "groupVoice.denied"), TIMEOUT);
   try {
-    await send(invite.host, invite, "join");
+    await send(
+      invite.host,
+      invite,
+      "join",
+      invite.extended
+        ? {}
+        : { supportsDistributed: supportsDistributedAudio() },
+    );
   } catch {
     fail(room, "groupVoice.unreachable");
   }
@@ -1078,7 +1115,12 @@ async function negotiate(
   }
 }
 
-async function admitParticipant(room: Session, from: string, account: string) {
+async function admitParticipant(
+  room: Session,
+  from: string,
+  account: string,
+  supportsDistributed?: boolean,
+) {
   const { self } = room;
   if (
     room.pending.has(from) ||
@@ -1089,7 +1131,7 @@ async function admitParticipant(room: Session, from: string, account: string) {
   )
     return;
   if (room.pending.size) {
-    room.joinQueue.set(from, account);
+    room.joinQueue.set(from, { account, supportsDistributed });
     return;
   }
   room.pending.add(from);
@@ -1139,6 +1181,10 @@ async function admitParticipant(room: Session, from: string, account: string) {
     room.roster.set(from, account);
     if (!room.fanout) expectOffer(room, from, revision);
     await send(from, room.invite, "roster", { devices, revision });
+    if (session !== room || room.roster.get(from) !== account) return;
+    if (room.canceledJoin === from)
+      throw new Error("Join canceled during roster delivery");
+    room.selection?.admitted(room.roster.size, supportsDistributed);
     room.fanout?.sync(room.roster.keys());
   } catch {
     retireMedia(room, from);
@@ -1160,7 +1206,12 @@ async function admitParticipant(room: Session, from: string, account: string) {
     const next = room.joinQueue.entries().next().value;
     if (session === room && next) {
       room.joinQueue.delete(next[0]);
-      void admitParticipant(room, next[0], next[1]);
+      void admitParticipant(
+        room,
+        next[0],
+        next[1].account,
+        next[1].supportsDistributed,
+      );
     }
   }
 }
@@ -1445,7 +1496,8 @@ async function applyPacket(packet: Packet, from: string, self: string) {
       if (self === host) room.confirm?.(from, packet.revision);
       return;
     case "join":
-      if (self === host) await admitParticipant(room, from, account);
+      if (self === host)
+        await admitParticipant(room, from, account, packet.supportsDistributed);
       return;
     case "roster":
       if (from === host) await applyHostRoster(room, packet);

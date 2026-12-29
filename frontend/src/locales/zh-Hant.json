@@ -3314,6 +3314,7 @@
   "groupVoice": {
     "startHint": "發起群組語音 · 按右鍵或 Shift+F10 查看選項",
     "distributed": "發起多人語音 · 最多 8 部裝置",
+    "retryCompatible": "有人無法加入？結束會議後，在電話按鈕上按右鍵，選擇「相容舊版用戶端」（最多 4 部裝置）。",
     "compatible": "相容舊版用戶端 · 最多 4 部裝置",
     "shareMedia": "共享我的網路轉送語音",
     "relayOff": "關閉",

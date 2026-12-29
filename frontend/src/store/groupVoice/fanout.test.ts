@@ -921,3 +921,21 @@ it("keeps the old listener out of a new publication with real WebCrypto", async 
   await expect(open(old.aes)).rejects.toThrow();
   expect(new Uint8Array(await open(current.aes))).toEqual(frame);
 });
+
+it("releases capture processing and the listener when automatic startup has no candidate", async () => {
+  hosts = [];
+  await expect(
+    openVoiceFanout(
+      scope,
+      self,
+      {} as MediaStream,
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      { requireCandidate: true, congested: vi.fn() },
+    ),
+  ).rejects.toThrow("No distributed audio route");
+  expect(unlisten).toHaveBeenCalledOnce();
+  expect(codec.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});

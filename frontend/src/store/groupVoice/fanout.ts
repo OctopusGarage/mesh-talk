@@ -58,6 +58,7 @@ export async function openVoiceFanout(
   send: Send,
   connected: (value: boolean) => void,
   relayChanged: (eligible: boolean, forwarding: boolean) => void = () => {},
+  selection?: { requireCandidate: boolean; congested: () => void },
 ) {
   let closed = false,
     share = false,
@@ -102,6 +103,7 @@ export async function openVoiceFanout(
   let eligibleSince: number | undefined;
   let pressure = 0;
   function congestion() {
+    selection?.congested();
     eligibleSince = undefined;
     recoverAfter = now() + 20000;
     if (policy === "auto" && share) offerLocal(false);
@@ -323,6 +325,8 @@ export async function openVoiceFanout(
       },
     );
     hosts = await native<string[]>("candidates").catch(() => []);
+    if (selection?.requireCandidate && !hosts.length)
+      throw new Error("No distributed audio route");
   } catch (error) {
     unlisten?.();
     codec.close();
