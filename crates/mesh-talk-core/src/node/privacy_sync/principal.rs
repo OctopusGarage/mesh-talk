@@ -544,10 +544,9 @@ impl Preparation {
                             .lock()
                             .expect("log lock")
                             .repository()?
-                            .selection_author(
+                            .add_selection_author(
                                 self.selection.as_ref().expect("selection"),
                                 scope.as_ref().expect("active scope").author,
-                                true,
                             )?;
                     }
                     *parent = None;
@@ -1531,10 +1530,9 @@ impl Preparation {
                         .lock()
                         .expect("log lock")
                         .repository()?
-                        .selection_author(
+                        .selection_has_author(
                             self.selection.as_ref().expect("selection"),
                             header.author,
-                            false,
                         )?
             }
             Principal::Modern {

@@ -3710,6 +3710,12 @@ the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
 Count statement executions inside a shared guard. Each completed autocommit
 statement can end a WAL read even when the connection mutex stays locked.
+Test paired cache misses separately from a hit on just one side. Reuse
+only facts actually read under the current authority, never a frozen
+cursor's earlier metadata. A read path that installs a write authorizer
+can expire unrelated statements even with zero changed rows. Test a
+retained statement's reprepare count with a positive control, as in
+`empty_selection_cleanup_preserves_cached_read_plans`.
 Share immutable membership facts only within one bounded selection step.
 Check parent acceptance in order even if a child's fact is already available.
 Test a rejected parent and a changed source with

@@ -192,12 +192,14 @@ impl EventRepository {
             .map(|_| ())
     }
 
+    // Only a cold validation reads the current metadata. Its caller can use
+    // that row under this same connection guard, never the view's old cutoff.
     pub(super) fn validated_view_source_on(
         &self,
         c: &Connection,
         view: &NetworkView,
         logical_job: Option<[u8; 16]>,
-    ) -> Result<Option<CommittedSource>, LogError> {
+    ) -> Result<(Option<CommittedSource>, Option<ConversationMetadata>), LogError> {
         let source = if std::ptr::eq(&*self.database, &*view.lease)
             && self.domain == view.binding.domain
             && self.store_uuid == view.binding.store_uuid
@@ -212,9 +214,9 @@ impl EventRepository {
             && last.source == source
             && (logical_job.is_none() || last.logical_job == logical_job)
         {
-            return Ok(Some(source));
+            return Ok((Some(source), None));
         }
-        self.validate_network_with_source_on(c, view, source)?;
+        let current = self.validate_network_with_source_on(c, view, source)?;
         if let Some(job) = logical_job {
             self.require_selection_order_on(c, view, job)?;
         }
@@ -226,7 +228,7 @@ impl EventRepository {
                 logical_job,
             });
         }
-        Ok(source)
+        Ok((source, current.filter(|_| source.is_some())))
     }
 
     pub(crate) fn validate_network_on(
@@ -235,6 +237,7 @@ impl EventRepository {
         view: &NetworkView,
     ) -> Result<(), LogError> {
         self.validate_network_with_source_on(c, view, None)
+            .map(|_| ())
     }
 
     fn validate_network_with_source_on(
@@ -242,7 +245,7 @@ impl EventRepository {
         c: &Connection,
         view: &NetworkView,
         source: Option<CommittedSource>,
-    ) -> Result<(), LogError> {
+    ) -> Result<Option<ConversationMetadata>, LogError> {
         if view.binding.store_uuid != self.store_uuid || view.binding.domain != self.domain {
             return Err(LogError::StaleCursor);
         }
@@ -283,8 +286,9 @@ impl EventRepository {
             {
                 return Err(LogError::StaleCursor);
             }
+            return Ok(Some(current));
         }
-        Ok(())
+        Ok(None)
     }
     // Called under the same connection guard as the validated scope.
     fn network_capabilities_on(

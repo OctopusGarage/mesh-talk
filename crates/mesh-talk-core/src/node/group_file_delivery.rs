@@ -1540,6 +1540,7 @@ impl Node {
 
     /// A committed, authenticated receiver request is retained without entering
     /// file/history preparation or the network from the receiving callback.
+    /// Returns whether the exact demand is queued, including replacements.
     pub(super) fn request_group_file_custody(
         &self,
         channel: ConversationId,
@@ -1547,14 +1548,15 @@ impl Node {
         manifest: EventId,
         recipient: &PublicIdentity,
         demand: EventId,
-    ) {
+    ) -> bool {
         let key = (manifest, recipient.ed25519_pub);
         let mut jobs = self
             .group_file_delivery
             .jobs
             .lock()
             .expect("group file jobs lock");
-        if jobs.contains_key(&key) || jobs.len() < MAX_GROUP_FILE_JOBS {
+        let admitted = jobs.contains_key(&key) || jobs.len() < MAX_GROUP_FILE_JOBS;
+        if admitted {
             jobs.insert(
                 key,
                 GroupFileUpload {
@@ -1570,7 +1572,6 @@ impl Node {
                 },
             );
             drop(jobs);
-            self.wake_group_file_discovery();
         } else {
             // The signed request is already durable. A retained scan wake is
             // sufficient recovery when bounded active admission is exhausted.
@@ -1580,9 +1581,10 @@ impl Node {
                 .lock()
                 .expect("group file scan lock")
                 .rescan_requested = true;
-            self.wake_group_file_discovery();
         }
+        self.wake_group_file_discovery();
         self.group_file_notify.notify_one();
+        admitted
     }
 
     /// Called after qualified HAVE. A missing offer leaves the retry owner in charge.

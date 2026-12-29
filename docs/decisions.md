@@ -37,6 +37,21 @@ four-page allowance. This trades slower traversal of already held history
 for fewer checks during quiet periods. Preserve live requests, whole
 batches and existing progress. See the [limits](performance-requirements.md).
 
+## Keep exact group file requests local to their delivery job
+
+A fresh relay acceptance identifies a durable request. Once the bounded
+queue holds that job, waking it and reporting file progress preserves
+quiet discovery. Keep overflow recovery and direct answer reconciliation
+with the [existing scanner](performance-requirements.md).
+
+## Share live conversation metadata within an authorization check
+
+The finite participant view freezes a cutoff. Only the current capability
+read can also supply the metadata for a cold order check under the same
+committed source. Keep file author membership on the read path so a lookup
+does not expire unrelated SQLite plans. See the
+[performance requirements](performance-requirements.md).
+
 ## Separate office membership from account delegation
 
 [Trusted network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)

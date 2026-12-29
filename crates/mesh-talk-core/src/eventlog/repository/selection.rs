@@ -840,6 +840,16 @@ mod retirement_tests {
         assert!(repository.begin_selection(&view, 1, 512).unwrap().is_some());
     }
 
+    fn view_count_reprepares(db: &crate::storage::database::EncryptedDatabase) -> i32 {
+        db.read(|c| {
+            let mut statement =
+                c.prepare_cached("SELECT count(*) FROM participant_work.participant_sync_views")?;
+            let _: i64 = statement.query_row([], |r| r.get(0))?;
+            Ok(statement.reset_status(rusqlite::StatementStatus::RePrepare))
+        })
+        .unwrap()
+    }
+
     #[test]
     fn empty_selection_cleanup_preserves_cached_read_plans() {
         use super::super::tests::database;
@@ -847,29 +857,15 @@ mod retirement_tests {
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
         repository.initialize_selections().unwrap();
-        let reprepare = |reset| {
-            db.read(|c| {
-                let mut statement = c.prepare_cached(
-                    "SELECT count(*) FROM participant_work.participant_sync_views",
-                )?;
-                let _: i64 = statement.query_row([], |r| r.get(0))?;
-                Ok(if reset {
-                    statement.reset_status(rusqlite::StatementStatus::RePrepare)
-                } else {
-                    statement.get_status(rusqlite::StatementStatus::RePrepare)
-                })
-            })
-            .unwrap()
-        };
-        assert_eq!(reprepare(false), 0);
+        assert_eq!(view_count_reprepares(&db), 0);
         // Positive control: authorizer changes really expire the retained VM.
         db.selection_work_transaction(|_| Ok(())).unwrap();
-        assert!(reprepare(true) > 0);
+        assert!(view_count_reprepares(&db) > 0);
         for _ in 0..8 {
             assert!(!repository.cleanup_selections().unwrap());
         }
         assert_eq!(
-            reprepare(false),
+            view_count_reprepares(&db),
             0,
             "empty recovery must not force fresh SQL compilation"
         );
@@ -1006,6 +1002,7 @@ mod retirement_tests {
     fn parked_selection_preserves_active_capacity_owner_and_quiet_checkout() {
         use super::super::tests::{database, event};
         use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
@@ -1019,9 +1016,13 @@ mod retirement_tests {
         );
         repository.append(&message).unwrap();
         let view = NetworkSyncStore::open_view(&repository, &message.conversation_id).unwrap();
+        let author = message.author;
         let mut first = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         assert_eq!(repository.active_selection_count(), 1);
         assert!(repository.begin_selection(&view, 1, 512).is_err());
+        assert!(!repository.selection_has_author(&first, author).unwrap());
+        repository.add_selection_author(&first, author).unwrap();
+        repository.add_selection_author(&first, author).unwrap();
         let charge = repository.selection_cache_bytes(&first).unwrap();
         assert!(charge >= 64 * 1024);
         first.park();
@@ -1030,22 +1031,42 @@ mod retirement_tests {
             repository.selected_contains(&first, message.id),
             Err(LogError::StaleCursor)
         ));
+        assert!(matches!(
+            repository.selection_has_author(&first, author),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            repository.add_selection_author(&first, author),
+            Err(LogError::StaleCursor)
+        ));
         let second = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         assert!(matches!(
             repository.activate_cached_selection(&mut first),
             Err(LogError::AdmissionRejected(_))
         ));
+        assert!(!repository.selection_has_author(&second, author).unwrap());
         drop(second);
+        // Selection write authorization expires unrelated prepared statements.
+        // A read-only author lookup must leave an existing plan usable.
+        view_count_reprepares(&db);
         let changes = db.read(|c| Ok(c.total_changes())).unwrap();
         let commits = db.successful_write_commits();
         for _ in 0..8 {
             repository.activate_cached_selection(&mut first).unwrap();
             assert_eq!(repository.active_selection_count(), 1);
             assert!(!repository.selected_contains(&first, message.id).unwrap());
+            let before = READ_GUARDS.get();
+            assert!(repository.selection_has_author(&first, author).unwrap());
+            assert_eq!(
+                READ_GUARDS.get() - before,
+                1,
+                "author lookup must use one read guard"
+            );
             first.park();
         }
         assert_eq!(db.read(|c| Ok(c.total_changes())).unwrap(), changes);
         assert_eq!(db.successful_write_commits(), commits);
+        assert_eq!(view_count_reprepares(&db), 0);
         let other = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
         assert!(matches!(
             other.activate_cached_selection(&mut first),
@@ -1345,6 +1366,62 @@ mod sql_range_tests {
         sql.take_singleton_hits();
         sql.summary(Prefix::new(16, collision).unwrap()).unwrap();
         assert_eq!(sql.take_singleton_hits(), 0);
+    }
+
+    #[test]
+    fn sql_range_distinguishes_missing_nodes_from_retired_views_in_one_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = database(&dir);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let signer = crate::identity::device::DeviceIdentity::generate();
+        let message = event(&signer, 1, vec![], 1, EventKind::Message);
+        repo.append(&message).unwrap();
+        let view = repo.open_view(&message.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let mut sql = selection.range_index(0);
+        let empty_lane = selection.range_index(1);
+        let id = [7; 32];
+        let absent = [8; 32];
+        let leaf = Prefix::new(256, id).unwrap();
+        let missing = Prefix::new(256, absent).unwrap();
+        assert_eq!(sql.summary(leaf).unwrap().count, 0);
+        assert!(!sql.contains(&id).unwrap());
+        sql.insert_page(&[id], false).unwrap();
+        assert_eq!(empty_lane.summary(leaf).unwrap().count, 0);
+        assert!(!empty_lane.contains(&id).unwrap());
+
+        sql.take_live_runs().unwrap();
+        sql.take_lookup_runs().unwrap();
+        for _ in 0..8 {
+            assert_eq!(sql.summary(leaf).unwrap().count, 1);
+            assert!(sql.contains(&id).unwrap());
+            assert!(!sql.contains(&absent).unwrap());
+        }
+        assert_eq!(sql.take_live_runs().unwrap(), 24);
+        assert_eq!(sql.take_lookup_runs().unwrap(), 0);
+        assert_eq!(sql.summary(missing).unwrap().count, 0);
+        let frame = || sql.frame([1; 32], [2; 32], Prefix::root());
+        assert_eq!(frame().unwrap().singleton, Some(id));
+
+        // Keep the matching rows in place so retirement cannot look like
+        // an ordinary prefix miss, even on the compressed or empty paths.
+        db.selection_work_transaction(|tx| {
+            let changed = tx.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [selection.runtime_id().as_slice()],
+            )?;
+            assert_eq!(changed, 1);
+            Ok(())
+        })
+        .unwrap();
+        for prefix in [leaf, missing, Prefix::root()] {
+            assert!(matches!(sql.summary(prefix), Err(LogError::StaleCursor)));
+        }
+        for key in [id, absent] {
+            assert!(matches!(sql.contains(&key), Err(LogError::StaleCursor)));
+        }
+        assert!(matches!(frame(), Err(LogError::StaleCursor)));
     }
 
     #[test]

@@ -1900,6 +1900,7 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
             .repair_after
             .is_some()
     );
+    let before = *node.file_changes.borrow();
     assert!(
         node.accept_file_consent_event(&request, &job.recipient)
             .unwrap()
@@ -1908,6 +1909,18 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
         node.group_file_delivery.jobs.lock().unwrap()[&key].demand,
         Some(request.id),
         "authenticated exact demand enters immediately despite quiet discovery"
+    );
+    assert_ne!(*node.file_changes.borrow(), before, "publish file progress");
+    take_reads();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        take_reads(),
+        0,
+        "an admitted request must not reopen discovery"
+    );
+    assert_eq!(
+        node.group_file_delivery.jobs.lock().unwrap()[&key].demand,
+        Some(request.id)
     );
 }
 

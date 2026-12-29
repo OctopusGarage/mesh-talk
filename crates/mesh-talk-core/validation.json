@@ -2376,6 +2376,7 @@
     {
       "id": "core-channel-control-recovery",
       "paths": [
+        "crates/mesh-talk-core/src/eventlog/sync/range/index.rs",
         "crates/mesh-talk-core/src/eventlog/sync/range/sql.rs",
         "crates/mesh-talk-core/src/node/session/raw_file.rs",
         "crates/mesh-talk-core/src/node/session/range_sync.rs",
@@ -2397,6 +2398,9 @@
             "node::session::recent_history::",
             "range_pages_separate_committed_ids_from_sql_changes_and_view_counts",
             "cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes",
+            "failed_reader_does_not_consume_frontier_or_claim_equality",
+            "reader_retry_does_not_double_count_overlap_or_mark_cold_repair_warm",
+            "sql_range_distinguishes_missing_nodes_from_retired_views_in_one_lookup",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "sql_range_upper_bound_matches_every_prefix_length",
             "sql_range_rebind_with_live_snapshot_preserves_binding_and_summary",
@@ -4887,6 +4891,7 @@
             "ordinary_requester_reuses_selection_without_idle_commits",
             "ordinary_requester_reuses_selection_across_connections_without_idle_commits",
             "node::privacy_sync::prepared_views::tests::",
+            "published_generation_observes_committed_source_and_retirement",
             "parked_selection_preserves_active_capacity_owner_and_quiet_checkout",
             "metadata_query_does_not_dispatch_pending_file_reception",
             "federated_file_consent_and_complete_bytes_need_no_direct_client_route",

@@ -743,37 +743,36 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
             RangeReceiverProgress::Unsupported => return Err(SessionError::ResourceUnavailable),
         }
     };
-    let mut checkpoint = store
-        .lock()
-        .expect("store lock")
-        .range_checkpoint(view)?
-        .map(Ok)
-        .unwrap_or_else(|| {
-            Checkpoint::for_reader(
-                *conversation.as_bytes(),
-                snapshot.token(),
-                snapshot.index(),
-                revision,
-            )
-        })?;
-    if !checkpoint.valid_reader_binding(
-        snapshot.index(),
-        *conversation.as_bytes(),
-        token,
-        snapshot.token(),
-        revision,
-    )? {
-        store.lock().expect("store lock").retain_range_checkpoint(
-            view,
-            Checkpoint::for_reader(
-                *conversation.as_bytes(),
-                snapshot.token(),
-                snapshot.index(),
-                revision,
-            )?,
-        )?;
-        return Ok(Turn::More(ApplyReport::default()));
-    }
+    let retained = store.lock().expect("store lock").range_checkpoint(view)?;
+    let fresh = || {
+        Checkpoint::for_reader(
+            *conversation.as_bytes(),
+            snapshot.token(),
+            snapshot.index(),
+            revision,
+        )
+    };
+    let mut checkpoint = if let Some(checkpoint) = retained {
+        if !checkpoint.valid_reader_binding(
+            snapshot.index(),
+            *conversation.as_bytes(),
+            token,
+            snapshot.token(),
+            revision,
+        )? {
+            let replacement = fresh()?;
+            store
+                .lock()
+                .expect("store lock")
+                .retain_range_checkpoint(view, replacement)?;
+            return Ok(Turn::More(ApplyReport::default()));
+        }
+        checkpoint
+    } else {
+        // Construction reads the live root and binds this snapshot. Replies
+        // still validate the reader again after each network wait.
+        fresh()?
+    };
 
     if let Some(after) = checkpoint.ordered_cursor() {
         if !allow_ordered {

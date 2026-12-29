@@ -558,15 +558,21 @@ impl Node {
             let accepted = self.record_file_consent_control(&control, direct)?;
             if accepted {
                 self.file_pull_notify.notify_one();
-                self.note_file_change();
-                if payload.decision == ReceiveDecision::Accepted && payload.completion.is_none() {
-                    self.request_group_file_custody(
+                let queued = payload.decision == ReceiveDecision::Accepted
+                    && payload.completion.is_none()
+                    && self.request_group_file_custody(
                         original.conversation_id,
                         payload.file,
                         payload.manifest,
                         peer,
                         event.id,
                     );
+                // A newly committed relay demand already woke its exact job.
+                // Direct answers can override a decision at the same sequence.
+                if queued && !direct {
+                    self.note_file_progress_change();
+                } else {
+                    self.note_file_change();
                 }
             }
             return Ok(true);

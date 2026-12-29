@@ -313,13 +313,14 @@ impl EventRepository {
     > {
         self.database.read(|c| {
             let committed = if let network::AuthorityRead::View(view, generation) = read {
-                let source = self.validated_view_source_on(c, view, None)?;
+                let (source, checked) = self.validated_view_source_on(c, view, None)?;
                 if let Some(captured) = generation {
                     let current = self.published_order_on(
                         c,
                         &view.binding.conversation,
                         order::CausalOrder::Logical,
                         source,
+                        checked,
                     )?;
                     if !current.is_some_and(|order| {
                         order.job == captured.job && order.count >= captured.count

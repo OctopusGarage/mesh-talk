@@ -214,6 +214,21 @@ Never reuse this result for an unrelated event or an ordinary lookup.
 Exercise `upload_body_revalidates_its_exact_scope_under_the_header_cursor`.
 Exercise `upload_pages_share_committed_facts_but_recheck_selection_and_capabilities`.
 
+When a safe append invalidates both the view check and the published
+order, use the current conversation metadata read during capability
+validation under the same committed source and guard. Across 16 checks
+allow one scope lookup and no standalone metadata lookup. A warm view
+with a cold order still needs fresh metadata. Exercise withdrawal,
+rebuild and retirement in
+`published_generation_observes_committed_source_and_retirement`.
+
+Read a file author's selection membership under one read guard. Check
+the live owner and permit each time. Registering an author needs only an
+idempotent insert. Eight park and checkout cycles with membership reads
+must cause no writes or recompilations of a retained control statement.
+Exercise `parked_selection_preserves_active_capacity_owner_and_quiet_checkout`
+and `empty_selection_cleanup_preserves_cached_read_plans`.
+
 A partial range preparation on either side validates its view once on entry
 and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
@@ -2332,8 +2347,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Private destination retirement must leave the quiet deadline intact.
    Exercise stale, failed and committed retirement in
    `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
-   Keep the same quiet deadline and test reactivation with
-   `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`.
+   When a new signed relay acceptance has no completion and its exact
+   recipient job is queued, wake that job and publish progress. The next
+   refill at a quiet EOF must read zero historical headers. Keep the scan
+   wake for overflow, direct answers and other semantic changes. Exercise
+   `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`
+   and `group_file_full_queue_request_survives_older_discovery_eof`.
    Each download turn checks its owner once and selects at most eight jobs
    with one validated lookahead that must not grow the result buffer.
    Warm file selection, ticket ranges and rotation reads must reuse compiled
@@ -3016,6 +3035,17 @@ as soon as the pull acknowledgement arrives. Require the same token and
 zero additional preparation pages across repeated pulls on the open stream.
 For bidirectional turns, release only after both sides report completion.
 Keep partial and limited continuations pinned and revalidate on reuse.
+For a new receiver checkpoint, read the pinned root once at construction.
+Recheck a retained checkpoint before reuse. After a reply, validate the
+reader again and use the matching root for a root reply only. Descendants
+still require their own lookup. Preserve the retry frontier on read failure.
+Exercise `failed_reader_does_not_consume_frontier_or_claim_equality` and
+`reader_retry_does_not_double_count_overlap_or_mark_cold_repair_warm`.
+For a SQL range point read, qualify the live view in the same statement
+as the summary or membership test. Only a live view can yield an empty
+result or require compressed path reconstruction. Exercise
+`sql_range_distinguishes_missing_nodes_from_retired_views_in_one_lookup`.
+
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
 unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise

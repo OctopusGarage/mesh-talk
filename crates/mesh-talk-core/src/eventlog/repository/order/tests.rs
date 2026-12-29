@@ -165,9 +165,12 @@ fn exact_causal_generations_match_kahn_with_inverted_clocks_and_safe_tail() {
 }
 #[test]
 fn published_generation_observes_committed_source_and_retirement() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use rusqlite::StatementStatus::Run;
     use std::sync::atomic::Ordering;
     let dir = tempfile::tempdir().unwrap();
     let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
     let signer = DeviceIdentity::generate();
     let first = event(&signer, 1, vec![], 1, EventKind::Message);
     let conv = first.conversation_id;
@@ -189,15 +192,82 @@ fn published_generation_observes_committed_source_and_retirement() {
         1,
         "unchanged order repeatedly queried scope"
     );
+    let view = repo.open_view(&conv).unwrap();
+    let validate = |generation| {
+        repo.network_authority_revisions_with(
+            network::AuthorityRead::View(&view, Some(generation)),
+            |_, _, _| Ok(()),
+        )
+    };
+    let read_metadata_runs = || {
+        repo.database
+            .read(|c| {
+                let sql = format!(
+                    "SELECT {} FROM event_conversations WHERE domain=?1 AND conversation=?2",
+                    metadata::METADATA_COLUMNS
+                );
+                Ok(c.prepare_cached(&sql)?.reset_status(Run))
+            })
+            .unwrap()
+    };
     let second = event(&signer, 2, vec![first.id], 2, EventKind::Message);
     repo.append(&second).unwrap();
+    // An append makes both the view and order cold. The finite view keeps
+    // its cutoff but order validation must see the new count and revision.
+    repo.metadata(&conv).unwrap();
+    assert!(read_metadata_runs() > 0);
+    repo.scope_queries.store(0, Ordering::Relaxed);
+    for _ in 0..16 {
+        validate(first_order).unwrap();
+    }
+    assert_eq!(
+        (
+            repo.scope_queries.load(Ordering::Relaxed),
+            read_metadata_runs()
+        ),
+        (1, 0),
+        "a cold order must share the freshly validated view metadata"
+    );
     let appended = repo
         .order_generation(&conv, CausalOrder::Logical)
         .unwrap()
         .unwrap();
     assert_eq!(appended.job, first_order.job);
     assert_eq!(appended.count, 2);
+    assert!(matches!(
+        validate(OrderGeneration {
+            count: 3,
+            ..appended
+        }),
+        Err(LogError::StaleCursor)
+    ));
+    // A warm view contributes no current metadata if the order cache is cold.
+    *repo.published_order.lock().unwrap() = None;
+    repo.scope_queries.store(0, Ordering::Relaxed);
+    validate(first_order).unwrap();
+    assert_eq!(
+        (
+            repo.scope_queries.load(Ordering::Relaxed),
+            read_metadata_runs()
+        ),
+        (1, 1),
+        "a missing order without fresh metadata needs the ordinary lookup"
+    );
+    // An earlier independent event withdraws the published order. Even
+    // after rebuilding it, the old job no longer authorizes this view.
+    let late = event(&signer, 3, vec![], 0, EventKind::Message);
+    repo.append(&late).unwrap();
+    assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
+    finish(&repo, &conv, CausalOrder::Logical);
+    assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
+    let rebuilt = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap();
+    assert_ne!(rebuilt.job, appended.job);
+    validate(rebuilt).unwrap();
     repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(validate(rebuilt), Err(LogError::StaleCursor)));
     assert!(matches!(
         repo.order_generation(&conv, CausalOrder::Logical),
         Err(LogError::ConversationRetiring)

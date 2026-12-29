@@ -625,28 +625,39 @@ impl EventRepository {
             while let Some(row)=rows.next()?{result.push((EventId::new(blob(row,0)?),row.get(1)?));}Ok(result)
         })
     }
-    pub(crate) fn selection_author(
+    pub(crate) fn add_selection_author(
         &self,
         selection: &Selection,
         author: Author,
-        insert: bool,
-    ) -> Result<bool, LogError> {
+    ) -> Result<(), LogError> {
         self.database.selection_work_transaction(|c| {
             self.require_selection_on(c, selection)?;
-            if insert {
-                c.execute(
-                    "INSERT OR IGNORE INTO participant_work.participant_sync_authors VALUES(?1,?2)",
-                    params![selection.id.as_slice(), author.ed25519_pub().as_slice()],
-                )?;
-            }
-            c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_authors WHERE view=?1 AND author=?2)",
+            c.execute(
+                "INSERT OR IGNORE INTO participant_work.participant_sync_authors VALUES(?1,?2)",
+                params![selection.id.as_slice(), author.ed25519_pub().as_slice()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn selection_has_author(
+        &self,
+        selection: &Selection,
+        author: Author,
+    ) -> Result<bool, LogError> {
+        self.database.read(|c| {
+            self.require_selection_on(c, selection)?;
+            c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_authors WHERE view=CAST(?1 AS BLOB) AND author=CAST(?2 AS BLOB))",
+            )?
+            .query_row(
                 params![selection.id.as_slice(), author.ed25519_pub().as_slice()],
                 |r| r.get(0),
             )
             .map_err(Into::into)
         })
     }
+
     pub(crate) fn clear_selected_rows_step(
         &self,
         selection: &Selection,
