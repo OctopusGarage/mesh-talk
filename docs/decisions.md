@@ -3317,6 +3317,12 @@ While reclamation is pending, reuse the local retirement observed during
 origin correction. Keep this mismatch out of network requests for this
 exchange, continue other transfers and withhold an equality proof.
 
+Preserve local admission for short attachments. Their compatibility
+origin encodes a deadline and cannot correct local first-seen metadata.
+When investigating a repeated inventory mismatch, [verify the running
+budget](network/post-office-federation.md#verify-the-indexed-office-budget)
+and the failing phase before changing client retry or retention policy.
+
 Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
 at completed rounds and committed maintenance steps. A managed observation
 uses two snapshots in the existing loop so operators can separate warmup

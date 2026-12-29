@@ -415,6 +415,123 @@ async fn sync_once(
     result
 }
 #[tokio::test]
+async fn pressure_recovery_stays_quiet_when_the_retained_set_fits_again() {
+    use crate::postoffice::storage::role::maintenance::RelayMaintenanceBudget;
+    let (_a, mut a) = office(DeviceIdentity::generate());
+    let (_b, b) = office(DeviceIdentity::generate());
+    assert!(a.enable_activity_observation());
+    let now = unix_now();
+    let author = DeviceIdentity::generate();
+    let events = (0..3)
+        .map(|_| opaque_event(1, &author, &DeviceIdentity::generate()))
+        .collect::<Vec<_>>();
+    for event in &events {
+        a.state.record(event, now, None).unwrap();
+        b.state.record(event, now, None).unwrap();
+    }
+    let cost = a.storage_observation().unwrap().retained_bytes / 3;
+    let set_budget = |office: &mut IndexedPostOffice, bytes| {
+        Arc::get_mut(&mut office.state)
+            .unwrap()
+            .set_limits_for_test(100, 5, bytes, cost * 2)
+            .unwrap();
+    };
+    set_budget(&mut a, cost * 4);
+    // Leave both peers unchanged between rounds. Reacquiring a retired
+    // mailbox consumes the same headroom that maintenance just freed.
+    for _ in 0..3 {
+        assert!(a.state.next_work_at(now).unwrap().drain_requested);
+        for _ in 0..20 {
+            a.state
+                .maintenance_step_at(now, RelayMaintenanceBudget::default())
+                .unwrap();
+            let work = a.state.next_work_at(now).unwrap();
+            if !work.pending_retirement && !work.drain_requested {
+                break;
+            }
+        }
+        assert_eq!(a.storage_observation().unwrap().retained_count, 2);
+        assert_eq!(sync_once(&a, &b).await.unwrap(), 1);
+    }
+    let churn = a.activity_observation().unwrap();
+    assert_eq!((churn.pressure, churn.expired, churn.retired), (3, 0, 3));
+    set_budget(&mut a, cost * 8);
+    a.state
+        .maintenance_step_at(now, RelayMaintenanceBudget::default())
+        .unwrap();
+    let settled = a.storage_observation().unwrap();
+    for _ in 0..3 {
+        assert!(!a.state.next_work_at(now).unwrap().drain_requested);
+        assert_eq!(sync_once(&a, &b).await.unwrap(), 0);
+    }
+    let after = a.storage_observation().unwrap();
+    assert_eq!(after.next_commit, settled.next_commit);
+    assert_eq!(after.visibility, settled.visibility);
+    assert_eq!(a.activity_observation().unwrap().pressure, churn.pressure);
+    for event in &events {
+        assert!(a.durable_have(&event.conversation_id, &event.id).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn short_attachment_wire_horizon_does_not_restart_an_equal_exchange() {
+    use crate::postoffice::{SHORT_ATTACHMENT_AGE, opaque::RelayMailbox};
+    let (_a, a) = office(DeviceIdentity::generate());
+    let (_b, b) = office(DeviceIdentity::generate());
+    let author = DeviceIdentity::generate();
+    let recipient = DeviceIdentity::generate();
+    let now = unix_now();
+    let expires = now + SHORT_ATTACHMENT_AGE.as_secs() - 120;
+    let inner = Event::new(
+        &author,
+        ConversationId::new([42; 32]),
+        1,
+        vec![],
+        1,
+        1,
+        crate::eventlog::EventKind::Message,
+        vec![42],
+    );
+    let event = RelayMailbox::short_attachment(
+        &author,
+        &recipient.public(),
+        None,
+        inner.conversation_id,
+        expires,
+    )
+    .unwrap()
+    .wrap(&inner)
+    .unwrap();
+    let id = event.conversation_id;
+    a.state.record(&event, now, None).unwrap();
+    b.state.record(&event, now - 60, None).unwrap();
+
+    assert_eq!(sync_once(&a, &b).await.unwrap(), 0);
+    assert_eq!(sync_once(&b, &a).await.unwrap(), 0);
+    for (office, admitted) in [(&a, now), (&b, now - 60)] {
+        assert_eq!(
+            office
+                .state
+                .mailbox_metadata_at(&id, now)
+                .unwrap()
+                .unwrap()
+                .first_seen,
+            admitted
+        );
+        assert!(
+            office
+                .state
+                .durable_have_at(&id, &event.id, expires - 1)
+                .unwrap()
+        );
+        assert!(matches!(
+            office.state.durable_have_at(&id, &event.id, expires),
+            Err(LogError::RelayMailboxUnavailable)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn earlier_known_origin_invalidates_sent_snapshot_then_bounded_retry_converges() {
     let (_a, mut a) = office(DeviceIdentity::generate());
     let (_b, b) = office(DeviceIdentity::generate());

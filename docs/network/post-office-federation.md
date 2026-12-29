@@ -324,6 +324,24 @@ transaction, expiry and shutdown semantics. Functional fast-KDF tests and Unix
 joined-stop tests do not establish production unlock performance, native Windows
 hard-stop recovery or physical-network discovery acceptance.
 
+### Verify the indexed office budget
+
+Check the staged `mesh-talk-node --help` for `indexed_mib=512` or
+`indexed_mib=1024` before replacing a managed office. Compare it with the
+intended [capacity](../performance-requirements.md#headless-post-office-nodes)
+and with the last deployment. An unset build variable selects 512 even
+on a previously expanded office. Confirm the same value in the managed
+`operation=relay_budget` line after the new listening record. The service
+reader reports `indexedMiB` per run. A missing value leaves the budget
+unknown. File size includes indexes, free pages and other data.
+
+An office can retire a mailbox under pressure while a peer still has it.
+The next inventory then correctly finds missing mail. Bringing that mail
+back can cross the same watermark again, even without a new user message.
+Compare committed pressure selections, appends and client epoch changes.
+Check the count limit and plaintext reservations as well as ciphertext
+headroom. Preserve delivery and expiry checks during recovery.
+
 ### Opt-in ingestion observation
 
 `MESH_TALK_TRACE_WORK=1` enables five fixed per-office cumulative counters:
@@ -423,6 +441,13 @@ current destructive epoch. Exclude mailboxes created after the boundary.
 An overwritten or missing digest, a larger gap or a failed check requires a
 fresh comparison. Neither endpoint may certify equality from an earlier
 digest. A scheduled V6 requester keeps a paced follow-up after the ACK.
+
+For short attachments the legacy first-seen field encodes the fixed expiry
+minus the ordinary retention period. Validate it on receipt and when reading
+the staged page. Preserve the real local admission time during both ingest
+and origin correction. Equal inventories must preserve their visibility
+epoch. Earlier genuine origins on ordinary mailboxes still invalidate the
+sent view.
 
 Maintenance finishes one retirement at a time. The local inventory omits
 that mailbox while a peer can still advertise it. Keep the ID observed

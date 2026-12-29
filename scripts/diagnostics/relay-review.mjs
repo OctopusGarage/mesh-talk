@@ -15,6 +15,8 @@ const classes = new Set([
   "storage_full",
   "io",
   "capacity",
+  "inventory_capacity",
+  "mailbox_capacity",
   "state_changed",
   "stale_cursor",
   "conversation_retiring",
@@ -49,7 +51,15 @@ const fields = (line) =>
     ),
   );
 
-function summarize({ start, ready, exits, events, invalid, dropped }) {
+function summarize({
+  start,
+  ready,
+  exits,
+  events,
+  invalid,
+  dropped,
+  indexedMiB,
+}) {
   // Allocation is serialized, emission is not. Sequence is process-wide.
   const episodes = new Map();
   const gaps = [];
@@ -75,6 +85,7 @@ function summarize({ start, ready, exits, events, invalid, dropped }) {
   }
   return {
     start,
+    indexedMiB,
     ready,
     exits,
     invalid,
@@ -101,6 +112,8 @@ export function service(lines) {
             ? f.unix_seconds
             : null,
         ready: false,
+        indexedMiB: null,
+        budgetSeen: false,
         exits: 0,
         invalid: 0,
         dropped: 0,
@@ -113,6 +126,16 @@ export function service(lines) {
       continue;
     }
     if (line.startsWith("post-office federation ready;")) run.ready = true;
+    if (f.operation === "relay_budget") {
+      if (run.budgetSeen || ![512, 1024].includes(f.indexed_mib)) {
+        run.indexedMiB = null;
+        run.invalid++;
+      } else {
+        run.indexedMiB = f.indexed_mib;
+      }
+      run.budgetSeen = true;
+      continue;
+    }
     const loss = line.match(/service log recovered: (\d+) records dropped/);
     if (loss) run.dropped += Number(loss[1]);
     if (f.operation === "service_exit") {

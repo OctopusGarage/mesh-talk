@@ -1741,6 +1741,17 @@ exchanges and recipient confirmation under comparable load before expanding
 another office. A larger budget cannot guarantee convergence across offices
 with different retained sets.
 
+Verify the [effective budget](network/post-office-federation.md#verify-the-indexed-office-budget)
+before a swap and once at managed startup. Reading a build constant requires
+no storage query or recurring task. In
+`pressure_recovery_stays_quiet_when_the_retained_set_fits_again`, exercise
+three pressure retirements and transfers with no new client input. After
+restoring headroom, require three exchanges with zero additional event
+commits, visibility changes or retirements. Check
+`short_attachment_wire_horizon_does_not_restart_an_equal_exchange`
+in both directions and keep the exact expiry boundary. Distinguish mailbox
+backpressure from inventory preparation in the service report.
+
 For an active [conditional inventory](network/post-office-federation.md#unchanged-federation-refreshes)
 with a changed stamp, recheck at most 16 additional commit ordinals once
 before staging the selected page. Keep the existing session, deadline and

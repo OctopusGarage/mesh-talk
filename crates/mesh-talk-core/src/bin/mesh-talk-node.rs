@@ -117,9 +117,10 @@ struct Args {
     /// routed discovery port differs (for example, when a desktop app shares the host).
     #[arg(long, requires = "post_office", value_parser = clap::value_parser!(u16).range(1..))]
     lan_announce_port: Option<u16>,
-    /// Run as a post office: a durable store-and-forward relay that advertises
-    /// the post-office role (no DM REPL — it only relays).
-    #[arg(long)]
+    #[arg(long, help = format!(
+        "Run a durable store-and-forward post office without a DM REPL (indexed_mib={})",
+        IndexedPostOffice::INDEXED_MIB
+    ))]
     post_office: bool,
     /// Serve only the configured Drive library and vault, without discovery or a mailbox.
     #[arg(long, conflicts_with = "post_office")]
@@ -1071,6 +1072,15 @@ async fn run_post_office(
         emit(&service_output::health_line(
             log::Level::Info,
             format_args!("operation=service_start state=listening"),
+        ));
+        // Installers require the exact readiness line above. Keep the build
+        // budget separate so an update can be checked without opening storage.
+        emit(&service_output::health_line(
+            log::Level::Info,
+            format_args!(
+                "operation=relay_budget indexed_mib={}",
+                IndexedPostOffice::INDEXED_MIB
+            ),
         ));
     } else {
         emit(&format!(

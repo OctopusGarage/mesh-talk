@@ -47,7 +47,11 @@ impl IndexedRelayState {
                 let Some(prior) = self.mailbox_on(c, id)? else { continue };
                 if prior.retained.retiring {
                     retiring = Some(*id);
-                } else if *first < prior.first_seen {
+                } else if *first < prior.first_seen
+                    && crate::postoffice::opaque::RelayMailbox::short_expiry(id).is_none()
+                {
+                    // A short attachment encodes its deadline in the legacy
+                    // horizon. As on ingest, keep the actual local admission.
                     c.execute(
                         "UPDATE relay_mailboxes SET first_seen=?3 WHERE domain=?1 AND conversation=?2",
                         params![RELAY_ARRIVALS.as_slice(), id.as_bytes().as_slice(), first.to_be_bytes().as_slice()],

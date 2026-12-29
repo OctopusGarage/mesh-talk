@@ -51,6 +51,9 @@ pub struct IndexedPostOffice {
     pub(crate) public_custody: Option<super::public_custody::PublicCustody>,
 }
 impl IndexedPostOffice {
+    /// Compiled ciphertext budget before slack. Available without opening a profile.
+    pub const INDEXED_MIB: usize = super::INDEXED_RELAY_BYTES / (1024 * 1024);
+
     /// Optional cumulative ingest outcomes in fixed order: appended, duplicate,
     /// peer-classified rejection, locally unavailable, authoritative failure.
     /// Peer classification includes admission revocation; it does not assign blame.

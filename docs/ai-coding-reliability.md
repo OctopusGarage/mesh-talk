@@ -3178,6 +3178,16 @@ contract when its behavior changes. See the
 
 ### Stored data compatibility and recovery
 
+When a legacy field encodes a deadline, apply the same interpretation on
+ingest and on reconciliation of existing rows. Compare equal inventories
+in both directions with distinct local arrival times. Verify expiry and a
+genuine correction separately. The indexed office regressions are
+`short_attachment_wire_horizon_does_not_restart_an_equal_exchange` and
+`earlier_known_origin_invalidates_sent_snapshot_then_bounded_retry_converges`.
+Treat a compiled retention limit as deployment state. Check it before
+replacement and after startup, then test repeated recovery with no new
+input under both constrained and restored capacity.
+
 Keep unfinished replication independent of the visible history window.
 Transfer ownership from the delivery queue in the same transaction that
 commits the verified receipt. Retire each copy only after its destination

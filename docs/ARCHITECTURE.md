@@ -3715,6 +3715,13 @@ route aliases. A completed exchange with that peer establishes recovery;
 expected preparation waits leave the episode unchanged. Eviction discards an
 edge's in-memory episode. Federation distinguishes stale cursors, retiring
 conversations and unavailable mailboxes (previously grouped as `state_changed`).
+Keep the exact managed listening record stable. Follow it once at startup
+with `operation=relay_budget indexed_mib=N` from the compiled indexed budget.
+The same value appears in CLI help without opening a store. Use
+`inventory_capacity` for exchange setup, staging and digest availability
+and `mailbox_capacity` for a mailbox session's store backpressure. Older
+`capacity` records lack this distinction. None of these classes alone
+establishes a physical disk shortage.
 Federation store failures distinguish admission, missing parents, author
 equivocation, invalid events, oversized events, page budgets, exhausted counters,
 schema, serialization and store integrity by fixed labels. Never include the

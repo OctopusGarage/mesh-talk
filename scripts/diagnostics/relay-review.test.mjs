@@ -42,8 +42,39 @@ test("rotation, conflicts, loss and malformed transitions remain visible without
   assert.ok(!JSON.stringify(run).includes("private"));
 });
 
+test("service capacity is per process, optional and limited to supported budgets", () => {
+  const budget = (value) =>
+    `unix_seconds=101 level=INFO operation=relay_budget indexed_mib=${value}`;
+  const runs = service([
+    start,
+    budget(512),
+    start,
+    start,
+    budget(1024),
+    start,
+    budget("private"),
+    start,
+    budget(512),
+    budget(1024),
+  ]);
+  assert.deepEqual(
+    runs.map((run) => [run.indexedMiB, run.invalid]),
+    [
+      [512, 0],
+      [null, 0],
+      [1024, 0],
+      [null, 1],
+      [null, 1],
+    ],
+  );
+  assert.ok(!JSON.stringify(runs).includes("private"));
+});
+
 test("federation keeps the original cause across retries and reads legacy classes", () => {
   for (const cause of [
+    "capacity",
+    "inventory_capacity",
+    "mailbox_capacity",
     "state_changed",
     "stale_cursor",
     "conversation_retiring",
