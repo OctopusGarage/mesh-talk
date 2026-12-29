@@ -3062,6 +3062,11 @@ Exercise source and epoch rollback, session and scope mismatch in
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one
 append. The new message must arrive with zero probes for the 37 older messages.
+Repeat with the append between cancellation and resume in
+`interrupted_publication_preserves_ranks_when_append_precedes_resume`.
+Finish the old cut, publish the concurrent append, then evict and append again.
+Require zero probes for the acknowledged prefix during recovery and for all
+38 older messages after eviction. Keep the existing rank and receipt limits.
 
 Ordinary signed-control replay also retains More/Limited in its existing pending
 sweep. Clean continuation uses 500 ms without spending failure backoff; blocked

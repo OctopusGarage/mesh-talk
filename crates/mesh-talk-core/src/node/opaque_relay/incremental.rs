@@ -3549,8 +3549,19 @@ impl Node {
             }
             let mut e = state(p).lease.0.lock().expect("upload entry");
             let had_cursor = e.has_history_cursor() || e.displaced_prefix.is_some();
-            if e.stamp.is_none() || e.stamp != stamp || e.view.is_none() {
+            if e.view.is_none() || e.stamp.is_none() || stamp.is_none() {
                 e.pending_dispatch = None;
+            } else if e.stamp != stamp {
+                // An append can leave the old finite cut valid. Keep its ACKs
+                // only if the view survives validation or resume below. Never
+                // carry target priority or a file dispatch across a new stamp.
+                if p.intent == MailboxIntent::HistoryPublication {
+                    if let Some(pending) = &mut e.pending_dispatch {
+                        pending.prioritized = None;
+                    }
+                } else {
+                    e.pending_dispatch = None;
+                }
             }
             if e.view.is_none() {
                 self.observe_mailbox_work(reason::VIEW_ABSENT, None);
@@ -3602,6 +3613,7 @@ impl Node {
                     None,
                 );
                 if !reused {
+                    e.pending_dispatch = None;
                     e.view = Some(store.open_history_upload(&conv)?);
                     e.rank = -1;
                     e.last = None;

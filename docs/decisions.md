@@ -1289,6 +1289,10 @@ A domain-wide deletion invalidates the completion and requires a new
 authorized selection. Retain only acknowledged positions that independently
 qualify against the current relay and logical order. A deletion elsewhere
 must not require a network round trip per unchanged historical event.
+An append during an interruption can leave a finite publication view valid.
+Preserve its acknowledged positions only while the same view validates or
+resumes with matching relay and order evidence. Clear target priority on a
+stamp change and certify the new tail separately.
 
 ## Keep completed send work independent of receive checkpoint capacity
 

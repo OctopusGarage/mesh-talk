@@ -3994,6 +3994,11 @@ can miss write attempts. Exercise the settled path with SQLite
 work and terminal records still resume when present, as in the
 [attachment receive regressions](performance-requirements.md#attachment-receive-discovery).
 
+Exercise an append while the publisher is interrupted as well as after
+completion. A new stamp can invalidate a target hint while the same finite
+view still owns its acknowledged ranks. Check both the old cutoff and the
+new tail before evicting the view.
+
 For paged publication, exercise the next append after cancellation, resume
 and eviction. A continuation cursor may advance correctly while losing
 evidence that all earlier ranks were acknowledged. Count actual custody

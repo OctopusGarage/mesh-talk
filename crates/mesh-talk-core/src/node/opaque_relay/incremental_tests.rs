@@ -5027,6 +5027,15 @@ async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
 
 #[tokio::test]
 async fn interrupted_publication_keeps_contiguous_dispatch_across_append() {
+    check_interrupted_publication(false).await;
+}
+
+#[tokio::test]
+async fn interrupted_publication_preserves_ranks_when_append_precedes_resume() {
+    check_interrupted_publication(true).await;
+}
+
+async fn check_interrupted_publication(append_while_interrupted: bool) {
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
@@ -5111,16 +5120,37 @@ async fn interrupted_publication_keeps_contiguous_dispatch_across_append() {
     drop(progress);
     drop(channel);
     task.await.unwrap();
-    publish().await;
+    let acknowledged = office
+        .mailbox_delta_page(&mailbox_id, None, 64)
+        .unwrap()
+        .ids;
+    assert_eq!(acknowledged.len(), 20);
+    let added = append_while_interrupted.then(|| append(38));
+    let (_, probes, _) = publish().await;
+    assert!(probes.iter().all(|(_, id, _)| !acknowledged.contains(id)));
+    if let Some(added) = added {
+        // Completing the old finite cut cannot settle the concurrent append.
+        assert_eq!(
+            office
+                .mailbox_delta_page(&mailbox_id, None, 64)
+                .unwrap()
+                .ids
+                .len(),
+            37
+        );
+        let (_, probes, selected) = publish().await;
+        assert!(selected.iter().any(|pair| pair.0 == added));
+        assert!(probes.iter().all(|(_, id, _)| !acknowledged.contains(id)));
+    }
     let old = office
         .mailbox_delta_page(&mailbox_id, None, 64)
         .unwrap()
         .ids;
-    assert_eq!(old.len(), 37);
+    assert_eq!(old.len(), if append_while_interrupted { 38 } else { 37 });
     // Only the signed completion survives. The wrapper cache can still find
     // old IDs, making accidental per-event HAVE requests visible on the wire.
     node.opaque_upload_cache.lock().unwrap().clear();
-    let new_id = append(38);
+    let new_id = append(old.len() as u64 + 1);
     let (_, probes, selected) = publish().await;
     assert!(selected.iter().any(|pair| pair.0 == new_id));
     assert_eq!(
@@ -5129,7 +5159,7 @@ async fn interrupted_publication_keeps_contiguous_dispatch_across_append() {
             .unwrap()
             .ids
             .len(),
-        38
+        old.len() + 1
     );
     assert_eq!(
         probes
