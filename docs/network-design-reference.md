@@ -4011,8 +4011,12 @@ selected IDs and cannot confirm an explicit target. When cancellation splits
 a dense publication page, the exclusive upload owner may retain the last
 acknowledged rank, its order job and the observed relay binding and floors.
 A displaced owner transfers this evidence only with the same qualified
-selection. Reuse requires a matching local stamp, order job, rank within
-the current order, authenticated relay binding and nonregressing floors.
+selection and local stamp. An interrupted publication still holding its
+live view can keep acknowledged ranks across an append when both stamps
+are known and that view validates or resumes. Drop the priority hint on
+a stamp change. Finish the old cutoff under its original stamp. Verify
+the order job, rank bounds, authenticated relay binding and nonregressing
+floors before reusing ranks in either case.
 Only completed publication can update the signed checkpoint. The local history/authority
 stamp captured before target resolution must still match before and after HAVE
 and repair; unknown or changed evidence defers confirmation. Legacy negotiation
