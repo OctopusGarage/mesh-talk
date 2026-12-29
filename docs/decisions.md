@@ -105,6 +105,9 @@ The [reference action fixture](ai-coding-reliability.md#connection-state-and-fix
 qualifies both executors before each admission. GroupControl can retire a
 previously authenticated capability while the public effect is in flight.
 Only a fresh authenticated observation can restore missing support.
+When it does, the [Control owner](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+must reconsider withheld requests for the selected executor even if no document
+changed. Coalesce that work locally so recovery does not depend on UI polling.
 
 ## Keep first recovery within the active operation
 

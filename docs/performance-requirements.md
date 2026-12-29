@@ -1180,6 +1180,11 @@ deadline through the next attempt so repeated contention cannot renew the
 first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
 
+For [Control capability recovery](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+use the current page result and selected peer set. A capability gain may set
+the existing local maintenance bit once. Repeated positive probes must leave
+it clear. Do not add journal scans on every reply or periodic refresh work.
+
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
 and retain a bounded retry deadline. Successful reads, metadata comparisons and

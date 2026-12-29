@@ -1066,6 +1066,13 @@ cover host-aborted sockets, retained page deadlines and rejection of malformed
 input. A local abort says nothing about optional protocol support. Keep
 authorization and terminal page validation in force across interruptions.
 
+Exercise capability recovery with a pending operation after its publisher has
+returned to idle. A status query can itself wake the publisher. In
+[`old_operation_source_never_receives_an_unsupported_send_body`](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
+hold the authenticated response through the first signed publication, then
+require the same request to appear in the next signed document with periodic
+repair and status polling disabled. Check that a plain renewal stays idle.
+
 When an owner streams retained history through a smaller transport envelope,
 handle permanently unrepresentable records separately from retryable storage
 errors. The mailbox-only DM recovery test starts with an oversized parent held only by its sender. It requires

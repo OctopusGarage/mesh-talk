@@ -37,6 +37,19 @@ pub(in crate::node) struct GroupOperationSupport {
     pub observed_at: Instant,
     pub kinds: u16,
 }
+impl GroupOperationSupport {
+    pub(in crate::node) fn current_kinds(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        now: Instant,
+    ) -> u16 {
+        if self.public == *peer && now.duration_since(self.observed_at) < Duration::from_secs(60) {
+            self.kinds
+        } else {
+            0
+        }
+    }
+}
 fn local_operation_capabilities() -> u16 {
     use crate::node::AccountGroupOperationKind::*;
     [
@@ -172,6 +185,8 @@ pub(in crate::node) struct DocumentSyncCursor {
     admission_deferrals: u8,
     page_close_retried: bool,
     page_completed: bool,
+    // A one-page scheduling hint only. The publisher rechecks the live proof.
+    pub(in crate::node) operation_support_gained: bool,
     last_failure_at: Option<Instant>,
     // A failed initial Control negotiation owns no continuation or page bytes.
     // A newer authenticated wake received during or after that failed attempt
@@ -214,6 +229,7 @@ impl Default for DocumentSyncCursor {
             admission_deferrals: 0,
             page_close_retried: false,
             page_completed: false,
+            operation_support_gained: false,
             last_failure_at: None,
             failed_control_negotiation_started_at: None,
             error: None,
@@ -345,6 +361,7 @@ impl DocumentSyncCursor {
         fresh.pending = false;
         fresh.up_to_date = false;
         fresh.page_completed = false;
+        fresh.operation_support_gained = false;
         fresh
     }
     pub(in crate::node) fn control_page_completed(&self) -> bool {
@@ -922,6 +939,7 @@ impl Node {
         cursor: &mut DocumentSyncCursor,
     ) -> Result<(), NodeError> {
         cursor.page_completed = false;
+        cursor.operation_support_gained = false;
         #[cfg(test)]
         let started = {
             let enabled = self.account_client_test_hook.lock().unwrap().is_some();
@@ -1186,6 +1204,27 @@ impl Node {
             self.retire_operation_support(&peer.public, Instant::now());
         }
         result
+    }
+    fn record_operation_support(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        kinds: u16,
+    ) -> bool {
+        let mut support = self
+            .group_operation_versions
+            .lock()
+            .expect("operation versions mutex");
+        let now = Instant::now();
+        let previous = support.insert(
+            peer.user_id(),
+            GroupOperationSupport {
+                public: peer.clone(),
+                observed_at: now,
+                kinds,
+            },
+        );
+        let known = previous.map_or(0, |old| old.current_kinds(peer, now));
+        kinds & !known != 0
     }
     fn retire_operation_support(
         &self,
@@ -1771,21 +1810,13 @@ impl Node {
                                 },
                             );
                         if include_operations {
-                            self.group_operation_versions
-                                .lock()
-                                .expect("operation versions mutex")
-                                .insert(
-                                    peer.public.user_id(),
-                                    GroupOperationSupport {
-                                        public: peer.public.clone(),
-                                        observed_at: Instant::now(),
-                                        kinds: complete
-                                            .operation
-                                            .as_ref()
-                                            .expect("matched operation capability")
-                                            .capabilities(),
-                                    },
-                                );
+                            let kinds = complete
+                                .operation
+                                .as_ref()
+                                .expect("matched operation capability")
+                                .capabilities();
+                            cursor.operation_support_gained =
+                                self.record_operation_support(&peer.public, kinds);
                         }
                     }
                     if promote_personal {
@@ -4545,7 +4576,9 @@ mod group_control_tests {
     #[tokio::test]
     async fn authenticated_operation_probe_establishes_separate_full_source_support() {
         let mut fixture = UpgradeFixture::new().await;
-        fixture.prove_support().await;
+        let mut cursor = DocumentSyncCursor::control();
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.operation_support_gained);
         assert!(
             fixture
                 .target
@@ -4557,7 +4590,44 @@ mod group_control_tests {
                     && support.kinds == (local_operation_capabilities() | crate::node::account_group::operations::legacy_wire::LEGACY_LEAVE_CAPABILITY)),
             "an operation-capable authenticated exchange must establish its own support evidence"
         );
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.control_page_completed());
+        assert!(!cursor.operation_support_gained, "a renewal must stay idle");
+        fixture
+            .target
+            .group_operation_versions
+            .lock()
+            .unwrap()
+            .clear();
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.operation_support_gained, "lost support was restored");
+        cursor.retry_at = Some(Instant::now() + Duration::from_secs(5));
+        fixture.poll(&mut cursor).await;
+        assert!(!cursor.control_page_completed());
+        assert!(
+            !cursor.operation_support_gained,
+            "a deferred turn cannot replay the gain"
+        );
         fixture.servers.shutdown().await;
+    }
+    #[test]
+    fn operation_support_expires_for_the_exact_device_before_renewal() {
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        let mut replacement = peer.clone();
+        replacement.x25519_pub[0] ^= 1;
+        let now = Instant::now();
+        let kinds = crate::node::AccountGroupOperationKind::Text.capability_bit();
+        let support = GroupOperationSupport {
+            public: peer.clone(),
+            observed_at: now,
+            kinds,
+        };
+        assert_eq!(support.current_kinds(&peer, now), kinds);
+        assert_eq!(support.current_kinds(&replacement, now), 0);
+        assert_eq!(
+            support.current_kinds(&peer, now + Duration::from_secs(60)),
+            0
+        );
     }
     #[tokio::test]
     async fn legacy_operation_completion_proves_only_original_control_kinds() {

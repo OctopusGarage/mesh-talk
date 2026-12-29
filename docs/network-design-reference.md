@@ -2495,6 +2495,14 @@ executor is not restarted by repeated status polling. Terminal operations retire
 that priority, allowing unrelated sibling metadata to resume. Accepted mutations
 are never cancelled by this scheduling rule, and worker/TCP limits do not increase.
 
+A Control reply can restore an operation capability without changing any
+document. Compare the authenticated kinds with the same device's unexpired
+60-second observation. When the reply adds support and a local request selects
+that executor, the sync owner schedules one coalesced local maintenance turn.
+The publisher rechecks current support before including a request body.
+Renewals with unchanged live kinds, deferred pages and unselected devices
+do not request this work. Only a changed publication needs a new sibling Wake.
+
 An initial Control dial timeout owns no response bytes or continuation. If the
 original operation still selects that full device identity, a strictly newer
 authenticated Wake received after that failed attempt began may restart the

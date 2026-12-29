@@ -4055,6 +4055,12 @@ impl Node {
                         let (policy, current_revision) = self.device_sync_policy_snapshot();
                         if current_revision != revision { enqueue_all = true; }
                         else if self.certified_sibling(&peer.public) {
+                            // A capability-only reply can make a withheld request publishable
+                            // without importing a document. Coalesce one local turn for that
+                            // selected executor, without refreshing other peers or polling.
+                            maintenance_requested |= key.lane == DocumentLane::Control
+                                && state.operation_support_gained
+                                && selected.contains(&key.identity());
                             let outcome = comparisons.finish(&key, state, same_source.then_some(&control_inputs), policy);
                             #[cfg(test)]
                             if outcome.retired_pair { self.trace_account_client(&key.public(), || "control_pair_retired".into()); }
