@@ -428,6 +428,22 @@ it("confirms group withdrawal separately and addresses the selected publication 
   await click("withdraw");
   local("archiveWithdraw", { group, id: ref.id });
 });
+it("refreshes withdrawal receipts only in the selected local group", async () => {
+  await click("archive");
+  await change("group", group);
+  bridge.invoke.mockClear();
+  await click("refreshArchive");
+  local("archiveList", { group, offset: 0 });
+  bridge.invoke.mockClear();
+  await act(async () =>
+    notifySyncInvalidation({ owner, kind: "archive_receipts" }),
+  );
+  local("archiveList", { group, offset: 0 });
+  expect(
+    bridge.invoke.mock.calls.some(([cmd]) => cmd === "owner_drive_remote"),
+  ).toBe(false);
+});
+
 it("shows outstanding and confirmed devices but never offers a host the publisher action", async () => {
   bridge.invoke.mockResolvedValue({
     entries: [{ ...file, parent: group }],

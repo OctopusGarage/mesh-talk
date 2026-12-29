@@ -6651,6 +6651,36 @@ it("publishes slow roster snapshots without overlapping periodic identity reques
   }
 });
 
+it("forwards group file and receipt changes separately only for the active device", async () => {
+  const identity = { owner: "host", account_id: "myacct", device_id: "me" };
+  invoke.mockImplementation((command: string) =>
+    Promise.resolve(command === "owner_node_identity" ? identity : []),
+  );
+  const stop = useChat.getState().start();
+  const changes = vi.fn();
+  const unsubscribe = subscribeSyncInvalidation(changes);
+  try {
+    await vi.waitFor(() => expect(useChat.getState().ready).toBe(true));
+    changes.mockClear();
+    for (const kind of ["archive", "archive_receipts"] as const) {
+      const event = { ...identity, kind };
+      for (const field of ["owner", "account_id", "device_id"]) {
+        captured.current!.onStateChanged({ ...event, [field]: "old" });
+      }
+      expect(changes).not.toHaveBeenCalled();
+      captured.current!.onStateChanged(event);
+      expect(changes).toHaveBeenCalledExactlyOnceWith({
+        owner: identity.owner,
+        kind,
+      });
+      changes.mockClear();
+    }
+  } finally {
+    unsubscribe();
+    stop();
+  }
+});
+
 it("accepts scoped native state invalidations and ignores replaced devices", async () => {
   invoke.mockImplementation((command: string) =>
     command === "owner_node_identity"
