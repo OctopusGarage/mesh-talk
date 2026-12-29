@@ -2116,7 +2116,9 @@ For cached scalar answers, copy a candidate by principal and direction
 before observing the authoritative version. Release the cache lock before
 checking every live dependency. Keep both observations inside the exact
 stamp. This shortcut cannot qualify a leased selection across validation
-or I/O. The `participant_probe_metadata_` regressions check the read budget,
+or I/O. A cached stamp alone may suppress redundant admission only if
+the caller validates and returns its own finite result independently.
+The `participant_probe_metadata_` regressions check the read budget,
 changed authorization, appends and fresh transport sessions.
 The selection-owner regression
 checks quiet park/reactivation, preserved capacity and rejection by another

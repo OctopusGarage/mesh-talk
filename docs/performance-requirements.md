@@ -242,6 +242,10 @@ For a scalar fingerprint probe, copy the candidate from the existing
 lock before calculating one complete current stamp. A mismatch, missing
 binding or cold index cannot authorize a hit. Eight warm probes require
 eight stamps and 16 database reads, with no new timer or stored state.
+When returning metadata from the ready finite view itself, validate the
+view on every call. Eight repeat admissions of the same stamp add zero
+production stamp reads. Release the projection lock before qualifying a
+new entry. Keep the test-only diagnostic stamp separate from this budget.
 Exercise `participant_probe_metadata_rejects_cold_and_appended_finite_views`
 and `participant_probe_metadata_loopback_reuses_without_selection_commits`.
 An independent checkout may reuse a scope validated by the preceding

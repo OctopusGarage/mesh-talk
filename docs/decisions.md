@@ -845,7 +845,10 @@ Keep the final verified deletion atomic.
 For a scalar fingerprint response, the existing projection cache can
 select one candidate per principal, conversation and direction. Test its
 stamp after releasing the cache lock. Only a matching live stamp can
-return that answer. Independent selection checkout still brackets its
+return that answer. A validated finite view returns its own metadata. Its
+captured stamp can skip redundant admission when the cache already has
+that exact entry. Eviction during this check can only lose a warming opportunity.
+Independent selection checkout still brackets its
 participant check with two stamps because it can span an append.
 
 Ordinary range repair checks out a candidate by scope. Keep the captured

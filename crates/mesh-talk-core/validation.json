@@ -5042,7 +5042,7 @@
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {
-            "name": "Direct paged fingerprint probes reuse only exact current scalar summaries under the shared 128-entry projection bound; an append during finite preparation cannot qualify the older cutoff as current, and mismatches retain fresh export authorization.",
+            "name": "Direct paged fingerprint probes reuse only exact current scalar summaries under the shared 128-entry projection bound. A validated finite view skips duplicate admission by captured stamp only. An append cannot qualify the older cutoff as current, and mismatches retain fresh export authorization.",
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {

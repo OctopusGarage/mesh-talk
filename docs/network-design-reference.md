@@ -3753,7 +3753,9 @@ existing post-office policy owner; a cursor cannot extend retention.
 
 Paged fingerprint metadata keeps the newest admitted revision per principal,
 conversation and sync mode within the shared cache bound. Reuse still requires
-the exact fresh authority stamp. With no retired selection work, admission
+the exact fresh authority stamp. When returning a validated finite view's own
+metadata, the captured stamp may only suppress a duplicate cache insertion.
+It cannot supply the response or qualify a new entry. With no retired selection work, admission
 skips the separate guarded cleanup transaction. Outgoing history warms authenticated wrapper hints for one page of up to
 16 selected IDs. The page holds both hits and misses to avoid a second
 storage lookup. Misses expire with the page. Selected controls and history

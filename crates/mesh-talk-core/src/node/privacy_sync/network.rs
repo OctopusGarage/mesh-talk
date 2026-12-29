@@ -2306,8 +2306,22 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         }
         if metadata.fingerprint.is_some()
             && let Some(stamp) = &view.metadata_stamp
-            && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
         {
+            // Only skip a redundant insertion. Return the validated finite
+            // view's own metadata, never the cache's answer. An eviction
+            // after this check merely loses a chance to warm the cache.
+            let already_cached = self
+                .node
+                .channel_projection_cache
+                .lock()
+                .expect("projection cache lock not poisoned")
+                .get_paged(stamp)
+                .is_some();
+            if already_cached
+                || self.history_sync_stamp(&view.conversation)?.as_ref() != Some(stamp)
+            {
+                return Ok(metadata);
+            }
             let scope = self.paged_projection_scope(view.conversation);
             let evicted = self
                 .node
@@ -6097,6 +6111,16 @@ mod control_publication_tests {
             NetworkSyncStore::metadata(&*store, &current).unwrap().count,
             2
         );
+        // Each return validates the view. Only the test diagnostic takes
+        // a stamp, with no second stamp to insert an already cached entry.
+        let (stamps, checks) = store.qualification_counts();
+        for _ in 0..8 {
+            assert_eq!(
+                NetworkSyncStore::metadata(&*store, &current).unwrap().count,
+                2
+            );
+        }
+        assert_eq!(store.qualification_counts(), (stamps + 8, checks + 8));
         use crate::storage::database::observations::READ_GUARDS;
         let before = READ_GUARDS.get();
         let stamps = HISTORY_STAMPS.get();
@@ -6112,6 +6136,11 @@ mod control_publication_tests {
         assert_eq!(READ_GUARDS.get() - before, 16);
         assert_eq!(HISTORY_STAMPS.get() - stamps, 8);
         append(3);
+        assert_eq!(
+            NetworkSyncStore::metadata(&*store, &current).unwrap().count,
+            2,
+            "the cached entry cannot upgrade an older finite view"
+        );
         assert!(
             NetworkSyncStore::probe_metadata(&*store, &conversation)
                 .unwrap()
