@@ -696,7 +696,7 @@ write and does not spend a second existence probe. Verify the exact four
 responses for two missing parts in
 `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`.
 At startup and after 30 seconds without an acknowledged history upload,
-each background worker queue uses two pages (32 selections and 32 probes).
+each background worker queue allows up to 32 selections and 32 probes.
 Only an actual upload acknowledgement enables four pages for that queue
 for the next 30 seconds. A positive existence check, failed upload, route
 change or retry cannot extend this allowance. Keep all prior admissions on
@@ -710,6 +710,21 @@ Use the limit at the proposed release time. Do not coalesce across a rate
 drop or block a new attempt after a sibling upload frees a full page of
 capacity. Check both transitions in
 `control_history_budget_keeps_a_usable_release_before_the_repair_deadline`.
+
+For a long contiguous traversal, reduce the selection allowance to one
+16-row page per rolling 30 seconds after two full repair allowances (128
+acknowledged ranks). This allows four quiet windows at the initial rate.
+Apply the lower allowance only to full nonterminal pages without a priority
+target. Use the validated prefix of the current order and the existing
+selection queue. Keep the probe allowance for segmented rows and reserve
+the entire batch. No additional timer, cache, database read or startup
+work is needed. A successful upload still opens the 64-row repair window.
+In `control_history_budget_visits_a_long_held_prefix_once`, require 183
+distinct confirmations over 32, 32, 32, 32, 16, 16 and 23 probes, followed
+by zero. The final seven fit alongside a full page. This costs one extra
+30-second wait compared with six windows at the initial rate. Exercise
+staggered release, full probe pairs and accelerated repair in
+`control_history_budget_paces_only_long_dense_continuations`.
 
 At saturation, a denied dense page of 16 on the account
 or control path can combine later releases up to the current allowance. Require

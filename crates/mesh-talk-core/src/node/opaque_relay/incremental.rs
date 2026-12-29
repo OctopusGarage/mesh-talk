@@ -3896,6 +3896,9 @@ impl Node {
                             && state(p).priority_target.is_none() =>
                     {
                         HistoryBatch::DensePage {
+                            // extends_page proved continuity from rank zero
+                            // and this is a full page. Charge no future ranks.
+                            prior_rows: dense.end.last as u64 + 1 - WRAPPER_PAGE_IDS as u64,
                             following: dense.following,
                         }
                     }

@@ -1812,6 +1812,13 @@ queue, including the work needed on reconnect. Check changes of pace using
 actual protocol responses. See
 `control_history_budget_repair_expires_without_resetting_either_lane`.
 
+When pacing depends on progress, use only the acknowledged prefix from
+the validated order. Charge the current batch at its projected release
+time. Test a transition with staggered admissions, followed by the exact
+tail, and count distinct confirmations across reconnects. See
+`control_history_budget_paces_only_long_dense_continuations` and
+`control_history_budget_visits_a_long_held_prefix_once`.
+
 When recovery regularly spans multiple budgets, test a full close and
 reopen after a successful prefix. In-memory retries alone can hide a
 restart that spends the next allowance on the same prefix. Fill competing

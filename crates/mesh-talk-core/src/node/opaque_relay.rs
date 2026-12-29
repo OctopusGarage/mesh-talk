@@ -238,6 +238,20 @@ enum HistoryPace {
 }
 
 impl HistoryPace {
+    fn selection_limit(&self, now: tokio::time::Instant, batch: &HistoryBatch) -> usize {
+        let limit = self.limit(now);
+        // Only slow the middle of a long, contiguous background traversal.
+        // A new target, the final page, sparse work and a whole probe window
+        // keep their normal allowance. A real repair restores the burst.
+        if limit < ControlHistoryBudget::LIMIT
+            && let HistoryBatch::DensePage { prior_rows, .. } = batch
+            && *prior_rows >= (2 * ControlHistoryBudget::LIMIT) as u64
+        {
+            return incremental::WRAPPER_PAGE_IDS;
+        }
+        limit
+    }
+
     fn limit(&self, now: tokio::time::Instant) -> usize {
         match self {
             Self::Recovery { last_upload }
@@ -253,7 +267,7 @@ impl HistoryPace {
 enum HistoryBatch {
     Selected(usize),
     // Only one page is charged. Later ranks bound a scheduling hint.
-    DensePage { following: usize },
+    DensePage { prior_rows: u64, following: usize },
     Probes { count: usize, reselect: usize },
 }
 
@@ -366,7 +380,7 @@ impl ControlHistoryBudget {
         }
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
-        let limit = window.pace.limit(now);
+        let limit = window.pace.selection_limit(now, &batch);
         let admitted = if reselect.is_some() {
             &mut window.probes
         } else {
@@ -399,14 +413,14 @@ impl ControlHistoryBudget {
         let mut release = release_at(limit);
         // During a wait the pace can only fall. Account for that one
         // transition before reconnecting, including a later reselect.
-        let next_limit = window.pace.limit(release);
+        let next_limit = window.pace.selection_limit(release, &batch);
         if next_limit < limit {
             release = release_at(next_limit);
         }
         // A saturated long run can otherwise reopen a stream for every
         // page in the preceding burst. Wait only for whole pages already
         // due close to the first release. Never chain the grace period.
-        if let HistoryBatch::DensePage { following } = batch
+        if let HistoryBatch::DensePage { following, .. } = batch
             && window.selected.len() >= next_limit
         {
             let cutoff = release + Self::COALESCE;
@@ -415,7 +429,7 @@ impl ControlHistoryBudget {
                 let Some(at) = Self::release_for(&window.selected, rows, next_limit) else {
                     break;
                 };
-                if at > cutoff || window.pace.limit(at) < next_limit {
+                if at > cutoff || window.pace.selection_limit(at, &batch) < next_limit {
                     break;
                 }
                 release = at;

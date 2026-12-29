@@ -74,10 +74,12 @@ keep their full evidence. See the [network contract](network-design-reference.md
 ## Pace historical checks by acknowledged uploads
 
 Account and channel recovery use separate bounded sliding windows. Start
-at two pages each. Only an acknowledged upload temporarily enables the
-four-page allowance. This trades slower traversal of already held history
-for fewer checks during quiet periods. Preserve live requests, whole
-batches and existing progress. See the [limits](performance-requirements.md).
+at two pages each. Once 128 contiguous ranks have been acknowledged, admit
+one full middle page per quiet window. Keep the normal allowance for a
+priority target, sparse work and the final page. Only an acknowledged upload
+temporarily enables four pages. This trades longer traversal of large held
+histories for fewer checks per minute. Never infer custody from rank or
+from elapsed time. See the [limits](performance-requirements.md).
 
 An office route update cannot reopen the exhausted control window.
 Merge those updates at its first release before preparing group history.
