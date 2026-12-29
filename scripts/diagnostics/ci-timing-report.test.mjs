@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { coordinate, prFeedback, stepArea, triage } from "../ci/pr-feedback.mjs";
 import test from "node:test";
 import { percentile, summarizeRun, buildReport, readPages, collectReport, mainPushHistory } from "../ci/timing-report.mjs";
+import { collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
 
 const stamp = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const run = (overrides = {}) => ({ id: 1, workflow_id: 10, name: "CI", event: "pull_request", head_sha: "a".repeat(40), run_attempt: 1, status: "completed", conclusion: "success", created_at: stamp(0), updated_at: stamp(120), ...overrides });
@@ -345,4 +346,149 @@ test("a broken API or oversized queue cannot silently admit new work", async () 
   await assert.rejects(coordinate("o/r", { active, tasks: [] }, () => { throw Error("offline"); }), /offline/);
   await assert.rejects(coordinate("o/r", { active: Array(3).fill(active[0]), tasks: [] }), /two/);
   assert.equal((await coordinate("o/r", { active: [], tasks: [] })).action, "idle");
+});
+
+const assigned = { runner_id: 3, runner_name: "hosted", labels: ["ubuntu-latest"], steps: [] };
+const sampleJob = (id, begin, end, extra = {}) => job(id, 0, begin, end, { ...assigned, ...extra });
+const prRun = (id, jobs, extra = {}) => run({ id, jobs, pull_requests: [{ number: 493 }], ...extra });
+const policy = { strict: true, checks: [{ context: "CodeQL", app_id: 57789 }, { context: "scan", app_id: 15368 }] };
+const bound = (id, name, appId, end, extra = {}) => ({ id, name, app: { id: appId },
+  head_sha: run().head_sha, status: "completed", conclusion: "success", completed_at: stamp(end), ...extra });
+
+test("window counts actual intervals once, with half-open peaks, job phases and observed PR history", () => {
+  const original = sampleJob(15, 0, 60, { name: "build", steps: [{ name: "Compile archive", started_at: stamp(1), completed_at: stamp(58) }] });
+  const failure = sampleJob(16, 60, 120, { name: "Linux default tests (2/2) / execute", conclusion: "failure",
+    steps: [{ name: "Execute the exact archive cohort", conclusion: "failure", started_at: stamp(60), completed_at: stamp(117) }] });
+  const guard = sampleJob(17, 120, 123, { name: "checks (ubuntu-latest)", conclusion: "failure",
+    steps: [{ name: "Require every actual Linux lane before collection", conclusion: "failure", completed_at: stamp(122) }] });
+  const runs = [
+    prRun(1, [{ ...original, id: 25 }, sampleJob(26, 130, 160, { name: failure.name })],
+      { run_attempt: 2, run_started_at: stamp(130), previousAttempts: [prRun(1, [original, failure, guard], { conclusion: "failure" })] }),
+    prRun(2, [sampleJob(30, 58, 65, { conclusion: "cancelled", labels: ["windows-2022"] })], { head_sha: "b".repeat(40), conclusion: "cancelled" }),
+    prRun(3, [sampleJob(31, 120, 130, { labels: ["macos-latest"] })], { event: "merge_group" }),
+  ];
+  const report = summarizeWindow({ runs });
+  assert.equal(report.peak, 2);
+  assert.equal(report.jobs.knownSeconds, 170);
+  assert.equal(report.jobs.cancelledSeconds, 7);
+  assert.equal(report.jobs.retrySeconds, 30);
+  assert.equal(report.jobs.copies, 1);
+  assert.equal(report.jobs.steps.build.total, 57);
+  assert.equal(report.events.merge_group.knownSeconds, 10);
+  assert.equal(report.platforms.linux.peak, 1);
+  assert.equal(report.prs[493].heads, 2);
+  assert.equal(report.prs[493].knownSeconds, 160);
+  assert.equal(report.candidates[0].firstTestFailure, 117);
+  assert.equal(report.candidates[0].requiredGreen, null);
+  assert.equal(report.rankings.failures.length, 1);
+  assert.equal(report.rankings.retry[0].name, failure.name);
+  assert.deepEqual(report.rankings.failuresBeforeRerun, [{ name: failure.name, value: 1 }]);
+  assert.equal(report.reliability.firstFailures, 1);
+  assert.equal(report.reliability.recovered, 1);
+});
+
+test("missing runner, skipped and malformed timing stay separate from provider-confirmed 922s dispatch", () => {
+  const lost = sampleJob(77, 922, 922, { name: "macOS native Host", labels: ["macos-latest"],
+    runner_id: 0, runner_name: "", conclusion: "cancelled" });
+  const cases = [prRun(8, [lost, sampleJob(78, 2, 3, { conclusion: "skipped" }),
+    sampleJob(79, 7, 6), sampleJob(80, 2, 4, { runner_id: null })])];
+  const observed = summarizeWindow({ runs: cases, allocations: new Set([77]) });
+  assert.equal(observed.jobs.knownSeconds, 0);
+  assert.equal(observed.jobs.skipped, 1);
+  assert.equal(observed.jobs.unknown, 2);
+  assert.equal(observed.jobs.unallocated, 1);
+  assert.equal(observed.jobs.dispatch.p95, 922);
+  assert.equal(observed.candidates[0].firstAllocationFailure, 922);
+  assert.equal(summarizeWindow({ runs: cases }).candidates[0].firstAllocationFailure, null);
+  assert.equal(observed.jobs.duration.p50, null);
+  assert.equal(observed.peak, 0);
+  assert.equal(observed.prScopes.unknown.runnerMinutes.n, 0);
+  const queued = summarizeWindow({ runs: [prRun(13, [], { status: "queued", conclusion: null })] });
+  assert.equal(queued.prScopes.unknown.runnerMinutes.missing, 1);
+});
+
+test("required terminal and green times are strict, source-bound and independent of quick feedback", () => {
+  const head = run().head_sha;
+  const quick = ["health / Source and supply-chain checks", "health / Portable checks (portable-a)", "Frontend unit coverage", "scope"];
+  const jobs = [...quick.map((name, i) => sampleJob(80 + i, 0, 20 + i, { name })), sampleJob(92, 10, 40, { name: "scan" })];
+  const checks = [bound(91, "CodeQL", 57789, 69), bound(92, "scan", 15368, 40)];
+  const candidate = (items, bindings = policy) =>
+    summarizeWindow({ runs: [prRun(55, jobs, { path: ".github/workflows/e2e-ui.yml" })], policy: bindings, checks: { [head]: items } }).candidates[0];
+  assert.equal(candidate(checks).firstQuickGreen, 23);
+  assert.equal(candidate(checks).requiredGreen, 69);
+  const red = candidate([...checks, bound(94, "CodeQL", 57789, 77, { conclusion: "failure" })]);
+  assert.equal(red.requiredTerminal, 77);
+  assert.equal(red.requiredGreen, null);
+  for (const change of [{ head_sha: "d".repeat(40) }, { app: { id: 15368 } }, { status: "in_progress" }, { completed_at: null }])
+    assert.equal(candidate([{ ...checks[0], ...change }, checks[1]]).requiredTerminal, null);
+  assert.equal(candidate(checks.slice(0, 1)).requiredGreen, null);
+  assert.equal(candidate(checks, { ...policy, strict: false }).requiredGreen, null);
+  assert.equal(candidate(checks, { ...policy, checks: [...policy.checks, policy.checks[0]] }).requiredGreen, null);
+});
+
+test("window verifies attempts against a stable index and strips untrusted metadata", async () => {
+  const source = prRun(12, [], { pull_requests: [], head_branch: "not-in-report", head_repository: { full_name: "fork/repo" } });
+  const lost = sampleJob(77, 922, 922, { run_id: 12, run_attempt: 1, head_sha: source.head_sha, runner_id: 0,
+    runner_name: "", conclusion: "cancelled", check_run_url: "https://api.github.com/repos/example/repo/check-runs/77" });
+  let drift = null, reads = 0;
+  const get = async route => {
+    assert.match(route, /^repos\/example\/repo\//);
+    if (route.endsWith("actions/runs?per_page=50")) return { workflow_runs: [drift && ++reads > 1 ? { ...source, ...drift } : source] };
+    if (route.endsWith("/actions/runs/12")) return source;
+    if (route.includes("attempts/1/jobs?")) return { jobs: [lost], total_count: 1 };
+    if (route.includes("check-runs/77/annotations?")) return [{ id: 8, path: ".github", annotation_level: "failure",
+      message: "The job was not acquired by Runner of type hosted even after multiple attempts" }];
+    if (route.includes("/commits/") && route.includes("/pulls?")) return [];
+    if (route.includes("/pulls?state=all&head=fork%3Anot-in-report&")) return [
+      { id: 9, number: 450, head: { sha: "f".repeat(40), repo: source.head_repository, ref: source.head_branch } },
+      { id: 10, number: 487, head: { sha: source.head_sha, repo: source.head_repository, ref: source.head_branch } },
+    ];
+    if (route.endsWith("required_status_checks")) return policy;
+    if (route.includes("/check-runs?")) return { total_count: 0, check_runs: [] };
+    throw Error("unexpected endpoint " + route);
+  };
+  const report = await collectWindow("example/repo", 50, get);
+  assert.equal(report.candidates[0].firstAllocationFailure, 922);
+  assert.equal(report.prs[487].heads, 1);
+  assert.ok(!JSON.stringify(report).includes("not-in-report"));
+  drift = { id: 120 };
+  assert.equal((await collectWindow("example/repo", 50, get)).runs, 1);
+  reads = 0;
+  drift = { status: "in_progress" };
+  const changing = await collectWindow("example/repo", 50, get);
+  assert.equal(changing.runs, 0);
+  assert.equal(changing.sampled, 1);
+  assert.equal(changing.gaps.length, 1);
+  reads = 0;
+  drift = { run_attempt: 2 };
+  await assert.rejects(collectWindow("example/repo", 50, get), /changed during collection/);
+  await assert.rejects(collectWindow("example/repo", 101, get), /1 to 100/);
+});
+
+test("cache observations bind to original jobs and cannot turn unknown or copied work into hits", () => {
+  const head = run().head_sha;
+  const runs = [prRun(1, [sampleJob(1, 1, 11), sampleJob(2, 0, 20)])];
+  const entry = { head, run: 1, job: 2, attempt: 1, state: "cold" };
+  const report = summarizeWindow({ runs, cache: [entry] });
+  assert.equal(report.cache.cold.knownSeconds, 20);
+  assert.equal(report.cache.unknown.knownSeconds, 10);
+  for (const patch of [{ job: 9 }, { run: 8 }, { head: "b".repeat(40) }, { attempt: 2 }, { state: "inferred" }])
+    assert.throws(() => summarizeWindow({ runs, cache: [{ ...entry, ...patch }] }), /cache/);
+  assert.throws(() => summarizeWindow({ runs, cache: [entry, entry] }), /cache/);
+});
+
+test("Windows admission projection charges overlap to a passing candidate without rewriting observed time", () => {
+  const names = ["windows / Windows workspace build", ...Array.from({ length: 8 }, (_, i) => "windows / Windows workspace tests (" + (i + 1) + "/8)")];
+  const windows = names.map((name, i) => sampleJob(100 + i, i ? 60 : 10, i ? 100 : 60, { name }));
+  const ui = ["scope", "health / Source and supply-chain checks", "health / Portable checks (portable-a)", "Frontend unit coverage"];
+  const quick = ui.map((name, i) => sampleJob(1 + i, 0, 27 + i, { name }));
+  const checks = { [run().head_sha]: [bound(99, "CodeQL", 57789, 105)] };
+  const evaluate = jobs => summarizeWindow({ policy: { strict: true, checks: policy.checks.slice(0, 1) }, checks, runs: [
+    prRun(1, quick, { path: ".github/workflows/e2e-ui.yml" }), prRun(2, jobs, { path: ".github/workflows/ci.yml" }),
+  ] }).candidates[0];
+  assert.equal(evaluate(windows).requiredGreen, 105);
+  assert.deepEqual(evaluate(windows).windowsAfterQuick, { delayedStart: 20, addedTail: 15 });
+  assert.equal(evaluate(windows.slice(1)).windowsAfterQuick, null);
+  assert.equal(evaluate([...windows, windows[0]]).windowsAfterQuick, null);
+  assert.equal(evaluate([{ ...windows[0], conclusion: "failure" }, ...windows.slice(1)]).windowsAfterQuick, null);
 });

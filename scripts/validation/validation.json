@@ -491,6 +491,7 @@
         ]
       },
       "escalation": [
+        "Keep same-source case-time comparisons advisory. Check expected and actual inventory, failures, ordinary Git modes, selection blockers and mixed or unverified inputs. Never reduce execution from these projections.",
         "Windows execution changes require real windows-process-owner.test.mjs execution on Windows: portable receipt-rejection controls alone do not establish native job membership or retirement. Preserve creation-time job ownership, argument/environment/byte-stream fidelity, cancellation and output/log failure cleanup, helper-death quarantine, unrelated-process isolation and declared-input cache invalidation. Qualify actual cold/cached Cargo test completion, original nonzero status and descendant retirement before subsequent real command admission. Hosted Windows Health remains required before merge. Functional CLI report fixtures await natural closure through the canonical process owner and verify descendant retirement before deleting temporary repositories. Verified forced retirement is an ownership diagnostic; preserve the actual command status and execution error separately. Their sixty-second watchdog prevents deadlock; startup latency is not report acceptance. Preserve passing/failing, empty/blocked, reused, invalidated and rejected-destination assertions, and leave explicit cancellation/deadline controls unchanged.",
         "Cheap-only preparation must reuse the static catalog, execute no tests/builds/heavy work, reject ownership blockers and source drift, and keep pending runtime requirements explicit. Verification-only stage reuse must never execute on a miss or wait for/reap a busy lease; no-work readers must not imply admitted Windows child work. Preserve log/artifact/input/environment verification and cancellation/dead-reader recovery controls. Frontend patch prechecks read the authoritative Codecov target, reject omitted changed files and partial branch false positives, and verify current stage evidence before reading LCOV. Raw reports do not establish freshness or Rust/browser-union acceptance. Changes to shared validation/PR infrastructure require its affected workflow diagnostics; this development plan does not replace preflight, health or protected CI. Supervisor Rust thread-policy changes also require full workspace consumers and the real Cargo thread-policy fixture; preserve explicit Windows/sanitizer caller limits."
       ]
@@ -690,6 +691,7 @@
         "scripts/diagnostics/pr-first-failure.test.mjs",
         "scripts/diagnostics/main-first-failure.test.mjs",
         "scripts/ci/timing-report.mjs",
+        "scripts/ci/timing-window.mjs",
         "scripts/ci/pr-feedback.mjs",
         "scripts/diagnostics/ci-timing-report.test.mjs",
         "scripts/ci/backend-coverage.test.mjs",
@@ -775,6 +777,7 @@
       ],
       "consumers": ["release-publication"],
       "escalation": [
+        "Keep capacity windows read-only and bounded. Validate same-source attempts, app bindings, dispatch, copied jobs, unknowns and half-open peaks. Rehearse supersession and current main, policy and group identity changes offline. A real queue still requires hosted proof and administrator authorization.",
         "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Verify Linux crash diagnostics have both pinned Cargo tools on fresh and reused runs. Main frontend coverage requires a verified unit and browser pair or fresh execution of both producers. Validate both uploads and candidate checks independently.",

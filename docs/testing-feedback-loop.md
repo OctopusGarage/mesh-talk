@@ -2257,6 +2257,45 @@ required checks before merge. No command here dispatches, retries or merges.
 
 ## Measure feedback before tuning capacity
 
+Run `node scripts/ci/timing-report.mjs OWNER/REPO --window 50` to observe the
+latest 1–100 workflow runs. The first index fixes membership. The reader
+fetches paginated jobs and steps for each attempt serially, rechecks displaced
+runs by ID and rejects attempt drift. Runs changing state are listed as gaps.
+The report excludes their checks from green timing. Missing permissions,
+incomplete app evidence and ambiguous PR associations stay visible as gaps
+or unknown values. Keep temporary JSON in ignored storage and remove it after
+analysis.
+
+Times are seconds from the earliest observed workflow creation for each
+event and SHA. Quick green needs all first-attempt UI health and unit jobs.
+Executed failures and provider-confirmed allocation loss have separate clocks.
+Required terminal and green use the current strict main bindings, exact app
+IDs and observed Actions jobs. They cannot reconstruct historic policy or
+replace GitHub acceptance. The window can truncate a PR's observed lifetime.
+Measure merge groups, pushes and retries separately before claiming savings.
+
+Runner cost uses completed assigned intervals, including cancelled work.
+Peak concurrency uses half-open intervals. Dispatch can include dependencies.
+The retry and cancellation ranking counts an interrupted retry once. Inspect
+its original job before attributing waste. The failure ranking excludes known
+upstream guards but does not deduplicate unrelated failure causes. Platform
+and observed PR scope describe actual jobs. A missing matrix, cache state or
+approval time stays unknown. Use comparable samples and original cache logs
+before drawing conclusions. For planning, multiply hourly candidate arrivals
+by mean runner minutes per candidate and divide by 60, separately per platform.
+This estimates average demand. Repository peaks cannot establish an
+organization's capacity or an invoice.
+
+To compare one cache layer, append `--cache-evidence tmp/cache.json` with an
+array of records containing `head`, `run`, `attempt`, `job` and `state` (cold,
+partial or warm). Record only observations from original logs. Do not combine
+npm and Rust hit rates. Unobserved jobs stay unknown and mismatched evidence
+is rejected. The optional `windowsAfterQuick` projection shifts the intact
+Windows build and its eight consumers behind quick success. It reports the
+start delay and extra time beyond observed required green, holding dispatch
+and execution constant. A missing job, retry or failure suppresses the model.
+Measure actual contention separately before introducing a dependency.
+
 To compare first-pass reliability and time to green across ten main commits, run
 `node scripts/ci/timing-report.mjs OWNER/REPO MAIN_SHA --main-push-history 10`.
 Each first-parent commit uses its own main push workflows. The retry delay runs
@@ -2429,6 +2468,20 @@ The supplying test-report adapter owns this normalized results shape:
 }
 ```
 
+For an optional case-time projection, supply `timings.base` matching the plan's
+merge base, `timings.expected` with one identity per test file or Rust case,
+and `timings.rows` with those same identities plus `durationMs` and `outcome`
+(`passed` or `failed`). The full-run adapter must supply its expected inventory
+independently of observed rows. Duplicate, incomplete or contradictory rows
+invalidate the projection. Keep failures in the original `failures` array.
+Only modifications to existing non-executable text test files in a single
+supported family can produce a proposal. The tool inspects Git modes and
+content type and retains other families, browser, native and integration
+work. Overrides, absent history or missing selectors suppress the projection.
+`shadow.wouldSkip` names the proposed omissions. Any failure suppresses the
+time estimate. Summed case milliseconds can overlap, so they cannot establish
+runner savings. The comparison never changes a real selection or gate.
+
 Rust entries refer to library tests selected by this runner; integration/process
 failures require a scenario/native review entry rather than assuming a matching
 library name proves execution. Complete/source/suite fields are assertions made
@@ -2456,7 +2509,12 @@ real hosted group from a trusted checkout using
 `node scripts/ci/verify-merge-group.mjs MERGE_GROUP_SHA`, replacing the argument
 with the full queue SHA. This read-only check requires every protected context
 including CodeQL and Codecov on that SHA and the expected successful Actions
-suites. Investigate missing, skipped or mismatched evidence before rollout.
+suites. Run it while the group is live. All suites must agree on the queue
+ref. Its tip must include current main, and the tip, main and protection
+must remain stable across the read. Recheck the new SHA after a front entry
+fails, main advances, a group is cancelled or a candidate re-enters. Rehearse
+these cases in `scripts/diagnostics/required-checks.test.mjs` before a hosted
+pilot. Investigate missing, skipped or mismatched evidence before rollout.
 Never remove a required check to accommodate a provider. Retain the current
 protected PR path until the pilot passes. Measure additional builds and queue
 latency before raising concurrency.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Shadow comparison only. Full validation remains required. No result collection. */
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,7 +39,92 @@ function validateFailure(failure) {
   if (failure.path !== undefined) item.path = failure.kind === "frontend" ? frontendFile(failure.path) : file(failure.path);
   return item;
 }
-export function summarize(plan, results) {
+function classification(selection, item) {
+  if (["browser", "native"].includes(item.kind) ||
+      (item.kind === "rust" && item.target !== undefined && item.target !== "lib")) return "escalations";
+  const selected = item.kind === "rust" ? selection.rust.some(target =>
+    target.package === item.package && target.filters.some(filter => item.test.includes(filter))) :
+    selection[item.kind].has(item.path);
+  return selected ? "selectedFailures" : "misses";
+}
+
+// Only project a potential saving for a homogeneous edit to existing regular
+// test sources. No operational gate reads this comparison.
+function shadowKind(plan, changes) {
+  if (!sha(plan.base) || plan.base === plan.source || plan.deleted?.length !== 0 || plan.blockers?.length !== 0 ||
+      plan.acknowledged?.length !== 0 || !changes?.length ||
+      changes.length !== plan.files?.length || new Set(plan.files).size !== changes.length) return;
+  const remaining = new Set(plan.files);
+  let kind;
+  for (const change of changes) {
+    if (!remaining.delete(change.path) || change.status !== "M" || change.before !== "100644" ||
+        change.after !== "100644" || change.binary !== false) return;
+    const current = /^scripts\/diagnostics\/[\w.-]+\.test\.mjs$/.test(change.path) ? "node" :
+      /^frontend\/src\/[\w./-]+\.test\.tsx?$/.test(change.path) ? "frontend" :
+      /^crates\/mesh-talk-core\/src\/[\w/-]+\/tests\/[\w/-]+\.rs$/.test(change.path) ? "rust" : null;
+    if (!current || (kind && current !== kind)) return;
+    kind = current;
+  }
+  return kind;
+}
+
+function identity(item) {
+  const record = validateFailure(item);
+  if (record.kind === "rust") return { kind: record.kind, package: record.package, target: record.target ?? "lib", test: record.test };
+  if (["frontend", "node"].includes(record.kind)) return { kind: record.kind, path: record.path };
+  return { kind: record.kind, path: record.path, test: record.test };
+}
+
+function estimate(plan, selection, changes, timings, failures) {
+  const kind = shadowKind(plan, changes);
+  if (!kind || timings === undefined) return null;
+  const invalid = () => { throw Error("Invalid or incomplete shadow timing inventory"); };
+  if (timings?.base !== plan.base || !Array.isArray(timings.expected) || !timings.expected.length ||
+      !Array.isArray(timings.rows) || timings.rows.length !== timings.expected.length) invalid();
+  const key = item => JSON.stringify(identity(item));
+  const expected = new Set(timings.expected.map(key));
+  const failed = new Set(failures.map(key));
+  if (expected.size !== timings.expected.length || failed.size !== failures.length) invalid();
+  const wouldSkip = [];
+  let caseMs = 0, observedSkippedFailures = 0, selected = 0;
+  for (const row of timings.rows) {
+    const id = key(row);
+    if (!expected.delete(id) || !Number.isFinite(row.durationMs) || row.durationMs < 0 ||
+        row.outcome !== (failed.delete(id) ? "failed" : "passed")) invalid();
+    if (row.kind !== kind) continue;
+    const disposition = classification(selection, row);
+    if (disposition === "selectedFailures") selected++;
+    if (disposition !== "misses") continue;
+    wouldSkip.push(identity(row));
+    caseMs += row.durationMs;
+    if (row.outcome === "failed") observedSkippedFailures++;
+  }
+  if (expected.size || failed.size || !Number.isFinite(caseMs)) invalid();
+  if (!selected) return null;
+  return { wouldSkip, retained: timings.rows.length - wouldSkip.length, observedSkippedFailures,
+    caseMs: failures.length ? null : caseMs };
+}
+
+function inspectChanges(plan) {
+  if (!sha(plan.base) || !sha(plan.source)) return;
+  const git = args => execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    if (git(["merge-base", plan.base, plan.source]).trim() !== plan.base) return;
+    const diff = format => git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-z", format,
+      plan.base, plan.source, "--"]).split("\0").filter(Boolean);
+    const lines = diff("--numstat");
+    const raw = diff("--raw");
+    if (raw.length !== lines.length * 2) return;
+    return lines.map((line, i) => {
+      const [before, after, , , status] = raw[2 * i].slice(1).split(" ");
+      const path = raw[2 * i + 1];
+      const counts = line.match(/^(\d+)\t(\d+)\t(.*)$/);
+      return { before, after, status, path, binary: counts?.[3] !== path };
+    });
+  } catch { return; } // A shallow checkout provides no timing projection.
+}
+
+export function summarize(plan, results, changes) {
   const selection = validatePlan(plan);
   if (!results || typeof results !== "object" || !Array.isArray(results.failures)) throw Error("Invalid broader results: failures must be an explicit array");
   if (results.complete !== undefined && typeof results.complete !== "boolean") throw Error("Invalid broader results: complete must be boolean");
@@ -53,15 +139,12 @@ export function summarize(plan, results) {
   const report = { schema: 1, planSource: plan.source ?? null, resultsSource: results.source ?? null,
     qualified: reasons.length === 0, status: "unqualified", reasons, observedFailureCount: failures.length,
     selectedFailures: null, misses: null, escalations: null, firstMissedRegression: null, exitCode: 2,
-    suites: results.suites ?? null,
+    suites: results.suites ?? null, shadow: null,
     limitations: "This is one finite sample of caller-supplied broader results, not proof that the selector is sound. Complete and source identity are assertions made by the supplying report, not verified execution evidence. Rust records mean library tests only unless an explicit non-lib target is supplied, which requires separate scenario review; filters use Cargo substring matching. File selection is exact after path normalization. Browser/native failures require separate scenario review. Zero misses does not replace full gates or qualify future selections." };
   if (!report.qualified) return report;
   report.selectedFailures = []; report.misses = []; report.escalations = [];
-  for (const failure of failures) {
-    if (["browser", "native"].includes(failure.kind) || (failure.kind === "rust" && failure.target !== undefined && failure.target !== "lib")) { report.escalations.push(failure); continue; }
-    const selected = failure.kind === "rust" ? selection.rust.some(target => target.package === failure.package && target.filters.some(filter => failure.test.includes(filter))) : selection[failure.kind].has(failure.path);
-    (selected ? report.selectedFailures : report.misses).push(failure);
-  }
+  for (const failure of failures) report[classification(selection, failure)].push(failure);
+  report.shadow = estimate(plan, selection, changes, results.timings, failures);
   report.firstMissedRegression = report.misses[0] ?? null;
   report.status = report.misses.length ? "missed-regression" : report.escalations.length ? "requires-review" : "no-misses-observed";
   report.exitCode = report.misses.length ? 1 : report.escalations.length ? 2 : 0;
@@ -75,6 +158,8 @@ export function formatReport(report) {
     for (const [label, records] of [["Miss", report.misses], ["Requires review", report.escalations]]) for (const failure of records) lines.push(`${label}: ${failure.kind} ${failure.package || ""} ${failure.path || failure.test}`.trim());
     if (report.firstMissedRegression) lines.push(`First missed regression (input order): ${JSON.stringify(report.firstMissedRegression)}`);
   }
+  if (report.shadow) lines.push("Advisory skipped cases " + report.shadow.wouldSkip.length +
+    ", case milliseconds " + (report.shadow.caseMs ?? "unknown") + ". Full validation remains required.");
   lines.push(report.limitations);
   return `${lines.join("\n")}\n`;
 }
@@ -93,7 +178,7 @@ async function main(args) {
   }
   if (!options.plan || !options.results) throw Error("Invalid input: --plan and --results are required");
   const [plan, results] = await Promise.all([options.plan, options.results].map(async filename => JSON.parse(await readFile(filename, "utf8"))));
-  const report = summarize(plan, results);
+  const report = summarize(plan, results, results.timings && inspectChanges(plan));
   process.stdout.write(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report));
   process.exitCode = report.exitCode;
 }

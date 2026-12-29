@@ -167,3 +167,31 @@ test("matrix pressure affects width only and never changes partition identity or
   for (const file of ["release", "release-maintenance", "prepare-stable"])
     assert.doesNotMatch(read(file), /pr-capacity|scope.outputs.limits|cancel-in-progress: true/);
 });
+
+test("three PR revisions only replace the same caller and cannot cancel sibling PRs, queue or main", () => {
+  const workflows = ["ci", "e2e-ui", "e2e-backend", "check-health", "codeql", "dependency-review", "mutants", "gitleaks", "sanitizers"];
+  const seen = new Set();
+  for (const name of workflows) {
+    const yaml = read(name);
+    const caller = name === "check-health" ? read("e2e-ui") : yaml;
+    const workflow = caller.match(/^name: (.+)$/m)[1];
+    const expression = yaml.match(/^concurrency:\n  group: (.+)$/m)?.[1];
+    assert.match(yaml, /^  cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \|\| github.event_name == 'merge_group' \}\}$/m);
+    const group = (event, ref, id) => {
+      const value = expression.replace("${{ github.workflow }}", workflow)
+        .replace("${{ github.event_name }}", event)
+        .replace("${{ github.event.pull_request.number || github.ref }}", ref)
+        .replace("${{ github.event_name == 'push' && github.run_id || 'candidate' }}", event === "push" ? id : "candidate");
+      assert.ok(!value.includes("${{"));
+      return value.toLowerCase();
+    };
+    const revisions = [101, 102, 103].map(id => group("pull_request", "41", id));
+    assert.equal(new Set(revisions).size, 1);
+    for (const key of [revisions[0], group("pull_request", "42", 104),
+      group("merge_group", "refs/heads/gh-readonly-queue/main/pr-41", 105),
+      group("push", "refs/heads/main", 106), group("push", "refs/heads/main", 107)]) {
+      assert.ok(!seen.has(key), name + " shared another run's cancellation key");
+      seen.add(key);
+    }
+  }
+});

@@ -63,6 +63,11 @@ Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
 snapshot cannot authorize a retry or merge. This avoids an idle polling loop
 and keeps the existing first-failure workflow as the only automated retry owner.
 
+Use a fixed [workflow window](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to separate active runner time from dispatch and recovery. Keep case-time
+projections advisory and require an unchanged live queue ref, main and
+protection when qualifying a group.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling
