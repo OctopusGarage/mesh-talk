@@ -1114,7 +1114,10 @@ fn selection_lookup_plans_reuse_indexed_statements() {
         let mut page = c.prepare_cached(RETAINED_PAGE)?;
         let domain = repo.domain.0.as_slice();
         let conversation = conv.as_bytes().as_slice();
-        for (chunk, cutoff) in ids.chunks_exact(MAX_MESSAGE_RUN).zip([0, i64::MAX]) {
+        let (pages, remainder) = ids.as_chunks::<MAX_MESSAGE_RUN>();
+        assert!(remainder.is_empty());
+        assert_eq!(pages.len(), 2);
+        for (chunk, cutoff) in pages.iter().zip([0, i64::MAX]) {
             let mut args: [&dyn rusqlite::ToSql; MAX_MESSAGE_RUN + 3] =
                 [&cutoff; MAX_MESSAGE_RUN + 3];
             args[0] = &domain;
