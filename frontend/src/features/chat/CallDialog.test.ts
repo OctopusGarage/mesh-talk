@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CallButtons, CallDialog } from "./CallDialog";
@@ -143,6 +143,44 @@ it("shows both standard call actions and hides them on opt-out", async () => {
   expect(host.querySelector('[aria-label="call.experimental"]')).toBeNull();
   await act(async () => useSettings.setState({ callsEnabled: false }));
   expect(host.querySelector("button")).toBeNull();
+});
+
+it("updates call buttons only when the visible online state changes", async () => {
+  useCalls.setState({ phase: "idle" });
+  useChat.setState({ peers: [peer("candidate", true)] });
+  const onRender = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(
+        Profiler,
+        { id: "call-buttons", onRender },
+        createElement(CallButtons, { accountId: "bob", name: "Bob" }),
+      ),
+    ),
+  );
+  const voice = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-testid="conversation-call-voice"]',
+    );
+  expect(voice()?.disabled).toBe(false);
+  onRender.mockClear();
+  for (let age = 1; age <= 3; age++)
+    await act(async () =>
+      usePresence.setState({
+        map: { bob: { online: true, last_seen_secs: age } },
+      }),
+    );
+  expect(onRender).not.toHaveBeenCalled();
+  await act(async () => usePresence.setState({ map: {} }));
+  expect(voice()?.disabled).toBe(true);
+  await act(async () => useSettings.setState({ callsEnabled: false }));
+  onRender.mockClear();
+  await act(async () =>
+    usePresence.setState({ map: { bob: { online: true, last_seen_secs: 0 } } }),
+  );
+  expect(onRender).not.toHaveBeenCalled();
+  await act(async () => useSettings.setState({ callsEnabled: true }));
+  expect(voice()?.disabled).toBe(false);
 });
 
 it("explains relay-only connectivity before starting capture or signaling", async () => {

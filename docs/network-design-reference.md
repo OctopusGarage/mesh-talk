@@ -1738,7 +1738,10 @@ supplies current membership authority.
 
 The desktop's channel-copy status query admits at most 256 message IDs. The core
 derives both counts from one held-peer lookup and one read per positive
-signed witness for each eligible row. An unreadable relay leaves the
+signed witness for each eligible row. Up to 32 observations on one row can
+share a media locator lookup. Resolve the live key before reading each blob
+and verify its size and hash. Missing, ambiguous or stale locators retain
+exact lookup. An unreadable relay leaves the
 post-office count unknown. A positive member count can still stand, while
 a zero with unreadable evidence remains unknown. Repeated IDs take fresh
 observations. The core may reuse intrinsic device

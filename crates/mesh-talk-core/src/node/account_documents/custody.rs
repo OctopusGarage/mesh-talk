@@ -346,6 +346,7 @@ impl Node {
         self.channel_custody_holder_binding_with_verifier(
             key,
             &mut super::super::channels::CustodyCertificateVerifier::default(),
+            None,
         )
     }
 
@@ -353,6 +354,7 @@ impl Node {
         &self,
         key: &AccountDocumentKey,
         verifier: &mut super::super::channels::CustodyCertificateVerifier,
+        locators: Option<&crate::node::media_store::LocatorPage>,
     ) -> Option<(PublicIdentity, Option<String>)> {
         let document = {
             let store = self.account_documents.lock().expect("documents mutex");
@@ -362,7 +364,7 @@ impl Node {
                     return Some(binding.clone());
                 }
             }
-            store.get(key).ok()??
+            store.get_with_locators(key, locators).ok()??
         };
         let value: Observation = serde_json::from_slice(document.payload()).ok()?;
         let account = value

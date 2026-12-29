@@ -9212,6 +9212,62 @@ it("keeps retained terminal group tickets off the fast observation timer", async
   }
 });
 
+it("coalesces group checks on restore without losing an independent invalidation", async () => {
+  vi.useFakeTimers();
+  const host = new EventTarget();
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("window", host);
+  vi.stubGlobal("document", page);
+  const list = "owner_list_account_group_operations";
+  const calls = () => invoke.mock.calls.filter(([cmd]) => cmd === list).length;
+  let hold = false;
+  let release!: () => void;
+  controlCommands((command) => {
+    if (hold && command === list)
+      return new Promise((resolve) => {
+        release = () => resolve([]);
+      });
+  });
+  const stop = useChat.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    invoke.mockClear();
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    host.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toBe(0);
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    host.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls()).toBe(1);
+
+    hold = true;
+    host.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toBe(2);
+    captured.current!.onStateChanged({
+      owner: "host",
+      account_id: "myacct",
+      device_id: "me",
+      kind: "state",
+    });
+    hold = false;
+    release();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls()).toBe(3);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls()).toBe(3);
+  } finally {
+    stop();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps unknown group admission on fast observation and activation prompt", async () => {
   vi.useFakeTimers();
   const target = new EventTarget();

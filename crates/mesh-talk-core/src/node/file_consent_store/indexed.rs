@@ -414,7 +414,7 @@ impl IndexedFileConsentStore {
             // neither elapsed time nor a changed rotation position makes it durable.
             #[cfg(test)]
             self.check_write_failure()?;
-            self.source.profile().database().transaction(|c| {
+            self.source.profile().database().offer_scan_transaction(|c| {
                 let owner = self.check_on(c)?;
                 c.execute("INSERT OR IGNORE INTO file_consent_offer_scan VALUES(?1,?2,0)", params![owner.namespace(), peer.as_slice()])?;
                 if c.execute("UPDATE file_consent_offer_scan SET after_ordinal=?3 WHERE account=?1 AND peer=?2 AND after_ordinal=?4", params![owner.namespace(), peer.as_slice(), after, durable])? != 1 {
@@ -2287,6 +2287,58 @@ mod tests {
     }
 
     #[test]
+    fn offer_scan_checkpoint_rejects_indirect_writes_and_preserves_decision_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = IndexedFileConsentStore::open(&root.path().join("controls"), "pw").unwrap();
+        let profile = store.source.profile().clone();
+        let database = profile.database();
+        let peer = [42; 32];
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TRIGGER poison_scan AFTER UPDATE ON file_consent_offer_scan
+                 BEGIN UPDATE file_consent_counts SET published=published+1; END",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.advance_offer_scan(&peer, 0, 1).is_err());
+        assert_eq!(store.offer_scan_position(&peer).unwrap(), 0);
+        database
+            .transaction(|c| {
+                let rows: i64 =
+                    c.query_row("SELECT count(*) FROM file_consent_offer_scan", [], |r| {
+                        r.get(0)
+                    })?;
+                assert_eq!(
+                    rows, 0,
+                    "failed checkpoint must roll back the initial insert"
+                );
+                c.execute_batch("DROP TRIGGER poison_scan")?;
+                Ok(())
+            })
+            .unwrap();
+
+        let before = database.work_hint_stamp().unwrap().unwrap();
+        let epoch = database.source_epoch();
+        store.advance_offer_scan(&peer, 0, 1).unwrap();
+        assert_eq!(store.durable_offer_scan_position(&peer).unwrap(), 1);
+        assert_eq!(database.work_hint_stamp().unwrap(), Some(before));
+        assert_eq!(database.source_epoch(), epoch);
+        let manifest = EventId::new([7; 32]);
+        store
+            .observe_remote_decision(manifest, ReceiveDecision::Declined)
+            .unwrap();
+        store.advance_offer_scan(&[43; 32], 0, 2).unwrap();
+        assert_ne!(database.work_hint_stamp().unwrap(), Some(before));
+        assert_ne!(database.source_epoch(), epoch);
+        assert_eq!(
+            store.remote_decision(manifest).unwrap(),
+            Some(ReceiveDecision::Declined)
+        );
+    }
+
+    #[test]
     fn rotating_old_offers_never_checkpoint_backwards_or_rewrite_old_watermark() {
         let root = tempfile::tempdir().unwrap();
         let mut store = IndexedFileConsentStore::open(&root.path().join("controls"), "pw").unwrap();
@@ -2296,6 +2348,16 @@ mod tests {
         let database = profile.database();
         let commits = database.successful_write_commits();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
+        let reprepares = || {
+            database
+                .read(|c| {
+                    let mut probe = c.prepare_cached("SELECT 1")?;
+                    probe.query_row([], |_| Ok(()))?;
+                    Ok(probe.reset_status(rusqlite::StatementStatus::RePrepare))
+                })
+                .unwrap()
+        };
+        reprepares();
         let mut before = 100;
         for after in [20, 40, 80, 100, 20, 40, 80, 100] {
             store.offer_scans.get_mut(&peer).unwrap().checkpoint_at -=
@@ -2305,6 +2367,11 @@ mod tests {
             before = after;
         }
         assert_eq!(store.durable_offer_scan_position(&peer).unwrap(), 100);
+        assert_eq!(
+            reprepares(),
+            0,
+            "volatile rotation must leave cached statements warm"
+        );
         assert_eq!(
             database.successful_write_commits(),
             commits,

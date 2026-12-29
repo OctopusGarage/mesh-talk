@@ -56,6 +56,8 @@ impl fmt::Display for Site {
             // Only static labels may disambiguate colliding basenames.
             (Some("network.rs"), Some("privacy_sync")) => "participant_network.rs",
             (Some("indexed.rs"), Some("media_store")) => "media_indexed.rs",
+            (Some("indexed.rs"), Some("recall")) => "recall_indexed.rs",
+            (Some("indexed.rs"), Some("filebook")) => "filebook_indexed.rs",
             (Some("indexed.rs"), Some("account_profile_data")) => "profile_indexed.rs",
             (Some("indexed.rs"), Some("attachment_consent")) => "consent_indexed.rs",
             (Some("indexed.rs"), Some("file_message_identity")) => "identity_indexed.rs",
@@ -211,6 +213,7 @@ struct OwnerCost {
 #[derive(Default)]
 struct SiteCost {
     misses: u64,
+    source_changes: u32,
     cost: Cost,
     calls: [u32; OWNER_NAMES.len()],
 }
@@ -375,6 +378,11 @@ impl Window {
         }
     }
     // Record after the ordinary guard so overflow cannot create a new site.
+    fn record_source_change(&mut self, site: Site) {
+        if let Some(entry) = self.sites.get_mut(&site) {
+            entry.source_changes = entry.source_changes.saturating_add(1);
+        }
+    }
     fn record_pager(&mut self, site: Site, (hits, misses): (u64, u64)) {
         self.pager.measured = self.pager.measured.saturating_add(1);
         self.pager.hits = self.pager.hits.saturating_add(hits);
@@ -461,6 +469,30 @@ impl Summary {
             });
             for (site, entry) in sites.into_iter().take(3) {
                 write!(out, " pager_site=[{site} n={}]", entry.misses).expect("string write");
+            }
+        }
+        // A page write can be derived progress. Rank only callbacks which
+        // actually advanced the source epoch, once per published change.
+        let mut sources: Vec<_> = self
+            .window
+            .sites
+            .iter()
+            .filter(|(_, entry)| entry.source_changes != 0)
+            .collect();
+        sources.sort_unstable_by_key(|(site, entry)| {
+            (
+                std::cmp::Reverse(entry.source_changes),
+                site.file,
+                site.line,
+            )
+        });
+        for (site, entry) in sources.into_iter().take(5) {
+            let start = out.len();
+            write!(out, " source_site=[{site} n={}]", entry.source_changes).expect("string write");
+            // Leave room for the desktop prefix and a full 6 KiB site page.
+            if out.len() > 1536 {
+                out.truncate(start);
+                break;
             }
         }
         out
@@ -1736,6 +1768,7 @@ impl Measurement {
         commit: Option<Duration>,
         (release, thread_cpu_us): (Instant, Option<u64>),
         cache: Option<(u64, u64)>,
+        source_changed: bool,
     ) {
         let end = Instant::now();
         let us = end
@@ -1764,6 +1797,9 @@ impl Measurement {
                     release_us,
                 });
                 w.record(self.site, rows, pages, us, self.wait_us);
+                if self.observe_pager && source_changed {
+                    w.record_source_change(self.site);
+                }
                 if let Some(cache) = cache {
                     w.record_pager(self.site, cache);
                 }
@@ -1899,6 +1935,44 @@ mod tests {
         assert_eq!(
             w.take_due(now + 2 * INTERVAL).unwrap().pager_details(),
             "pager_measured=0 pager_quiet=0 pager_hits=0 pager_misses=0"
+        );
+    }
+
+    #[test]
+    fn source_sites_rank_epoch_changes_independently_of_pager_writes() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let derived = Site {
+            file: "/private/recall/indexed.rs",
+            line: 211,
+        };
+        w.record(derived, 500, Some(100), 1, 0);
+        for line in 1..=6 {
+            let source = Site {
+                file: "/private/filebook/indexed.rs",
+                line,
+            };
+            for _ in 0..line {
+                w.record(source, 1, Some(0), 1, 0);
+                w.record_source_change(source);
+            }
+        }
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let details = summary.pager_details();
+        assert_eq!(details.matches("source_site=").count(), 5);
+        assert!(details.contains(
+            "source_site=[filebook_indexed.rs:6 n=6] source_site=[filebook_indexed.rs:5 n=5]"
+        ));
+        assert!(!details.contains("filebook_indexed.rs:1 "));
+        assert!(!details.contains("recall"));
+        assert!(!details.contains("private"));
+        assert_eq!(derived.to_string(), "recall_indexed.rs:211");
+        assert!(!summary.to_string().contains("source_site"));
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .pager_details()
+                .contains("source_site")
         );
     }
 

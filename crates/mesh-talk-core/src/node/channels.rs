@@ -1329,6 +1329,25 @@ impl CustodyRetryCursor {
         self.wraps = 0;
         self.complete = false;
     }
+
+    // message_keys_after fills a page with two ordered ranges: keys after
+    // the cursor, then keys from the beginning. Keep the original boundary
+    // inclusive on the first wrap. A cold sweep or a second wrap (removed
+    // boundary) has already visited the entire suffix. Only advance() commits
+    // a position, so a failed peer lookup cannot skip an unchecked key.
+    fn trim_to_sweep(&self, keys: &mut Vec<(u64, EventId)>) {
+        let Some(after) = self.after else { return };
+        let split = keys.partition_point(|key| *key > after);
+        let end = match self.boundary {
+            None => split,
+            Some(boundary) if self.wraps == 0 => {
+                split + keys[split..].partition_point(|key| *key <= boundary)
+            }
+            Some(boundary) => keys[..split].partition_point(|key| *key <= boundary),
+        };
+        keys.truncate(end);
+    }
+
     fn advance(&mut self, key: (u64, EventId)) -> (usize, bool) {
         if self.after.is_some_and(|old| key <= old) {
             self.cycle = self.cycle.wrapping_add(1);
@@ -5124,24 +5143,35 @@ impl Node {
         // Member repair treats an unknown count and zero identically. A relay
         // supplies no member principal, so only display needs its readability
         // to distinguish an unknown zero. Each row selects its current document.
-        let bindings: HashMap<_, _> = observations
-            .iter()
-            .filter(|meta| !meta.tombstone)
-            .filter_map(|meta| {
+        let mut bindings = HashMap::new();
+        for chunk in observations.chunks(super::media_store::PRESENCE_BATCH) {
+            // Repair already shares immutable member bodies and skips relays.
+            // Display can share the SQL lookup, never a body or a permission.
+            let locators = if !repair && chunk.len() > 1 {
+                self.account_documents
+                    .lock()
+                    .expect("documents mutex")
+                    .custody_locators(chunk)
+            } else {
+                None
+            };
+            for meta in chunk.iter().filter(|meta| !meta.tombstone) {
                 let super::account_documents::AccountDocumentKey::ChannelCustody { holder, .. } =
                     &meta.key
                 else {
-                    return None;
+                    continue;
                 };
                 if repair && holder.starts_with("relay:") {
-                    return None;
+                    continue;
                 }
-                Some((
-                    holder.as_str(),
-                    self.channel_custody_holder_binding_with_verifier(&meta.key, verifier),
-                ))
-            })
-            .collect();
+                let binding = self.channel_custody_holder_binding_with_verifier(
+                    &meta.key,
+                    verifier,
+                    locators.as_ref(),
+                );
+                bindings.insert(holder.as_str(), binding);
+            }
+        }
         let unreadable = bindings.values().any(Option::is_none);
         // A relay can have only a local journal entry. Count it after applying
         // signed negatives, but keep an unreadable positive relay unknown.
@@ -5582,10 +5612,11 @@ impl Node {
             }
             let author =
                 crate::eventlog::event::Author::from_ed25519(self.identity.public().ed25519_pub);
-            let candidates: Vec<_> = {
+            let mut candidates = {
                 let log = self.log.lock().expect("log mutex not poisoned");
                 log.message_keys_after(channel, author, state.after, CHANNEL_CUSTODY_SCAN_PER_TICK)?
             };
+            state.trim_to_sweep(&mut candidates);
             if candidates.is_empty() {
                 // The common epilogue still checks every active channel and
                 // its generation before the owner can park.
@@ -11399,6 +11430,54 @@ mod fanout_tests {
         assert_eq!(cursors.len(), 2);
     }
 
+    #[tokio::test]
+    async fn channel_custody_batch_skips_already_checked_keys_when_a_page_wraps() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        node.set_post_office_enabled(false);
+        let holder = DeviceIdentity::generate();
+        let channel = node
+            .create_channel("bounded custody sweep", vec![holder.public()])
+            .await
+            .unwrap();
+        let peer_reads = || node.channel_custody.lock().unwrap().peer_reads.get();
+        // One reachable, confirmed holder keeps every row on the quiet path.
+        for count in 1..=129 {
+            let id = node
+                .enqueue_channel_message_reply_expiring_if(channel, b"held", None, None, |commit| {
+                    commit()
+                })
+                .unwrap();
+            node.channel_custody
+                .lock()
+                .unwrap()
+                .confirm(id, &holder.user_id())
+                .unwrap();
+            if count < 128 {
+                continue;
+            }
+            node.roster.lock().unwrap().update(
+                &Announce::new(&holder, "holder", 9),
+                "127.0.0.1".parse().unwrap(),
+                &node.user_id(),
+            );
+            let before = peer_reads();
+            let mut cursors = HashMap::new();
+            let mut progress = CustodyRetryProgress::default();
+            for turn in 0..2 {
+                assert!(
+                    node.retry_channel_custody_turn(0, &mut cursors, 1, &mut progress)
+                        .await
+                        .is_none()
+                );
+                assert_eq!(progress.quiet_complete, turn == 1);
+            }
+            assert_eq!(peer_reads() - before, if count == 128 { 8 } else { 9 });
+            assert_eq!(cursors[&channel].after.unwrap().1, id);
+            assert_eq!(cursors[&channel].cycle, 0);
+        }
+    }
+
     #[test]
     fn channel_custody_cursor_qualifies_generation_boundary_without_resetting_fair_position() {
         let key = |lamport| (lamport, EventId::new([lamport as u8; 32]));
@@ -11408,11 +11487,18 @@ mod fanout_tests {
         };
         state.restart_sweep();
         assert!(!state.advance(key(256)).1);
+        let mut page = vec![key(300), key(1), key(128), key(256)];
+        state.trim_to_sweep(&mut page);
+        assert_eq!(page, [key(300), key(1), key(128)]);
+        assert_eq!(state.after, Some(key(256)), "preview must not commit");
         assert!(
             !state.advance(key(1)).1,
             "first wrap does not revisit the captured boundary"
         );
         assert!(!state.advance(key(127)).1);
+        let mut page = vec![key(128), key(256), key(1)];
+        state.trim_to_sweep(&mut page);
+        assert_eq!(page, [key(128)]);
         assert!(state.advance(key(128)).1);
         assert_eq!(state.after, Some(key(128)));
         state.restart_sweep();
@@ -11423,6 +11509,9 @@ mod fanout_tests {
         );
         assert!(!state.advance(key(1)).1);
         assert!(!state.advance(key(127)).1);
+        let mut page = vec![key(1), key(127)];
+        state.trim_to_sweep(&mut page);
+        assert!(page.is_empty(), "a removed boundary needs no second wrap");
         assert!(
             state.advance(key(1)).1,
             "a removed boundary completes after the next full traversal"
@@ -11557,6 +11646,8 @@ mod fanout_tests {
         let before_witnesses = witness_reads();
         let peer_reads = || node.channel_custody.lock().unwrap().peer_reads.get();
         let before_peers = peer_reads();
+        use crate::node::media_store::PRESENCE_READS;
+        PRESENCE_READS.set(0);
         assert_eq!(
             node.channel_custody_counts(channel, &ids).unwrap(),
             vec![(Some(1), Some(1)); ids.len()]
@@ -11566,6 +11657,11 @@ mod fanout_tests {
             witness_reads() - before_witnesses,
             2 * ids.len(),
             "one read each for the member and post office on every display row"
+        );
+        assert_eq!(
+            PRESENCE_READS.get(),
+            ids.len(),
+            "one media locator query per row covers both witnesses"
         );
         let before_reads = body_reads();
         let before_witnesses = witness_reads();
@@ -11697,13 +11793,13 @@ mod fanout_tests {
             holder: holder.user_id(),
         };
         assert!(
-            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier, None)
                 .is_some()
         );
         node.publish_channel_custody(channel, ids[0], &holder.public(), false, false, false)
             .unwrap();
         assert!(
-            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier, None)
                 .is_none()
         );
     }

@@ -1282,10 +1282,34 @@ impl AccountDocumentStore {
         &self,
         key: &AccountDocumentKey,
     ) -> Result<Option<AccountDocument>, LogError> {
+        self.get_with_locators(key, None)
+    }
+
+    /// Hints for one display row only. Each read below still selects the live
+    /// key. A replacement with a different hash cannot use the old locator.
+    pub(in crate::node) fn custody_locators(
+        &self,
+        observations: &[AccountDocumentMeta],
+    ) -> Option<LocatorPage> {
+        debug_assert!(observations.len() <= PRESENCE_BATCH);
+        let files: Vec<_> = observations
+            .iter()
+            .filter(|meta| !meta.tombstone && meta.content_len != 0)
+            .map(|meta| ConversationId::new(meta.content_hash))
+            .collect();
+        self.media.unique_locators(&files)
+    }
+
+    #[track_caller]
+    pub(super) fn get_with_locators(
+        &self,
+        key: &AccountDocumentKey,
+        page: Option<&LocatorPage>,
+    ) -> Result<Option<AccountDocument>, LogError> {
         let Some(meta) = self.current.get(key).filter(|m| !m.tombstone) else {
             return Ok(None);
         };
-        self.read_document(meta, None).map(Some)
+        self.read_document(meta, page).map(Some)
     }
 
     #[track_caller]

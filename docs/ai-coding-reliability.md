@@ -950,6 +950,13 @@ the same host and event in a single snapshot. Never reuse the result across
 a network wait or substitute it for logical alias resolution. Test each
 marker independently on a warm attempt and reject cross-host matches in
 `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
+When a repository fills short pages from the start of a rotating queue,
+clip the result to the current sweep before loading dependent data. A full
+page can contain only previously examined keys. Test the exact page size,
+one additional key, a missing boundary and a failed first lookup. The
+[channel repair owner](../crates/mesh-talk-core/src/node/channels.rs) checks
+these cases with the `channel_custody_batch_`, `channel_custody_cursor_`
+and `channel_custody_retry_turn_` regressions.
 Before advancing a batch cursor, allow time to finish the next unit and
 acknowledge the batch under the original deadline. A short batch can still
 have pending work. Preserve its continuation separately from the actual

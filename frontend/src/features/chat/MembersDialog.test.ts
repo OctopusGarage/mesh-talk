@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, createElement, type HTMLAttributes, type ReactNode } from "react";
+import {
+  act,
+  createElement,
+  Profiler,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +16,7 @@ import type {
   ChannelInfo,
 } from "@/lib/types";
 import "@/lib/i18n";
+import { usePresence } from "@/store/presence";
 import * as memberProjection from "./channelMemberProjection";
 
 const {
@@ -17,14 +24,10 @@ const {
   authState,
   avatars,
   dialog,
+  // Keep real presence subscriptions while replacing native reads.
   channelApi,
   bindingChanges,
-  presenceMap,
 } = vi.hoisted(() => ({
-  presenceMap: {} as Record<
-    string,
-    { member_count: number; online_count: number }
-  >,
   authState: {
     user: { id: "local-owner", username: "me", display_name: "Me" },
     generation: 1,
@@ -138,14 +141,6 @@ vi.mock("@/store/contactPolicy", () => {
       selector(state),
   };
 });
-vi.mock("@/store/presence", () => ({
-  usePresence: (selector: (state: unknown) => unknown) =>
-    selector({ map: presenceMap }),
-  usePresenceFor: () => ({ online: false, last_seen_secs: null }),
-  OFFLINE: { online: false, last_seen_secs: 0 },
-  presenceStatus: () => "offline",
-  presenceLabel: () => "Offline",
-}));
 vi.mock("@/store/avatars", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/avatars")>()),
   useAvatar: (id: string) => avatars[id],
@@ -227,7 +222,7 @@ beforeEach(() => {
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
-  for (const key of Object.keys(presenceMap)) delete presenceMap[key];
+  usePresence.setState({ map: {} });
   chatState.groupOperations = {};
   chatState.cancelGroupOperation.mockClear();
   chatState.refreshGroupOperations.mockClear();
@@ -1398,7 +1393,6 @@ it("keeps account member order and privacy identical on a sibling reference", ()
     { user_id: "owner-device", account_id: "owner-account", name: "Me" },
     { user_id: "peer-device", account_id: "peer-account", name: "Alice" },
   ];
-  presenceMap.channel = { member_count: 2, online_count: 1 };
   const local = renderToStaticMarkup(createElement(MembersDialog));
   chatState.channels = [
     {
@@ -1418,12 +1412,66 @@ it("keeps account member order and privacy identical on a sibling reference", ()
     );
   expect(rows(reference)).toEqual(rows(local));
   expect(reference).toContain("2 members");
-  expect(reference).toContain("1 known online");
   for (const html of [local, reference]) {
     expect(html).not.toContain('data-testid="member-devices-');
     expect(html).not.toContain("Devices (");
   }
   expect(reference).not.toContain("Disable replica");
+});
+
+it("ignores presence while closed and shows current counts when the reference opens", async () => {
+  chatState.channels = [
+    {
+      channel_id: "channel",
+      name: "Group",
+      owner: "owner-device",
+      member_count: 2,
+      shared_reference: true,
+      reference_members_complete: true,
+    },
+  ];
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onRender = vi.fn();
+  const publish = (online: number) =>
+    act(async () =>
+      usePresence.setState({
+        map: {
+          channel: {
+            online: false,
+            last_seen_secs: null,
+            member_count: 2,
+            online_count: online,
+          },
+        },
+      }),
+    );
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "members", onRender },
+          createElement(MembersDialog),
+        ),
+      ),
+    );
+    onRender.mockClear();
+    await publish(1);
+    expect(onRender).not.toHaveBeenCalled();
+    await act(async () => dialog.onOpenChange!(true));
+    expect(host.textContent).toContain("1 known online");
+    await publish(2);
+    expect(host.textContent).toContain("2 known online");
+    await act(async () => dialog.onOpenChange!(false));
+    onRender.mockClear();
+    await publish(0);
+    expect(onRender).not.toHaveBeenCalled();
+    await act(async () => dialog.onOpenChange!(true));
+    expect(host.textContent).toContain("0 known online");
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it("shows authenticated group activity on a sibling reference", async () => {

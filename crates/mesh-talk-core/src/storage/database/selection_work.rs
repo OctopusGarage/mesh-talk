@@ -8,6 +8,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 pub(super) enum Purpose {
     Selection,
     TransportHint,
+    OfferScan,
     SessionProgress,
     ChannelScheduling,
     ReactionQuery,
@@ -30,7 +31,7 @@ impl Purpose {
                 b"participant_sync_receipts",
                 b"participant_sync_export_work",
             ],
-            Self::ProfileScan | Self::SessionProgress => &[], // Exact actions are checked below.
+            Self::ProfileScan | Self::SessionProgress | Self::OfferScan => &[], // Exact actions are checked below.
             Self::ReactionQuery => &[
                 b"reaction_query_state",
                 b"reaction_query_targets",
@@ -57,7 +58,7 @@ unsafe extern "C" fn authorize(
     table: *const c_char,
     column: *const c_char,
     database: *const c_char,
-    _: *const c_char,
+    origin: *const c_char,
 ) -> c_int {
     if context.is_null() {
         return ffi::SQLITE_DENY;
@@ -83,6 +84,23 @@ unsafe extern "C" fn authorize(
                     CStr::from_ptr(database).to_bytes(),
                 )
             };
+            if matches!(purpose, Purpose::OfferScan) {
+                // Only the discovery owner creates the cursor and advances
+                // its ordinal. Never permit a trigger to write on its behalf.
+                let allowed = origin.is_null()
+                    && database == b"main"
+                    && table == b"file_consent_offer_scan"
+                    && (action == ffi::SQLITE_INSERT
+                        || (action == ffi::SQLITE_UPDATE
+                            && !column.is_null()
+                            // SAFETY: SQLite supplies a live column name for UPDATE.
+                            && unsafe { CStr::from_ptr(column).to_bytes() } == b"after_ordinal"));
+                return if allowed {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
+            }
             // These TEMP rows have their own invalidation clock. No other
             // derived writer may change them, even indirectly via a trigger.
             let progress = database == b"temp"
@@ -172,6 +190,7 @@ impl Guard {
     pub(super) fn install(connection: &Connection, purpose: Purpose) -> Result<Self, LogError> {
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static OFFER_SCAN: Purpose = Purpose::OfferScan;
         static SESSION_PROGRESS: Purpose = Purpose::SessionProgress;
         static REACTION_QUERY: Purpose = Purpose::ReactionQuery;
         static PROFILE_SCAN: Purpose = Purpose::ProfileScan;
@@ -179,6 +198,7 @@ impl Guard {
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::OfferScan => &OFFER_SCAN,
             Purpose::SessionProgress => &SESSION_PROGRESS,
             Purpose::ReactionQuery => &REACTION_QUERY,
             Purpose::ChannelScheduling => &CHANNEL_SCHEDULING,

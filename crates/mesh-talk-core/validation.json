@@ -1325,6 +1325,8 @@
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
             "custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",
+            "channel_custody_sweeps_accumulate_across_offset_channel_cursors",
+            "channel_custody_cursor_qualifies_generation_boundary_without_resetting_fair_position",
             "sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor",
             "published_custody_updates_refresh_live_readers_without_restarting_migration",
             "migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history",
@@ -1367,7 +1369,7 @@
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {
-            "name": "Private open shares up to 256 successful custody blob checks by exact hash and length, never live authority or failed reads. One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts using one peer lookup and one read per live witness in each eligible row. A missing relay leaves the relay count unknown without hiding a verified positive member count. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Local held-peer reads cover up to 16 keys under a checked custody revision. Overflow beyond 256 held rows or a changed revision requires exact reads. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
+            "name": "Private open shares up to 256 successful custody blob checks by exact hash and length, never live authority or failed reads. One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts using one peer lookup and one read per live witness in each eligible row. Each row shares locators in groups of at most 32 observations. Repair clips wrapped pages before reading any already examined peer keys. A missing relay leaves the relay count unknown without hiding a verified positive member count. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Local held-peer reads cover up to 16 keys under a checked custody revision. Overflow beyond 256 held rows or a changed revision requires exact reads. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
@@ -4988,6 +4990,8 @@
             "settled_history_publication_does_not_refill_replaced_relay_without_a_target",
             "incremental_mailbox_revalidates_only_the_selected_consent_offer",
             "incremental_pending_consent_without_publication_stays_quiet_until_decision_changes",
+            "offer_scan_checkpoint_rejects_indirect_writes_and_preserves_decision_changes",
+            "rotating_old_offers_never_checkpoint_backwards_or_rewrite_old_watermark",
             "unrelated_relay_mailbox_keeps_send_only_consent_quiet",
             "incremental_selected_identity_control_rechecks_current_binding",
             "duplex_control_miss_rechecks_a_replaced_consent_before_upload",

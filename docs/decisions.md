@@ -1405,8 +1405,11 @@ First attempts, changed evidence and capacity limits retain normal admission.
 ## Observe each channel custody status row once
 
 A display row needs one local peer lookup and one read of each positive
-signed witness. Derive member and post-office counts together before
-discarding that row. Repeat IDs must observe current storage and membership.
+signed witness. Use a bounded locator page within that row, derive member
+and post-office counts together, then discard the page. Repeated IDs must
+observe current storage and membership. For background repair, stop before
+prefetching a key that the current sweep already checked. Retain the fair
+cursor when the input generation changes.
 A missing relay witness leaves a positive verified member count usable
 while the post-office count remains unknown. See the
 [group custody contract](network-design-reference.md#d-group-creation-distribution-and-member-recovery).

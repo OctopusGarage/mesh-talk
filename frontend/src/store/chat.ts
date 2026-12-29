@@ -1840,13 +1840,8 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
-      ) {
+      )
         hintRecovery();
-        // The shared roster recovery below already pulls once for a visible
-        // activation. A second wake would request another page after its ACK.
-        if (lease.current() && get().ready)
-          void refreshGroupOperationIntents(rawSet, get);
-      }
     };
     const flushReceipts = () => flushReceptionPersistence();
     if (typeof window !== "undefined") {
@@ -1896,6 +1891,15 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         void channelRefresh.ifDue();
       },
       { background: false, intervalMs: null },
+    );
+    // Focus and visibility can describe one restore. Coalesce only those hints;
+    // a real invalidation during the read still needs a follow-up page.
+    const stopControlActivation = startRecoveryRefresh(
+      () => {
+        if (lease.current() && get().ready)
+          void refreshGroupOperationIntents(rawSet, get);
+      },
+      { intervalMs: null },
     );
     const controlObservation = groupOperationObservation(rawSet, get);
     let controlTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2180,6 +2184,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       resetRosterHints();
       stopRosterRecovery();
       stopPresentationRecovery();
+      stopControlActivation();
       stopControlObservation();
       stopControlDemand();
       if (controlTimer !== undefined) clearTimeout(controlTimer);

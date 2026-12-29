@@ -1868,13 +1868,22 @@ impl Node {
                 let Some(manifest) = super::files::validated_manifest(&plaintext) else {
                     continue;
                 };
-                if !self.files.lock().expect("files lock").accepts(&manifest)?
-                    || self
-                        .delivery
+                if !self.files.lock().expect("files lock").accepts(&manifest)? {
+                    continue;
+                }
+                let erased = self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .manifest_event_erased(event.id);
+                if erased {
+                    // The durable erasure follows this signed event across
+                    // account aliases. Retire its ticket with the processing
+                    // marker so rediscovery cannot reopen the same manifest.
+                    self.files
                         .lock()
-                        .expect("delivery lock")
-                        .manifest_event_erased(event.id)
-                {
+                        .expect("files lock")
+                        .mark_processed(event.id)?;
                     continue;
                 }
                 let my_account = self.account.account_id();
@@ -5371,6 +5380,85 @@ mod file_recovery_tests {
     }
 
     #[test]
+    fn erased_file_receive_retires_only_after_checked_commit() {
+        use crate::eventlog::{ConversationId, Event, EventKind};
+        use crate::node::conversation::{account_conversation_id, dm_conversation_id};
+
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let sender = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&sender, &account, "sender", 9);
+        let conv = dm_conversation_id(&sender.public(), &node.identity.public());
+        let host = account_conversation_id(&account.account_id(), &node.account_id());
+        let manifest = crate::file::FileManifest {
+            name: "erased.txt".into(),
+            size: 0,
+            mime: "text/plain".into(),
+            checksum: crate::file::file_checksum(&[]),
+            file_key: [3; 32],
+            file_conv: ConversationId::new([4; 32]),
+            chunk_count: 1,
+        };
+        let event = Event::new(
+            &sender,
+            conv,
+            1,
+            vec![],
+            1,
+            100,
+            EventKind::FileManifest,
+            crate::dm::seal(
+                &sender,
+                &node.identity.public().x25519_pub,
+                &manifest.encode(),
+            )
+            .unwrap(),
+        );
+        let id = event.id;
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        node.delivery.lock().unwrap().erase_file(host, id).unwrap();
+        let files = node.files.lock().unwrap().clone();
+        let receive = || node.process_file_events_reception_turn(conv, "catch_up");
+        receive().unwrap();
+        assert!(!files.processed(id).unwrap(), "missing sender proof");
+        assert_eq!(files.receive_conversations().unwrap(), vec![conv]);
+
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+        let db = node.storage.database();
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TEMP TRIGGER reject_file_retirement BEFORE DELETE ON file_receive_pending
+                 BEGIN SELECT RAISE(ABORT, 'failed file retirement'); END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(
+            receive(),
+            Err(super::NodeError::Log(super::LogError::Database(_)))
+        ));
+        assert!(!files.processed(id).unwrap());
+        assert_eq!(files.receive_conversations().unwrap(), vec![conv]);
+        db.transaction(|c| {
+            c.execute_batch("DROP TRIGGER reject_file_retirement")?;
+            Ok(())
+        })
+        .unwrap();
+        node.retry_file_receives();
+        assert!(files.processed(id).unwrap());
+        assert!(files.receive_conversations().unwrap().is_empty());
+        let writes = db.successful_write_commits();
+        node.retry_file_receives();
+        assert_eq!(db.successful_write_commits(), writes);
+        assert!(files.manifest(manifest.file_conv).unwrap().is_none());
+        assert!(node.delivery.lock().unwrap().retry_receipts(1).is_empty());
+    }
+
+    #[test]
     fn receive_discovery_empty_tail_is_shared_by_eight_conversations() {
         let dir = tempfile::tempdir().unwrap();
         let node = recovery_node(dir.path());
@@ -5942,6 +6030,7 @@ mod file_recovery_tests {
     #[tokio::test]
     async fn attachment_recovery_scans_file_scopes_once_for_multiple_peers() {
         use crate::node::filebook::{indexed::OFFER_PAGE_QUERIES, scopes::SCOPE_PAGE_QUERIES};
+        use crate::storage::database::observations::READ_GUARDS;
         let source = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
         let alice = DeviceIdentity::generate();
@@ -5975,6 +6064,17 @@ mod file_recovery_tests {
             .event
             .clone();
         b.log.lock().unwrap().append_durable(event.clone()).unwrap();
+        // The ordinary DM and the as-yet unbound file both have an empty
+        // offer page. Only a later traversal can observe a newly bound file.
+        OFFER_PAGE_QUERIES.set(0);
+        SCOPE_PAGE_QUERIES.set(0);
+        let before = READ_GUARDS.get();
+        for conversation in [event.conversation_id, file] {
+            assert!(b.manifest_scopes(conversation).next().is_none());
+        }
+        assert_eq!(OFFER_PAGE_QUERIES.get(), 2);
+        assert_eq!(SCOPE_PAGE_QUERIES.get(), 0);
+        assert_eq!(READ_GUARDS.get() - before, 2);
         b.process_file_events(event.conversation_id);
         assert!(
             b.routing_peers()

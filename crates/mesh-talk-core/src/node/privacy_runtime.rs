@@ -1068,7 +1068,7 @@ impl Node {
         &self,
         file: crate::eventlog::ConversationId,
     ) -> impl Iterator<Item = Result<ManifestScope, LogError>> + use<> {
-        let offers = self
+        let mut offers = self
             .files
             .lock()
             .expect("files lock")
@@ -1084,9 +1084,21 @@ impl Node {
         let withheld = self.withheld_file_scopes.lock().unwrap().contains(&file);
         #[cfg(not(test))]
         let withheld = false;
-        offers
-            .chain(self.manifest_scopes.scopes(file))
-            .filter(move |_| !withheld)
+        let mut sent = self.manifest_scopes.scopes(file);
+        let mut check_sent = false;
+        std::iter::from_fn(move || {
+            if let Some(scope) = offers.next() {
+                // A read error cannot prove absence. Preserve the fallible
+                // traversal for any caller that continues past the error.
+                check_sent = true;
+                return Some(scope);
+            }
+            // Even legacy sent scopes require an offer by this device in
+            // the same account and file. An empty all-author page rules
+            // them out for this traversal only.
+            if check_sent { sent.next() } else { None }
+        })
+        .filter(move |_| !withheld)
     }
     pub(in crate::node) fn has_file_scope(
         &self,

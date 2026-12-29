@@ -239,6 +239,16 @@ async fn incremental_pending_consent_without_publication_stays_quiet_until_decis
                 .is_none()
         );
     }
+    // Advancing another peer's durable discovery cursor must not make us
+    // reopen the eight already-qualified offers in this mailbox.
+    let database = node.storage.database();
+    let commits = database.successful_write_commits();
+    node.file_consent
+        .lock()
+        .unwrap()
+        .advance_offer_scan(&relay.public().ed25519_pub, 0, 1)
+        .unwrap();
+    assert_eq!(database.successful_write_commits(), commits + 1);
     super::super::file_consent::offered_observations::reset();
     incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
     let (_, custody, _) = counted_scope_exchange(

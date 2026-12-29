@@ -3459,6 +3459,15 @@ overflow and saturated owner counters. Contention losses remain separate.
 Do not add the overlapping rankings. No paths, query text or user data enter
 the breakdown. Default launches retain the ordinary summary.
 
+On part zero, `source_site` ranks up to five retained static call sites by
+the number of callbacks that advanced the database source epoch. This
+includes changes made through a read closure. Derived work that leaves the
+epoch unchanged is excluded even if it writes pages. A callback can change
+many rows. A site count alone cannot attribute a later cache miss to a
+specific write. Keep the first-page detail suffix within 1,536 bytes and
+omit excess source entries whole. File-book and recall index labels use
+distinct static names even when their line numbers coincide.
+
 The same opt-in window budget enables two non-resetting SQLite cache
 counter samples per guard. Read the following fields after `site_calls`
 on part zero of `host_sites_v1`. `pager_measured` counts guards with two valid

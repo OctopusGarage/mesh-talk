@@ -1966,10 +1966,16 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    For a live status batch, read the local held-peer journal once per
    eligible message and each positive witness once per row. Three rows
    with one member and one post office each require three journal lookups
-   and six body reads in
+   and six body reads with three unambiguous media locator queries in
    `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Repeat the work for duplicate IDs to observe intervening changes.
    These counts concern logical reads, independent of OS paging.
+   During repair, clip a rotating page before any dependent peer lookups.
+   For a cold sweep of 128 or 129 already confirmed messages, allow eight
+   or nine journal queries respectively. Check the first wrap, removed
+   boundaries and an unsuccessful first query without advancing past a
+   failure. `channel_custody_batch_skips_already_checked_keys_when_a_page_wraps`
+   counts those queries. Keep actual work outside the cursor preview.
    For background and interactive group access, read each current control
    head once per decision, even when its decoded representation is cached.
    `group_control_repeated_access_reuses_intrinsic_validation` checks nine
@@ -3721,6 +3727,24 @@ scope queries. Keep body verification and current file permissions live.
 Never retain a missing result. Exercise contention, rollback, deletion,
 replacement and retirement in
 `event_conversation_reuses_only_a_committed_active_event`.
+
+For a conversation with no file offers, an exhausted all-author lookup
+also excludes sent scopes for that traversal. Require one offer read and
+zero sent-scope reads per empty conversation. Recheck on the next traversal
+and preserve error propagation. Exercise
+`attachment_recovery_scans_file_scopes_once_for_multiple_peers`. After
+validation, retire an erased DM manifest with its processing marker in
+one transaction. A failed retirement must remain retryable. Verify that
+a second retry after success performs zero writes and sends no receipt in
+`erased_file_receive_retires_only_after_checked_commit`.
+
+A discovery checkpoint can insert its own cursor or advance its ordinal.
+Reject indirect writes and leave the transaction retryable on failure.
+Only the guarded checkpoint may preserve a warm work stamp. In
+`incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`,
+another peer advancing that cursor must cause zero extra offer preparations
+for eight previously checked offers. A real decision still invalidates them.
+Ordinary rotation of old positions adds no guard or statement reprepare.
 
 The consent discovery cursor alone may wrap to the first eight offers.
 For a warm, complete first page of zero to seven offers with no cursor

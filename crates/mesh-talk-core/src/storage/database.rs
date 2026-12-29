@@ -632,7 +632,7 @@ impl EncryptedDatabase {
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
         }
         if let (Some(measurement), Some(release)) = (measurement, release) {
-            measurement.finish(rows, (!changed).then_some(0), None, release, cache);
+            measurement.finish(rows, (!changed).then_some(0), None, release, cache, changed);
         }
         result
     }
@@ -769,6 +769,15 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::TransportHint), operation)
     }
+    /// Checkpoint only the next discovery position. Signed decisions and
+    /// file bindings still advance the ordinary work and source clocks.
+    #[track_caller]
+    pub(crate) fn offer_scan_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::OfferScan), operation)
+    }
     /// Only derived reaction pages and decoded facts. Reaction events, account
     /// ownership and schema changes must still publish ordinary source changes.
     #[track_caller]
@@ -887,7 +896,7 @@ impl EncryptedDatabase {
                             .send_modify(|revision| *revision = revision.wrapping_add(1));
                     }
                     if let (Some(measurement), Some(release)) = (measurement, release) {
-                        measurement.finish(rows, pages, commit, release, cache);
+                        measurement.finish(rows, pages, commit, release, cache, source_changed);
                     }
                     if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(
