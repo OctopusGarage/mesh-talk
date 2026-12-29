@@ -3527,6 +3527,14 @@ requests, including empty or rejected ones. They reveal neither the number
 of different files nor how much content moved. Older logs can have totals
 without these fields. Keep that difference unclassified across upgrades.
 
+After sending an availability response, count exactly one outcome in
+the inbound request scope. `chunk_reply_absent` means no bitmap was sent,
+`chunk_reply_empty` means all requested slots were unavailable and
+`chunk_reply_available` means at least one slot was available. No outcome
+is counted on a failed send. A reply can fall in a later window than its
+request and does not establish receipt, download or persistent demand.
+Keep the bitmap, file, author and slot numbers out of the summary.
+
 The first counter increments once on entry, even if validation fails or
 there is no database work. The second is a subset of `db_inbound` and can
 count many calls per frame. These sparse counters can cross windows or
@@ -3580,7 +3588,11 @@ before awaiting the relay. Omit zero components. A segmented wrapper can
 require two attempts. These counters do not identify repeated messages.
 The file total sums `probe_file_dm` (the private manifest's DM history),
 `probe_file_chunks` (private file history) and `probe_file_group` (group
-file history). The `file_history_` counters are subsets of the corresponding
+file history). `probe_file_dm_prior` is the subset of DM attempts for
+selected rows before the requested manifest. Compare the selected inner
+event to the target even for segmented wrappers. Never add the subset to
+the total or infer a target count across builds lacking this breakdown.
+The `file_history_` counters are subsets of the corresponding
 `history_` completion checks. A remote reset can clear a receipt and the
 next check can then find it missing. Neither count measures distinct files.
 Each file completion clear has one `file_clear_` cause. Compare the saved

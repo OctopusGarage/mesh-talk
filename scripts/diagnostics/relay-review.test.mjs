@@ -303,6 +303,32 @@ test("client separates account and replay progress from cursor admissions", () =
   assert.equal(totals.budget_replay_private, undefined);
 });
 
+test("client keeps earlier DM probes out of totals and records only aggregate chunk replies", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ${details}`;
+  const current = row(
+    "12:00:30",
+    "probes=11 probe_file=7 probe_file_dm=5 probe_file_dm_prior=4 probe_file_chunks=2 chunk_reply_absent=1 chunk_reply_empty=2 chunk_reply_available=3 chunk_reply_peer=98 probe_file_id=65",
+  );
+  const { windows, totals } = client([
+    current,
+    current,
+    row("12:01:00", "probes=4 probe_file=3 probe_file_dm=2 probe_file_group=1"),
+  ]);
+  assert.equal(windows, 2);
+  assert.equal(totals.probes, 15);
+  assert.equal(totals.probe_file, 10);
+  assert.equal(totals.probe_file_dm, 7);
+  assert.equal(totals.probe_file_dm_prior, 4);
+  assert.equal(totals.probe_file_chunks, 2);
+  assert.equal(totals.probe_file_group, 1);
+  assert.equal(totals.chunk_reply_absent, 1);
+  assert.equal(totals.chunk_reply_empty, 2);
+  assert.equal(totals.chunk_reply_available, 3);
+  assert.equal(totals.chunk_reply_peer, undefined);
+  assert.equal(totals.probe_file_id, undefined);
+});
+
 test("client keeps file clear causes and the overlapping retained cursor count", () => {
   const { totals } = client([
     "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 file_history_cleared=8 file_clear_store=2 file_clear_epoch=1 file_clear_first_seen=1 file_clear_upper=1 file_clear_revision=1 file_clear_reset=1 file_clear_cursor=1 file_clear_kept=1 file_clear_unknown=99",

@@ -5206,6 +5206,10 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
+            "name": "An earlier DM wrapper probe contributes once to the private manifest total. Only a sent availability reply in the inbound map scope records an absent, empty or available outcome. Keep identities and bitmap contents out of diagnostics.",
+            "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
             "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text. Keep optional thread CPU time with the same longest slow hold and count final local dial cancellations separately from remote failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },

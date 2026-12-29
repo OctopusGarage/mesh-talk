@@ -5772,6 +5772,10 @@ When extending sparse host work counters, check the [relay review reader](../scr
 against the emitting labels. Exercise a mixed success and failure window in
 [its tests](../scripts/diagnostics/relay-review.test.mjs) so an omitted phase cannot
 silently look like zero observations. Keep arbitrary log fields out of exports.
+When introducing a subset, retain its parent and exercise an older window
+that contains only the parent. Distinguish frame admission from a sent
+reply, including absence of a requested bitmap and a bitmap with no hits.
+Exercise `chunk_replies_require_an_inbound_map_and_do_not_count_as_requests`.
 
 When projecting a document into a short UI summary, bound the source at
 ingress, select the intended section, then apply the display budget to

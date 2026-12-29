@@ -1136,12 +1136,13 @@ impl OpaqueMailboxProgress {
     }
 
     // Classify by the dispatch phase, even when a different task owns the turn.
-    fn file_probe_activity(&self) -> crate::storage::work_summary::Activity {
+    fn file_probe_activity(&self, inner: EventId) -> crate::storage::work_summary::Activity {
         use crate::storage::work_summary::Activity;
         match self.dispatch_identity {
             None => Activity::FileGroupProbe,
             Some((file, _)) if self.conversation == Some(file) => Activity::FileChunkProbe,
-            Some(_) => Activity::FileDmProbe,
+            Some((_, target)) if inner == target => Activity::FileDmTargetProbe,
+            Some(_) => Activity::FileDmPriorProbe,
         }
     }
 
@@ -4353,8 +4354,8 @@ impl Node {
         if let Some(budget) = &p.control_history {
             budget.admit_probes(probes.len(), state(p).retry_selection_size())?;
         }
-        for &(_, outer) in &probes {
-            self.admit_history_probe(p, outer, current)?;
+        for &(inner, outer) in &probes {
+            self.admit_history_probe(p, inner, outer, current)?;
             session::send_durable_have(channel, mailbox, outer).await?;
         }
         // The window has no effects until every reply matches and the source
@@ -4403,6 +4404,7 @@ impl Node {
     fn admit_history_probe<F: Fn() -> bool + Sync>(
         &self,
         p: &OpaqueMailboxProgress,
+        inner: EventId,
         part: EventId,
         current: &F,
     ) -> Result<(), session::SessionError> {
@@ -4413,7 +4415,7 @@ impl Node {
             MailboxIntent::HistoryPublication => {
                 Activity::publication_probe(p.control_history.is_some())
             }
-            MailboxIntent::FileDispatch => p.file_probe_activity(),
+            MailboxIntent::FileDispatch => p.file_probe_activity(inner),
         };
         let work = if matches!(kind, Activity::ReplayProbe) {
             CustodyWork::ReplayProbe
@@ -4534,7 +4536,7 @@ impl Node {
         if let Some(budget) = &p.control_history {
             budget.admit_probes(1, state(p).retry_selection_size())?;
         }
-        self.admit_history_probe(p, outer, current)?;
+        self.admit_history_probe(p, inner, outer, current)?;
         let held = session::request_durable_have(channel, mailbox, outer).await?;
         // On a private miss, check live consent at the reply. The selected
         // body reader validates the same history view before and after the
@@ -4600,7 +4602,7 @@ impl Node {
         let mut parts = prepared.map(|pair| pair.map(Some)).unwrap_or_default();
         for (index, id) in ids.into_iter().enumerate() {
             if count_probes {
-                self.admit_history_probe(p, id, current)?;
+                self.admit_history_probe(p, inner, id, current)?;
             } else {
                 self.validate_history_probe(p, current)?;
             }
@@ -5074,7 +5076,7 @@ mod upload_admission_tests {
         assert!(file_key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX));
         assert!(file_key.len() <= MAX_UNSELECTED_SCOPE_BYTES);
         assert!(matches!(
-            file.file_probe_activity(),
+            file.file_probe_activity(EventId::new([5; 32])),
             Activity::FileGroupProbe
         ));
         let chunks = ConversationId::new([4; 32]);
@@ -5088,11 +5090,15 @@ mod upload_admission_tests {
             )
         };
         assert!(matches!(
-            private(conversation).file_probe_activity(),
-            Activity::FileDmProbe
+            private(conversation).file_probe_activity(EventId::new([5; 32])),
+            Activity::FileDmTargetProbe
         ));
         assert!(matches!(
-            private(chunks).file_probe_activity(),
+            private(conversation).file_probe_activity(EventId::new([6; 32])),
+            Activity::FileDmPriorProbe
+        ));
+        assert!(matches!(
+            private(chunks).file_probe_activity(EventId::new([6; 32])),
             Activity::FileChunkProbe
         ));
         assert_eq!(file.private_manifest_target(), None);

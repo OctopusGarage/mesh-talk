@@ -535,6 +535,8 @@ async fn serve_wire_backend<B: SessionBackend>(
             } else {
                 None
             };
+            use crate::storage::work_summary::{self, InboundWork};
+            let reply = InboundWork::chunk_reply(availability.as_deref());
             channel
                 .send(&encode_attachment(
                     &AttachmentWire::SignedChunkAvailabilityResponse {
@@ -544,6 +546,9 @@ async fn serve_wire_backend<B: SessionBackend>(
                     },
                 )?)
                 .await?;
+            if let Some(reply) = reply {
+                work_summary::activity(reply);
+            }
             if let Some(view) = view {
                 drop(backend.retain_custody_view(view)?);
             }

@@ -3883,6 +3883,11 @@ separately inside the existing work window. Allow zero or many callbacks
 per frame across yields. Use five fixed frame counters with matching callback
 counters and one nonblocking collector update per classified frame. Derive
 chunk totals from availability and individual requests in the same window.
+For a successful availability send in this scope, classify the existing
+bitmap of at most 32 slots and make one nonblocking update after the send.
+Retain only the category across the wait. The three optional outcomes
+add at most 122 bytes per summary. Exercise
+`chunk_replies_require_an_inbound_map_and_do_not_count_as_requests`.
 Two additional counters track profile relay changes and retained direct
 completions. Aggregate retained targets once per reconciliation. Record
 no payloads, peer identifiers or extra database queries.
@@ -4100,6 +4105,12 @@ with the existing 64 target pairs and 64 rank ranges. Add no timers,
 extra checkpoint reads or startup work.
 Exercise this in
 `file_dispatch_sends_only_the_requested_manifest_identity`.
+Count an earlier DM row or the requested manifest once per admitted probe,
+using the selected ID already in hand. Reconstruct the existing DM total
+from both buckets. The earlier-row subset adds at most 41 bytes per
+summary and no additional collector update. Exercise
+`file_dispatch_has_a_distinct_publication_priority_key` and
+`probe_intents_reconcile_and_colliding_sites_use_only_static_labels`.
 When an old store's completion survives a replacement, check the interrupted
 cursor against its own store, mailbox, epoch, first-seen marker and both
 progress floors. For nine selected rows on the replacement require three

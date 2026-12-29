@@ -164,6 +164,17 @@ pub(crate) enum InboundWork {
 }
 
 impl InboundWork {
+    // Resolve under the request task local and retain only the category
+    // across send. A different frame or a disabled host has no outcome.
+    pub(crate) fn chunk_reply(bitmap: Option<&[bool]>) -> Option<Activity> {
+        let counter = INBOUND_COUNTER.try_with(|&counter| counter).ok()?;
+        (counter == Activity::InboundChunkMap as usize).then(|| match bitmap {
+            None => Activity::ChunkReplyAbsent,
+            Some(bits) if bits.contains(&true) => Activity::ChunkReplyAvailable,
+            Some(_) => Activity::ChunkReplyEmpty,
+        })
+    }
+
     /// Count dispatch once, even if its handler yields or does no database work.
     /// The task-local activity still counts each guard with its original owner.
     pub(crate) fn scope<F: std::future::Future>(
@@ -584,7 +595,9 @@ impl fmt::Display for Summary {
             .saturating_add(w.work[Activity::ReplayProbe as usize])
             .saturating_add(profile_probes)
             .saturating_add(account_probes);
-        let file_probes = w.work[Activity::FileDmProbe as usize]
+        let earlier = w.work[Activity::FileDmPriorProbe as usize];
+        let dm_probes = w.work[Activity::FileDmTargetProbe as usize].saturating_add(earlier);
+        let file_probes = dm_probes
             .saturating_add(w.work[Activity::FileChunkProbe as usize])
             .saturating_add(w.work[Activity::FileGroupProbe as usize]);
         // Each completion decision occupies one bucket, including at rollover.
@@ -1086,7 +1099,8 @@ impl fmt::Display for Summary {
                 "consent_rechecked",
                 w.work[Activity::ConsentRechecked as usize],
             ),
-            ("probe_file_dm", w.work[Activity::FileDmProbe as usize]),
+            ("probe_file_dm", dm_probes),
+            ("probe_file_dm_prior", earlier),
             (
                 "probe_file_chunks",
                 w.work[Activity::FileChunkProbe as usize],
@@ -1131,6 +1145,18 @@ impl fmt::Display for Summary {
             ("inbound_chunk_get", chunk_get),
             ("frames_chunk_map", map_frames),
             ("frames_chunk_get", get_frames),
+            (
+                "chunk_reply_absent",
+                w.work[Activity::ChunkReplyAbsent as usize],
+            ),
+            (
+                "chunk_reply_empty",
+                w.work[Activity::ChunkReplyEmpty as usize],
+            ),
+            (
+                "chunk_reply_available",
+                w.work[Activity::ChunkReplyAvailable as usize],
+            ),
             (
                 "file_clear_store",
                 w.work[Activity::FileClearStore as usize],
@@ -1526,7 +1552,8 @@ pub(crate) enum Activity {
     AccountProbe,
     BudgetedAccountProbe,
     ProfileProbe,
-    FileDmProbe,
+    FileDmTargetProbe,
+    FileDmPriorProbe,
     FileChunkProbe,
     FileGroupProbe,
     FileHistoryMissing,
@@ -1545,6 +1572,9 @@ pub(crate) enum Activity {
     FramesChunkMap,
     FramesChunkGet,
     FramesProbe,
+    ChunkReplyAbsent,
+    ChunkReplyEmpty,
+    ChunkReplyAvailable,
     FileClearStore,
     FileClearEpoch,
     FileClearFirstSeen,
@@ -2318,7 +2348,8 @@ mod tests {
         });
         DbOwner::Control.run(|| w.record_activity(Activity::publication_probe(true), 7));
         DbOwner::Account.run(|| {
-            w.record_activity(Activity::FileDmProbe, 1);
+            w.record_activity(Activity::FileDmTargetProbe, 1);
+            w.record_activity(Activity::FileDmPriorProbe, 2);
             w.record_activity(Activity::FileChunkProbe, 3);
             w.record_activity(Activity::FileGroupProbe, 1);
             w.record_activity(Activity::publication_probe(false), 6);
@@ -2352,11 +2383,13 @@ mod tests {
         }
         let summary = w.take_due(now + INTERVAL).unwrap();
         let text = summary.to_string();
-        assert!(text.contains(" probes=28 "));
-        assert!(text.contains(" probe_duplex=2 probe_publication=21 probe_file=5"));
+        assert!(text.contains(" probes=30 "));
+        assert!(text.contains(" probe_duplex=2 probe_publication=21 probe_file=7"));
         assert!(text.contains(" probe_replay=7 probe_account=11 probe_account_budgeted=5"));
         assert!(text.contains(" probe_profile=2"));
-        assert!(text.contains(" probe_file_dm=1 probe_file_chunks=3 probe_file_group=1"));
+        assert!(text.contains(
+            " probe_file_dm=3 probe_file_dm_prior=2 probe_file_chunks=3 probe_file_group=1"
+        ));
         assert!(text.contains(" history_missing=6 history_unknown=3 history_local_changed=4 history_remote_changed=5 history_cleared=6 history_skipped=7"));
         assert!(text.contains(" file_history_missing=2 file_history_unknown=3 file_history_local_changed=4 file_history_remote_changed=5 file_history_cleared=6 file_history_skipped=7"));
         let (pages, omitted) = summary.site_details();
@@ -2403,15 +2436,56 @@ mod tests {
         assert!(!text.contains("probe_file_dm=") && !text.contains("file_history_"));
         let quiet = w.take_due(now + 3 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains("probe_file"));
-        w.work[Activity::FileDmProbe as usize..=Activity::FileHistorySkipped as usize]
+        w.work[Activity::FileDmTargetProbe as usize..=Activity::FileHistorySkipped as usize]
             .fill(u64::MAX);
         w.record_activity(Activity::HistoryMissing, 1);
         let saturated = w.take_due(now + 4 * INTERVAL).unwrap().to_string();
         assert!(saturated.contains(&format!(" probe_file={} ", u64::MAX)));
         assert!(saturated.contains(&format!(" history_missing={} ", u64::MAX)));
-        // Nine sparse fields add 377 bytes. Existing totals add another 286.
-        assert_eq!(saturated.len(), quiet.len() + 663);
+        assert!(saturated.contains(&format!(" probe_file_dm={} ", u64::MAX)));
+        // Ten sparse fields add 418 bytes. Existing totals add another 286.
+        assert_eq!(saturated.len(), quiet.len() + 704);
         assert!(saturated.len() < 1024);
+    }
+
+    #[tokio::test]
+    async fn chunk_replies_require_an_inbound_map_and_do_not_count_as_requests() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        let offered = Some(&[false, true][..]);
+        assert!(InboundWork::chunk_reply(offered).is_none());
+        InboundWork::Chunk
+            .scope_with(
+                async {
+                    assert!(InboundWork::chunk_reply(offered).is_none());
+                },
+                |_| {},
+            )
+            .await;
+        InboundWork::ChunkAvailability
+            .scope_with(
+                async {
+                    for (answer, count) in [(None, 1), (Some(&[false, false][..]), 2), (offered, 3)]
+                    {
+                        window.record_activity(InboundWork::chunk_reply(answer).unwrap(), count);
+                    }
+                },
+                |_| {},
+            )
+            .await;
+        let text = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" chunk_reply_absent=1 chunk_reply_empty=2 chunk_reply_available=3"));
+        assert!(!text.contains("frames_chunk") && !text.contains("inbound_chunk"));
+        let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains("chunk_reply_"));
+        window.work[Activity::ChunkReplyAbsent as usize..=Activity::ChunkReplyAvailable as usize]
+            .fill(u64::MAX);
+        let saturated = window.take_due(now + 3 * INTERVAL).unwrap().to_string();
+        let added = format!(
+            " chunk_reply_absent={0} chunk_reply_empty={0} chunk_reply_available={0}",
+            u64::MAX
+        );
+        assert_eq!(saturated.len(), quiet.len() + added.len());
     }
 
     #[tokio::test]
