@@ -234,6 +234,9 @@ endpoint selection. During account maintenance, resolve all remaining
 non-sibling devices in the same signed membership pass. A private fallback
 without account permission is deferred on an incomplete read. An unresolved
 live or account-allowed peer still requires a retry.
+Account channel maintenance tracks the presence of a live post office
+because it can hide a cached ordinary device. Only participant addresses
+from the live roster can trigger a new membership scan on their own.
 See the [routing limits](performance-requirements.md).
 
 For group custody repair, expand the current roster only for accepted

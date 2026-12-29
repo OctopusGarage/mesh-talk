@@ -1680,6 +1680,9 @@ When two workers share a roster, test the same endpoint change against both
 workers. In `channel_custody_relay_endpoint_changes_leave_member_repair_settled`,
 control publication observes the route and member repair skips the scan.
 Changing the signed role must still admit fresh work.
+An ineligible device can still hide an eligible fallback. Vary its address
+and remove the device separately. Count membership checks before any
+inventory reads, as in `account_maintenance_ignores_only_relay_address_changes`.
 A transport retry must leave healthy groups parked and preserve pending work.
 
 Local admission pressure is a deferral, not remote failure or successful

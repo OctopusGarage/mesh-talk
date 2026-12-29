@@ -47,7 +47,11 @@ holding a connection slot or marking a failed route. A fresh group or route
 observation releases that delay immediately. Keep this deadline separate
 from local retries so a comparison wake cannot invalidate local state.
 
-Raw address changes wake candidate selection. Keep successful inventory
+Ordinary device address changes wake account channel candidate selection.
+An existing post office can hide a cached ordinary route for its device ID.
+Track its identity, role and account even though this worker cannot use its
+addresses. Keep private route cache changes and due repairs independent.
+Keep successful inventory
 deadlines and settled groups tied to admitted capabilities and their routes.
 After qualifying candidates, a fresh matching observation can preserve
 the original deadline. Due work, missing evidence and candidate overflow still

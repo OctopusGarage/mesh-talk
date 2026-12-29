@@ -4159,6 +4159,16 @@ Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_dea
 and `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`.
 The same endpoint change on a sibling must invalidate its capability.
 
+For a live post office, retain its identity, role and account in the existing
+candidate digest. Omit its addresses from this worker's comparison. In
+`account_maintenance_ignores_only_relay_address_changes`, four address
+changes with three local groups previously ran four eligibility passes
+and decoded twelve states. Require zero of both before the deadline.
+A new ordinary address must still check all three groups for a non-member.
+Removing the office must recheck eligibility because a cached participant
+may become visible. This budget excludes changes to signed announcements,
+private route storage and other inputs. Measure their frequency separately.
+
 Use one initial scheduling observation for a burst of already queued
 invalidations. Keep the retry deadline for incomplete work. No per-channel
 queue survives the turn in this owner. Verify broadcast lag, overlapping

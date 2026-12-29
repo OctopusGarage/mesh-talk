@@ -142,7 +142,7 @@ struct LocalRotation {
     ids: Vec<ConversationId>,
 }
 
-// Raw endpoints wake candidate selection. Only the routes of admitted
+// Participant endpoints wake candidate selection. Only the routes of admitted
 // capabilities participate in successful inventory and group comparisons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MaintenanceInput {
@@ -177,6 +177,18 @@ struct MaintenanceCommit {
 }
 
 impl ChannelAccountMaintenance {
+    fn participant_endpoints(peer: &PeerRecord) -> Vec<SocketAddr> {
+        let mut routes: Vec<_> = peer
+            .routes
+            .iter()
+            .map(|route| route.addr)
+            .chain([peer.addr])
+            .collect();
+        routes.sort_unstable();
+        routes.dedup();
+        routes
+    }
+
     pub(super) fn deadline(&self) -> Instant {
         self.run_at.unwrap_or_else(Instant::now)
     }
@@ -208,19 +220,12 @@ impl ChannelAccountMaintenance {
             .expect("roster lock")
             .peer_records()
             .map(|peer| {
-                let mut routes: Vec<_> = peer
-                    .routes
-                    .iter()
-                    .map(|route| route.addr)
-                    .chain([peer.addr])
-                    .collect();
-                routes.sort_unstable();
-                routes.dedup();
+                // A live office shadows a cached participant of the same ID,
+                // but account_maintenance_peers never dials the office.
                 (
                     peer.public.clone(),
                     peer.account_id.clone(),
-                    peer.post_office,
-                    routes,
+                    (!peer.post_office).then(|| Self::participant_endpoints(peer)),
                 )
             })
             .collect();
@@ -293,14 +298,7 @@ impl ChannelAccountMaintenance {
     }
 
     fn capability(&mut self, peer: &PeerRecord, generation: u64) -> &mut Capability {
-        let mut routes: Vec<_> = peer
-            .routes
-            .iter()
-            .map(|route| route.addr)
-            .chain([peer.addr])
-            .collect();
-        routes.sort_unstable();
-        routes.dedup();
+        let routes = Self::participant_endpoints(peer);
         let key = peer.public.user_id();
         if !self.peers.contains_key(&key) && self.peers.len() >= MAX_PEERS {
             self.peers.pop_first();
@@ -2797,6 +2795,69 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
             &node.user_id(),
         );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_ignores_only_relay_address_changes() {
+        use crate::node::test_support::node_with_files;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let office = Announce::new_post_office_with_account(&device, &account, "relay", 47475);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &office,
+        );
+        // A non-member makes eligibility visit every local group.
+        let other = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "other",
+            47476,
+        );
+        let update = |proof: &Announce, ip| {
+            node.roster.lock().unwrap().update(
+                proof,
+                Ipv4Addr::new(127, 0, 0, ip).into(),
+                &node.user_id(),
+            );
+        };
+        update(&office, 1);
+        update(&other, 1);
+        for _ in 0..3 {
+            let id = node.create_channel("local", Vec::new()).await.unwrap();
+            node.await_channel_metadata(id).await.unwrap();
+        }
+        let mut work = ChannelAccountMaintenance::default();
+        node.maintain_account_channels(&mut work).await;
+        let scheduled = work.input(&node).await.unwrap();
+        let deadline = Instant::now() + REFRESH;
+        work.observed_input = Some(scheduled);
+        work.input = Some(scheduled);
+        work.run_at = Some(deadline);
+        let before = work.eligibility_reads;
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let start = reads();
+        for ip in 2..=5 {
+            update(&office, ip);
+            node.maintain_account_channels_after_wake(&mut work, true)
+                .await;
+        }
+        assert_eq!((work.eligibility_reads - before, reads() - start), (0, 0));
+        assert_eq!(work.input, Some(scheduled));
+        assert_eq!(work.run_at, Some(deadline));
+
+        // An ordinary route and removal of a live shadow both require a new pass.
+        update(&other, 2);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!((work.eligibility_reads - before, reads() - start), (1, 3));
+        node.roster.lock().unwrap().forget(&office.public());
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(work.eligibility_reads - before, 2);
     }
 
     #[tokio::test]
