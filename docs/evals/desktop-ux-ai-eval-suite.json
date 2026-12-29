@@ -262,11 +262,14 @@
       "name": "Review and filter unread activity",
       "subject_file": "frontend/src/features/chat/UnreadMessages.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to review and filter unread activity.",
+      "scenario": "Filter unread activity, flag a message for follow-up, then return to the conversation from the follow-up list.",
       "rubric": [
-        "Expose the active filter and preserve the distinction between opening and marking as read."
+        "Expose the active filter and preserve the distinction between opening and marking as read.",
+        "Check that marking a message as read leaves its follow-up intact and that removing a flag updates the list."
       ],
       "context_files": [
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/features/chat/FollowUps.tsx",
         "frontend/src/locales/en.json"
       ],
       "context_json_sections": {
@@ -850,6 +853,7 @@
         "Check the peer ID and distinguish viewing from keyboard and mouse control. Verify that a canceled picker cannot resume sharing and that downgrading to viewing stops input across visits."
       ],
       "context_files": [
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/features/chat/LinkedClipboard.tsx",
         "frontend/src/features/chat/LinkedViewDialog.tsx",
@@ -1788,6 +1792,7 @@
         "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
       ],
       "context_files": [
+        "frontend/src/features/chat/sidebar/ConversationLayout.tsx",
         "frontend/src/features/chat/WorkspaceNavigation.tsx",
         "frontend/e2e/message-favorites.spec.ts",
         "frontend/src/index.css",
@@ -1849,6 +1854,7 @@
         "Exclude protected, expiring and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
       ],
       "context_files": [
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/App.tsx",
         "frontend/src/features/chat/TranslationSessionProvider.tsx",

@@ -270,6 +270,7 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "node::trust_card::indexed::tests::",
     "node::trust_card::tests::",
     "publication_revisions_seek_a_single_page_and_one_lookahead",
+    "quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once",
     "shared_local_repair_actual_owners",
     "storage::profile::profile_receive::retry::tests::",
     "storage::profile::profile_receive::tests::",
