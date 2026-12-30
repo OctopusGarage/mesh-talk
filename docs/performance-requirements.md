@@ -1243,8 +1243,19 @@ rejected row at the cursor remains indexed and must cost no replay. A new
 job starts before the first rank. Exercise both boundaries in the same
 empty message turn test.
 
-After checking publication and projecting a group, a fresh file turn can
-establish that no work remains with one checked read. Probe the new and
+On a local group turn, check the live logical order, account, projection
+rank and dirty marker together before starting an ordering transaction.
+Eight checks of a settled projection take eight database read guards
+(previously 16). Reuse the checked order for dirty cleanup under the
+transaction's source fence. An unpublished order may cost one extra read
+before its bounded ordering step. Keep network prefix preparation separate.
+Exercise `settled_channel_projection_checks_one_current_order_and_reopens_dirty_work`
+with invalid budgets, another repository and a late dirty marker.
+
+After the file publication and receiver checks, a fresh file turn can
+check the empty queue in that same projection read. Three turns after
+drain use six read guards (previously 12), including three receiver checks.
+Measure SQL statements and physical I/O separately. Probe the new and
 deferred manifest indexes, retry chains and the account's pending file
 terminal. Skip all three transactions (preview reset, page scheduling and
 batch completion) only when every probe is empty. Do not retain the result

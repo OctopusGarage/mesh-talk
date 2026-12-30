@@ -2345,6 +2345,14 @@ exercise the batch after the first delay too. Check that scheduling
 distinguishes it from forward and reverse comparison progress. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
 in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
 
+Before starting an ordering transaction on a local retry, check for a
+published order and a complete projection on the same database connection.
+Bind the read to the live account and source revision. Only a clean
+projection can certify an empty queue. Revalidate the revision at cleanup
+and recheck the queue after repair. Count read guards for repeated work and
+exercise a late dirty marker, mismatched database and invalid work budget in
+`settled_channel_projection_checks_one_current_order_and_reopens_dirty_work`.
+
 Measure empty receiver callbacks with writes disabled. Unchanged row and
 commit counts can hide a repeated scheduling UPSERT. Exercise each queue
 independently, including cleanup with no eligible body. See

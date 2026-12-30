@@ -3297,7 +3297,10 @@ expiry of a cooldown does not reopen every group. See
 
 A comparison-only continuation reuses the preceding local repair pass.
 Keep fresh wakes, periodic sweeps and failed-member retries eligible for
-local work independently of peer presence. See the
+local work independently of peer presence. Share one live read for a
+settled local projection and its file queue. Keep publication and receiver
+checks on each turn, including after a period of inactivity. A cached empty
+result could hide a late retry or account change. See the
 [group recovery budget](performance-requirements.md#compatibility-group-recovery-budget).
 
 ### Negotiate indexed group turns instead of truncating Have

@@ -6,8 +6,18 @@ impl EventRepository {
         conv: &ConversationId,
         kind: CausalOrder,
     ) -> Result<Option<OrderGeneration>, LogError> {
-        self.database
-            .read(|c| self.published_order_on(c, conv, kind, self.committed_source_on(c)?, None))
+        self.database.read(|c| self.current_order_on(c, conv, kind))
+    }
+
+    /// Share an exact order lookup with its consumer. The caller must check
+    /// uses_database before entering that database's read guard.
+    pub(crate) fn current_order_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        kind: CausalOrder,
+    ) -> Result<Option<OrderGeneration>, LogError> {
+        self.published_order_on(c, conv, kind, self.committed_source_on(c)?, None)
     }
 
     // Both the stamp and any current metadata must come from this guarded

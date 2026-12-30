@@ -6,6 +6,13 @@ use crate::node::{
     received_store::ReceivedStore,
     reception_effects::{self, ArrivalKind, ReceptionKind, ReceptionMetadata, ReceptionSource},
 };
+use crate::{
+    eventlog::{
+        repository::EventRepository,
+        sync::network::{PreparationBudget, PreparationStep},
+    },
+    identity::device::DeviceIdentity,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::node) enum ChannelReceptionRole {
@@ -100,6 +107,37 @@ impl ChannelCheckpointStore {
             .map_err(Into::into)
     }
 
+    /// Return the projection progress and whether a fresh turn can finish.
+    /// After a repair, recheck the queue against the newly published source.
+    /// A live continuation must resume its candidate even on an empty queue.
+    pub(in crate::node) fn prepare_file_reception(
+        &self,
+        repository: &EventRepository,
+        me: &DeviceIdentity,
+        channel: ConversationId,
+        check_idle: bool,
+    ) -> Result<(PreparationStep, bool), LogError> {
+        let mut idle = None;
+        let step = self.project_step_for_target(
+            repository,
+            me,
+            channel,
+            PreparationBudget::default(),
+            None,
+            |c| {
+                if check_idle {
+                    idle = Some(self.file_reception_idle_on(c, channel)?);
+                }
+                Ok(())
+            },
+        )?;
+        let finished = match idle {
+            Some(idle) => idle,
+            None => step.ready && check_idle && self.file_reception_idle(channel)?,
+        };
+        Ok((step, finished))
+    }
+
     /// An empty file turn needs neither a preview reset, a scheduling cursor
     /// nor a terminal commit. Probe only the indexed heads used by those
     /// owners. A retry chain can require cleanup even with no matching event.
@@ -112,7 +150,16 @@ impl ChannelCheckpointStore {
             if self.current_source_on(c, channel)?.is_none() {
                 return Ok(false);
             }
-            c.prepare_cached(
+            self.file_reception_idle_on(c, channel)
+        })
+    }
+
+    fn file_reception_idle_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        c.prepare_cached(
                 "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
                     WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1)
                  AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_file_preview
@@ -131,7 +178,6 @@ impl ChannelCheckpointStore {
                 |r| r.get(0),
             )
             .map_err(Into::into)
-        })
     }
 
     /// The receiver CAS must be installed first in this transaction. The caller

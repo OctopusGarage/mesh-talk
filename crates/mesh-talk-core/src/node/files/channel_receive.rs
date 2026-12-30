@@ -96,21 +96,20 @@ impl Node {
                 .database()
                 .read(|c| received.check_reception_owner_on(c))?;
         }
-        if !self.channel_checkpoints.project_step(
-            self.log.lock().expect("log lock").repository()?,
-            &self.identity,
-            channel,
-        )? {
-            return Ok(false);
-        }
-        // Only after the publication barrier, receive owner and projection
-        // checks. Never bypass a live candidate or cache a negative result.
-        if turn.reset
-            && turn.preview.is_none()
-            && turn.legacy_last.is_none()
-            && self.channel_checkpoints.file_reception_idle(channel)?
-        {
-            return Ok(true);
+        // Release the files lock before taking log -> database. Publication
+        // and the live receiver owner are checked even on a quiet turn.
+        let check_idle = turn.reset && turn.preview.is_none() && turn.legacy_last.is_none();
+        let (step, idle) = {
+            let log = self.log.lock().expect("log lock");
+            self.channel_checkpoints.prepare_file_reception(
+                log.repository()?,
+                &self.identity,
+                channel,
+                check_idle,
+            )?
+        };
+        if !step.ready || idle {
+            return Ok(step.ready);
         }
         let mut budget = ChannelReceiveBudget::default();
         while budget.page() {
@@ -696,10 +695,18 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
         for _ in 0..3 {
             fixture.process();
             assert!(fixture.receiver.pending_channel_file().is_none());
         }
+        let reads = READ_GUARDS.get() - before;
+        eprintln!("three settled file turns used {reads} reads");
+        assert_eq!(
+            reads, 6,
+            "one receiver check and one checked order per turn"
+        );
         database
             .read(|c| {
                 c.execute_batch("PRAGMA query_only=OFF")?;

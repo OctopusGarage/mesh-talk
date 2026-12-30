@@ -562,6 +562,71 @@ fn channel_late_control_generation_preserves_consumed_holes_and_rejects_old_cand
 }
 
 #[test]
+fn settled_channel_projection_checks_one_current_order_and_reopens_dirty_work() {
+    use crate::eventlog::sync::network::PreparationBudget;
+    use crate::storage::database::observations::READ_GUARDS;
+    let f = Fixture::new(0);
+    f.project();
+    let repository = f.log.repository().unwrap();
+    let step = || f.store.project_step(repository, &f.me, f.channel).unwrap();
+    let database = f.store.profile.database();
+    assert!(step());
+    let before = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert!(step());
+    }
+    let reads = READ_GUARDS.get() - before;
+    eprintln!("eight settled projections used {reads} reads");
+    assert_eq!(reads, 8);
+    let other = Fixture::new(0);
+    assert!(matches!(
+        f.store
+            .project_step(other.log.repository().unwrap(), &f.me, f.channel),
+        Err(LogError::StaleCursor)
+    ));
+    // Even a ready projection must validate the reducer budget.
+    assert!(matches!(
+        f.store.project_step_with_budget(
+            repository,
+            &f.me,
+            f.channel,
+            PreparationBudget {
+                bytes: 1,
+                ..PreparationBudget::default()
+            }
+        ),
+        Err(LogError::InvalidPageBudget)
+    ));
+
+    let key = f.channel.as_bytes().as_slice();
+    database
+        .transaction(|c| {
+            c.execute("INSERT INTO channel_dirty VALUES(?1)", [key])?;
+            Ok(())
+        })
+        .unwrap();
+    let before = READ_GUARDS.get();
+    assert!(step());
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1,
+        "reuse the checked order for cleanup"
+    );
+    assert!(
+        !database
+            .read(|c| Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM channel_dirty WHERE channel=?1)",
+                [key],
+                |r| r.get::<_, bool>(0),
+            )?))
+            .unwrap()
+    );
+    let before = READ_GUARDS.get();
+    assert!(step());
+    assert_eq!(READ_GUARDS.get() - before, 1);
+}
+
+#[test]
 fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
     use crate::storage::database::observations::READ_GUARDS;
     let f = Fixture::new(0);
