@@ -234,7 +234,7 @@ on a same-owner roster event, network restoration or the first received
 chunk. Coalesce simultaneous hints and allow at most two automatic attempts
 before manual retry. Decoder and activation errors keep manual fallback.
 
-On macOS, `macVideoRecovery.ts` watches the active reader's frame count
+For direct macOS playback, `macVideoRecovery.ts` watches the frame count
 through existing media events. WKWebView can report a completed seek while
 only its clock advances. Hold the clock before it reaches a false end and
 use fresh file progress or export to reload the same authorized resource
@@ -243,8 +243,12 @@ another seek and reader release cancel pending recovery. Keep the
 [reload limit](../performance-requirements.md#outgoing-file-preparation)
 on the reader across seeks.
 
-`ProgressiveMedia` owns the reader lifetime. On Linux, `linuxVideo.ts`
-owns MediaSource updates and `linuxVideoSegments.ts` adapts encoded packets.
+`ProgressiveMedia` owns the reader lifetime. For Linux video and macOS WebM,
+`mediaSourceVideo.ts` owns MediaSource updates and
+`mediaSourceVideoSegments.ts` adapts encoded packets. A MediaSource reader
+uses its own seek recovery. Never reload its object URL through the direct
+macOS recovery path. For a stalled macOS WebM seek, keep the unread
+range pending once for the file card's next progress or completion signal.
 An unbuffered seek replaces pending packet work. Discard both the data and
 range failures of a superseded read before advancing to the latest target.
 A parser worker captures its seek before reading. Only that seek can spend
@@ -254,7 +258,7 @@ authorize every request.
 For an explicit video attachment, keep the status subscription after play
 while the same card stays mounted. Publishing a saved path must preserve
 playback and pause. Saved history alone must not open a reader.
-On Linux MediaSource, use the decoded frame as the poster and wait for
+With MediaSource, use the decoded frame as the poster and wait for
 `loadeddata` before restoring the playhead. An early seek during metadata
 delivery can block GStreamer while tracks initialize. The IPC and URI entry
 points share `chat_commands/playback.rs` admission. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).

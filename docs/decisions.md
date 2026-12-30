@@ -2949,9 +2949,11 @@ Video decoders can seek using original-author signed chunks from permitted
 replicas. Coalesce overlapping requests only for the same signed ciphertext
 and provider. Each reader checks its own authority and decrypts independently.
 Linux WebKitGTK feeds MediaSource from the existing window-bound reader over
-binary IPC because the native decoder cannot open the custom URI. Repackage
-encoded packets in memory without an HTTP listener or a temporary media file.
-On macOS, recover a silent decoder stall through the same authorized
+binary IPC because the native decoder cannot open the custom URI. Share
+that adapter with macOS WebM because WKWebView can report only the opening
+range as the clip duration. Repackage encoded packets in memory without
+an HTTP listener or a temporary media file.
+For direct macOS playback, recover a silent stall through the same authorized
 resource. WKWebView can keep advancing the clock after a failed range and
 seeking again can leave the picture frozen. Require renewed file progress
 before reloading an actively playing clip.

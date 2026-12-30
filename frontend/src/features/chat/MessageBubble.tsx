@@ -131,7 +131,7 @@ import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
 import { VoiceMessage } from "./VoiceMessage";
 import { voiceMessage } from "@/lib/voiceMessage";
-import { isVideo } from "@/lib/mediaTypes";
+import { isVideo, mediaMimeFromName } from "@/lib/mediaTypes";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
 import {
   AttachmentTransferModeLabel,
@@ -697,6 +697,7 @@ function FileBubble({
               fileConv={file.fileConv}
               video={video}
               videoSize={file.size}
+              videoMime={mediaMimeFromName(file.name)}
               receivedChunks={status?.done}
               available={available}
               onPlaying={(playing) =>
@@ -760,6 +761,7 @@ function FileBubble({
           fileConv={file.fileConv}
           video={video}
           videoSize={file.size}
+          videoMime={mediaMimeFromName(file.name)}
           receivedChunks={status?.done}
           available={available}
           onPlaying={(playing) => {

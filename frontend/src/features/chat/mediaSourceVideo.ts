@@ -4,7 +4,7 @@ import {
   RangeUnavailable,
   videoInput,
   videoSegments,
-} from "./linuxVideoSegments";
+} from "./mediaSourceVideoSegments";
 
 // Audio and video fragment boundaries can differ by a few frames. WebKit
 // may still be seeking if the buffered tail barely covers a paused position.
@@ -39,25 +39,61 @@ function update(buffer: SourceBuffer, signal: AbortSignal, change: () => void) {
 
 // Share one allowance across the parser reads for this seek. A moving
 // download is a hint to ask again, never evidence that a range is playable.
-function seekRecovery(position: number, progress: () => Promise<number>) {
+function seekRecovery(
+  position: number,
+  progress: () => Promise<number>,
+  waitOnStall: boolean,
+) {
   const controller = new AbortController();
   const { signal } = controller;
   let done: number | undefined;
   let attempts = 0;
   let stalled = 0;
+  let observed = 0;
+  let resume: (() => void) | undefined;
+
+  // Keep the failed range pending once per seek. File progress wakes this
+  // same worker without polling or reopening the MediaSource.
+  function waitForDownload() {
+    waitOnStall = false;
+    return new Promise<boolean>((resolve) => {
+      const stop = scheduleRefreshDeadline(20_000, cancel);
+      function finish(retry: boolean) {
+        resume = undefined;
+        stop();
+        signal.removeEventListener("abort", cancel);
+        resolve(retry);
+      }
+      function cancel() {
+        finish(false);
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      resume = () => {
+        if (observed <= (done ?? 0)) return;
+        done = observed;
+        finish(true);
+      };
+      // A completion notification can race the status read above.
+      resume();
+    });
+  }
   return {
     until: position + LEAD,
+    notifyProgress(chunks: number, available: boolean) {
+      observed = available ? Infinity : Math.max(observed, chunks);
+      resume?.();
+    },
     cancel: () => controller.abort(),
     async retry() {
       if (attempts >= 12) return false;
       const delay = Math.min(500 * 2 ** attempts++, 4000);
       const latest = await progress().catch(() => 0);
+      if (signal.aborted) return false;
       if (done === undefined || latest <= done) {
-        if (stalled >= 2) return false;
+        if (stalled >= 2) return waitOnStall && waitForDownload();
         stalled++;
       }
       done = Math.max(done ?? 0, latest);
-      if (signal.aborted) return false;
       // Give the competing download time to drain its send queue.
       return new Promise<boolean>((resolve) => {
         const stop = scheduleRefreshDeadline(delay, () => {
@@ -76,11 +112,12 @@ function seekRecovery(position: number, progress: () => Promise<number>) {
 
 // Each reader owns one serial append loop. Playback events wake the loop.
 // A seek outside buffered media supersedes pending packets.
-export function linuxVideo(
+export function mediaSourceVideo(
   token: string,
   size: number,
   failed: (reason: "manual" | "route") => void,
   progress: () => Promise<number>,
+  waitOnStall = false,
 ) {
   const source = new MediaSource();
   const controller = new AbortController();
@@ -172,6 +209,9 @@ export function linuxVideo(
   );
   return {
     url,
+    notifyProgress(chunks: number, available: boolean) {
+      recovery?.notifyProgress(chunks, available);
+    },
     advance(clip: HTMLVideoElement, seeking = false) {
       position = clip.currentTime;
       playing = !clip.paused;
@@ -182,7 +222,9 @@ export function linuxVideo(
       ) {
         endRecovery();
         seek = position;
-        recovery = playing ? seekRecovery(position, progress) : undefined;
+        recovery = playing
+          ? seekRecovery(position, progress, waitOnStall)
+          : undefined;
       }
       wake?.();
       wake = undefined;

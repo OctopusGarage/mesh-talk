@@ -1,9 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import * as deadlines from "@/lib/recoveryRefresh";
-import { linuxVideo } from "./linuxVideo";
-import * as segments from "./linuxVideoSegments";
-import { describeVideo, videoInput, videoSegments } from "./linuxVideoSegments";
+import { mediaSourceVideo } from "./mediaSourceVideo";
+import * as segments from "./mediaSourceVideoSegments";
+import {
+  describeVideo,
+  videoInput,
+  videoSegments,
+} from "./mediaSourceVideoSegments";
 
 const { readVideoRange } = vi.hoisted(() => ({ readVideoRange: vi.fn() }));
 vi.mock("@/lib/api", () => ({ chat: { readVideoRange } }));
@@ -64,12 +68,21 @@ class FakeSource extends EventTarget {
     throw Error("Unsupported codec");
   });
 }
-function start(progress: () => Promise<number> = async () => 0) {
+function start(
+  progress: () => Promise<number> = async () => 0,
+  waitOnStall = false,
+) {
   vi.stubGlobal("MediaSource", FakeSource);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reader");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const failed = vi.fn();
-  const reader = linuxVideo("reader", clip.length, failed, progress);
+  const reader = mediaSourceVideo(
+    "reader",
+    clip.length,
+    failed,
+    progress,
+    waitOnStall,
+  );
   const source = FakeSource.current;
   source.dispatchEvent(new Event("sourceopen"));
   return { reader, failed, source };
@@ -330,3 +343,69 @@ it("buffers past a paused seek within one frame of a fragment boundary", async (
     reader.close();
   }
 });
+
+it.each(["progress", "export", "seek", "pause", "close", "timeout"])(
+  "bounds the macOS WebM wait for renewed data after stalled seek retries (%s)",
+  async (event) => {
+    serve();
+    let expire: (() => void) | undefined;
+    const cancel = vi.fn();
+    vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
+      (ms, fire) => {
+        if (ms === 20000) {
+          expire = fire;
+          return cancel;
+        }
+        queueMicrotask(fire);
+        return () => {};
+      },
+    );
+    const input = vi.spyOn(segments, "videoInput");
+    const attempts: boolean[] = [];
+    vi.spyOn(segments, "videoSegments").mockImplementation(
+      async function* (_, at) {
+        if (at === 83) {
+          const seek = input.mock.calls[0][3]!()!;
+          for (let i = 0; i < 3; i++) attempts.push(await seek.retry());
+        }
+        yield [new Uint8Array([at])];
+      },
+    );
+    const { reader, source, failed } = start(async () => 42, true);
+    source.addSourceBuffer.mockReturnValue(
+      Object.assign(new EventTarget(), {
+        buffered: { length: 0 },
+        appendBuffer: vi.fn(),
+      }),
+    );
+    try {
+      reader.advance(
+        { currentTime: 83, paused: false } as HTMLVideoElement,
+        true,
+      );
+      await vi.waitFor(() => expect(expire).toBeDefined());
+      reader.notifyProgress(42, false);
+      await Promise.resolve();
+      expect(attempts).toEqual([true, true]);
+      if (event === "seek" || event === "pause")
+        reader.advance(
+          { currentTime: 15, paused: event === "pause" } as HTMLVideoElement,
+          event === "seek",
+        );
+      if (event === "close") reader.close();
+      if (event === "timeout") expire!();
+      reader.notifyProgress(event === "export" ? 0 : 43, event === "export");
+      await vi.waitFor(() =>
+        expect(attempts).toEqual([
+          true,
+          true,
+          event === "progress" || event === "export",
+        ]),
+      );
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      reader.close();
+    }
+  },
+);

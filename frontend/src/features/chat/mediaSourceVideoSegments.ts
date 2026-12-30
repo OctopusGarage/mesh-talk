@@ -1,4 +1,4 @@
-// WebKitGTK cannot load meshvideo: in GStreamer. Repackage encoded packets
+// WebKit media decoders receive complete fragments. Repackage encoded packets
 // without decoding, transcoding, opening a listener or materializing the file.
 import {
   CustomSource,

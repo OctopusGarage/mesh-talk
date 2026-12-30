@@ -5,7 +5,7 @@ import { requestEarlyThumbnail } from "./earlyThumbnail";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import { macVideoRecovery } from "./macVideoRecovery";
 import { isLinuxDesktop, isMacOverlay } from "@/lib/platform";
-import type { linuxVideo } from "./linuxVideo";
+import type { mediaSourceVideo } from "./mediaSourceVideo";
 import { chat } from "@/lib/api";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { captureChatOwnership } from "@/store/chat";
@@ -16,6 +16,7 @@ export function ProgressiveMedia({
   fileConv,
   video,
   videoSize,
+  videoMime,
   children,
   onPlaying,
   inlineThumbnail,
@@ -25,6 +26,7 @@ export function ProgressiveMedia({
   fileConv: string;
   video: boolean;
   videoSize?: number;
+  videoMime?: string;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
   receivedChunks?: number;
@@ -43,7 +45,9 @@ export function ProgressiveMedia({
   useEffect(() => {
     onPlayingRef.current = onPlaying;
   }, [onPlaying]);
-  const linux = useRef<ReturnType<typeof linuxVideo> | undefined>(undefined);
+  const segmented = useRef<ReturnType<typeof mediaSourceVideo> | undefined>(
+    undefined,
+  );
   const mac = useRef<ReturnType<typeof macVideoRecovery> | undefined>(
     undefined,
   );
@@ -94,6 +98,7 @@ export function ProgressiveMedia({
   }
   useEffect(() => {
     mac.current?.progress(receivedChunks, available);
+    segmented.current?.notifyProgress(receivedChunks, available);
   }, [receivedChunks, available]);
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(
@@ -171,10 +176,10 @@ export function ProgressiveMedia({
         void chat.closeVideoReader(token).catch(() => {});
         return;
       }
-      let stream: ReturnType<typeof linuxVideo> | undefined;
+      let stream: ReturnType<typeof mediaSourceVideo> | undefined;
       release = () => {
         stream?.close();
-        if (linux.current === stream) linux.current = undefined;
+        if (segmented.current === stream) segmented.current = undefined;
         if (reader.current === token) {
           reader.current = undefined;
           mac.current?.reset();
@@ -184,34 +189,33 @@ export function ProgressiveMedia({
       };
       reader.current = token;
       const url = convertFileSrc(token, "meshvideo");
-      if (isMacOverlay() && url.startsWith("meshvideo:"))
-        mac.current = macVideoRecovery(lease.current, () => {
-          setPlaying(false);
-          setFailed("manual");
-          onPlayingRef.current?.(false);
-        });
+      // WKWebView can treat a short custom-scheme response as the entire
+      // WebM clip. Feed it complete clusters over the same reader instead.
+      const native = url.startsWith("meshvideo:");
+      const macOS = native && isMacOverlay();
       const bridge =
         videoSize &&
-        isLinuxDesktop() &&
-        url.startsWith("meshvideo:") &&
+        native &&
+        (isLinuxDesktop() || (macOS && videoMime === "video/webm")) &&
         typeof MediaSource !== "undefined"
-          ? await import("./linuxVideo")
+          ? await import("./mediaSourceVideo")
           : undefined;
       if (disposed || !lease.current()) {
         if (!disposed) release?.();
         release = undefined;
         return;
       }
+      const fail = (reason: "manual" | "route") => {
+        if (disposed || !lease.current()) return;
+        setPlaying(false);
+        setFailed(reason);
+        onPlayingRef.current?.(false);
+      };
       if (bridge && videoSize) {
-        stream = bridge.linuxVideo(
+        stream = bridge.mediaSourceVideo(
           token,
           videoSize,
-          (reason) => {
-            if (disposed || !lease.current()) return;
-            setPlaying(false);
-            setFailed(reason);
-            onPlayingRef.current?.(false);
-          },
+          fail,
           async () => {
             // The card coalesces progress notifications. On a failed seek
             // sample this file only, without publishing into the store.
@@ -221,8 +225,11 @@ export function ProgressiveMedia({
             );
             return status?.done ?? 0;
           },
+          macOS,
         );
-        linux.current = stream;
+        segmented.current = stream;
+      } else if (macOS) {
+        mac.current = macVideoRecovery(lease.current, () => fail("manual"));
       }
       setSource(stream?.url ?? url);
     };
@@ -234,7 +241,7 @@ export function ProgressiveMedia({
       release?.();
       setSource(undefined);
     };
-  }, [active, fileConv, video, videoSize]);
+  }, [active, fileConv, video, videoSize, videoMime]);
   // A first verified chunk can arrive without a roster change. Only wake
   // an existing demand on the transition, never on each progress update.
   const receiving = !!inlineThumbnail?.receiving;
@@ -259,13 +266,13 @@ export function ProgressiveMedia({
             playsInline
             preload="metadata"
             onLoadedMetadata={({ currentTarget: clip }) => {
-              if (!linux.current) restorePosition(clip, true);
+              if (!segmented.current) restorePosition(clip, true);
             }}
             onLoadedData={({ currentTarget: clip }) => {
               // WebKitGTK can block while flushing a MediaSource seek before
               // GStreamer has initialized both tracks. Its first frame already
               // supplies a poster, so only restore an actual playhead here.
-              if (linux.current) restorePosition(clip, false);
+              if (segmented.current) restorePosition(clip, false);
             }}
             onPlay={({ currentTarget: clip }) => {
               resume.current = {
@@ -280,7 +287,8 @@ export function ProgressiveMedia({
                 void chat
                   .activateVideoReader(token)
                   .then(() => {
-                    if (reader.current === token) linux.current?.advance(clip);
+                    if (reader.current === token)
+                      segmented.current?.advance(clip);
                   })
                   .catch(() => {
                     if (reader.current !== token) return;
@@ -291,12 +299,12 @@ export function ProgressiveMedia({
             }}
             onSeeking={({ currentTarget: clip }) => {
               mac.current?.reset(clip.currentTime);
-              linux.current?.advance(clip, true);
+              segmented.current?.advance(clip, true);
             }}
             onTimeUpdate={({ currentTarget: clip }) => {
               rememberPosition(clip);
               checkPlayback(clip);
-              linux.current?.advance(clip);
+              segmented.current?.advance(clip);
             }}
             onSeeked={({ currentTarget: clip }) => {
               rememberPosition(clip, true);
@@ -308,7 +316,7 @@ export function ProgressiveMedia({
             }}
             onPause={({ currentTarget: clip }) => {
               mac.current?.reset();
-              linux.current?.advance(clip);
+              segmented.current?.advance(clip);
               rememberPosition(clip);
               setPlaying(false);
               onPlaying?.(false);

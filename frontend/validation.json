@@ -3352,9 +3352,9 @@
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/ProgressiveMedia.test.ts",
         "frontend/src/features/chat/macVideoRecovery.ts",
-        "frontend/src/features/chat/linuxVideo.ts",
-        "frontend/src/features/chat/linuxVideoSegments.ts",
-        "frontend/src/features/chat/linuxVideo.test.ts",
+        "frontend/src/features/chat/mediaSourceVideo.ts",
+        "frontend/src/features/chat/mediaSourceVideoSegments.ts",
+        "frontend/src/features/chat/mediaSourceVideo.test.ts",
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
@@ -3399,7 +3399,7 @@
       "frontend": [
         "src/lib/savedDownloads.test.ts",
         "src/features/chat/ProgressiveMedia.test.ts",
-        "src/features/chat/linuxVideo.test.ts",
+        "src/features/chat/mediaSourceVideo.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/features/chat/ReplyPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
@@ -3430,7 +3430,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. On macOS an advancing clock with frozen video frames can recover on renewed file progress through the same active reader at most twice. Pause, seek and reader retirement supersede recovery. Linux WebKit uses a disposable MediaSource over bounded IPC reads. Wait for loadeddata before restoring playback and avoid a synthetic poster seek on Linux. Automatic export preserves a started attachment reader across pause without opening saved history. An unbuffered seek supersedes pending packets and late range errors. Only the latest target may retire the reader. Active seeks share at most twelve additional reads per target, including at most two without new download progress. Stale workers cannot use a replacement target’s allowance. Releasing the reader stops further reads.",
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. On the direct macOS path an advancing clock with frozen video frames can recover on renewed file progress through the same active reader at most twice. Pause, seek and reader retirement supersede recovery. Linux video and macOS WebM use a disposable MediaSource over bounded IPC reads when available. Preserve the WebM timeline across short reads. Wait for loadeddata before restoring MediaSource playback and avoid a synthetic poster seek. Automatic export preserves a started attachment reader across pause without opening saved history. An unbuffered seek supersedes pending packets and late range errors. Only the latest target may retire the reader. Active seeks share at most twelve additional reads per target, including at most two without new download progress. A stalled macOS WebM seek can wait once up to 20 seconds for file progress within that allowance. Stale workers cannot use a replacement target’s allowance. Releasing the reader stops further reads.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {

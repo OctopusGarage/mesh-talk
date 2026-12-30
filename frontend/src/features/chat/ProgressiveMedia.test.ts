@@ -12,10 +12,11 @@ const mocks = vi.hoisted(() => ({
   current: vi.fn(() => true),
   epoch: 0,
 }));
-vi.mock("./linuxVideo", () => ({
-  linuxVideo: () => ({
-    url: "blob:linux-reader",
+vi.mock("./mediaSourceVideo", () => ({
+  mediaSourceVideo: () => ({
+    url: "blob:segmented-reader",
     advance: vi.fn(),
+    notifyProgress: vi.fn(),
     close: vi.fn(),
   }),
 }));
@@ -40,14 +41,18 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
-async function mount(video: boolean, onPlaying?: (playing: boolean) => void) {
+async function mount(
+  video: boolean,
+  onPlaying?: (playing: boolean) => void,
+  videoMime?: string,
+) {
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () =>
     root.render(
       createElement(
         ProgressiveMedia,
-        { fileConv: "file", video, videoSize: 1000, onPlaying },
+        { fileConv: "file", video, videoSize: 1000, videoMime, onPlaying },
         "download",
       ),
     ),
@@ -468,7 +473,7 @@ it("waits for a decoded Linux frame before resuming and never seeks for the init
   const { host, close } = await mount(true);
   try {
     const initial = host.querySelector("video")!;
-    expect(initial.src).toBe("blob:linux-reader");
+    expect(initial.src).toBe("blob:segmented-reader");
     Object.defineProperty(initial, "duration", { value: 110 });
     await act(async () => initial.dispatchEvent(new Event("loadedmetadata")));
     expect(initial.currentTime).toBe(0);
@@ -663,3 +668,30 @@ it("preserves the target if a second outage interrupts the first frame after rel
   expect(clip.load).toHaveBeenCalledTimes(2);
   await close();
 });
+
+it.each([
+  ["Macintosh", "video/webm", true, "blob:segmented-reader"],
+  ["Macintosh", "video/mp4", true, "meshvideo://localhost/token"],
+  ["Macintosh", "video/webm", false, "meshvideo://localhost/token"],
+  ["Windows NT", "video/webm", true, "meshvideo://localhost/token"],
+])(
+  "selects the native playback path for %s %s with MediaSource=%s",
+  async (userAgent, mime, mse, url) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.stubGlobal("navigator", { userAgent });
+    vi.stubGlobal("MediaSource", mse ? class {} : undefined);
+    mocks.openVideoReader.mockResolvedValueOnce("token");
+    const { host, close } = await mount(true, undefined, mime);
+    try {
+      const clip = host.querySelector("video")!;
+      expect(clip.src).toBe(url);
+      Object.defineProperty(clip, "duration", { value: 110 });
+      await act(async () => clip.dispatchEvent(new Event("loadedmetadata")));
+      expect(clip.currentTime).toBe(url.startsWith("blob:") ? 0 : 0.04);
+      expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+    expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
+  },
+);

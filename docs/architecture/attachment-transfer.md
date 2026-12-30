@@ -255,11 +255,11 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   after outstanding work finishes. Saved history cannot reopen it by path.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
-- When Linux WebKitGTK would hand a custom URI to GStreamer, the player
-  instead requests binary ranges using `read_video_range`. This command
+- On Linux and for WebM on macOS, the player requests binary ranges using
+  `read_video_range` when MediaSource is available. This command
   forwards the token and the invoking WebView label to the same range
   handler used by the URI scheme. Honor short responses, including the
-  first signed chunk boundary. On Linux the lazy MediaSource adapter
+  first signed chunk boundary. The lazy MediaSource adapter
   repackages the primary encoded video and optional audio tracks into
   fragmented MP4 or WebM. It seeks to a keyframe, releases earlier packets
   and retains the normal save path for unsupported streams. A new reader

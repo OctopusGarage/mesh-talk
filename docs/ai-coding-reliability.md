@@ -2171,6 +2171,11 @@ For downloads, hold valid signed chunks across withdrawal. Check both batch
 and single admission, then exercise a fresh queue scan. A denied preview
 alone cannot demonstrate that the background transfer stopped.
 
+For partial video, verify the duration and a seek beyond the opening
+range using the native reader. A supported codec and a decoded poster can
+hide a truncated timeline. Exercise short reads and check that no whole
+file is requested in the [player tests](../frontend/e2e/video-player-layout.spec.ts).
+
 For interrupted video, a successful seek, a running clock and a complete
 download can coexist with a frozen picture. Exercise a source outage in the
 native player with a moving test clip. Check fresh frames and changing
@@ -2182,7 +2187,7 @@ Check whether a streaming request still owns its target on rejection as
 well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and
 verify that the same reader serves the latest target in the
-[Linux playback tests](../frontend/src/features/chat/linuxVideo.test.ts).
+[MediaSource playback tests](../frontend/src/features/chat/mediaSourceVideo.test.ts).
 
 Scope an explicit preview request and its decoded content to the same session,
 resource and uninterrupted availability. Require a new click after replacement

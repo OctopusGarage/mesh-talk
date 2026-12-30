@@ -704,7 +704,7 @@ Record seek-to-playing time and completed chunk count together. Repeat with
 a burst of superseded seeks and with a shallow sender queue. Compare the
 same clip and network settings, including queue depth and delay.
 
-On macOS, compare frame counts during existing playback events for
+With direct macOS playback, compare frame counts during media events for
 incomplete videos. Allow two seconds of advancing playback at the selected
 rate without new frames before holding the clock. Wait for the same file's
 download to advance or finish. Allow one corrective seek per reload if
@@ -717,13 +717,16 @@ during a source interruption, including a seek four seconds from the end.
 Verify moving frames near the target without a click, then seek again
 and compare the final export to the source.
 
-For one playing Linux seek outside the buffer, allow at most twelve additional
+For one playing MediaSource seek outside the buffer, allow at most twelve additional
 range requests across all parser workers, including up to two without observed
 download progress. On each rejection within that allowance, sample only the
 current file through the bounded status read. A card can coalesce multiple
 progress updates. Each other attempt requires a new high-water mark in the
 received chunk count. Back off for 0.5, 1, 2 and then at most 4 seconds on
-the shared refresh scheduler. Cancel pending waits on pause, replacement,
+the shared refresh scheduler. For a macOS WebM seek that exhausts the two
+stalled retries, allow one wait of up to 20 seconds on that scheduler.
+Only an increased chunk count or file completion can resume the range within
+the same twelve-read allowance. Cancel pending waits on pause, replacement,
 release, six seconds of playback or a full six-second lead. Keep the per-request
 deadline. This recovery adds no polling, idle work or reader reopens.
 
@@ -736,7 +739,9 @@ playback after export with the sender suspended, same-size in-place edits,
 and release with the last reader. A stale saved path must never authorize a
 new read.
 
-Load the adapter only for a visible Linux video reader. Each input has
+Load the adapter on demand for visible Linux video or macOS WebM.
+For macOS WebM, check the full timeline and actual moving frames before
+completion, a distant seek and playback through the end. Each input has
 a 1 MiB source cache and rejects individual parser reads above 4 MiB.
 Limit pending encoded packets to 8 MiB and 4096 packets between output
 callbacks. These bounds exclude decoder memory. While paused, buffer the
