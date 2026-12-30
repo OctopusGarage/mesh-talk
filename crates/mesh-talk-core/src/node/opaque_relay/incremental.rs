@@ -489,6 +489,16 @@ impl HistoryWrappers {
         inner: EventId,
         outer: EventId,
     ) -> &mut HistoryWrapper {
+        self.remember_for_page(mailbox, inner, outer, &[])
+    }
+
+    fn remember_for_page(
+        &mut self,
+        mailbox: ConversationId,
+        inner: EventId,
+        outer: EventId,
+        page: &[EventId],
+    ) -> &mut HistoryWrapper {
         let key = (mailbox, inner);
         let fresh = || HistoryWrapper {
             outer,
@@ -496,7 +506,18 @@ impl HistoryWrappers {
             hint_recorded: false,
         };
         if self.slots.len() == Self::CAPACITY && !self.pairs.contains_key(&key) {
-            let slot = self.replacement_slot();
+            // Warming a miss must preserve hits already omitted from the SQL
+            // lookup. Consecutive candidates have distinct offsets for one
+            // page, even across counter wrap. At most 15 other IDs can match.
+            debug_assert!(page.len() <= WRAPPER_PAGE_IDS);
+            let mut slot = self.replacement_slot();
+            for _ in 0..page.len() {
+                let (scope, id) = self.slots[slot];
+                if scope != mailbox || !page.contains(&id) {
+                    break;
+                }
+                slot = self.replacement_slot();
+            }
             let victim = std::mem::replace(&mut self.slots[slot], key);
             let removed = self.pairs.remove(&victim);
             debug_assert!(removed.is_some());
@@ -592,7 +613,7 @@ fn history_wrapper_replay_avoids_cyclic_page_misses_after_overflow() {
                 let missing = hints.missing(mailbox, page);
                 cold_pages += usize::from(!missing.is_empty());
                 for inner in missing {
-                    hints.remember(mailbox, inner, outer);
+                    hints.remember_for_page(mailbox, inner, outer, page);
                 }
                 assert!(hints.missing(mailbox, page).is_empty());
             }
@@ -1702,7 +1723,7 @@ impl Node {
         }
         // Release the upload owner before the optional signed storage lookup.
         let outer = self.cached_wrapper_id(mailbox, inner)?;
-        self.remember_authenticated_wrapper(mailbox, inner, outer);
+        self.remember_authenticated_wrapper(mailbox, inner, outer, &[]);
         Some(outer)
     }
 
@@ -1802,7 +1823,7 @@ impl Node {
                 .and_then(|bytes| self.open_mailbox_hint(&key, bytes))
                 .and_then(|body| <[u8; 32]>::try_from(body).ok())
             {
-                self.remember_authenticated_wrapper(mailbox, inner, EventId::new(outer));
+                self.remember_authenticated_wrapper(mailbox, inner, EventId::new(outer), ids);
             }
         }
     }
@@ -1820,12 +1841,13 @@ impl Node {
         mailbox: ConversationId,
         inner: EventId,
         outer: EventId,
+        page: &[EventId],
     ) {
         self.opaque_upload_cache
             .lock()
             .expect("upload cache")
             .history_wrappers
-            .remember(mailbox, inner, outer)
+            .remember_for_page(mailbox, inner, outer, page)
             .hint_recorded = true;
     }
 

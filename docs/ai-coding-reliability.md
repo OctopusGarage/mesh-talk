@@ -1882,6 +1882,14 @@ the old ranks against current inputs. See
 
 ### Unfinished pages and fairness across turns
 
+When identities outlive pending work, measure a full backlog, a nearly
+retired account and a settled retry. A row limit can still sort a whole
+join or scan all retired identities. Seek from the owning durable cursor
+and order by the indexed side of the join. Check actual VM steps and
+sorts in the production selectors, as in
+`reception_page_and_retirement_start_at_their_own_frontiers`. An ACK
+alone cannot prove that a separate cleanup transaction committed.
+
 When a background allowance can shrink, preserve all existing reservations.
 Test expiry with more occupied slots than the new limit in every affected
 queue, including the work needed on reconnect. Check changes of pace using

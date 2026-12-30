@@ -1446,6 +1446,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn outbound_wrapper_lookup_keeps_hot_page_members_at_capacity() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([23; 32]);
+        let other = ConversationId::new([24; 32]);
+        let ids: [EventId; WRAPPER_PAGE_IDS] =
+            std::array::from_fn(|i| EventId::new([i as u8 + 1; 32]));
+        let outer = EventId::new([40; 32]);
+        let cold = *ids.last().unwrap();
+        let sealed = EventId::new([41; 32]);
+        assert!(node.remember_wrapper_id(mailbox, cold, sealed));
+        {
+            let mut cache = node.opaque_upload_cache.lock().unwrap();
+            let hints = &mut cache.history_wrappers;
+            // The first replacement candidates are all hot on this page.
+            for &id in &ids[..WRAPPER_PAGE_IDS - 1] {
+                let pair = hints.remember(mailbox, id, outer);
+                pair.shape = WrapperShape::Single;
+                pair.hint_recorded = true;
+            }
+            hints.remember(other, ids[0], outer);
+            for seq in WRAPPER_PAGE_IDS..HistoryWrappers::CAPACITY {
+                let mut bytes = [0; 32];
+                bytes[..8].copy_from_slice(&(seq as u64).to_le_bytes());
+                hints.remember(other, EventId::new(bytes), outer);
+            }
+            assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
+        }
+        let page = node.history_wrapper_page(mailbox, &ids);
+        for (i, &id) in ids.iter().enumerate() {
+            assert_eq!(page[i], (id, Some(if id == cold { sealed } else { outer })));
+        }
+        let before = READ_GUARDS.get();
+        assert_eq!(node.history_wrapper_page(mailbox, &ids), page);
+        assert_eq!(
+            node.history_wrapper_page(mailbox, &[ids[0], cold, ids[0]]),
+            [page[0], page[WRAPPER_PAGE_IDS - 1], page[0]]
+        );
+        assert_eq!(READ_GUARDS.get(), before);
+        let cache = node.opaque_upload_cache.lock().unwrap();
+        let hints = &cache.history_wrappers;
+        assert_eq!(hints.pairs.len(), HistoryWrappers::CAPACITY);
+        assert!(!hints.pairs.contains_key(&(other, ids[0])));
+        for &id in &ids[..WRAPPER_PAGE_IDS - 1] {
+            let pair = &hints.pairs[&(mailbox, id)];
+            assert_eq!(pair.shape, WrapperShape::Single);
+            assert!(pair.hint_recorded);
+        }
+    }
+
+    #[tokio::test]
     async fn outbound_wrapper_lookup_batches_only_known_single_shapes() {
         let dir = tempfile::tempdir().unwrap();
         let peer = crate::discovery::Announce::new_with_account(

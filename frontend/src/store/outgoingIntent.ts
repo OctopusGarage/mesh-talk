@@ -17,6 +17,10 @@ import { submitGroupMessageIntent } from "./outgoingIntent/groupOperations";
 import type { AccountGroupOperationStatus } from "@/lib/types";
 import { rememberOriginal } from "@/lib/savedDownloads";
 import { readWithDeadline } from "@/lib/readDeadline";
+import {
+  isRefreshVisible,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
 import { chat } from "@/lib/api/chat";
 import { errorMessage, sendFailReason } from "@/lib/error";
 import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
@@ -88,11 +92,17 @@ function nextClientId(): string {
 
 type StatusRefreshRun = {
   current(): boolean;
+  visibleChannel?: string;
   dirty: Map<string, Conversation>;
 };
 // One lane per aggregate store; old owner/runtime work cannot mark a new run dirty.
 const statusRefreshRuns = new WeakMap<Get, StatusRefreshRun>();
 const MAX_DIRTY_STATUS_CONVERSATIONS = 50;
+
+function showingChannel(get: Get, id: string) {
+  const active = get().active;
+  return active?.kind === "channel" && active.id === id && isRefreshVisible();
+}
 
 export async function refreshDeliveryStatuses(
   rawSet: Set,
@@ -106,10 +116,15 @@ export async function refreshDeliveryStatuses(
   };
   const c = conversation ?? get().active;
   if (!lease.current() || !c) return;
+  // Historical group copy counts are presentation only. Private delivery
+  // also settles accepted intents and transfers while the view is hidden.
+  if (c.kind === "channel" && !showingChannel(get, c.id)) return;
   const key = convKey(c);
   if (get().statusBusy) {
     const run = statusRefreshRuns.get(get);
-    if (invalidate && run?.current()) {
+    // A restore can race the previous view's read or a private delivery.
+    const needsChannel = c.kind === "channel" && run?.visibleChannel !== c.id;
+    if ((invalidate || needsChannel) && run?.current()) {
       run.dirty.delete(key);
       run.dirty.set(key, c);
       if (run.dirty.size > MAX_DIRTY_STATUS_CONVERSATIONS)
@@ -117,8 +132,13 @@ export async function refreshDeliveryStatuses(
     }
     return;
   }
-  const run: StatusRefreshRun = { current: lease.current, dirty: new Map() };
+  const run: StatusRefreshRun = {
+    current: lease.current,
+    visibleChannel: c.kind === "channel" ? c.id : undefined,
+    dirty: new Map(),
+  };
   statusRefreshRuns.set(get, run);
+  let stopVisibility: (() => void) | undefined;
   set({ statusBusy: true });
   try {
     if (c.kind === "channel") {
@@ -129,7 +149,18 @@ export async function refreshDeliveryStatuses(
             .map((m) => m.id!),
         ),
       ];
-      if (!ids.length) return;
+      const channelCurrent = () =>
+        lease.current() &&
+        run.visibleChannel === c.id &&
+        showingChannel(get, c.id);
+      if (!ids.length || !channelCurrent()) return;
+      // A hide and restore can both occur before the native read returns.
+      stopVisibility = subscribeRefreshActivation(
+        () => {
+          if (!isRefreshVisible()) run.visibleChannel = undefined;
+        },
+        { background: false },
+      );
       const requestedIds = new Set(ids);
       const replicas = new Map<
         string,
@@ -139,7 +170,7 @@ export async function refreshDeliveryStatuses(
         const rows = await readWithDeadline(() =>
           chat.channelCustodyStatuses(c.id, ids.slice(i, i + 256)),
         );
-        if (!lease.current()) return;
+        if (!channelCurrent()) return;
         for (const row of rows)
           replicas.set(row.id, {
             members: row.replicas,
@@ -310,6 +341,7 @@ export async function refreshDeliveryStatuses(
   } catch {
     /* A missing projection response is not a delivery claim or send failure. */
   } finally {
+    stopVisibility?.();
     const ownsRun = statusRefreshRuns.get(get) === run;
     if (ownsRun) statusRefreshRuns.delete(get);
     set({ statusBusy: false });
@@ -317,7 +349,7 @@ export async function refreshDeliveryStatuses(
       for (const pending of run.dirty.values()) {
         if (!lease.current()) break;
         // Retain this pending hint if a different current read acquired the
-        // lane first. Ordinary reload/ticker requests never set this bit.
+        // lane first. Recheck visibility and selection at dispatch.
         await refreshDeliveryStatuses(rawSet, get, pending, true);
       }
     }

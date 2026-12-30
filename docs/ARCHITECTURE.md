@@ -1803,11 +1803,14 @@ observer guard is released. There is no new timer or worker. Default mode create
 no collector, command-name allocation or diagnostic output; these counts establish
 request frequency rather than successful execution or CPU cost.
 
-Settled fixed-consumer reception retirement performs no SQL mutation when
-its durable retirement cursor has not advanced. The same bounded transaction
-still checks account/lifetime ownership and drains pending metadata: an ACK
-committed before a cleanup failure must allow cleanup to resume after reopen
-without requiring another ACK.
+Fixed-consumer reception retirement checks account and lifetime authority,
+then compares the minimum durable acknowledgement with the committed retirement
+cursor. At that cursor it performs no history lookup or mutation. A committed ACK
+can outlive a failed cleanup. Retry from the retirement cursor, even after reopen.
+Seek in account and identity sequence order and read one extra pending sequence
+to locate the end of the removable prefix. Delete only the admitted rows and
+advance the cursor in the same transaction. Preserve exact replay identities.
+Reception pages use the caller's validated cursor and the same index order.
 
 Device-local [reception source](network-design-reference.md#device-local-reception-source)
 uses fixed-size metadata alongside newly admitted raw events. Its transactional

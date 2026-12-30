@@ -1889,6 +1889,9 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         if (!lease.current() || !get().ready) return;
         resumeLiveHistory(rawSet, get);
         void channelRefresh.ifDue();
+        // Native restores can arrive without focus or visibilitychange.
+        // The shared status reader coalesces simultaneous window hints.
+        if (get().active?.kind === "channel") void get().refreshStatuses();
       },
       { background: false, intervalMs: null },
     );

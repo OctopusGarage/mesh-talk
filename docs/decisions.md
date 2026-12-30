@@ -861,6 +861,14 @@ and candidates. Request changes, migration and publication keep ordinary
 source notifications. Revalidate a completed negative result under the
 database guard before skipping scan and apply.
 
+## Bound reception cleanup by the committed retirement cursor
+
+The fixed consumers own their acknowledgements. The reception stream owns
+metadata reclamation. Keep their cursors separate so interrupted cleanup can
+continue and a settled retry can skip the permanent replay index. Use the
+existing account and sequence index for both ordered readers. See the
+[storage contract](ARCHITECTURE.md#storage-replay-and-query-budgets).
+
 ## Separate selection retirement progress from pending work
 
 Admission yields after any reclamation page, including the final page.

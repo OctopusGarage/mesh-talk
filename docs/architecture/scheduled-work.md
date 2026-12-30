@@ -497,6 +497,13 @@ visibility again when a queued read reaches the front. Preserve outstanding
 send reconciliation, explicit navigation, inbox, unread and receipt work.
 Linked avatar hints can wait for the activation digest check.
 
+Only a visible active channel needs historical copy counts. Hiding or
+minimizing the window cancels the rest of its page sequence and disqualifies
+any pending response, even if the window returns before the response.
+Use the existing presentation activation and serial status reader to catch
+up the current channel once. A concurrent private status read keeps its
+turn. Delivery reconciliation and reception keep their background deadlines.
+
 The sidebar preview queue checks window visibility whenever a read slot
 opens. While hidden or minimized, share one activation subscription across
 waiting rows. Withdraw stale demand on row or owner change and unsubscribe

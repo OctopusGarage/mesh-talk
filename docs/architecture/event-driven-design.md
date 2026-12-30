@@ -71,6 +71,8 @@ Broad state covers delivery, and delivery covers private delivery. File and
 private delivery changes keep their auxiliary notifications and active DM
 reads without reloading the active group's custody or operation journal.
 Older or unknown notifications retain conservative reconciliation.
+The copy count display reads only the visible active channel. A native
+restore can refresh that display even without a WebView focus event.
 
 ## Register a new consumer
 

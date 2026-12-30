@@ -2353,6 +2353,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    needs zero additional hint opens in
    `completion_does_not_promote_new_append_or_cancelled_final_probe`.
    Measure disordered pages separately. They still require exact seeks.
+   At capacity, warming missing mappings must preserve the same page's
+   authenticated hits, including their envelope shapes. Skip at most 15
+   protected candidates per insertion. In
+   `outbound_wrapper_lookup_keeps_hot_page_members_at_capacity`, revisit a
+   mixed page and duplicate keys with zero additional storage reads.
    In `history_wrapper_replay_avoids_cyclic_page_misses_after_overflow`,
    replay 768, 769, 792 and 1,536 ordered 16-ID pages four times after
    filling the cache. Allow at most 0, 4, 96 and 1,300 pages respectively
@@ -2514,8 +2519,20 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Qualify scan completion against current source and semantic inputs, before
    and after work. Failed discovery keeps a separate bounded wait; it cannot
    acknowledge EOF or repeatedly hydrate the same blocked item on observer wakes.
+   At startup, after a host ACK and on repeated idle cleanup, validate
+   current ownership before testing the fixed-consumer retirement cursor.
+   Once caught up, issue zero pending-history selects. With 8,193 identities
+   and a full backlog, select eight reception rows or a retirement batch
+   of 128 plus one lookahead in under 3,000 SQLite VM steps each, with
+   zero sorts. Check the one-row tail separately in
+   `reception_page_and_retirement_start_at_their_own_frontiers`.
    With a group open, private delivery retries and file progress alone must
    issue zero channel custody queries and zero group operation refreshes.
+   In the outgoing intent and chat store tests, ten invalidations of a
+   hidden channel with 257 outgoing IDs must trigger zero copy count IPCs.
+   A combined restore reads that active channel once, with batches of 256
+   and one ID. Check late responses and a busy status reader. These mocked
+   calls measure requests only. Verify native visibility and IO separately.
    Verify a concurrent group change still refreshes historical copy counts
    and an open private chat receives fresh delivery status. Include pending
    page acknowledgement, installation and legacy notifications in coverage.

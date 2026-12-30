@@ -9584,6 +9584,99 @@ it("retires the event ticket when the same account runtime generation changes be
   }
 });
 
+it.each(["document", "native"])(
+  "restores group custody once for the current channel after hidden delivery and recovery hints (%s)",
+  async (mode) => {
+    const native = await import("@/lib/nativeWindowVisibility");
+    vi.useFakeTimers();
+    let notify!: () => void;
+    const minimized = vi
+      .spyOn(native, "isNativeWindowMinimized")
+      .mockReturnValue(mode === "native");
+    const subscription = vi
+      .spyOn(native, "subscribeNativeWindowMinimized")
+      .mockImplementation((changed) => {
+        notify = changed;
+        return () => {};
+      });
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: mode === "document" ? "hidden" : "visible",
+    });
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("window", new EventTarget());
+    const identity = mockContactRoster(() => []);
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useChat.getState().ready).toBe(true);
+      const own = {
+        id: "old",
+        fromMe: true,
+        who: "me",
+        text: "sample",
+        replyTo: null,
+        wallClock: 1,
+        replicas: 1,
+      };
+      useChat.setState({
+        active: { kind: "channel", id: "old", name: "Old" },
+        messages: {
+          "channel:old": [own],
+          "account:peer": [{ ...own, id: "private", delivery: "awaiting" }],
+          "channel:new": Array.from({ length: 257 }, (_, i) => ({
+            ...own,
+            id: String(i),
+          })),
+        },
+      });
+      const calls = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "channel_custody_statuses");
+      for (let i = 0; i < 10; i++)
+        captured.current!.onStateChanged({ ...identity, kind: "delivery" });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(calls()).toHaveLength(0);
+      useChat.setState({ active: { kind: "channel", id: "new", name: "New" } });
+      if (mode === "native") {
+        // A native restore must survive a private receipt using the same reader.
+        let release!: (rows: unknown[]) => void;
+        invoke.mockImplementationOnce(
+          () => new Promise((resolve) => (release = resolve)),
+        );
+        const delivery = useChat
+          .getState()
+          .refreshStatuses({ kind: "account", id: "peer", name: "Peer" });
+        minimized.mockReturnValue(false);
+        notify();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(calls()).toHaveLength(0);
+        release([{ id: "private", status: "delivered" }]);
+        await delivery;
+        expect(useChat.getState().messages["account:peer"][0].delivery).toBe(
+          "delivered",
+        );
+      } else {
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        calls().map(([, args]) => [args.channelId, args.ids.length]),
+      ).toEqual([
+        ["new", 256],
+        ["new", 1],
+      ]);
+      expect(useChat.getState().messages["channel:old"][0]).toBe(own);
+    } finally {
+      stop();
+      minimized.mockRestore();
+      subscription.mockRestore();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("updates an existing one-copy group row to two on a native delivery invalidation", async () => {
   let replicas = 1;
   invoke.mockImplementation((command: string) => {

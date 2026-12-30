@@ -211,6 +211,24 @@ fn account_adoption_fences_old_handles_and_keeps_each_accounts_pending_work() {
         zero
     );
     assert!(matches!(next.head(), Err(LogError::StaleCursor)));
+
+    // The other account consumed a global sequence between these two rows.
+    // A full batch can retire the gap but must leave the next fact readable.
+    f.effects = restored;
+    let (_, later) = f.insert(2, 20);
+    assert!(original_sequence < installed && installed < later);
+    let head = f.effects.head().unwrap();
+    f.effects
+        .acknowledge(ReceptionConsumer::Desktop, zero, head)
+        .unwrap();
+    assert_eq!(f.effects.retire(1).unwrap(), 1);
+    let boundary = f.effects.oldest().unwrap();
+    assert_eq!(boundary.sequence, later - 1);
+    let tail = f.effects.page(boundary, head, limit(1, 1000), 100).unwrap();
+    assert_eq!(tail.rows.len(), 1);
+    assert_eq!(tail.rows[0].sequence, later);
+    assert_eq!(f.effects.retire(1).unwrap(), 1);
+    assert_eq!(f.effects.oldest().unwrap(), head);
 }
 fn limit(rows: usize, bytes: usize) -> ReceptionLimit {
     ReceptionLimit {
@@ -592,6 +610,79 @@ fn maximum_transcript_row_fits_explicit_serialized_budget_without_full_backlog_l
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
+}
+
+thread_local! {
+    static SELECT_WORK: std::cell::Cell<(i32, i32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(super) fn observe_selection(statement: &rusqlite::Statement<'_>) {
+    use rusqlite::StatementStatus::{Sort, VmStep};
+    let (steps, sorts) = SELECT_WORK.get();
+    SELECT_WORK.set((
+        steps + statement.get_status(VmStep),
+        sorts + statement.get_status(Sort),
+    ));
+}
+
+#[test]
+fn reception_page_and_retirement_start_at_their_own_frontiers() {
+    let mut f = Fixture::new();
+    let zero = f.zero();
+    f.effects
+        .register(ReceptionConsumer::Desktop, zero)
+        .unwrap();
+    f.insert(1, 30);
+    let db = f.effects.profile.database();
+    // Missing transcript rows still consume the page budget. Keep the original
+    // identity rows even after retirement, just as a long-lived account does.
+    db.transaction(|c| {
+        c.execute_batch(
+            "WITH RECURSIVE ids(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM ids WHERE n<8193)
+             INSERT INTO reception_identities(account,kind,conversation,event_id,terminal_key)
+             SELECT account,1,zeroblob(32),CAST(printf('%032x',n) AS BLOB),''
+             FROM reception_stream CROSS JOIN ids;
+             INSERT INTO reception_pending
+             SELECT sequence,(SELECT metadata FROM reception_pending WHERE sequence=1)
+             FROM reception_identities WHERE sequence>1;
+             UPDATE reception_stream SET high_water=8193;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let head = f.effects.head().unwrap();
+    SELECT_WORK.take();
+    let page = f.effects.page(zero, head, limit(8, 1000), 100).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.next.sequence, 8);
+    assert!(!page.complete);
+    let page_cost = SELECT_WORK.take();
+    f.effects
+        .acknowledge(ReceptionConsumer::Desktop, zero, head)
+        .unwrap();
+    assert_eq!(f.effects.retire(128).unwrap(), 128);
+    assert_eq!(f.effects.oldest().unwrap().sequence, 128);
+    let backlog_cost = SELECT_WORK.take();
+    // A single outstanding cleanup after an earlier successful ACK.
+    db.transaction(|c| {
+        c.execute_batch(
+            "DELETE FROM reception_pending WHERE sequence<=8192;
+             UPDATE reception_stream SET retired_through=8192;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(f.effects.retire(128).unwrap(), 1);
+    assert_eq!(f.effects.oldest().unwrap(), head);
+    let tail_cost = SELECT_WORK.take();
+    assert_eq!(f.effects.retire(128).unwrap(), 0);
+    let settled_cost = SELECT_WORK.take();
+    let costs = [page_cost, backlog_cost, tail_cost, settled_cost];
+    assert_eq!(settled_cost, (0, 0), "{costs:?}");
+    for (steps, sorts) in [page_cost, backlog_cost, tail_cost] {
+        assert_eq!(sorts, 0, "{costs:?}");
+        assert!((1..3000).contains(&steps), "{costs:?}");
+    }
 }
 
 #[test]

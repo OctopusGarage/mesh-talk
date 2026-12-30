@@ -839,6 +839,8 @@
       "paths": [
         "frontend/src/features/chat/DeliveryFooter.tsx",
         "frontend/src/features/chat/deliveryFooter.test.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/src/store/chat.test.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/outgoingIntent.test.ts",
         "frontend/e2e/automatic-delivery.spec.ts",
@@ -848,12 +850,17 @@
         "src/features/chat/deliveryFooter.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/chat.test.ts",
+        "src/lib/recoveryRefresh.test.ts",
         "src/features/chat/DeliveryDetails.test.ts"
       ],
       "capability": {
         "summary": "Render unknown, zero, external-member and post-office copy observations distinctly across linked devices.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Read historical copy counts only for the visible active channel. A hide retires pending results and a restore coalesces through the serial status reader without blocking private delivery.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
           {
             "name": "Absent status never becomes a zero or positive claim; omitted rows retire stale counts only within the requested message/runtime scope.",
             "reference": "docs/help/topics/channels.md#understand-message-copy-status"
