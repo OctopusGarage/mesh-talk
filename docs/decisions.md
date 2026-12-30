@@ -3689,6 +3689,15 @@ A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](network/post-office-federation.md).
 
+## Compare history work and incoming requests in the same windows
+
+A lack of IPC and outbound file probes can coincide with incoming file
+availability requests and account history publication. Subdivide the
+existing [offline owner comparison](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+by observed negative custody replies and background probes. Keep request
+and callback counts separate. Reuse the recorded counters without another
+desktop query, timer or identifier.
+
 ## Bounded local diagnostics
 
 Attribute desktop database work to the initiating future at the runtime

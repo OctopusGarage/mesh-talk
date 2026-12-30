@@ -773,3 +773,58 @@ test("file history compares earlier probes to epoch changes without attributing 
   assert.equal(groups.lossWithoutEpoch.priorProbes, 4);
   assert.equal(groups.lossWithoutEpoch.windows, 1);
 });
+
+test("background windows separate negative replies from quiet probes and inbound work", () => {
+  const row = desktop("12:00:30", "probes=24 probe_publication=24 probe_account=16 probe_account_budgeted=16 probe_replay=8 misses=0 budget_account_advanced=1 frames_chunk=2 frames_chunk_map=2 inbound_chunk=24 inbound_chunk_map=24 chunk_reply_empty=2 inbound_request=3 private=7 site=[misses=1]")
+    .replace("db_mailbox", "db_inbound");
+  // Dispatch can precede a different window's database work and response.
+  const other = desktop("12:01:00", "probes=0 misses=0 inbound_chunk=1 inbound_chunk_get=1 chunk_reply_empty=1")
+    .replace("db_other", "db_inbound");
+  const reply = desktop("12:01:30", "probes=0 misses=3 miss_account=2 miss_control=1");
+  const { backgroundWindows: groups, ownerWindows, duplicates } = client([
+    row, row, other, reply, row.replace("ipc=0", "ipc=1"),
+    desktop("12:02:00", "probes=1 probe_file=1 probe_file_dm=1 misses=0"),
+    row.replace("dropped=0", "dropped=1"), row.replace("skipped_windows=0", "skipped_windows=1"),
+    row.replace("calls=40", "calls=41"),
+  ]);
+  assert.equal(duplicates, 1);
+  assert.equal(ownerWindows.loss, 2);
+  assert.equal(ownerWindows.incomplete, 1);
+  assert.equal(ownerWindows.noIpcOrFileProbe.windows, 3);
+  assert.equal(groups.incomplete, 0);
+  const { withMiss, accountOrReplayWithoutMiss: quiet, other: inbound } = groups;
+  assert.equal(withMiss.totals.miss_account, 2);
+  assert.equal(withMiss.totals.miss_control, 1);
+  assert.equal(quiet.totals.probe_account_budgeted, 16);
+  assert.equal(quiet.totals.probe_replay, 8);
+  assert.equal(quiet.totals.budget_account_advanced, 1);
+  assert.equal(quiet.totals.frames_chunk_map, 2);
+  assert.equal(quiet.totals.chunk_reply_empty, 2);
+  assert.equal(quiet.totals.inbound_chunk_map, 24);
+  assert.equal(quiet.totals.inbound_request, 3);
+  assert.equal(quiet.byOwner.inbound, 30);
+  assert.equal(inbound.totals.inbound_chunk_get, 1);
+  assert.equal(inbound.totals.frames_chunk_get, 0);
+  assert.equal(inbound.totals.chunk_reply_empty, 1);
+  assert.ok(!JSON.stringify(groups).includes("private"));
+  for (const group of [quiet, withMiss, inbound]) {
+    assert.equal(group.windows, 1);
+    assert.equal(group.guards, 40);
+    assert.equal(group.workMs, 30000);
+  }
+});
+
+test("background windows exclude ambiguous counters without changing owner coverage", () => {
+  const row = desktop("12:00:30", "probes=1 probe_publication=1 probe_account=1 misses=0");
+  const rows = [
+    row.replace("misses=0", ""), row + " misses=0", row + " probe_account_budgeted=2",
+    row + " probe_replay=1", row + " miss_control=1", row + " frames_chunk_map=1",
+    row + " inbound_probe=1", row + " inbound_chunk=1", row + " chunk_reply_empty=-1",
+    row + " probe_duplex=1", row.replace("probes=1", "probes=unknown"),
+    row + " budget_cursor_reset=1 budget_cursor_reset=1",
+  ];
+  const { backgroundWindows: groups, ownerWindows } = client(rows);
+  assert.equal(ownerWindows.noIpcOrFileProbe.windows, rows.length);
+  assert.equal(groups.incomplete, rows.length);
+  assert.equal(groups.withMiss.windows + groups.accountOrReplayWithoutMiss.windows + groups.other.windows, 0);
+});

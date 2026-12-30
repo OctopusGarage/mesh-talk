@@ -187,6 +187,14 @@ as idle. Compare `fileDispatchWindows.withEpoch` and `withoutEpoch` using
 `lossWithoutEpoch` separately. Use one build with these counters per run.
 Check the relay's retention and delivery evidence before inferring a cause.
 
+Use `backgroundWindows` on a build with the corresponding counters to
+separate windows with negative custody replies from account or control
+replay probes without misses. Include `other` and `incomplete` when
+reconciling the window count with `ownerWindows.noIpcOrFileProbe`. Compare
+per-owner guards per second and page advances in the same groups. Inspect
+inbound dispatches and availability replies even with no outbound file
+probes. A negative reply may precede a repair in a later window.
+
 For suspected group history replay, isolate a diagnostic run with
 `MESH_TALK_TRACE_WORK=1`. Compare the deltas of `replay_repeat_probes`
 and `replay_probes` separately from `replay_repeat_acked_parts` and

@@ -3386,6 +3386,18 @@ The owners identify the tasks that initiated database work. A guard may
 execute several statements. Unknown owners and inconsistent counts go to
 `incomplete`. `loss` counts windows with missed observations separately.
 
+`backgroundWindows` subdivides `ownerWindows.noIpcOrFileProbe`. A negative
+custody answer places the window in `withMiss`, even if the probe was in
+an earlier window. Without a miss, an account or control replay probe
+selects `accountOrReplayWithoutMiss`. Remaining windows go to `other`.
+Each group retains the same owner breakdown and work duration alongside
+its probe, progress, inbound frame, callback and availability reply totals.
+Do not add subsets to their parents. Missing required fields, ambiguous
+counters and inconsistent partitions count toward this comparison's
+`incomplete`. Keep the original owner coverage. Dispatch, work and reply
+may cross window boundaries. No group identifies a repeated record, a
+successful upload or a failed message.
+
 `fileDispatchWindows` compares windows with a recorded remote epoch change
 against windows without one. Keep the two loss groups separate. An epoch
 change can invalidate an earlier file receipt. Earlier DM probes form part

@@ -286,6 +286,41 @@ const historicalDials = [
   "historical_mature_failed", "historical_scheduled_failed",
   "historical_connect_failed", "historical_connect_expired", "historical_success",
 ];
+const backgroundCounters = [
+  "history_checks",
+  "budget_cursor_reset",
+  "budget_account_advanced",
+  "budget_account_finished",
+  "budget_replay_advanced",
+  "budget_replay_finished",
+  "probes",
+  "probe_duplex",
+  "probe_publication",
+  "probe_account",
+  "probe_account_budgeted",
+  "probe_replay",
+  "probe_profile",
+  "misses",
+  "miss_account",
+  "miss_control",
+  "miss_delivery",
+  "miss_profile",
+  "inbound_have",
+  "inbound_request",
+  "inbound_chunk",
+  "inbound_chunk_map",
+  "inbound_chunk_get",
+  "inbound_probe",
+  "frames_have",
+  "frames_request",
+  "frames_chunk",
+  "frames_chunk_map",
+  "frames_chunk_get",
+  "chunk_reply_absent",
+  "chunk_reply_empty",
+  "chunk_reply_available",
+  "frames_probe",
+];
 const counters = [
   ...historicalDials,
   "drains",
@@ -391,7 +426,6 @@ const counters = [
   "fanout_account_prefix_skipped",
   "budget_cursor_empty",
   "budget_cursor_kept",
-  "budget_cursor_reset",
   "budget_reset_plan",
   "budget_reset_stale",
   "budget_reset_shared",
@@ -400,11 +434,6 @@ const counters = [
   "budget_account_empty",
   "budget_account_kept",
   "budget_account_reset",
-  "budget_account_advanced",
-  "budget_account_finished",
-  "budget_replay_advanced",
-  "budget_replay_finished",
-  "history_checks",
   // File history is a subset of history. Report each series independently.
   "history_missing", "history_unknown", "history_local_changed",
   "history_remote_changed", "history_cleared", "history_skipped",
@@ -423,19 +452,8 @@ const counters = [
   "receive_channel", "receive_route", "receive_repair",
   "custody_live_changes", "custody_migration_pages",
   "custody_gap_pages", "custody_repair_pages",
-  "probes",
-  "probe_duplex",
-  "probe_publication",
-  "probe_account",
-  "probe_account_budgeted",
-  "probe_replay",
-  "probe_profile",
+  ...backgroundCounters,
   ...fileProbes,
-  "misses",
-  "miss_account",
-  "miss_control",
-  "miss_delivery",
-  "miss_profile",
   // The reserve can accept a completed receipt refused by the primary
   // bucket. Neither result reports a remote delivery or a failed send.
   "publication_missing",
@@ -453,25 +471,10 @@ const counters = [
   "rejection_busy",
   "rejection_paused",
   "rejection_repeated",
-  "inbound_have",
-  "inbound_request",
-  "inbound_chunk",
-  "inbound_chunk_map",
-  "inbound_chunk_get",
-  "inbound_probe",
-  "frames_have",
-  "frames_request",
-  "frames_chunk",
-  "frames_chunk_map",
-  "frames_chunk_get",
-  "chunk_reply_absent",
-  "chunk_reply_empty",
-  "chunk_reply_available",
   "profile_no_hint", "profile_original_missing", "profile_mismatch",
   "profile_reused", "profile_appended",
   "profile_relay_wakes",
   "profile_direct_kept",
-  "frames_probe",
   "file_history_cleared",
   ...clearCauses,
   "file_clear_kept",
@@ -516,6 +519,46 @@ function ownerTotals() {
     windows: 0, workMs: 0, guards: 0,
     byOwner: Object.fromEntries(owners.map((key) => [key, 0])),
   };
+}
+
+function addOwners(group, calls, duration) {
+  group.windows++;
+  group.workMs += duration;
+  group.guards += calls.get("sql");
+  for (const key of owners) group.byOwner[key] += calls.get("db_" + key) ?? 0;
+}
+
+function backgroundTotals() {
+  return {
+    ...ownerTotals(),
+    totals: Object.fromEntries(backgroundCounters.map((key) => [key, 0])),
+  };
+}
+
+// Only lossless owner windows without IPC or outbound file probes reach
+// this comparison. A reply, frame and its work may span different windows.
+// Validate partitions produced from the same counters, never across phases.
+function compareBackground(groups, f, invalid, calls) {
+  const sum = (...keys) => keys.reduce((total, key) => total + (f[key] ?? 0), 0);
+  if (
+    !["probes", "misses", "history_checks"].every((key) => Number.isSafeInteger(f[key])) ||
+    backgroundCounters.some((key) => invalid.has(key)) ||
+    sum("probe_duplex", "probe_publication") !== f.probes ||
+    sum("probe_account", "probe_profile", "probe_replay") > (f.probe_publication ?? 0) ||
+    (f.probe_account_budgeted ?? 0) > (f.probe_account ?? 0) ||
+    sum("miss_account", "miss_control", "miss_delivery", "miss_profile") > f.misses ||
+    sum("frames_chunk_map", "frames_chunk_get") !== (f.frames_chunk ?? 0) ||
+    sum("inbound_chunk_map", "inbound_chunk_get") !== (f.inbound_chunk ?? 0) ||
+    sum("inbound_have", "inbound_request", "inbound_chunk", "inbound_probe") >
+      (calls.get("db_inbound") ?? 0)
+  ) {
+    groups.incomplete++;
+    return;
+  }
+  const group = f.misses ? groups.withMiss
+    : (f.probe_account || f.probe_replay) ? groups.accountOrReplayWithoutMiss : groups.other;
+  addOwners(group, calls, f.window_ms);
+  for (const key of backgroundCounters) group.totals[key] += f[key] ?? 0;
 }
 
 function fileTotals() {
@@ -568,10 +611,10 @@ function compareWork(result, f, details, calls) {
     const group = f.ipc
       ? (probes ? owner.both : owner.ipcOnly)
       : (probes ? owner.fileProbeOnly : owner.noIpcOrFileProbe);
-    group.windows++;
-    group.workMs += f.window_ms;
-    group.guards += calls.get("sql");
-    for (const key of owners) group.byOwner[key] += calls.get("db_" + key) ?? 0;
+    addOwners(group, calls, f.window_ms);
+    if (group === owner.noIpcOrFileProbe) {
+      compareBackground(result.backgroundWindows, f, invalid, calls);
+    }
   }
 
   // Earlier DM probes and retained cursors are subsets. Neither belongs in
@@ -636,6 +679,10 @@ export function client(lines, after = "") {
     ownerWindows: {
       noIpcOrFileProbe: ownerTotals(), ipcOnly: ownerTotals(),
       fileProbeOnly: ownerTotals(), both: ownerTotals(), incomplete: 0, loss: 0,
+    },
+    backgroundWindows: {
+      withMiss: backgroundTotals(), accountOrReplayWithoutMiss: backgroundTotals(),
+      other: backgroundTotals(), incomplete: 0,
     },
     fileDispatchWindows: {
       withEpoch: fileTotals(), withoutEpoch: fileTotals(),
