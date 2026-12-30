@@ -520,6 +520,40 @@ test("desktop review preserves the historical dial outcomes emitted by the host"
     assert.equal(totals[key], i + 1 + (key === "historical_skipped" ? 50 : 0), key);
 });
 
+test("client retains additive host counters and separates partial progress from completion", () => {
+  const source = readFileSync(new URL(
+    "../../crates/mesh-talk-core/src/storage/work_summary.rs", import.meta.url,
+  ), "utf8");
+  // Keep log input on a fixed allowlist. Read the emitter only in this test.
+  const sparse = source.match(/for \(label, count\) in \[([\s\S]*?)\] \{/);
+  const reasons = source.match(/const REJECTION_LABELS:[^=]+=\s*\[([^\]]+)\]/);
+  assert.ok(sparse && reasons);
+  const names = (body) => [...body.matchAll(/"([a-z_0-9]+)"/g)].map((m) => m[1]);
+  const labels = [
+    ...names(sparse[1]).filter((key) => !key.endsWith("_max_us")),
+    ...names(reasons[1]).map((key) => "publication_reject_" + key),
+  ];
+  for (const key of ["partial_loaded", "history_skipped", "fanout_account_deferred", "publication_reject_session"])
+    assert.ok(labels.includes(key), key);
+  const line = desktop("12:00:30", labels.map((key, i) => key + "=" + (i + 1)).join(" "));
+  const { totals, duplicates } = client([
+    line, line,
+    desktop("12:01:00", "partial_saved=3 partial_secret=6 view_address=12 slow_hold=[partial_loaded=123] commit_max_us=55"),
+  ]);
+  assert.equal(duplicates, 1);
+  assert.equal(totals.partial_secret, undefined);
+  assert.equal(totals.view_address, undefined);
+  assert.equal(totals.commit_max_us, undefined);
+  for (const [i, key] of labels.entries())
+    assert.equal(totals[key], i + 1 + (key === "partial_saved" ? 3 : 0), key);
+  assert.equal(totals.window_ms, 60000);
+  const legacy = client([desktop("12:01:30", "publication_accepted=4 drains=5 topology_cancel=2")]);
+  assert.equal(legacy.totals.drains, 5);
+  assert.equal(legacy.totals.topology_cancel, 2);
+  assert.equal(legacy.totals.partial_saved, 0);
+  assert.equal(legacy.totals.publication_accepted, 4);
+});
+
 test("desktop review separates slow dials, history probes and optional receipt saves", () => {
   const counts = {
     slow_connect: 1, slow_cached_connect: 2, slow_handshake: 3,

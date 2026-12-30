@@ -197,7 +197,7 @@
       "node": ["scripts/diagnostics/relay-review.test.mjs"],
       "escalation": [
         "Verify staged help against the latest managed office budget with relay-review.mjs upgrade. Check pressure, expiry and retirement deltas within one process and verify the new budget after a replacement.",
-        "Compare client totals with the host's historical dial and publication counters. Separate skipped work, overlapping failure classifications and successful fallback to the receipt reserve.",
+        "Compare client totals with the host's historical dial and publication counters. Separate skipped work, overlapping failure classifications, interrupted prefixes and completed receipts in the reserve.",
         "Check the report against retained service and desktop volumes. Reconcile database owners and compare predecessor probes by epoch change, keeping observation loss separate. Verify listener ownership and crash coverage separately. Keep unresolved episodes across process boundaries."
       ]
     },
