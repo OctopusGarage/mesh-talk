@@ -749,9 +749,14 @@ the source's valid signed observation at the captured or newer order under the
 original custody deadline. Independent held document lanes stay held throughout.
 The custody scenario's independent eight-second assertions remain unchanged.
 
-When the external holder starts offline, keep the source's first Wake behind
-the exact outgoing History row on the sibling and the source's signed report
-for that sibling. Charge the report wait to the existing custody window.
+When the external holder starts offline, let both linked hosts finish their
+first successful terminal Control and Directory pages before sending the
+message. Observe the exact peer in each direction under the same thirty-second
+deadline as channel preparation. Keep the source's Wake publisher gated and
+let the other workers run normally. No message or custody report exists yet.
+Keep the first source Wake behind the exact outgoing History row on the
+sibling and the source's signed report for that sibling. Charge the report
+wait to the existing custody window.
 Require automatic import of that report or a newer signed head and zero
 external copies. Preserve both live hosts through the holder's return and
 positive confirmation. Then pause and join the sibling, withdraw its route

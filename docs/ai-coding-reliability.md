@@ -4998,11 +4998,16 @@ peers and corpus; invalidate it before an actual topology withdrawal, rather tha
 discarding a completed comparison after reannouncing the same routes.
 For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
 initially offline holder and withdraw its route from both linked observers
-before starting their workers. A local zero count can predate any signed
-report. Let the source publish its first Wake after observing its signed
-report for the exact event and sibling. Require automatic import within the
-original deadline. After the returning holder confirms, join the sibling's
-workers and withdraw its route before the explicit policy and replay checks.
+before starting their workers. Initial document requests can compete with
+the first message for the same sockets. Before sending, observe the first
+successful terminal Control and Directory pages in each linked direction
+within the channel setup deadline. Keep each completion even as another
+pass begins. A duplicate from one peer cannot qualify the other. A local
+zero count can predate any signed report. Let the source publish its first
+Wake after observing its signed report for the exact event and sibling.
+Require automatic import within the original deadline. After the returning
+holder confirms, join the sibling's workers and withdraw its route before
+the explicit policy and replay checks.
 Concurrent background pulls can consume the same peer sockets or import the
 asserted version on behalf of the explicit requester.
 When a [simulated peer](../crates/mesh-talk-core/src/node/test_support.rs)

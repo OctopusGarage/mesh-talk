@@ -123,7 +123,9 @@ specific to each fixture, including the single-executor setup. Preserve
 production cooldowns and never retry a measured operation.
 
 In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
-with the external holder initially offline, the first source Wake follows
+with the external holder initially offline, observe each sibling's first
+terminal Control and Directory pages before the message competes for their
+sockets. Use the original channel setup budget. The first source Wake follows
 the signed report and the sibling's receipt of the message. Keep automatic
 propagation and explicit replay checks separate so background work cannot
 supply the result attributed to a manual pull.
