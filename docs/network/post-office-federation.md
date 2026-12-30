@@ -1686,13 +1686,14 @@ can open the editor and transcript without resolving that contact again.
 New live selections still check the desktop. Each submission and retrieval
 uses the selected recipient's certified keys and existing authorization checks.
 
-Outside a conversation, renew presence for the certified source mailbox
-when the whole renewal batch has account presence grants. The last chat
-can stay in the recent list without selecting a different viewer. Use the
+When the whole renewal batch has account presence grants, use the certified
+source mailbox on the list and in a desktop chat with a verified roster
+contact. The account subscription remains the viewer in both cases. Use
 signed participant observations to update contacts. A source device's
-lease cannot make the last contact appear online. Keep the original target
-in a chat, with mixed grants or without a certified source. The existing
-socket still has to cover the exact request mailbox.
+lease cannot make the last contact appear online. Keep the private target
+for a chat using an office, a peer outside the roster, mixed grants or a
+missing certified source. The existing socket still has to cover the exact
+request mailbox.
 
 Keep the signed handshake scopes separate from the desired recent chats.
 Reuse a public account inbox across chats and a native inbox for mailboxes

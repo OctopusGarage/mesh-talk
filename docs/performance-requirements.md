@@ -1738,7 +1738,8 @@ automatic publication of a confirmed directory revision for five minutes
 Recheck after expiry on the next ordinary trigger. These process-local
 deadlines add no timers or durable state.
 
-After returning to the list with account grants and a matching idle
+On the list or in a desktop chat with a verified contact, account grants
+and a matching idle
 `participantStream` socket, expect zero HTTPS identity, challenge and
 presence requests for ordinary participant renewal. Count socket frames,
 directory replication, legacy office traffic and desktop roster refreshes

@@ -121,10 +121,16 @@ export class OnlineObservations {
   }
 }
 
-// A remembered chat is not the viewer of the directory. Never substitute
-// an account mailbox for a conversation-only grant.
-export function leasePeer<T>(peer: T, source: T | undefined, chat: boolean, nodes: readonly Office[]) {
-  return !chat && source && nodes.length && nodes.every(o => o.participantOnly) ? source : peer;
+// A desktop chat keeps offices on account presence just like the list.
+// A conversation using an office still needs its private introduction.
+export function leasePeer<T>(
+  peer: T,
+  source: T | undefined,
+  nodes: readonly Office[],
+  chat?: { via?: Office; inRoster: boolean },
+) {
+  if (chat && (chat.via || !chat.inRoster)) return peer;
+  return source && nodes.length && nodes.every(o => o.participantOnly) ? source : peer;
 }
 
 // Network time counts toward the foreground interval. Never overlap turns

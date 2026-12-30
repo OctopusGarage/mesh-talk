@@ -1865,7 +1865,10 @@ function scheduleLease() {
     }));
     if (nodes.length) {
       const grants = permissions;
-      const target = leasePeer(peer, accountEndpoint, screen === "chat", nodes);
+      const target = leasePeer(
+        peer, accountEndpoint, nodes,
+        screen === "chat" ? { via: officeRoute, inRoster: grants.has(peer.account) } : undefined,
+      );
       await renewPhone(
         nodes,
         target,

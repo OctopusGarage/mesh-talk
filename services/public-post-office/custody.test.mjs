@@ -5601,11 +5601,13 @@ test("participant pushes are bound to one negotiated viewer and socket lifetime"
   const recent = "55".repeat(32);
   const nodes = [{...route,participantOnly:true}];
   assert.equal(listen("a",recent),undefined);
-  assert.equal(leasePeer(recent,proof.mailbox,true,nodes),recent);
-  assert.equal(leasePeer(recent,undefined,false,nodes),recent);
-  assert.equal(leasePeer(recent,proof.mailbox,false,[...nodes,route]),recent);
-  const a = listen("a",leasePeer(recent,proof.mailbox,false,nodes));
+  assert.equal(leasePeer(recent,proof.mailbox,nodes,{via:route,inRoster:true}),recent);
+  assert.equal(leasePeer(recent,proof.mailbox,nodes,{inRoster:false}),recent);
+  assert.equal(leasePeer(recent,undefined,nodes),recent);
+  assert.equal(leasePeer(recent,proof.mailbox,[...nodes,route]),recent);
+  const a = listen("a",leasePeer(recent,proof.mailbox,nodes));
   assert.ok(a?.current());
+  assert.equal(listen("a",leasePeer(recent,proof.mailbox,nodes,{inRoster:true})),a);
   assert.equal(a,listen("a"));
   first(1);
   const b = listen("b");
