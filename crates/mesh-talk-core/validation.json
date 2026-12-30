@@ -4224,6 +4224,7 @@
       },
       "consumers": ["desktop-chat"],
       "escalation": [
+        "Check a real signed empty availability reply, a no-progress fallback, repeated unrelated wakes, explicit retry and recovery of the original bytes. Assess live request counts on the downloader and serving peer separately.",
         "On Windows verify that pending native sends retain admission after the peer sees bytes. Join the sender through that gate before advancing the plaintext control clock. Preserve real cancellation, legacy confirmation and replay deadline checks.",
         "Run real loopback two-relay federation with unavailable direct client endpoints, pre-approval custody, sender shutdown, recipient approval/save and exact completion; include independent-recipient replay/compaction and revoke/expiry evidence. Installed Mac-to-Mac acceptance and deployed relay capacity/retention remain separate native requirements."
       ]

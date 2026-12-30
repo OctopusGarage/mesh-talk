@@ -3509,6 +3509,13 @@ check that a skipped turn preserves the pending revision and restore a live
 endpoint during the wait. See
 `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
 
+Scope a negative availability result to the exact source and requested
+window. Validate the reply and finish any required fallback before pacing
+the next attempt. An unavailable extension, unclaimed lane, timeout or
+cancelled pull cannot establish absence. Check that explicit demand bypasses
+a wait and a restored source completes the pending transfer in
+`empty_signed_window_paces_only_the_unchanged_background_source`.
+
 Give finite buffer dispatch an explicit settled state. A remote buffer's
 capacity eviction or replacement must not silently become perpetual receiver
 demand for all retained source history. The

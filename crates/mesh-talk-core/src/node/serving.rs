@@ -38,10 +38,10 @@ struct ChunkRound {
 pub(super) const DOWNLOAD_SLOTS: usize = 2;
 const DOWNLOAD_BULK_RESUME_GRACE: Duration = Duration::from_secs(3);
 
-// Only background repairs for an already exportable copy may wait. The
-// bounded schedule holds no consent, completion, payload or durable cursor.
+// Per-source pacing is advisory. Only background work consults it, after
+// selecting live authorized peers. Neither a bitmap nor a grant is retained.
 type RepairKey = (ConversationId, [u8; 32]);
-pub(super) type CachedMediaRetries = super::delivery_retry::RetrySchedule<RepairKey, RepairSource>;
+pub(super) type FileSourceRetries = super::delivery_retry::RetrySchedule<RepairKey, RepairSource>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RepairEpoch {
@@ -49,11 +49,18 @@ struct RepairEpoch {
     network: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RepairInput {
+    epoch: RepairEpoch,
+    author: Author,
+    retained: u32,
+    cached_media: bool,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct RepairSource {
-    epoch: RepairEpoch,
+    input: RepairInput,
     revision: i64,
-    retained: u32,
     exchange_key: [u8; 32],
     account: Option<String>,
     endpoints: crate::discovery::roster::SchedulingEndpoints,
@@ -65,6 +72,14 @@ struct RepairAttempt {
     key: RepairKey,
     source: RepairSource,
     delay: Duration,
+    confirmed_empty: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SignedPull {
+    Advanced,
+    EmptyWindow,
+    Unchanged,
 }
 
 struct DownloadJob {
@@ -108,7 +123,7 @@ struct EncryptedDownload {
     source: crate::identity::device::PublicIdentity,
     short_custody: bool,
     admission: super::session_pool::AuthenticationAdmission,
-    repair: Option<RepairEpoch>,
+    repair: Option<(RepairEpoch, bool)>,
 }
 
 const SIGNED_PULL_AVAILABILITY_LIMIT: u32 = 32;
@@ -2462,12 +2477,11 @@ impl Node {
                 self.pull_native_attachment(&manifest, cursor).await?
             }
             manifest => {
-                let repair = epoch.filter(|_| {
-                    manifest.as_ref().is_some_and(|m| {
-                        m.size() <= crate::postoffice::LARGE_ATTACHMENT_BYTES
-                            && super::media_store::manifest_is_media(m)
-                    })
-                });
+                // Preserve the independent post-office fallback for large files.
+                let repair = epoch
+                    .zip(manifest.as_ref())
+                    .filter(|(_, m)| m.size() <= crate::postoffice::LARGE_ATTACHMENT_BYTES)
+                    .map(|(epoch, m)| (epoch, super::media_store::manifest_is_media(m)));
                 self.pull_encrypted_attachment(
                     EncryptedDownload {
                         work,
@@ -2556,11 +2570,10 @@ impl Node {
         Ok((Some(progress), cached))
     }
 
-    fn select_cached_media_repairs(
+    fn select_file_repairs(
         &self,
         work: super::filebook::FileDownload,
-        epoch: RepairEpoch,
-        retained: u32,
+        input: RepairInput,
         candidates: &mut Vec<PeerRecord>,
         now: std::time::Instant,
     ) -> Vec<RepairAttempt> {
@@ -2570,9 +2583,8 @@ impl Node {
         candidates.retain(|peer| {
             let key = (work.file, peer.public.ed25519_pub);
             let source = RepairSource {
-                epoch,
+                input,
                 revision: work.revision,
-                retained,
                 exchange_key: peer.public.x25519_pub,
                 account: peer.account_id.clone(),
                 endpoints: peer.scheduling_endpoints(),
@@ -2583,17 +2595,28 @@ impl Node {
                     .expect("roster lock")
                     .last_direct_repair(&peer.public.user_id()),
             };
-            let mut retries = self.cached_media_retries.lock().expect("media retries");
+            let mut retries = self
+                .file_source_retries
+                .lock()
+                .expect("file source retries");
             if !retries.ready(&key, &source, now) {
                 return false;
             }
             // Do not delay the producer's first 500 ms publication repair.
             let delay = if retries.status(&key).is_none() || retries.routes_changed(&key, &source) {
                 Duration::from_millis(500)
-            } else {
+            } else if input.cached_media {
                 Duration::from_secs(60)
+            } else {
+                // An unfinished transfer must still get the normal repair cadence.
+                Duration::from_secs(super::participant_runtime::FILE_PULL_INTERVAL_SECS)
             };
-            attempts.push(RepairAttempt { key, source, delay });
+            attempts.push(RepairAttempt {
+                key,
+                source,
+                delay,
+                confirmed_empty: false,
+            });
             true
         });
         attempts
@@ -2646,11 +2669,18 @@ impl Node {
                     return Ok(AttachmentPullStatus::default());
                 }
             };
-            if cached && let (Some(epoch), Some(progress)) = (repair, initial) {
-                attempts = self.select_cached_media_repairs(
+            let signed_author = Author::from_ed25519(source.ed25519_pub);
+            if let (Some((epoch, media)), Some(progress)) = (repair, initial)
+                && (progress.total as usize <= inventory_limit || (cached && media))
+            {
+                attempts = self.select_file_repairs(
                     work,
-                    epoch,
-                    progress.done,
+                    RepairInput {
+                        epoch,
+                        author: signed_author,
+                        retained: progress.done,
+                        cached_media: cached && media,
+                    },
                     &mut candidates,
                     std::time::Instant::now(),
                 );
@@ -2664,7 +2694,6 @@ impl Node {
             let mut received = initial.map(|progress| progress.done);
             // A replica can hold the original author's signed
             // blocks even though it did not issue its own offer.
-            let signed_author = Author::from_ed25519(source.ed25519_pub);
             let source_count = candidates.len() as u32;
             let round = ChunkRound::default();
             let round = &round;
@@ -2683,7 +2712,14 @@ impl Node {
                     )
                 })
                 .buffer_unordered(2);
-            while pulls.next().await.is_some() {
+            while let Some(result) = pulls.next().await {
+                // A failed, cancelled, or unpolled lane gives no evidence about
+                // its chunks. A concurrent advance is checked after every lane.
+                if let Ok(Some(key)) = result
+                    && let Some(attempt) = attempts.iter_mut().find(|a| a.key == key)
+                {
+                    attempt.confirmed_empty = true;
+                }
                 let progress = self.encrypted_receive_progress(fc)?;
                 let next = progress.as_ref().map(|progress| progress.done);
                 if next > received {
@@ -2733,14 +2769,19 @@ impl Node {
         }
         // Only a finished, unchanged turn earns a delay. A skip, cancellation,
         // failed progress read or advance cannot move a deadline forward.
-        if cached
-            && !attempts.is_empty()
+        if !attempts.is_empty()
             && let Some(progress) = progress
         {
             let now = std::time::Instant::now();
-            let mut retries = self.cached_media_retries.lock().expect("media retries");
+            let mut retries = self
+                .file_source_retries
+                .lock()
+                .expect("file source retries");
             for attempt in attempts {
-                if progress.done == attempt.source.retained {
+                let input = attempt.source.input;
+                if (attempt.confirmed_empty || (cached && input.cached_media))
+                    && progress.done == input.retained
+                {
                     retries.settled(attempt.key, attempt.source, attempt.delay, now);
                 }
             }
@@ -2756,7 +2797,7 @@ impl Node {
         lane: (u32, &ChunkRound),
         range_required: bool,
         admission: super::session_pool::AuthenticationAdmission,
-    ) {
+    ) -> Option<RepairKey> {
         #[cfg(test)]
         self.trace_account_client(&peer.public, || "signed_attachment_source".into());
         let dial = || async {
@@ -2766,16 +2807,16 @@ impl Node {
         };
         let (source_count, _) = lane;
         let Ok(mut channel) = dial().await else {
-            return;
+            return None;
         };
         use super::attachment_consent::AttachmentPeerRole;
         let offered_manifest = match self.attachment_peer_role(fc, channel.peer_identity()) {
-            Ok(AttachmentPeerRole::Blocked) => return,
+            Ok(AttachmentPeerRole::Blocked) => return None,
             Ok(AttachmentPeerRole::Replica) => None,
             Ok(AttachmentPeerRole::Sender(manifest)) => Some(manifest),
             Err(error) => {
                 log::warn!("attachment consent lookup deferred: {error}");
-                return;
+                return None;
             }
         };
         let store = self.sync_store(channel.peer_identity());
@@ -2787,7 +2828,7 @@ impl Node {
         {
             drop(channel);
             let Ok(reconnected) = dial().await else {
-                return;
+                return None;
             };
             channel = reconnected;
         }
@@ -2795,7 +2836,7 @@ impl Node {
             Ok(offer) => offer,
             Err(error) => {
                 log::warn!("sticker recovery deferred: {error}");
-                return;
+                return None;
             }
         };
         if let Some(manifest) = sticker_offer {
@@ -2808,7 +2849,7 @@ impl Node {
                         .sticker_file_consent(&fc, &manifest, headers)
                     {
                         log::warn!("sticker consent deferred: {error}");
-                        return;
+                        return None;
                     }
                     if self.media.contains(fc)
                         && self.has_verified_file_completion(fc)
@@ -2816,45 +2857,47 @@ impl Node {
                             Ok(pending) => !pending,
                             Err(error) => {
                                 log::warn!("sticker completion deferred: {error}");
-                                return;
+                                return None;
                             }
                         }
                     {
                         self.recycle_sync_channel(channel);
-                        return;
+                        return None;
                     }
                 }
                 Ok(None) => {}
                 Err(_) => {
                     drop(channel);
                     let Ok(reconnected) = dial().await else {
-                        return;
+                        return None;
                     };
                     channel = reconnected;
                     if !matches!(
                         self.attachment_consent_status(fc),
                         Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
                     ) {
-                        return;
+                        return None;
                     }
                 }
             }
         }
+        let mut empty_window = false;
         if !range_required || source_count > 1 {
             match self
                 .pull_signed_file_turn(&mut channel, &store, fc, signed_author, lane)
                 .await
             {
-                Ok(true) => {
+                Ok(SignedPull::Advanced) => {
                     self.recycle_sync_channel(channel);
-                    return;
+                    return None;
                 }
-                Ok(false) => {}
+                Ok(SignedPull::EmptyWindow) => empty_window = true,
+                Ok(SignedPull::Unchanged) => {}
                 Err(error) => {
                     log::debug!("signed chunk request deferred: {error}");
                     drop(channel);
                     let Ok(reconnected) = dial().await else {
-                        return;
+                        return None;
                     };
                     channel = reconnected;
                 }
@@ -2863,13 +2906,13 @@ impl Node {
                 self.attachment_consent_status(fc),
                 Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
             ) {
-                return;
+                return None;
             }
             if self.encrypted_receive_progress(fc).is_ok_and(|progress| {
                 progress.is_some_and(|progress| progress.done >= progress.total)
             }) {
                 self.recycle_sync_channel(channel);
-                return;
+                return None;
             }
         }
         if range_required {
@@ -2882,14 +2925,15 @@ impl Node {
                     self.file_pull_notify.notify_one();
                 }
             }
-            return;
+            return None;
         }
-        if super::session::request_file_round_paged(&mut channel, &store, fc)
+        // Empty only describes the requested slots. Keep legacy reconciliation
+        // and require a completed, unchanged exchange before delaying this peer.
+        let report = super::session::request_file_round_paged(&mut channel, &store, fc)
             .await
-            .is_ok()
-        {
-            self.recycle_sync_channel(channel);
-        }
+            .ok()?;
+        self.recycle_sync_channel(channel);
+        (empty_window && report.applied == 0).then_some((fc, peer.public.ed25519_pub))
     }
 
     async fn pull_signed_file_turn(
@@ -2899,7 +2943,7 @@ impl Node {
         file: ConversationId,
         author: Author,
         lane: (u32, &ChunkRound),
-    ) -> Result<bool, SessionError> {
+    ) -> Result<SignedPull, SessionError> {
         let (sources, round) = lane;
         let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
         let mut window = if sources == 1 {
@@ -2911,9 +2955,9 @@ impl Node {
             .active_attachment_manifest(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
         else {
-            return Ok(false);
+            return Ok(SignedPull::Unchanged);
         };
-        let mut advanced = false;
+        let mut outcome = SignedPull::Unchanged;
         for _ in 0..SIGNED_PULL_WINDOWS_PER_TURN {
             let Some((base, _)) =
                 self.signed_attachment_prefix(file, author, manifest.chunk_count())?
@@ -2923,7 +2967,7 @@ impl Node {
                 break;
             };
             let started = tokio::time::Instant::now();
-            if !self
+            let step = self
                 .try_pull_signed_file_chunk(
                     channel,
                     store,
@@ -2932,18 +2976,21 @@ impl Node {
                     (base, sources, round),
                     window,
                 )
-                .await?
-            {
+                .await?;
+            if step != SignedPull::Advanced {
+                if outcome == SignedPull::Unchanged {
+                    return Ok(step);
+                }
                 break;
             }
-            advanced = true;
+            outcome = SignedPull::Advanced;
             window = crate::file::next_receive_window(
                 window as usize,
                 max_window as usize,
                 started.elapsed(),
             ) as u32;
         }
-        Ok(advanced)
+        Ok(outcome)
     }
 
     async fn try_pull_signed_file_chunk<
@@ -2956,15 +3003,15 @@ impl Node {
         author: Author,
         lane: (u32, u32, &ChunkRound),
         window: u32,
-    ) -> Result<bool, SessionError> {
+    ) -> Result<SignedPull, SessionError> {
         let Some(progress) = self
             .encrypted_receive_progress(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
         else {
-            return Ok(false);
+            return Ok(SignedPull::Unchanged);
         };
         if progress.done >= progress.total {
-            return Ok(false);
+            return Ok(SignedPull::Unchanged);
         }
         let (base, source_count, round) = lane;
         let claims = &round.claims;
@@ -2973,14 +3020,15 @@ impl Node {
             .saturating_sub(base)
             .min((source_count * window).min(SIGNED_PULL_AVAILABILITY_LIMIT));
         if count == 0 {
-            return Ok(false);
+            return Ok(SignedPull::Unchanged);
         }
         let Some(availability) =
             super::session::request_signed_chunk_availability(channel, file, author, base, count)
                 .await?
         else {
-            return Ok(false);
+            return Ok(SignedPull::Unchanged);
         };
+        let empty = !availability.iter().any(|&present| present);
         let mut requested = Vec::with_capacity(window as usize);
         // Prefer the earliest available run so its signed records can share
         // a durable write. The round still gives each chunk a single owner.
@@ -3079,7 +3127,11 @@ impl Node {
         self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
         self.retry_round_file_chunks(file, round)?;
         self.encrypted_receive_progress(file)
-            .map(|current| current.is_some_and(|current| current.done > progress.done))
+            .map(|current| match current {
+                Some(current) if current.done > progress.done => SignedPull::Advanced,
+                Some(current) if empty && current.done == progress.done => SignedPull::EmptyWindow,
+                _ => SignedPull::Unchanged,
+            })
             .map_err(|_| SessionError::UnexpectedMessage)
     }
 
@@ -5629,10 +5681,14 @@ mod file_recovery_tests {
         let select = |ms, retained, network| {
             let epoch = super::RepairEpoch { demand: 3, network };
             let mut selected = peers.clone();
-            let result = node.select_cached_media_repairs(
+            let result = node.select_file_repairs(
                 work,
-                epoch,
-                retained,
+                super::RepairInput {
+                    epoch,
+                    retained,
+                    author: super::Author::from_ed25519(peers[0].public.ed25519_pub),
+                    cached_media: true,
+                },
                 &mut selected,
                 start + Duration::from_millis(ms),
             );
@@ -5642,7 +5698,7 @@ mod file_recovery_tests {
         let before = READ_GUARDS.get();
         let first = select(0, 0, 1).pop().unwrap();
         assert_eq!(first.delay, Duration::from_millis(500));
-        node.cached_media_retries.lock().unwrap().settled(
+        node.file_source_retries.lock().unwrap().settled(
             first.key,
             first.source,
             first.delay,
@@ -5654,6 +5710,76 @@ mod file_recovery_tests {
         assert!(select(499, 0, 1).is_empty());
         let second = select(500, 0, 1).pop().unwrap();
         assert_eq!(second.delay, Duration::from_secs(60));
+        assert_eq!(READ_GUARDS.get(), before);
+    }
+
+    #[test]
+    fn empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work() {
+        use crate::storage::database::observations::READ_GUARDS;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let peers = node.roster.lock().unwrap().peers();
+        let work = crate::node::filebook::FileDownload {
+            file: super::ConversationId::new([9; 32]),
+            revision: 7,
+        };
+        let start = Instant::now();
+        let input = super::RepairInput {
+            epoch: super::RepairEpoch {
+                demand: 3,
+                network: 2,
+            },
+            retained: 0,
+            author: super::Author::from_ed25519(peers[0].public.ed25519_pub),
+            cached_media: false,
+        };
+        let select = |ms, job, source| {
+            let mut selected = peers.clone();
+            let mut result = node.select_file_repairs(
+                job,
+                source,
+                &mut selected,
+                start + Duration::from_millis(ms),
+            );
+            assert_eq!(result.len(), selected.len());
+            result.pop()
+        };
+        let before = READ_GUARDS.get();
+        for (ms, delay) in [(0, 500), (500, 3000)] {
+            let turn = select(ms, work, input).unwrap();
+            assert_eq!(turn.delay, Duration::from_millis(delay));
+            node.file_source_retries.lock().unwrap().settled(
+                turn.key,
+                turn.source,
+                turn.delay,
+                start + Duration::from_millis(ms),
+            );
+            assert!(select(ms + delay - 1, work, input).is_none());
+        }
+        let newer = crate::node::filebook::FileDownload {
+            revision: 8,
+            ..work
+        };
+        let another = super::RepairInput {
+            author: super::Author::from_ed25519([23; 32]),
+            ..input
+        };
+        assert!(select(3499, newer, input).is_some());
+        assert!(select(3499, work, another).is_some());
+        assert!(
+            select(
+                3499,
+                work,
+                super::RepairInput {
+                    retained: 1,
+                    ..input
+                }
+            )
+            .is_some()
+        );
+        assert!(select(3499, work, input).is_none());
+        assert!(select(3500, work, input).is_some());
         assert_eq!(READ_GUARDS.get(), before);
     }
 
@@ -6360,7 +6486,7 @@ mod file_recovery_tests {
             })
             .unwrap();
         let commits = b.storage.database().successful_write_commits();
-        assert!(
+        assert_eq!(
             b.try_pull_signed_file_chunk(
                 &mut channel,
                 &store,
@@ -6370,11 +6496,12 @@ mod file_recovery_tests {
                 crate::eventlog::repository::STAGING_BATCH as u32,
             )
             .await
-            .unwrap()
+            .unwrap(),
+            super::SignedPull::Advanced
         );
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 9);
         assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
-        assert!(
+        assert_eq!(
             b.pull_signed_file_turn(
                 &mut channel,
                 &store,
@@ -6383,7 +6510,8 @@ mod file_recovery_tests {
                 (1, &ChunkRound::default()),
             )
             .await
-            .unwrap()
+            .unwrap(),
+            super::SignedPull::Advanced
         );
         assert_eq!(
             b.file_progress(file).unwrap().unwrap().done,

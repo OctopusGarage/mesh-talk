@@ -2755,6 +2755,16 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    With a returning sender, recover a three-chunk file in at most eight
    background turns and keep its download retired after rediscovery. See
    `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
+   Share the same 256 entries with ordinary signed downloads outside short
+   custody and range repair. Scope a confirmed empty result to one source.
+   Leave the first 500 ms repair available. Eight unrelated wakes in the next
+   three seconds must add zero admissions for that peer. Selection of a new
+   revision, author or retained count must require zero database reads from
+   the pacing check. Exercise
+   `empty_signed_window_paces_only_the_unchanged_background_source` and
+   `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
+   Measure receiving and serving hosts separately when assessing live traffic.
+   Peers running older downloaders can still issue repeated requests.
    During one group attachment admission pass, read the signed decision once per
    candidate and verify the retained file source once per manifest. Skip queued
    recipients. Check the publication file and participant owner once per

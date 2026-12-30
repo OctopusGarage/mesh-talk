@@ -16,7 +16,7 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 
-const FILE_PULL_INTERVAL_SECS: u64 = 3;
+pub(super) const FILE_PULL_INTERVAL_SECS: u64 = 3;
 pub(super) const FILE_REPAIR_INTERVAL_SECS: u64 = 300;
 
 // Shared wait semantics. Only the receive owner reports receive wakeups.

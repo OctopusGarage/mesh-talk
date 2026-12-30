@@ -633,6 +633,16 @@ module retains the reconciliation state machine and round orchestration. This
 keeps wire compatibility changes local while preserving the existing node-local
 API and strict decoding behavior.
 
+## Pace empty attachment windows at the downloader
+
+A peer with a valid offer can have no retained chunks in the requested
+window. The participant receive worker may defer that peer after an empty
+reply and a completed fallback with no progress. Keep only a bounded retry
+deadline keyed by the file and peer, qualified by the revision, author,
+retained count, demand, network and route. Continue to select eligible sources
+and check current consent. Explicit pulls bypass pacing. See the
+[receive worker schedule](architecture/scheduled-work.md).
+
 ## Bound replica repair to two distinct holders
 
 The content source rotation tracks holder eligibility across retries. Drive

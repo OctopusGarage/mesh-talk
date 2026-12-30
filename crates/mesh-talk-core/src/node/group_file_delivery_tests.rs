@@ -831,6 +831,83 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
 }
 
 #[tokio::test]
+async fn empty_signed_window_paces_only_the_unchanged_background_source() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut f = GroupRelayFixture::new().await;
+    let (_, file, payload) = f.offer().await;
+    f.b.decide_attachment(file, true).unwrap();
+    // Keep the real offer, but retire just the source's signed bodies.
+    let chunks = {
+        let mut log = f.a.log.lock().unwrap();
+        let chunks = log.events(&file).unwrap();
+        assert!(!chunks.is_empty());
+        assert_eq!(log.drop_conversation(&file).unwrap(), chunks.len());
+        chunks
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let current = Announce::new_with_account(
+        &f.a.identity,
+        &f.a.account,
+        "Recovery source",
+        address.port(),
+    );
+    f.b.roster
+        .lock()
+        .unwrap()
+        .update(&current, address.ip(), &f.b.user_id());
+    f.tasks
+        .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+    let original = f.a.identity.public();
+    let mut channel = f.b.privacy_sync_dial(address, &original).await.unwrap();
+    let author = crate::eventlog::Author::from_ed25519(original.ed25519_pub);
+    assert_eq!(
+        super::session::request_signed_chunk_availability(&mut channel, file, author, 0, 3)
+            .await
+            .unwrap(),
+        Some(vec![false; 3]),
+    );
+    drop(channel);
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = attempts.clone();
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == original && stage == "signed_attachment_source" {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        2,
+        "first repair stays prompt"
+    );
+    for _ in 0..8 {
+        f.b.pull_pending_files_in_runtime().await;
+    }
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        2,
+        "unrelated wakes repeated an empty exchange"
+    );
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    for chunk in chunks {
+        f.a.log.lock().unwrap().append_durable(chunk).unwrap();
+    }
+    f.b.note_file_download_demand();
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 4);
+    assert_eq!(f.b.read_file(file).unwrap(), payload);
+    assert!(!f.b.files.lock().unwrap().pending_for_test(file));
+}
+
+#[tokio::test]
 async fn cached_group_media_without_completion_recovers_signed_chunks_and_retires_work() {
     let mut f = GroupRelayFixture::new().await;
     let mut payload = vec![0x7a; crate::file::CHUNK_SIZE * 2 + 71];
