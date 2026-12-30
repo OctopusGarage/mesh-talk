@@ -169,6 +169,14 @@ and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
 checks, consent misses and independent visibility and disk traces before
 attributing a spike. A guard may execute several statements.
 
+Start with `ownerWindows.noIpcOrFileProbe`. Divide each `byOwner` count by
+`workMs / 1000` and compare with the other three activity groups. Check
+visibility, inbound work and scheduler activity before describing a window
+as idle. Compare `fileDispatchWindows.withEpoch` and `withoutEpoch` using
+`priorWindows`, `priorProbes` and `dmProbes`. Report `lossWithEpoch` and
+`lossWithoutEpoch` separately. Use one build with these counters per run.
+Check the relay's retention and delivery evidence before inferring a cause.
+
 For suspected group history replay, isolate a diagnostic run with
 `MESH_TALK_TRACE_WORK=1`. Compare the deltas of `replay_repeat_probes`
 and `replay_probes` separately from `replay_repeat_acked_parts` and

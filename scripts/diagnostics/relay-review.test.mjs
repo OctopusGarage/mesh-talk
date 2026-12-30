@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { client, service } from "./relay-review.mjs";
 
@@ -507,4 +508,84 @@ test("loss, activity and missing desktop evidence cannot look like a quiet mailb
   assert.equal(consentWindows.incomplete, 7);
   assert.equal(consentWindows.withFloorChange.windows, 0);
   assert.equal(consentWindows.withoutFloorChange.windows, 0);
+});
+
+test("desktop review follows the database owner's fixed labels", () => {
+  const source = readFileSync(new URL(
+    "../../crates/mesh-talk-core/src/storage/work_summary.rs", import.meta.url,
+  ), "utf8");
+  const names = source.match(/const OWNER_NAMES:[^=]+= \[([^\]]+)\]/)?.[1];
+  assert.ok(names);
+  assert.deepEqual(
+    Object.keys(client([]).ownerWindows.noIpcOrFileProbe.byOwner),
+    [...names.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]),
+  );
+});
+
+test("owner windows separate IPC and file probes from other background work", () => {
+  const quiet = desktop("12:00:30", "site=[calls=1 db_delivery=99 ipc=5]")
+    .replace("db_other", "db_maintenance").replace("overflow=0", "overflow=2");
+  const ipc = desktop("12:01:00", "").replace("ipc=0", "ipc=9");
+  const file = desktop("12:01:30", "probe_file=1 probe_file_chunks=1");
+  const both = file.replace("ipc=0", "ipc=1");
+  const { ownerWindows: groups, duplicates } = client([
+    quiet, quiet, ipc, file, both,
+    quiet.replace("dropped=0", "dropped=1"),
+    both.replace("skipped_windows=0", "skipped_windows=1"),
+    quiet.replace("db_maintenance", "db_private"),
+    quiet.replace("db_maintenance", "db_mailbox"),
+    quiet.replace("calls=40", "calls=41"),
+    quiet.replace("ipc=0", "ipc=unknown"),
+    quiet + " probe_file=-2",
+    quiet + " db_delivery=[calls=unknown]",
+    quiet + " ipc=2",
+    quiet.replace("calls=30", "calls=30 calls=0"),
+  ]);
+  assert.equal(duplicates, 1);
+  assert.equal(groups.loss, 2);
+  assert.equal(groups.incomplete, 8);
+  for (const key of ["noIpcOrFileProbe", "ipcOnly", "fileProbeOnly", "both"]) {
+    const group = groups[key];
+    assert.equal(group.windows, 1);
+    assert.equal(group.workMs, 30000);
+    assert.equal(group.guards, 40);
+    assert.equal(Object.values(group.byOwner).reduce((a, b) => a + b), 40);
+    assert.equal(group.byOwner.mailbox, 30);
+  }
+  assert.equal(groups.noIpcOrFileProbe.byOwner.maintenance, 10);
+  assert.equal(groups.noIpcOrFileProbe.byOwner.delivery, 0);
+  assert.equal(groups.ipcOnly.byOwner.other, 10);
+  assert.ok(!JSON.stringify(groups).includes("private"));
+});
+
+test("file history compares earlier probes to epoch changes without attributing loss or counting subsets twice", () => {
+  const row = desktop("12:00:30", "probe_file=7 probe_file_dm=5 probe_file_dm_prior=4 probe_file_chunks=2")
+    .replace("db_mailbox", "db_delivery");
+  const epoch = row + " file_history_cleared=3 file_clear_epoch=2 file_clear_store=1 file_clear_kept=1";
+  const { fileDispatchWindows: groups } = client([
+    epoch, epoch, row, desktop("12:01:00", ""),
+    epoch.replace("dropped=0", "dropped=3"),
+    row.replace("skipped_windows=0", "skipped_windows=1"),
+    row.replace("probe_file=7", "probe_file=6"),
+    row.replace("prior=4", "prior=6"),
+    row.replace("prior=4", "prior=unknown"),
+    row.replace("prior=4", "prior=4 probe_file_dm_prior=0"),
+    row + " file_clear_epoch=1",
+    row + " file_history_cleared=2",
+    epoch.replace("epoch=2", "epoch=-2"),
+    epoch.replace("kept=1", "kept=4"),
+    epoch.replace("calls=30", "calls=3"),
+  ]);
+  assert.equal(groups.incomplete, 9);
+  assert.deepEqual(groups.withEpoch, {
+    windows: 1, workMs: 30000, priorWindows: 1, dmProbes: 5,
+    priorProbes: 4, epochClears: 2, deliveryGuards: 30,
+  });
+  assert.equal(groups.withoutEpoch.windows, 2);
+  assert.equal(groups.withoutEpoch.priorWindows, 1);
+  assert.equal(groups.withoutEpoch.priorProbes, 4);
+  assert.equal(groups.withoutEpoch.epochClears, 0);
+  assert.deepEqual(groups.lossWithEpoch, groups.withEpoch);
+  assert.equal(groups.lossWithoutEpoch.priorProbes, 4);
+  assert.equal(groups.lossWithoutEpoch.windows, 1);
 });

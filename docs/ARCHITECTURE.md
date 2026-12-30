@@ -3357,6 +3357,20 @@ SQL and per-owner guard totals. Site overflow affects rankings only.
 The absence of a sparse counter is meaningful only on a build that emits it.
 These groups cannot establish inactivity, causality or physical I/O.
 
+In the same offline report, `ownerWindows` separates IPC, file custody
+probes, both and neither. It includes only lossless windows with a positive
+work duration and a reconciled breakdown by the fixed database owner labels.
+The owners identify the tasks that initiated database work. A guard may
+execute several statements. Unknown owners and inconsistent counts go to
+`incomplete`. `loss` counts windows with missed observations separately.
+
+`fileDispatchWindows` compares windows with a recorded remote epoch change
+against windows without one. Keep the two loss groups separate. An epoch
+change can invalidate an earlier file receipt. Earlier DM probes form part
+of the DM count and a retained cursor can overlap any clear cause. Require
+the disjoint totals to reconcile. The comparison cannot identify a file,
+relay or message and does not prove that a probe led to an upload.
+
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`
 checkout. A changed binding (`changed`) can be `ineligible`, fail a resume

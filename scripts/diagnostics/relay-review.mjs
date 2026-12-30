@@ -205,6 +205,14 @@ const drainPhases = [
   "control_upload",
   "legacy",
 ];
+const fileProbes = [
+  "probe_file", "probe_file_dm", "probe_file_dm_prior", "probe_file_chunks",
+  "probe_file_group",
+];
+const clearCauses = [
+  "file_clear_store", "file_clear_epoch", "file_clear_first_seen",
+  "file_clear_upper", "file_clear_revision", "file_clear_reset", "file_clear_cursor",
+];
 const counters = [
   ...drainPhases.flatMap((phase) => [
     `drain_stall_${phase}`,
@@ -288,11 +296,7 @@ const counters = [
   "probe_account_budgeted",
   "probe_replay",
   "probe_profile",
-  "probe_file",
-  "probe_file_dm",
-  "probe_file_dm_prior",
-  "probe_file_chunks",
-  "probe_file_group",
+  ...fileProbes,
   "misses",
   "miss_account",
   "miss_control",
@@ -318,13 +322,7 @@ const counters = [
   "profile_direct_kept",
   "frames_probe",
   "file_history_cleared",
-  "file_clear_store",
-  "file_clear_epoch",
-  "file_clear_first_seen",
-  "file_clear_upper",
-  "file_clear_revision",
-  "file_clear_reset",
-  "file_clear_cursor",
+  ...clearCauses,
   "file_clear_kept",
   "consent_hit",
   "consent_absent",
@@ -354,7 +352,100 @@ function windowTotals() {
   };
 }
 
-function compareConsent(groups, f, details, costs) {
+// Mirror work_summary::OWNER_NAMES. The site ranking can overflow, but the
+// exclusive owner counts must still sum to the total. Never export input keys.
+const owners = [
+  "other", "inbound", "mailbox", "delivery", "recovery", "custody", "control",
+  "target", "sweep", "retry", "maintenance", "account", "profile",
+  "file_receive", "group_file", "expiry",
+];
+
+function ownerTotals() {
+  return {
+    windows: 0, workMs: 0, guards: 0,
+    byOwner: Object.fromEntries(owners.map((key) => [key, 0])),
+  };
+}
+
+function fileTotals() {
+  return {
+    windows: 0, workMs: 0, priorWindows: 0, dmProbes: 0,
+    priorProbes: 0, epochClears: 0, deliveryGuards: 0,
+  };
+}
+
+function guardCounts(summary) {
+  const calls = new Map();
+  let sum = 0;
+  // Consume whole brackets, including site detail that can resemble a field.
+  for (const [, name, body] of summary.matchAll(/(?:^| )(\w+)=(?:\[([^\[\]]*)\](?= |$))?/g)) {
+    if (name !== "sql" && !name.startsWith("db_")) continue;
+    const count = Number(body?.match(/^calls=(\d+)(?: |$)/)?.[1]);
+    if (!Number.isSafeInteger(count) || calls.has(name) || body.includes(" calls=")) return;
+    if (name !== "sql") {
+      if (!owners.includes(name.slice(3))) return;
+      sum += count;
+    }
+    calls.set(name, count);
+  }
+  if (sum === calls.get("sql")) return calls;
+}
+
+function compareWork(result, f, details, calls) {
+  const owner = result.ownerWindows;
+  const file = result.fileDispatchWindows;
+  const loss = f.skipped_windows || f.dropped;
+  // A malformed or duplicated sparse value cannot establish absence.
+  const seen = new Set();
+  const invalid = new Set();
+  for (const [, key] of details.matchAll(/(?:^| )(\w+)=/g)) {
+    if (seen.has(key) || !Number.isSafeInteger(f[key])) invalid.add(key);
+    seen.add(key);
+  }
+  const incomplete = !calls || !f.window_ms || invalid.has("window_ms") ||
+    invalid.has("dropped") || invalid.has("skipped_windows");
+  const dm = f.probe_file_dm ?? 0;
+  const prior = f.probe_file_dm_prior ?? 0;
+  const probes = dm + (f.probe_file_chunks ?? 0) + (f.probe_file_group ?? 0);
+  const badProbes = fileProbes.some((key) => invalid.has(key)) ||
+    prior > dm || probes !== (f.probe_file ?? 0);
+  compareConsent(result.consentWindows, f, invalid, incomplete || badProbes ? undefined : calls);
+  if (loss) owner.loss++;
+  else if (incomplete || badProbes || !seen.has("ipc") || invalid.has("ipc")) {
+    owner.incomplete++;
+  } else {
+    const group = f.ipc
+      ? (probes ? owner.both : owner.ipcOnly)
+      : (probes ? owner.fileProbeOnly : owner.noIpcOrFileProbe);
+    group.windows++;
+    group.workMs += f.window_ms;
+    group.guards += calls.get("sql");
+    for (const key of owners) group.byOwner[key] += calls.get("db_" + key) ?? 0;
+  }
+
+  // Earlier DM probes and retained cursors are subsets. Neither belongs in
+  // the sum of its parent's disjoint categories. Compare windows, never IDs.
+  const clears = f.file_history_cleared ?? 0;
+  if (incomplete || badProbes || invalid.has("file_history_cleared") ||
+      invalid.has("file_clear_kept") || clearCauses.some((key) => invalid.has(key)) ||
+      clearCauses.reduce((sum, key) => sum + (f[key] ?? 0), 0) !== clears ||
+      (f.file_clear_kept ?? 0) > clears) {
+    file.incomplete++;
+    return;
+  }
+  const group = f.file_clear_epoch
+    ? (loss ? file.lossWithEpoch : file.withEpoch)
+    : (loss ? file.lossWithoutEpoch : file.withoutEpoch);
+  group.windows++;
+  group.workMs += f.window_ms;
+  if (prior) group.priorWindows++;
+  group.dmProbes += dm;
+  group.priorProbes += prior;
+  group.epochClears += f.file_clear_epoch ?? 0;
+  group.deliveryGuards += calls.get("db_delivery") ?? 0;
+}
+
+function compareConsent(groups, f, invalid, calls) {
   if (f.skipped_windows || f.dropped) {
     groups.loss++;
     return;
@@ -363,30 +454,12 @@ function compareConsent(groups, f, details, costs) {
     groups.activity++;
     return;
   }
-  // A sparse counter can be absent. A present but invalid value is not zero.
-  const sparse = ["probe_file", "consent_floor_changed", "drain_watch_changed"];
   if (
-    !["ipc", "cpu_ms", "window_ms", "history_checks"].every((k) => Number.isSafeInteger(f[k])) ||
-    !f.host_window_ms || !f.window_ms ||
-    sparse.some((k) => details.includes(" " + k + "=") && !Number.isSafeInteger(f[k]))
+    !calls || !f.host_window_ms ||
+    !["ipc", "cpu_ms", "history_checks"].every((k) => Number.isSafeInteger(f[k])) ||
+    ["ipc", "cpu_ms", "host_window_ms", "history_checks", "consent_floor_changed",
+      "drain_watch_changed"].some((k) => invalid.has(k))
   ) {
-    groups.incomplete++;
-    return;
-  }
-  // Site rankings are truncated. Only compare the complete owner breakdown
-  // against the aggregate guard count. No owner strings enter the export.
-  let sum = 0;
-  const calls = new Map();
-  for (const [, name, body] of costs) {
-    const count = Number(body.match(/^calls=(\d+)(?: |$)/)?.[1]);
-    if (!Number.isSafeInteger(count) || calls.has(name)) {
-      groups.incomplete++;
-      return;
-    }
-    calls.set(name, count);
-    if (name !== "sql") sum += count;
-  }
-  if (sum !== calls.get("sql")) {
     groups.incomplete++;
     return;
   }
@@ -397,7 +470,7 @@ function compareConsent(groups, f, details, costs) {
   bucket.hostMs += f.host_window_ms;
   bucket.workMs += f.window_ms;
   bucket.cpuMs += f.cpu_ms;
-  bucket.guards += sum;
+  bucket.guards += calls.get("sql");
   bucket.mailboxGuards += calls.get("db_mailbox") ?? 0;
   bucket.floorChanges += f.consent_floor_changed ?? 0;
   bucket.watchChanges += f.drain_watch_changed ?? 0;
@@ -409,6 +482,14 @@ export function client(lines, after = "") {
   const seen = new Set();
   const result = {
     duplicates: 0,
+    ownerWindows: {
+      noIpcOrFileProbe: ownerTotals(), ipcOnly: ownerTotals(),
+      fileProbeOnly: ownerTotals(), both: ownerTotals(), incomplete: 0, loss: 0,
+    },
+    fileDispatchWindows: {
+      withEpoch: fileTotals(), withoutEpoch: fileTotals(),
+      lossWithEpoch: fileTotals(), lossWithoutEpoch: fileTotals(), incomplete: 0,
+    },
     consentWindows: {
       withFloorChange: windowTotals(),
       withoutFloorChange: windowTotals(),
@@ -474,10 +555,7 @@ export function client(lines, after = "") {
     result.first ??= end;
     result.last = end;
     result.windows++;
-    compareConsent(
-      result.consentWindows, f, details,
-      summary.matchAll(/(?:^| )(sql|db_[a-z_]+)=\[([^\[\]]*)\](?= |$)/g),
-    );
+    compareWork(result, f, details, guardCounts(summary));
     if (!Number.isSafeInteger(f.cpu_ms)) result.missingCpu++;
     if (!Number.isSafeInteger(f.disk_write_bytes)) result.missingDisk++;
     for (const k of counters) if (Number.isSafeInteger(f[k])) totals[k] += f[k];

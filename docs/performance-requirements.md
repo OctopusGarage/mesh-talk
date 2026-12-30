@@ -986,6 +986,12 @@ and independent resource and stall counts in
 `mailbox_transport_total_shares_the_phase_window_and_excludes_stalls`.
 Use the [relay review tests](../scripts/diagnostics/relay-review.test.mjs)
 to check mixed desktop versions and repeated log volumes.
+Keep the offline owner and file comparisons bounded to fixed counters per
+group. Reconcile the emitted owner names and guard totals, separate IPC
+and file probes, and keep lossy samples out of baseline rates. Exercise
+duplicate fields, truncated owner totals, overlapping predecessor probes
+and retained cursors in the same reader tests. Analysis must add zero
+database, network or timer work to a running participant or relay.
 For slow database operations, compare only fields in the same
 [`slow_hold` sample](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Retain at most one per existing window without additional timers or queries.

@@ -5881,6 +5881,10 @@ When extending sparse host work counters, check the [relay review reader](../scr
 against the emitting labels. Exercise a mixed success and failure window in
 [its tests](../scripts/diagnostics/relay-review.test.mjs) so an omitted phase cannot
 silently look like zero observations. Keep arbitrary log fields out of exports.
+Reconcile exclusive owner counts against the aggregate before using a
+window for attribution. Check the emitter's labels in the reader tests.
+Exclude contradictory or duplicated counters from baseline rates and
+keep lossy observations visible separately.
 When introducing a subset, retain its parent and exercise an older window
 that contains only the parent. Distinguish frame admission from a sent
 reply, including absence of a requested bitmap and a bitmap with no hits.

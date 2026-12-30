@@ -1531,6 +1531,9 @@ failure before the next visit and never reaches longer delays.
 
 Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 and CPU stacks to distinguish repeated computation from disk activity.
+Compare initiating tasks and file history invalidations offline from the
+existing exclusive owner and probe counters. Keep partial observations
+separate, since loss can coincide with the heaviest bursts.
 Both directions of authorized range sync share the same page builder.
 Coalesce shared branches within that transaction only. Preserve the SDK
 digest and selection lifetime across every page boundary.

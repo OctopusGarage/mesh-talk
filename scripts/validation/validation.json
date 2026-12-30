@@ -184,7 +184,7 @@
       ],
       "node": ["scripts/diagnostics/relay-review.test.mjs"],
       "escalation": [
-        "Check the report against retained service and desktop volumes. Verify listener ownership and crash coverage separately. Keep unresolved episodes across process boundaries."
+        "Check the report against retained service and desktop volumes. Reconcile database owners and compare predecessor probes by epoch change, keeping observation loss separate. Verify listener ownership and crash coverage separately. Keep unresolved episodes across process boundaries."
       ]
     },
     {
