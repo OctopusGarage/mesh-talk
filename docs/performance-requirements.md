@@ -1753,12 +1753,25 @@ same run on a fresh scoped bridge measured 21 writes including the initial
 device index entry. Production billing, fan-out and reconnect traffic need
 separate observation.
 
-On an authenticated socket, reserve at most four attempts per device in
-one durable update. All transports spend from that allowance. Retain at
-most three unused attempts per device in the current writer and discard
-them when its window or authority ends. The socket reservation regression
-measures five logical updates for twenty consumed challenges and checks
-that eviction cannot restore spent capacity.
+Reserve up to four attempts on an authenticated socket. After a verified
+inventory proof in the same device window, an inventory request can reserve
+up to eight. All transports spend from the same 60-attempt allowance.
+Discard up to seven unused attempts on writer eviction or invalidation.
+The socket reservation tests measure five logical updates for twenty
+ordinary socket challenges, three for twenty verified inventory challenges
+and eight for sixty. Reject the sixty-first attempt even across transports.
+With eviction before every inventory challenge, charge singly on resumption.
+Verify 57 successful operations and three forfeited slots in that minute.
+The [quota check](network/post-office-federation.md#check-public-office-usage)
+queries the provider on demand without adding a Worker request or SQL write.
+
+The existing inventory writer owns the HTTPS fallback deadline. During
+a continuous socket outage with immediate inventory failures it admits
+at most four attempts in the first minute and two per minute at steady
+state, absent a new link or discovery signal. Verify the five-second
+first retry, thirty-second cap and reset with
+`unreachable_inventory_backs_off_but_new_connections_start_fresh`.
+Count independent socket reconnects separately.
 
 For the native [mailbox extension](network-design-reference.md#incremental-opaque-mailbox-synchronization),
 an authenticated probe uses one policy transaction. On empty and populated
@@ -1813,7 +1826,13 @@ hint. An initial pull is allowed once per connection. Batch for 150 ms
 and share the existing 1.1-second admission interval. Bound each exchange
 to 32 announcements and 60 KiB per page, 128 pages per turn and two retries
 five seconds apart after failure. A new origin or connection starts new
-work. Keep at most 2,048 device deadlines per connector and 1,024 live
+work. For a newer deadline on the same signed announcement, coalesce until
+the earliest prior deadline has eight seconds left. Re-read the directory
+when due. A new device, a newer changed announcement or a required pull
+flushes the batch. Keep one pending wake and no queued payloads. The
+steady-renewal test exchanges nine batches for sixty one-second changes
+to a fifteen-second lease. Keep at most 2,048 device deadlines and their
+verified 64-byte signatures per connector and 1,024 live
 entries per pinned source at the public office. Reclaim expired entries
 on access without writing a table or arming an idle poll. Verify fan-out
 before a first viewer query and check that imports do not echo. Measure
@@ -1926,8 +1945,11 @@ upgrade alongside a healthy office and verify independent restart cursors.
 
 With a shared upstream writer, keep one urgency bit per admitted mailbox
 and alternate eligible live changes with the ordinary scan. A first snapshot
-uses the ordinary scan. Yield after a paced upload commits its cursor if
-the page has more work. No idle scans or timers are added. Exercise 64
+uses the ordinary scan. Run one presence exchange, import page or export
+slice per ordinary turn. Rotate even on failure, subject to authorization
+and retry deadlines. Alternate pushed reads and directed arrivals when
+both stay ready on one mailbox. Yield after a paced upload commits its
+cursor if the page has more work. No idle scans or timers are added. Exercise 64
 pending mailboxes with a continuously changing last mailbox and a delayed
 retry. This measures scheduling fairness independently of network latency.
 

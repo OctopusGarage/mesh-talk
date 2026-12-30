@@ -13,6 +13,16 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Budget upstream renewals separately from live mail
+
+Routine directory renewals used the same paced proofs as new mail. Coalesce
+deadline-only advances and re-read the live directory before sending. Let
+the writer reconsider pushes between each presence, import or export turn.
+A verified inventory connection can precharge a larger block of attempts,
+accepting bounded loss on eviction. Keep proof scope, revocation and durable
+mail cursors unchanged. See the [relay budgets](performance-requirements.md#headless-post-office-nodes)
+and [account quota check](network/post-office-federation.md#check-public-office-usage).
+
 ## Keep a network cursor independent of a conversation's account owners
 
 Both devices can opt into the same opaque mailbox. Order only eligible

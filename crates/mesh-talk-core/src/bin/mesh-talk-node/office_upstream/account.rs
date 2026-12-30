@@ -5,7 +5,7 @@ use super::{
     DISCOVER, IO_TIMEOUT, MailSocket, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote,
     fixed_hex, invalid, stopped,
 };
-use crate::service_output::live::{Stage, note};
+use crate::service_output::live::{Stage, Upstream, count, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::{
     eventlog::ConversationId,
@@ -46,6 +46,26 @@ const MAX_DENIALS: usize = 256;
 const RECOVER: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(5);
 const COALESCE: Duration = Duration::from_millis(150);
+
+// Socket reconnects have their own backoff. A failed HTTPS inventory must
+// not keep probing a disconnected office faster than healthy fallback work.
+#[derive(Default)]
+struct InventoryBackoff(Duration);
+
+impl InventoryBackoff {
+    fn failed(&mut self, connected: bool) -> Duration {
+        self.0 = if connected || self.0.is_zero() {
+            RETRY
+        } else {
+            (self.0 * 2).min(RECOVER)
+        };
+        self.0
+    }
+
+    fn reset(&mut self) {
+        self.0 = Duration::ZERO;
+    }
+}
 
 type Mailbox = [u8; 32];
 
@@ -95,7 +115,55 @@ impl Work {
     }
 }
 
+// One non-preemptible custody operation per turn. Return to the owner
+// between presence, import and export so a new arrival or denial is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Turn {
+    #[default]
+    Presence,
+    Import,
+    Export,
+    Directed,
+}
+
+#[derive(Default)]
+struct Turns {
+    scan: Turn,
+    prefer_read: bool,
+}
+
+impl Turns {
+    fn select(&mut self, work: &Work, live: bool, pushed: bool, expedited: bool) -> Turn {
+        if expedited && (live || pushed) {
+            // Two directions of one busy conversation share the fast path.
+            if pushed && (!live || self.prefer_read) {
+                self.prefer_read = false;
+                return Turn::Import;
+            }
+            self.prefer_read = true;
+            return Turn::Directed;
+        }
+        // Rotate the ordinary work even on error. A long import or repeated
+        // presence hints must not prevent an export from making progress.
+        for _ in 0..3 {
+            let candidate = self.scan;
+            let (next, pending) = match candidate {
+                Turn::Presence => (Turn::Import, work.presence),
+                Turn::Import => (Turn::Export, work.inbound),
+                Turn::Export => (Turn::Presence, work.outbound),
+                Turn::Directed => unreachable!("live mail has its own queue"),
+            };
+            self.scan = next;
+            if pending {
+                return candidate;
+            }
+        }
+        Turn::Directed
+    }
+}
+
 struct Route {
+    turns: Turns,
     pending: Work,
     live: std::collections::VecDeque<Arrival>,
     transfer: Option<Arc<OfficeUpstream>>,
@@ -131,6 +199,7 @@ impl Route {
 
     fn disarm(&mut self) {
         self.armed = false;
+        self.turns = Turns::default();
         self.pending = Work::default();
         self.live.clear();
         self.retry_head = false;
@@ -373,6 +442,7 @@ impl AccountUpstream {
                 wake.changed.notify_one();
                 return;
             }
+            count(Upstream::Retry);
             let jitter = Duration::from_millis(u64::from(OsRng.next_u32() % 250));
             tokio::select! {
                 _ = stopped(&mut stop) => return,
@@ -561,6 +631,7 @@ impl AccountUpstream {
         routes.retain(|id, _| distinct.contains(id));
         for id in ids {
             let route = routes.entry(id).or_insert_with(|| Route {
+                turns: Turns::default(),
                 pending: Work::all(self.publish),
                 live: Default::default(),
                 transfer: None,
@@ -648,56 +719,61 @@ impl AccountUpstream {
             .transfer
             .as_ref()
             .expect("discovered transfer initialized");
-        if expedited
-            && route.armed
-            && let Some(&arrival) = route.live.front()
-        {
-            // A committed arrival may overtake old pages. Keep ordinary work
-            // pending even on failure or cancellation.
-            route.pending.outbound = true;
-            let started = Instant::now();
-            let result = transfer.export_arrival(arrival, stop).await;
-            if result.is_err() {
-                note(Stage::ExportFailed, started.elapsed());
-            }
-            route.finish_live(&result);
-            return result;
-        }
         if self.remote.transit {
             route.pending.presence = false;
         }
-        if route.pending.presence {
-            if transfer.check_mail_authority().is_err() {
-                route.disarm();
-                return Ok(());
-            }
-            let was_armed = route.armed;
-            route.armed = transfer.refresh_presence(stop).await?;
-            route.pending.presence = false;
-            if route.armed && !was_armed {
-                route.pending.inbound = true;
-                route.pending.outbound = self.publish;
-            }
+        if *stop.borrow() || !route.pending() {
+            return Ok(());
         }
-        if !route.armed || *stop.borrow() {
+        if transfer.check_mail_authority().is_err() {
             route.disarm();
             return Ok(());
         }
-        let mut inbound_failure = None;
-        if route.pending.inbound {
-            match transfer.import_page(stop, &mut None).await {
-                Ok(more) => {
-                    route.pending.inbound = more;
-                    route.pushed = false;
+        let turn = if route.armed {
+            route.turns.select(
+                &route.pending,
+                !route.live.is_empty(),
+                route.pushed,
+                expedited,
+            )
+        } else {
+            // A phone cannot move any mail until the activation gate opens.
+            Turn::Presence
+        };
+        match turn {
+            Turn::Directed => {
+                let Some(&arrival) = route.live.front() else {
+                    return Ok(());
+                };
+                route.pending.outbound = true;
+                let started = Instant::now();
+                let result = transfer.export_arrival(arrival, stop).await;
+                if result.is_err() {
+                    note(Stage::ExportFailed, started.elapsed());
                 }
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
-                Err(error) => inbound_failure = Some(error),
+                route.finish_live(&result);
+                result?;
+            }
+            Turn::Presence => {
+                let was_armed = route.armed;
+                route.armed = transfer.refresh_presence(stop).await?;
+                route.pending.presence = false;
+                if !route.armed {
+                    route.disarm();
+                } else if !was_armed {
+                    route.pending.inbound = true;
+                    route.pending.outbound = self.publish;
+                }
+            }
+            Turn::Import => {
+                route.pending.inbound = transfer.import_page(stop, &mut None).await?;
+                route.pushed = false;
+            }
+            Turn::Export => {
+                route.pending.outbound = transfer.export_page(stop, &mut None).await?;
             }
         }
-        if route.pending.outbound && !*stop.borrow() {
-            route.pending.outbound = transfer.export_page(stop, &mut None).await?;
-        }
-        inbound_failure.map_or(Ok(()), Err)
+        Ok(())
     }
 
     async fn write(&self, wake: &Wake, stop: &mut watch::Receiver<bool>) {
@@ -710,6 +786,7 @@ impl AccountUpstream {
         let mut reconcile = true;
         let mut refresh = true;
         let mut refresh_at = Instant::now();
+        let mut backoff = InventoryBackoff::default();
         let mut observe = false;
         let mut observe_at = Instant::now();
         while !*stop.borrow() && self.check_account().is_ok() {
@@ -735,6 +812,9 @@ impl AccountUpstream {
                 }
             }
             if hints.discover || hints.reconcile {
+                // A new connection or signed inventory wake preempts any
+                // old fallback deadline. Never delay a newly viable route.
+                backoff.reset();
                 refresh = true;
                 refresh_at = now;
                 reconcile |= hints.reconcile || self.remote.transit;
@@ -758,6 +838,7 @@ impl AccountUpstream {
                     .await
                 {
                     Ok(()) => {
+                        backoff.reset();
                         reconcile = false;
                         refresh = !hints.connected;
                         refresh_at = Instant::now() + RECOVER;
@@ -766,8 +847,9 @@ impl AccountUpstream {
                     }
                     Err(error) if error.kind() == io::ErrorKind::PermissionDenied => break,
                     Err(_) => {
+                        count(Upstream::Retry);
                         reconcile = true;
-                        refresh_at = Instant::now() + RETRY;
+                        refresh_at = Instant::now() + backoff.failed(hints.connected);
                     }
                 }
                 continue;
@@ -791,6 +873,7 @@ impl AccountUpstream {
                         reconcile = true;
                         refresh_at = Instant::now() + RETRY;
                     }
+                    count(Upstream::Retry);
                     route.retry = Instant::now() + RETRY;
                     if reconcile && let Some(outlet) = &wake.outlet {
                         outlet.clear();
@@ -916,6 +999,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pushed_read_and_live_upload_interrupt_but_never_erase_the_repair_turn() {
+        let mut turns = Turns::default();
+        let work = Work::all(true);
+        let mut expected = Turn::Directed;
+        for _ in 0..64 {
+            for scan in [Turn::Presence, Turn::Import, Turn::Export] {
+                assert_eq!(turns.select(&work, true, true, false), scan);
+                assert_eq!(turns.select(&work, true, true, true), expected);
+                expected = if expected == Turn::Directed {
+                    Turn::Import
+                } else {
+                    Turn::Directed
+                };
+            }
+        }
+        assert_eq!(turns.select(&work, false, true, true), Turn::Import);
+        assert_eq!(turns.select(&work, true, true, true), Turn::Directed);
+        assert_eq!(turns.select(&work, true, true, true), Turn::Import);
+        assert_eq!(
+            turns.select(&Work::default(), true, false, false),
+            Turn::Directed
+        );
+        let only_export = Work {
+            outbound: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            turns.select(&only_export, false, false, false),
+            Turn::Export
+        );
+    }
+
+    #[test]
     fn new_mail_preempts_history_without_moving_the_fair_cursor_or_bypassing_retry() {
         let mut routes = BTreeMap::new();
         let now = Instant::now();
@@ -923,6 +1039,7 @@ mod tests {
             routes.insert(
                 [n; 32],
                 Route {
+                    turns: Turns::default(),
                     pending: Work::all(true),
                     live: Default::default(),
                     transfer: None,
@@ -976,6 +1093,7 @@ mod tests {
             routes.insert(
                 [n; 32],
                 Route {
+                    turns: Turns::default(),
                     pending: Work {
                         outbound: true,
                         ..Default::default()
@@ -1116,6 +1234,7 @@ mod tests {
                 (
                     id,
                     Route {
+                        turns: Turns::default(),
                         pending: Work::all(true),
                         live: Default::default(),
                         transfer: None,
@@ -1149,6 +1268,20 @@ mod tests {
             registry.reconcile_inventory_exports(&active).unwrap(),
             restored
         );
+    }
+
+    #[test]
+    fn unreachable_inventory_backs_off_but_new_connections_start_fresh() {
+        let mut backoff = InventoryBackoff::default();
+        for expected in [5, 10, 20, 30, 30, 30] {
+            assert_eq!(backoff.failed(false), Duration::from_secs(expected));
+        }
+        backoff.reset();
+        assert_eq!(backoff.failed(false), RETRY);
+        assert_eq!(backoff.failed(false), RETRY * 2);
+        for _ in 0..8 {
+            assert_eq!(backoff.failed(true), RETRY);
+        }
     }
 
     #[test]

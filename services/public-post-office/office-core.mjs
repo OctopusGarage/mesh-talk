@@ -31,8 +31,14 @@ const response = (body, status = 200, headers = {}) =>
 // Do not confuse a rejected account, a full mailbox, or a programming error
 // with that condition. Only expose a bounded retry hint to admitted callers.
 function storageExhausted(error) {
-  return typeof error?.message === "string" &&
-    error.message.includes("Exceeded allowed rows read or written in Durable Objects free tier");
+  // A cold object may fail before handle() runs. An RPC or initialization
+  // error can wrap the provider's separate read or write limit message.
+  for (let depth = 0; error && depth < 3; depth++, error = error.cause) {
+    if (typeof error.message === "string" &&
+        /Exceeded allowed rows (?:read(?: or written)?|written) in Durable Objects free tier\b/.test(error.message))
+      return true;
+  }
+  return false;
 }
 function unavailable(cors = {}) {
   const day = 86_400_000;
@@ -1050,7 +1056,8 @@ export function accountClass(Base, checks) {
       let registration, observation;
       if (action === "challenge") {
         const writer = this.writer(b);
-        const nonce = this.challenges.issue(b, now, socket === "inventory" || socket === "mail");
+        const nonce = this.challenges.issue(b, now,
+          socket === "inventory" || socket === "mail" ? socket : false);
         if (!nonce) return [429, {}];
         return [
           200,

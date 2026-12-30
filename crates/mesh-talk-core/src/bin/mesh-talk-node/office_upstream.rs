@@ -6,7 +6,7 @@ mod socket;
 
 use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
-use crate::service_output::live::{Stage, note};
+use crate::service_output::live::{Stage, Upstream, count, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::postoffice::mailbox_http::{
     IO_TIMEOUT, MailPage, MailboxHttp, Socket, fixed_hex, reply_status,
@@ -308,7 +308,9 @@ impl Remote {
             sleep_until(*next).await;
             *next = Instant::now() + Duration::from_millis(1100);
         }
-        self.http
+        count(Upstream::Proof);
+        let result = self
+            .http
             .bridge_session_proof(
                 &self.device,
                 &self.account,
@@ -317,7 +319,16 @@ impl Remote {
                 payload,
                 async |body| self.account_socket.negotiated("challenge", &body).await,
             )
-            .await
+            .await;
+        if result.is_ok() {
+            match action {
+                "read" => count(Upstream::Read),
+                "deposit" => count(Upstream::Deposit),
+                "presence-bridge" => count(Upstream::Presence),
+                _ => {}
+            }
+        }
+        result
     }
 
     async fn subscribe(
@@ -372,6 +383,7 @@ impl Remote {
                 // The peer may have committed the original envelope. Retry its
                 // exact ID over HTTPS with a fresh proof.
                 authorize()?;
+                count(Upstream::Retry);
                 body = self.proof(mailbox, action, payload).await?;
                 body.as_object_mut()
                     .unwrap()
@@ -844,7 +856,7 @@ impl OfficeUpstream {
                     match self.export_page(stop, &mut socket).await {
                         Ok(more) => export_pending = more,
                         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
-                        Err(_) => export_retry = Instant::now() + Duration::from_secs(5),
+                        Err(_) => {count(Upstream::Retry); export_retry = Instant::now() + Duration::from_secs(5);},
                     }
                 }
             }
@@ -861,7 +873,7 @@ impl OfficeUpstream {
                     stopped(&mut stop).await;
                     return;
                 }
-                Err(_) => {}
+                Err(_) => count(Upstream::Retry),
             }
             tokio::select! {
                 _ = stopped(&mut stop) => return,

@@ -1150,6 +1150,32 @@ subscription. Notifications use the remaining proofs in wire order. HTTPS
 remains usable without a socket. The native office connector below owns
 its own checkpoints and bridge permissions.
 
+### Check public office usage
+
+Run `node scripts/diagnostics/public-office-usage.mjs` with
+`CLOUDFLARE_ACCOUNT_ID` and an analytics-readable `CLOUDFLARE_API_TOKEN`
+in the private process environment. This makes one read-only GraphQL request.
+The report covers all Workers and Durable Objects on the provider account.
+Keep credentials out of arguments and reports. No office grant is needed.
+
+Compare completed UTC minutes with the [Workers Free limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [Durable Objects Free allowances](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+Project only the remainder of the UTC day at the latest hour's rate, using
+at least ten completed minutes. The estimate counts each hibernation event
+as one twentieth of a request. Lifecycle events, other socket modes and
+[sampling](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
+can change the billable total. Use provider billing for actual charges.
+Exit 2 flags actual or projected use of at least 80 percent, recent 429 or
+503 responses, runtime limits or internal failures. Exit 1 means the
+measurement was unavailable. Do not substitute zero for missing analytics.
+
+To distinguish new mail, reads, challenges and presence traffic, compare
+these totals with the [bounded operation samples](../ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+The Worker counts completed handler calls, including internal calls.
+Socket counts and response classes overlap the action counts. Native retries
+are measured at the initiating relay. A second deposit alone cannot identify
+a retry or distinguish a receipt from another encrypted event.
+
 ### Connect a native office to an approved public mailbox
 
 A dedicated LAN office can own public mailbox import in its native process.
@@ -1360,10 +1386,16 @@ sender and the connector reconciles on reconnect. Signed HTTPS requests
 remain available while the socket is unavailable. One request occupies the
 session at a time. On a lost reply, the connector retires the socket and
 retries the original envelope ID over HTTPS with a fresh proof.
-LAN commits wake the existing scoped mailbox watch and schedule one page
-per direction in turn. Phone lease hints schedule presence renewal for that
-mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses HTTPS inventory and catch-up under a
-30-second reconciliation deadline. The connector paces account challenges
+LAN commits wake the existing scoped mailbox watch. Between each presence,
+import or export turn the writer handles new work and rechecks authority.
+Pushed reads and directed arrivals share expedited turns. A separate scan
+cursor guarantees progress for reconciliation. Phone lease hints schedule presence renewal for that
+mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses
+HTTPS inventory and catch-up under a 30-second reconciliation deadline.
+While disconnected, failed inventory waits five, ten, twenty and then at
+most thirty seconds between attempts. A link transition or discovery hint
+wakes the writer immediately. A successful inventory resets the backoff.
+This does not change the per-mailbox retry deadline. The connector paces account challenges
 at least 1.1 seconds apart and parks between work, notices and deadlines.
 
 The public inventory bounds active membership at 256 mailboxes. An absent
@@ -1713,10 +1745,13 @@ the proof. The native process also bounds aggregate state across accounts
 at 256 live proofs and 4,096 rate entries. Expired entries are reclaimed on
 demand without a background sweep. Native counters are process-local while
 Worker counters live in the account object's SQLite store. The JS office
-may charge up to four attempts at once for an authenticated socket. All
-transports share the same remaining device allowance in the active writer.
-Unused reservations are discarded on eviction or invalidation, with at most
-three attempts lost per affected device each time. A reservation grants no
+may charge up to four attempts at once for an authenticated socket, or
+eight on an inventory socket after successful consumption of an inventory
+proof in the same device window. All transports share the same remaining
+device allowance in the active writer. Unused reservations are discarded on
+eviction or invalidation, with at most seven attempts lost per affected
+device each time. If a durable charge exists but the live slot is missing,
+the first resumed inventory request charges just one attempt. A reservation grants no
 operation or reusable nonce. The next minute starts with a fresh allowance.
 The Worker and self-hosted JS service keep outstanding nonces only in
 the active writer.

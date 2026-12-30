@@ -1071,6 +1071,14 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+Bound the work between two opportunities to reconsider queued arrivals.
+An individual request limit still lets a chain of presence, download and
+upload operations monopolize a paced writer. Preserve the ordinary scan
+position independently of urgent work and test both directions with a
+continuously eligible backlog. The account connector regression
+`pushed_read_and_live_upload_interrupt_but_never_erase_the_repair_turn`
+checks this interleaving without relying on wall-clock speed.
+
 When racing transfers, identify what each success proves before cancelling
 the other work. A storage acknowledgement can arrive before the transfer
 most likely to reach the recipient. In the delivery worker,

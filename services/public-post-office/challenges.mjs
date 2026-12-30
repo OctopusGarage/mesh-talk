@@ -28,10 +28,9 @@ export class AccountChallenges {
       this.#reserved.clear();
       this.#window = window;
     }
-    const remaining = this.#reserved.get(device);
-    if (remaining) {
-      if (remaining === 1) this.#reserved.delete(device);
-      else this.#reserved.set(device, remaining - 1);
+    const slot = this.#reserved.get(device);
+    if (slot?.remaining) {
+      slot.remaining--;
       return true;
     }
     const prior = sql.exec("SELECT window,attempts FROM rate WHERE device=?", device)
@@ -46,18 +45,25 @@ export class AccountChallenges {
     const attempts = checks.challengeAttempt(devices, prior?.window === window ? prior.attempts : 0);
     if (attempts == null) return false;
     let charged = attempts;
-    if (socket) {
-      for (let extra = 0; extra < 3; extra++) {
-        const next = checks.challengeAttempt(devices, charged);
-        if (next == null) break;
-        charged = next;
-      }
+    // A durable charge without a live slot can mean repeated evictions.
+    // Resume one at a time until this writer consumes a valid bridge proof.
+    let block = socket ? 4 : 1;
+    if (socket === "inventory") {
+      if (slot?.verified) block = 8;
+      else if (!slot && prior?.window === window) block = 1;
+    }
+    for (let extra = 1; extra < block; extra++) {
+      const next = checks.challengeAttempt(devices, charged);
+      if (next == null) break;
+      charged = next;
     }
     sql.exec(
       "INSERT INTO rate(device,window,attempts) VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET attempts=excluded.attempts,window=excluded.window",
       device, window, charged,
     );
-    if (charged > attempts) this.#reserved.set(device, charged - attempts);
+    if (socket) this.#reserved.set(device, {
+      remaining: charged - attempts, verified: slot?.verified ?? false,
+    });
     return true;
   }
 
@@ -72,7 +78,10 @@ export class AccountChallenges {
     const lifetime = this.checks.challengeLifetimeMs(this.#pending.size, scoped);
     if (lifetime == null) return;
     const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
-    this.#pending.set(nonce, { device, mailbox, expires: now + lifetime });
+    this.#pending.set(nonce, {
+      device, mailbox, expires: now + lifetime,
+      inventoryWindow: socket === "inventory" ? this.#window : undefined,
+    });
     if (now < this.#coldUntil) this.#issued.add(device);
     else this.#issued.clear();
     return nonce;
@@ -90,6 +99,8 @@ export class AccountChallenges {
     if (!entry || entry.device !== device || entry.mailbox !== mailbox || entry.expires <= now)
       return 403;
     this.#pending.delete(nonce);
+    const slot = this.#reserved.get(device);
+    if (slot && entry.inventoryWindow === this.#window) slot.verified = true;
     return 200;
   }
 

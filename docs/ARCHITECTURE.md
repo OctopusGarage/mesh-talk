@@ -3826,6 +3826,21 @@ Cursor uploads and expedited uploads have separate labels. Contention can
 drop a sample. These observations identify neither a message nor a user.
 Never subtract unrelated stages to infer an individual route or receipt.
 
+The same local sample admits one `operation=relay_usage` delta per minute
+on activity for the lifetime of the sample. `proofs` counts paced and
+unpaced challenge attempts. `reads`, `deposits` and `presence` count proofs
+obtained for those actions, including discovery under presence. `retries`
+counts scheduled connector recovery and fresh-proof retries, which may be
+cancelled before dispatch. These overlapping counts share the sampler's
+loss and privacy rules. Do not add them as billable operations.
+
+The public Worker emits a fixed `office_usage` object to its runtime console
+on a completed call at least five minutes after writer creation or the last
+sample. It includes elapsed seconds and aggregate operation, socket, 429
+and 503 counts. It contains no request fields, principal, route, raw action,
+error text or URL. The counters die on eviction. No log sink, durable row
+or wake is required. See the [public usage check](network/post-office-federation.md#check-public-office-usage).
+
 A recovery reports the last failure class. Use the first retained transition
 for the initial class and count the cumulative failures once per episode.
 Episode numbers correlate records without a peer

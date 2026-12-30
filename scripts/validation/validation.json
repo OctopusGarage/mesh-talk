@@ -173,6 +173,17 @@
       ]
     },
     {
+      "id": "public-office-usage",
+      "paths": [
+        "scripts/diagnostics/public-office-usage.mjs",
+        "scripts/diagnostics/public-office-usage.test.mjs"
+      ],
+      "node": ["scripts/diagnostics/public-office-usage.test.mjs"],
+      "escalation": [
+        "Use the read-only account analytics check on a populated UTC window. Keep billed usage distinct from sampled estimates and relay-side action counts."
+      ]
+    },
+    {
       "id": "relay-log-review",
       "paths": [
         "crates/mesh-talk-core/src/bin/mesh-talk-node/relay_runtime.rs",

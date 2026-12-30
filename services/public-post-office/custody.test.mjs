@@ -22,6 +22,7 @@ import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
+import { OfficeUsage } from "./usage.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
@@ -278,6 +279,15 @@ test("storage exhaustion pauses one pinned office and the phone reads its approv
   assert.equal(exhausted.headers.get("Retry-After"), "10");
   assert.equal(exhausted.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await exhausted.json(), {});
+  for (const operation of ["read", "written"]) {
+    failure = Error("Actor initialization failed", {
+      cause: Error("Exceeded allowed rows " + operation + " in Durable Objects free tier."),
+    });
+    const cold = await fetchOffice(path, probe);
+    assert.equal(cold.status, 503);
+    assert.equal(cold.headers.get("Mesh-Talk-Unavailable"), "storage-quota");
+    assert.equal(cold.headers.get("Retry-After"), "10");
+  }
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push(url.origin + url.pathname);
     return fetchOffice(url, init);
@@ -298,6 +308,8 @@ test("storage exhaustion pauses one pinned office and the phone reads its approv
   assert.deepEqual(await read(primary), { items: [], more: false });
   failure = Error("unrelated failure");
   await assert.rejects(fetchOffice(path, probe), /unrelated failure/);
+  failure = Error("Exceeded allowed rows written in mailbox");
+  await assert.rejects(fetchOffice(path, probe), /in mailbox/);
 });
 
 test("capacity rejections cost attempts and stale rate slots are reclaimed on demand", async (t) => {
@@ -369,6 +381,73 @@ test("socket challenge reservations bound durable writes and never refund attemp
     assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
   writer.invalidate();
   assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
+});
+
+test("only a verified inventory stream grows its reservation within one shared rate window", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const { sql } = storage;
+  sql.exec("CREATE TABLE challenge(nonce TEXT); CREATE TABLE rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER);");
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const changes = () => sql.exec("SELECT total_changes() AS n").one().n;
+  const charged = () => sql.exec("SELECT attempts FROM rate").one().attempts;
+  let writer = new AccountChallenges(sql, checks);
+  let now = 1_800_000_000_000;
+  function take(channel = "inventory") {
+    const nonce = writer.issue(scope, now, channel);
+    assert.ok(nonce);
+    assert.equal(writer.consume({ ...scope, nonce }, now), 200);
+    assert.equal(writer.consume({ ...scope, nonce }, now), 403);
+  }
+  const start = changes();
+  for (let i = 0; i < 20; i++) take();
+  assert.equal(changes() - start, 3);
+  for (let i = 20; i < 60; i++) take();
+  assert.equal(changes() - start, 8);
+  for (const channel of [false, "mail", "inventory"])
+    assert.equal(writer.issue(scope, now, channel), undefined);
+  now += checks.challengeWindowMs;
+  take();
+  assert.equal(charged(), 4);
+  for (let i = 0; i < 3; i++) take(false);
+  take();
+  assert.equal(charged(), 12);
+  writer = new AccountChallenges(sql, checks);
+  take();
+  assert.equal(charged(), 13, "eviction loses unused capacity and proof history");
+  writer.invalidate();
+  take();
+  assert.equal(charged(), 14);
+  take();
+  assert.equal(charged(), 22, "a fresh consumed inventory proof restores batching");
+  now += checks.challengeWindowMs;
+  for (let i = 0; i < 5; i++) assert.ok(writer.issue(scope, now, "inventory"));
+  assert.equal(charged(), 8, "unconsumed challenges cannot enlarge a reservation");
+  now += checks.challengeWindowMs;
+  // In the worst cold-writer case only the first block wastes three slots.
+  for (let i = 0; i < 57; i++) {
+    writer = new AccountChallenges(sql, checks);
+    take();
+  }
+  assert.equal(charged(), 60);
+  assert.equal(writer.issue(scope, now, "inventory"), undefined);
+  assert.equal(writer.issue(scope, now), undefined);
+});
+
+test("office activity uses fixed counters and emits only on a completed operation", () => {
+  const usage = new OfficeUsage(0);
+  for (const action of ["challenge", "presence-bridge", "read", "deposit", "private-input"])
+    assert.equal(usage.record(action, "inventory", 200, 299999), undefined);
+  assert.deepEqual(usage.record("directory", null, 429, 300000), {
+    operation: "office_usage", seconds: 300, challenges: 1, reads: 1, deposits: 1,
+    presence: 2, other: 1, socket: 5, limited: 1, unavailable: 0,
+  });
+  assert.equal(usage.record("read", "mail", 503, 300010), undefined);
+  const next = usage.record("challenge", null, 200, 999000);
+  assert.equal(next.unavailable, 1);
+  assert.equal(next.limited, 0);
+  assert.equal(next.deposits, 0);
 });
 
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
