@@ -304,6 +304,15 @@ fn exchange_bounds(
                 emoji: String::new(),
             },
         ),
+        Domain::GroupInventory => (
+            Key::GroupInventory {
+                channel: String::new(),
+                source_device: String::new(),
+            },
+            Key::DeviceHostname {
+                device_id: String::new(),
+            },
+        ),
         Domain::PublicProfile => (
             Key::PublicProfile {
                 account: String::new(),
@@ -972,13 +981,17 @@ impl AccountDocumentStore {
         };
         self.current.range(start..).take_while(|(key, _)| matches!(key, AccountDocumentKey::GroupInventory { channel: id, .. } if id == channel)).take(MAX_REFERENCE_KEYS).map(|(_, meta)| meta.clone()).collect()
     }
-    pub(super) fn inventory_rows(&self) -> Vec<AccountDocumentMeta> {
-        self.current
-            .values()
-            .filter(|m| m.key.domain() == AccountDocumentDomain::GroupInventory)
-            .take(MAX_REFERENCE_KEYS)
-            .cloned()
-            .collect()
+    // Listing and recovery use the same ordered range. Borrow candidates
+    // so a physical local group can be excluded before cloning metadata.
+    pub(super) fn inventory_rows(&self) -> impl Iterator<Item = &AccountDocumentMeta> {
+        self.exchange_rows(
+            AccountDocumentDomain::GroupInventory,
+            None,
+            false,
+            false,
+            false,
+        )
+        .take(MAX_REFERENCE_KEYS)
     }
     pub(super) fn group_control_rows(&self, channel: &str) -> Vec<AccountDocumentMeta> {
         let start = AccountDocumentKey::GroupControl {
@@ -3081,6 +3094,19 @@ mod tests {
                 actor_account: peer.clone(),
                 emoji: "x".into(),
             },
+            Key::ChannelCustody {
+                channel: group.clone(),
+                event: "e".repeat(64),
+                holder: peer.clone(),
+            },
+            Key::GroupInventory {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupInventory {
+                channel: "d".repeat(64),
+                source_device: peer.clone(),
+            },
             Key::DeviceHostname {
                 device_id: peer.clone(),
             },
@@ -3124,6 +3150,7 @@ mod tests {
             Domain::ReadReceipt,
             Domain::CustomizationPack,
             Domain::AvatarOverride,
+            Domain::GroupInventory,
             Domain::PublicProfile,
             Domain::DeviceHostname,
             Domain::GroupControl,
@@ -3138,6 +3165,16 @@ mod tests {
                 assert_eq!(store.list(domain, after, 64), expected);
             }
         }
+        let inventory: Vec<_> = store.inventory_rows().cloned().collect();
+        assert_eq!(inventory.len(), 2);
+        assert_eq!(
+            store
+                .current
+                .range(exchange_bounds(Domain::GroupInventory, None))
+                .count(),
+            2
+        );
+        assert_eq!(inventory, store.list(Domain::GroupInventory, None, 64));
         let first = store.list(Domain::ReadReceipt, None, 1);
         assert_eq!(first[0].key, keys[1]);
         let last = store.list(Domain::ReadReceipt, Some(&first[0].key), 1);
@@ -3232,6 +3269,8 @@ mod tests {
         assert_eq!(range(AccountDocumentDomain::ReadReceipt).count(), 65536);
         assert_eq!(range(AccountDocumentDomain::CustomizationPack).count(), 0);
         assert_eq!(range(AccountDocumentDomain::AvatarOverride).count(), 0);
+        assert_eq!(range(AccountDocumentDomain::GroupInventory).count(), 0);
+        assert_eq!(store.inventory_rows().count(), 0);
         let first = store.list(AccountDocumentDomain::ReadReceipt, None, 1);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].key.domain(), AccountDocumentDomain::ReadReceipt);

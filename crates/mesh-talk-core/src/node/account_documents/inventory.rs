@@ -905,7 +905,7 @@ impl Node {
         &self,
     ) -> BTreeMap<String, GroupInventoryReference> {
         let mut store = self.account_documents.lock().expect("documents mutex");
-        let rows = store.inventory_rows();
+        let rows = store.inventory_rows().cloned().collect();
         references_from_rows(self, &mut store, rows)
     }
 
@@ -923,9 +923,9 @@ impl Node {
             .map(|id| hex::encode(id.as_bytes()))
             .collect();
         let mut store = self.account_documents.lock().expect("documents mutex");
-        let rows = store.inventory_rows().into_iter().filter(|meta| {
+        let rows = store.inventory_rows().filter(|meta| {
             !matches!(&meta.key, AccountDocumentKey::GroupInventory { channel, .. } if excluded.contains(channel))
-        }).collect();
+        }).cloned().collect();
         references_from_rows(self, &mut store, rows)
     }
 

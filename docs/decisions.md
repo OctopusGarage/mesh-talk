@@ -976,7 +976,9 @@ existing commit locks. Discard page observations after the turn.
 ## Bound account document recovery by key order
 
 Use the existing ordered metadata and incomplete-key indexes for draft,
-receipt, customization, avatar and public profile pages. Each occupies one
+receipt, customization, avatar, group inventory and public profile pages.
+Local group maintenance and listing also use the inventory range. Exclude
+local groups before copying metadata. Each of these domains occupies one
 key variant. Its exclusive upper bound is the first key of the following
 variant. Recheck these bounds when changing key order. Directory and group
 control each span disjoint variants and retain scope filtering across gaps.

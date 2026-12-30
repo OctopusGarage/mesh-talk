@@ -1290,7 +1290,7 @@
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {
-            "name": "Physical local groups exclude already-unused inventory rows before body hydration; nonlocal references and direct readers retain current binding and missing/corrupt-body checks.",
+            "name": "Local listing and recovery seek within group inventory keys. Physical local groups exclude inventory rows before copying metadata or hydrating bodies. Nonlocal references and direct readers retain current binding and missing/corrupt-body checks.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {
@@ -2033,6 +2033,8 @@
             "archived_metadata_short_tail_needs_no_empty_query",
             "idle_resource_nonlocal_inventory_listing_reads_and_checks_live_sources",
             "idle_resource_physical_channel_listing_skips_unused_inventory_bodies",
+            "recovery_ranges_preserve_cursors_gaps_and_incomplete_digests",
+            "ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows",
             "temporary_chat_rules_and_terminal_cleanup",
             "node::channel_account_bootstrap::tests::",
             "node::channel_account_maintenance::tests::",

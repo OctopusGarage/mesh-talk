@@ -1485,11 +1485,13 @@ Repeat with a reordered event and verify that it arrives.
 
 Document recovery must bound metadata visits before applying the page limit.
 Seek within the requested variant for drafts, receipts, customization packs,
-avatar overrides and public profiles. The same bounds apply to incomplete
+avatar overrides, group inventory and public profiles. Local inventory
+listing must use the same range and exclude physical groups before
+cloning metadata or loading bodies. The same bounds apply to incomplete
 keys when deciding whether a digest is usable. No extra index or timer is
 needed. In `ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows`,
-an empty pack or avatar range contains zero candidates alongside 4,096 drafts
-and 65,536 receipts. Check page tails, foreign cursors, tombstones and
+an empty pack, avatar or group inventory range contains zero candidates
+alongside 4,096 drafts and 65,536 receipts. Check page tails, foreign cursors, tombstones and
 disjoint domains in `recovery_ranges_preserve_cursors_gaps_and_incomplete_digests`.
 These are in-memory candidate budgets. Measure process I/O separately.
 

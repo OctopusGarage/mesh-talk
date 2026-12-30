@@ -4022,8 +4022,9 @@ immediately and check reuse of unrelated keys that still fit, as in
 `session_progress_keeps_mixed_page_and_does_not_charge_duplicates`.
 
 When a page filters an ordered index, bound the candidate range before
-limiting the result. Count visits for empty domains beside a full unrelated
-domain. Compare cursor results with an independent full filter, including
+limiting the result. Reuse that range for local maintenance and listing.
+Discard excluded rows before copying metadata. Count visits for empty
+domains beside a full unrelated domain. Compare cursor results with an independent full filter, including
 domains split across key variants, as in
 `recovery_ranges_preserve_cursors_gaps_and_incomplete_digests`.
 
