@@ -38,6 +38,28 @@ pub async fn send_dm(
     result
 }
 
+/// A short-lived local upload hint. No media statistics cross IPC.
+#[tauri::command]
+pub async fn report_call_pressure(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    congested: bool,
+    upload_kib: Option<u32>,
+) -> Result<(), CommandError> {
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .with_runtime(|runtime| {
+            let node = runtime.handle();
+            if let (true, Some(rate)) = (congested, upload_kib) {
+                node.set_call_upload_limit(Some(rate));
+            } else {
+                node.report_call_pressure(congested);
+            }
+            Ok(())
+        })
+        .await
+}
+
 /// Site-managed WebRTC endpoints, read on demand for an authenticated call.
 #[tauri::command]
 pub async fn call_ice_servers(

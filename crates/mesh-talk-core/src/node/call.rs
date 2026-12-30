@@ -60,6 +60,17 @@ pub struct ReceivedCallSignal {
 }
 
 impl Node {
+    /// A local quality observation with the conservative default upload target.
+    pub fn report_call_pressure(&self, congested: bool) {
+        self.bulk_upload.report(congested);
+    }
+
+    /// Apply an expiring desktop upload target in KiB/s. No raw media
+    /// statistics or call identifiers leave the media owner.
+    pub fn set_call_upload_limit(&self, kib: Option<u32>) {
+        self.bulk_upload.set_limit(kib);
+    }
+
     /// Resolve an authenticated device to an accepted account in one exact group.
     /// Unpublished or stale checkpoints never grant meeting access.
     pub fn group_voice_member(

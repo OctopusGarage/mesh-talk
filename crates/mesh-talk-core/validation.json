@@ -103,6 +103,47 @@
         "Verify quoted draft restoration, multi-window revision updates under active chat and contact searches, quota failures, corruption before repair, a restart during route selection and automatic outbox recovery after offline restart, a lost reconnect request and an online relaunch without a network event. Check docs/evals/README.md#mobile-pwa-acceptance-inventory for installation, selection, zoom and offline repair. Use PWA_EVAL_DIR for development mobile captures and review docs/evals/mobile-pwa-ai-eval-suite.json. Exercise Back, camera cancellation, denied access, rescan, grant cleanup and route changes. Check local search, clipboard denial, quote cancellation, oversize recovery and quoted delivery between paired profiles. Check forwarder address labels, signed per-node reachability, offline state, navigation and draft retention. Verify a managed root QR at desktop size, digest mismatch rejection, local camera decoding and track release, restored binding on foreground return and reload, no ID input, signed contact list replay and forgery rejection, same-desktop contact rescans with single-use invitations, exact local DER download, post-expiry signed recheck without enrollment, legacy codes, camera link confirmation, OS guidance and retry after an unreachable gateway, rejected identity before enrollment, one-tap send, foreground replies, direct and office routes, and loss of desktop HTTP versus full shutdown.","Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e/pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for authenticated browser/native text, sticker fallback, protected content, malformed bodies and out-of-order replies."]
     },
     {
+      "id": "core-call-upload-pressure",
+      "paths": [
+        "crates/mesh-talk-core/src/transport/bulk.rs",
+        "crates/mesh-talk-core/src/transport/channel.rs",
+        "crates/mesh-talk-core/src/node/call.rs",
+        "crates/mesh-talk-core/src/node/privacy_runtime.rs",
+        "crates/mesh-talk-core/src/node/direct_file/body.rs",
+        "crates/mesh-talk-core/src/node/delivery_file.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/session/linear_file.rs",
+        "crates/mesh-talk-core/src/node/session/range_sync.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "transport::bulk::tests::",
+            "two_nodes_transfer_a_multi_chunk_file_over_loopback_tcp",
+            "live_device_offer_requires_consent_and_completes_both_modes"
+          ]
+        }
+      ],
+      "escalation": [
+        "Run cargo test -p mesh-talk-core --test raw_file_transfer call_pressure_paces_file_push_and_preserves_loopback_bytes for both encrypted and plaintext file pushes.",
+        "Run cargo test --locked -p mesh-talk-core --test raw_file_transfer plain_tcp_and_encrypted_16mib_loopback -- --ignored to verify interruption and resume under changing limits."
+      ],
+      "capability": {
+        "summary": "Coordinate file payload dispatch during sustained outgoing call pressure.",
+        "guide": "docs/performance-requirements.md#call-and-file-upload-contention",
+        "invariants": [
+          {
+            "name": "File producers share one expiring budget. Rate changes reschedule waiters, release wakes them, cancellation incurs no debt and resumed files retain their original bytes.",
+            "reference": "docs/performance-requirements.md#call-and-file-upload-contention"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-direct-file",
       "paths": [
         "crates/mesh-talk-core/src/node/service_router.rs",

@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Protect voice using short-lived sender budgets
+
+WebRTC feedback and distributed audio listener reports describe different
+paths. Keep their observations local and combine only the file upload target
+at the desktop node. This lets concurrent producers respond together while
+leaving call signaling, audio and relay protocols unchanged. See the
+[pressure and recovery rules](performance-requirements.md#call-and-file-upload-contention).
+
 ## Separate draft feedback from merge evidence
 
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps

@@ -921,3 +921,82 @@ it("keeps the old listener out of a new publication with real WebCrypto", async 
   await expect(open(old.aes)).rejects.toThrow();
   expect(new Uint8Array(await open(current.aes))).toEqual(frame);
 });
+
+describe("shared upload pressure in eight-device calls", () => {
+  const hints = () =>
+    f.invoke.mock.calls
+      .filter(([name]) => name === "report_call_pressure")
+      .map(([, args]) => args.uploadKib);
+  it("accepts only current listener generations and releases on removal or close", async () => {
+    const { call, packet } = await room();
+    const listeners = ["a", "b", "c", "d", "e", "f", "g"];
+    call.sync([self, ...listeners]);
+    for (const id of listeners) await call.control(id, want());
+    await tick();
+    const degraded = (
+      id: string,
+      generation = packet(id, "receive")!.generation,
+    ) =>
+      call.control(id, { ...want(), retry: true, degraded: true, generation });
+    await degraded("stranger", 1);
+    await degraded("a", 0);
+    await degraded("a", 1000);
+    expect(hints()).toEqual([]);
+    await degraded("a");
+    await tick(3100);
+    for (const id of listeners) await degraded(id);
+    expect(hints()).toEqual([128, 64]);
+    expect(calls("open")).toHaveLength(1);
+    call.sync([self, "a"]);
+    await tick();
+    expect(hints().pop()).toBeUndefined();
+    await degraded("a");
+    call.close();
+    await tick(20000);
+    expect(hints().slice(-2)).toEqual([128, undefined]);
+  });
+
+  it("uses temporary local congestion only while forwarding a track", async () => {
+    const { call } = await room();
+    call.sync(["a", "b"]);
+    call.setSharing("auto");
+    await tick(5000);
+    await call.control("a", {
+      op: "allocate",
+      host: self,
+      stream: "a.local",
+      devices: ["b"],
+    });
+    status.congested = true;
+    await tick(2500);
+    expect(hints()).toEqual([64]);
+    expect(calls("close").map((c) => c.stream)).toContain("a.local");
+    await tick(10000);
+    expect(hints()).toEqual([64, undefined]);
+    call.close();
+  });
+
+  it("does not renew pressure on replay, and responds to a saturated local capture queue", async () => {
+    const { call, packet } = await room();
+    call.sync([self, "a"]);
+    await call.control("a", want());
+    await tick();
+    const degraded = {
+      ...want(),
+      retry: true as const,
+      degraded: true as const,
+      generation: packet("a", "receive")!.generation,
+    };
+    await call.control("a", degraded);
+    await tick(6000);
+    await call.control("a", degraded);
+    await tick(4100);
+    expect(hints().pop()).toBeUndefined();
+    expect(hints()).toContain(128);
+    for (let i = 0; i < 10; i++) capture(frame);
+    await tick(0);
+    expect(hints().pop()).toEqual(64);
+    await tick(7500);
+    expect(hints().pop()).toBeUndefined();
+  });
+});

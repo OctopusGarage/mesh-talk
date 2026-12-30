@@ -8,6 +8,7 @@
 
 pub mod auth;
 pub mod ble;
+pub(crate) mod bulk;
 pub mod channel;
 pub mod diagnostics;
 pub mod handshake;

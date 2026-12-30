@@ -518,6 +518,13 @@ recipient returns.
 
 ## Native I/O and performance
 
+Desktop file producers share the node's [call upload budget](../performance-requirements.md#call-and-file-upload-contention).
+Apply it to payloads before opening a source view or rechecking the current
+grant. Release the pacing turn before taking an I/O gate. A delayed producer
+must still pass the existing privacy and transfer checks. Native direct sends
+may split a disk block into smaller writes without changing offsets, integrity
+boundaries, acknowledgement or resume semantics.
+
 | Platform | PlainTcp sender | PlainTcp receiver |
 | --- | --- | --- |
 | Linux | `sendfile` from the source snapshot. | `splice` from socket through a pipe into the part file. Payload stays in kernel space on this path. The kernel or filesystem can copy internally. |

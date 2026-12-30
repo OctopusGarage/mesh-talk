@@ -1146,6 +1146,62 @@ plus 1,024 short-lived duplicate markers. The byte budget excludes database
 overhead. Exercise expiry, duplicate collection, quota refusal, restart and
 three-party loopback. Track physical LAN wakeups and battery cost separately.
 
+### Call and file upload contention
+
+Read outbound WebRTC quality only on a connected desktop leg. Reuse the group
+quality read every four seconds, or sample every two seconds for a direct call.
+Allow one read per leg at a time. Require two successive bad intervals with
+fresh remote feedback and at least 20 new outgoing packets. Count 8% reported
+loss or RTT at least 300 ms and 150 ms above that stream's observed minimum.
+Repeated reads of one RTCP report neither count as new evidence nor reset
+the loss sequence. Track each stream separately so faster video reports cannot
+clear audio loss. Forget stale feedback after ten seconds. Release after two
+clear or unavailable intervals, on disconnect or on teardown.
+
+Use 75% of the selected ICE pair's estimated outgoing bitrate. Reserve 128 kbit/s
+for voice, then budget 30% of the estimate for active video, bounded to
+96–600 kbit/s. At 20% loss or 400 ms of additional RTT, cap video at 160 kbit/s
+and files at 96 KiB/s. Limit video to 8 fps through 200 kbit/s and 15 fps above
+it. Preserve stricter settings and restore original sender limits on recovery.
+A rejected video update must leave audio and file pacing operational.
+
+Give files the remainder, bounded to 48–512 KiB/s. Start at 192 KiB/s without
+an estimate, subject to the severe limit. On continued pressure reduce the
+target by a quarter per fresh bad sample. When the ceiling rises by more than
+25%, allow a step up of at most 32 KiB/s. These are best-effort targets.
+
+In eight-device distributed audio, reuse the room health clock. Accept a loss
+retry only from a current listener for its current key and grant generation.
+Count it for 7.5 seconds, at most once per listener per 15 seconds. Use
+128 KiB/s for one affected listener or 64 KiB/s for several. Three saturated
+capture sends in one health interval or fresh local forwarding congestion
+also select 64 KiB/s for five seconds. Drop reports on publication retirement.
+
+Keep raw statistics local. Serialize the lowest active target per owner,
+refresh every three seconds or later under continuing pressure and expire
+the native hint after ten seconds without renewal. No persistent state, idle
+polling or extra relay work. Re-price waiting writes on a rate change.
+Share one node-wide budget across original-author pages, legacy pushes,
+requested signed chunks, file range batches, plaintext ranges and live direct uploads.
+Keep native direct writes at 32 KiB while active. Allow at most one second of
+extra wait per write, even if concurrency pushes throughput above target.
+Queue producers only, before authorization, with no additional payload buffer.
+Control, chat and media bypass this budget. Release wakes sleeping producers.
+The hint approximates a shared uplink and can slow unrelated local transfers.
+
+Run `transport::bulk::tests` with paused time. Replay 20 eight-chunk pages
+on a 4 Mbit/s FIFO with a 50 ms ACK delay, 20 ms audio, chat every 233 ms
+and background sync each second. In both start orders require p95 queue
+delay below 110 ms and at least a fourfold improvement during protection.
+Repeat at 1, 2 and 8 Mbit/s with variable ACK delay and chunk retries. Across
+both start orders the measured worst protected audio/chat p95 was 352/361,
+180/182 and 46/48 ms respectively. This model isolates dispatch bursts.
+Check actual file contents on loopback, including resume after interruption.
+In Chromium inject receiver feedback and verify continued playback, reduced
+video limits and restoration. These checks do not measure real link quality.
+Measure real WebRTC dropouts, retransmissions, hardware load, asymmetric
+routes and relay distribution separately before extending the policy.
+
 ### Distributed group audio
 
 Allocate a worker only for an admitted live track. Use one upstream subscription

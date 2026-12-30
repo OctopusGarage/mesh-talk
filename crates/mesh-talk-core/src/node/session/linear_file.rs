@@ -93,6 +93,7 @@ async fn source<IO: AsyncRead + AsyncWrite + Unpin>(
         })?)
         .await?;
     for _ in 0..count {
+        channel.pace_upload(crate::file::CHUNK_SIZE).await;
         let event = store
             .lock()
             .expect("store lock")

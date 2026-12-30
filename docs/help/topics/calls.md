@@ -45,6 +45,15 @@ on supported versions. **Decline** dismisses the invitation on that device.
 Other devices can still answer. An offline device receives no queued call
 when it signs back in after the call ends. While the caller is still ringing, a newly discovered reachable device on the same account can join the invitation.
 
+## File uploads during a call
+
+During direct calls and group voice meetings with up to eight devices, the
+desktop app can slow file uploads from this device when the connection
+struggles. Files continue to make progress. On supported devices, outgoing
+video may also become less detailed or less smooth to keep voices clear.
+The app lifts these limits when the connection recovers or you hang up.
+Downloads and uploads from other devices can still compete for bandwidth.
+
 ## Direct call history
 
 After an answered call, open the direct conversation to see its direction, voice or video type, and duration. Timing begins when the peer connection connects. An accepted call that fails during setup shows a failure without a duration. If the application exits during a connected call, the saved entry can show an interruption with unknown duration. Each participating device records its own observation. Linked devices that support call history receive it through account history sync when enabled.

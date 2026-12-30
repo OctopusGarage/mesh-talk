@@ -1,3 +1,5 @@
+import { callPressure } from "../callPressure";
+
 export type MediaRoute = "direct" | "turn" | "member";
 
 interface Sample {
@@ -41,23 +43,26 @@ function audioSample(stats: RTCStatsReport, remoteSdp?: string): Sample | null {
   };
 }
 
-// Sample one established offerer's leg. Only one async read can be outstanding.
-// A muted/idle stream or a counter reset cannot trigger a path change.
-export function monitorGroupVoiceQuality(
+// Read once per connected leg. Only the adaptive offerer may trial a route.
+export function monitorCallQuality(
   pc: RTCPeerConnection,
-  trial: (route: MediaRoute) => void,
+  owner: string,
+  trial?: (route: MediaRoute) => void,
+  interval = 4000,
 ) {
+  const pressure = callPressure(owner, pc);
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
   let previous: Sample | null = null,
     bad = 0;
   const sample = async () => {
     try {
-      const current = audioSample(
-        await pc.getStats(),
-        pc.remoteDescription?.sdp,
-      );
+      const stats = await pc.getStats();
       if (stopped) return;
+      pressure.sample(stats);
+      const current = trial
+        ? audioSample(stats, pc.remoteDescription?.sdp)
+        : null;
       if (
         current &&
         previous &&
@@ -73,20 +78,23 @@ export function monitorGroupVoiceQuality(
             : 0;
         if (bad >= 3) {
           bad = 0;
-          trial(current.route);
+          trial?.(current.route);
         }
       } else bad = 0;
       previous = current;
     } catch {
+      if (stopped) return;
+      pressure.sample();
       bad = 0;
       previous = null;
     }
-    if (!stopped) timer = setTimeout(() => void sample(), 4000);
+    if (!stopped) timer = setTimeout(() => void sample(), interval);
   };
-  timer = setTimeout(() => void sample(), 4000);
+  timer = setTimeout(() => void sample(), interval);
   return () => {
     stopped = true;
     clearTimeout(timer);
+    pressure.release();
   };
 }
 

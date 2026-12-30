@@ -1,6 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
+  injectAudioLoss: (fraction: number) => void;
+  videoLimit: () => { bitrate: number; fps: number; upload: number };
   inputLog: () => string[];
   linkedActivity: () => {
     correctBinding: boolean;
@@ -193,8 +195,15 @@ export async function prepareCallMedia(
       let peerRemoved = false;
       let linkedPeer, viewPhase, endReason, videoFailure, prepared, views, viewer, inputSession;
       const callRows = new Map();
+      let upload = 0;
+      let injectedLoss;
+      let reportNumber = 0;
       let captureGeneration = 0;
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (command, args) => {
+        if(command==='report_call_pressure') {
+          upload = args.congested ? args.uploadKib : 0;
+          return;
+        }
         if(command==='watch_linked_display' && args.invalidated) {
           observers.add(++captureGeneration);
           return captureGeneration;
@@ -412,6 +421,32 @@ export async function prepareCallMedia(
             }
           }
           return result;
+        },
+        injectAudioLoss: (fraction) => {
+          if (injectedLoss === undefined) {
+            const pc = connections[0];
+            const read = pc.getStats.bind(pc);
+            // Replace just the network feedback. Capture, RTP packet counters,
+            // sender updates, audio playout and video decoding stay real.
+            pc.getStats = async () => {
+              const stats = new Map(await read());
+              for (const [id, row] of [...stats]) {
+                if (row.type === 'remote-inbound-rtp') stats.delete(id);
+                if (row.type === 'candidate-pair')
+                  stats.set(id, {...row,availableOutgoingBitrate:1000000});
+                if (row.type === 'outbound-rtp' && row.kind === 'audio')
+                  stats.set('feedback',{type:'remote-inbound-rtp',id:'feedback',localId:id,
+                    reportsReceived: ++reportNumber, fractionLost:injectedLoss,roundTripTime:0.1});
+              }
+              return stats;
+            };
+          }
+          injectedLoss = fraction;
+        },
+        videoLimit: () => {
+          const sender = connections[0].getSenders().find(s=>s.track?.kind==='video');
+          const encoding = sender.getParameters().encodings[0];
+          return {bitrate:encoding.maxBitrate ?? 0,fps:encoding.maxFramerate ?? 0,upload};
         },
         playback: () => {
           const stream = useCalls.getState().remoteStream;

@@ -47,7 +47,15 @@ impl Node {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if view.protection == Protection::Plaintext && !view.checksum {
             while remaining != 0 {
-                let len = remaining.min(BLOCK as u64);
+                let limit = if self.bulk_upload.active() {
+                    FRAME
+                } else {
+                    BLOCK
+                };
+                let len = remaining.min(limit as u64);
+                if limit == FRAME {
+                    self.bulk_upload.pace(len as usize).await;
+                }
                 self.check_direct(c, &view.account)?;
                 c.send_file_block(&file, view.size - remaining, len as usize, IDLE, || {
                     auth(&mut || Ok(()))
@@ -90,6 +98,10 @@ impl Node {
             match view.protection {
                 Protection::Encrypted => {
                     for frame in block.chunks(FRAME) {
+                        if self.bulk_upload.active() {
+                            self.bulk_upload.pace(frame.len()).await;
+                            self.check_direct(c, &view.account)?;
+                        }
                         // Authorize after the privacy gate wait, before consuming a nonce.
                         timeout(
                             IDLE,
@@ -103,7 +115,19 @@ impl Node {
                     }
                 }
                 Protection::Plaintext => {
-                    timeout(IDLE, c.direct_file_block(&mut block, true)).await??
+                    let limit = if self.bulk_upload.active() {
+                        FRAME
+                    } else {
+                        BLOCK
+                    };
+                    for part in block.chunks_mut(limit) {
+                        if limit == FRAME {
+                            self.bulk_upload.pace(part.len()).await;
+                            auth(&mut || Ok(()))?;
+                            self.check_direct(c, &view.account)?;
+                        }
+                        timeout(IDLE, c.direct_file_block(part, true)).await??;
+                    }
                 }
             }
             remaining -= block.len() as u64;

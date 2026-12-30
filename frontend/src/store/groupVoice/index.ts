@@ -1,5 +1,5 @@
 import {
-  monitorGroupVoiceQuality,
+  monitorCallQuality,
   measureGroupPath,
   improvedGroupPath,
   selectRouteCandidates,
@@ -908,15 +908,17 @@ async function evaluateTrial(room: Session, device: string, leg: Leg) {
 
 function observeQuality(room: Session, device: string, leg: Leg) {
   if (
-    !leg.adaptive ||
-    !leg.offering ||
     leg.standby ||
     leg.stopQuality ||
     leg.pc.connectionState !== "connected" ||
     typeof leg.pc.getStats !== "function"
   )
     return;
-  leg.stopQuality = monitorGroupVoiceQuality(leg.pc, (current) => {
+  if (!leg.adaptive || !leg.offering) {
+    leg.stopQuality = monitorCallQuality(leg.pc, room.owner);
+    return;
+  }
+  leg.stopQuality = monitorCallQuality(leg.pc, room.owner, (current) => {
     if (
       session !== room ||
       room.legs.get(device) !== leg ||

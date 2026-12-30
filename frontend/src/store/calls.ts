@@ -3,6 +3,7 @@ import { lacksSystemWindowPicker } from "@/lib/platform";
 import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
 import { create } from "zustand";
+import { monitorCallQuality } from "./groupVoice/quality";
 import { calls, privacy } from "@/lib/api";
 import { errorKind, errorMessage } from "@/lib/error";
 import { useAuth } from "@/store/auth";
@@ -164,6 +165,7 @@ interface CallState {
 // Non-reactive engine handles (one call at a time), kept out of store state so they don't
 // trigger re-renders and so we never serialize a live RTCPeerConnection.
 let pc: RTCPeerConnection | null = null;
+let stopQuality: (() => void) | undefined;
 let callPreparation: AbortController | null = null;
 // Each incoming offer owns a distinct binding. Accept transfers that same object
 // to the connection and retained snapshot, so a later ringing offer cannot rebind it.
@@ -359,7 +361,7 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   /** Build a peer connection wired to surface the remote stream + connection state. */
-  function newPc(iceServers: RTCIceServer[]): RTCPeerConnection {
+  function newPc(iceServers: RTCIceServer[], owner: string): RTCPeerConnection {
     const conn = new RTCPeerConnection({ iceServers });
     const callId = get().callId;
     conn.ontrack = (e) => {
@@ -369,7 +371,13 @@ export const useCalls = create<CallState>((set, get) => {
     conn.onconnectionstatechange = () => {
       if (get().callId !== callId || pc !== conn) return;
       const s = conn.connectionState;
+      if (s !== "connected") {
+        stopQuality?.();
+        stopQuality = undefined;
+      }
       if (s === "connected") {
+        if (typeof conn.getStats === "function")
+          stopQuality ??= monitorCallQuality(conn, owner, undefined, 2000);
         history?.connected();
         if (connectTimer) clearTimeout(connectTimer);
         connectTimer = null;
@@ -546,6 +554,8 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   function cleanup() {
+    stopQuality?.();
+    stopQuality = undefined;
     stopOffering();
     pickupDecision?.(false);
     pickupDecision = null;
@@ -729,7 +739,7 @@ export const useCalls = create<CallState>((set, get) => {
         const iceServers = await calls.iceServers(owner);
         if (signal.aborted || get().localStream !== stream) return;
         armConnectTimeout("offer preparation");
-        const conn = newPc(iceServers);
+        const conn = newPc(iceServers, owner);
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
         // Keep the remote camera negotiable when local capture falls back to audio.
@@ -896,7 +906,7 @@ export const useCalls = create<CallState>((set, get) => {
         const iceServers = await calls.iceServers(owner);
         if (signal.aborted || get().localStream !== stream) return;
         armConnectTimeout("answer preparation");
-        const conn = newPc(iceServers);
+        const conn = newPc(iceServers, owner);
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
         const negotiatedBoard = prepareWhiteboard(

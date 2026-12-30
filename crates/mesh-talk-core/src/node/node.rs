@@ -310,6 +310,7 @@ pub struct Node {
     pub(in crate::node) expiry_first_seen: Mutex<HashMap<EventId, std::time::Instant>>,
     pub(in crate::node) received_expiry_schedule:
         Mutex<Option<super::expiry_policy::ReceivedExpirySchedule>>,
+    pub(super) bulk_upload: std::sync::Arc<crate::transport::bulk::BulkUpload>,
     pub(super) direct_files: super::direct_file::Transfers,
     pub(in crate::node) runtime_work: Arc<super::runtime_work::RuntimeWork>,
     #[cfg(test)]
@@ -1425,6 +1426,7 @@ impl Node {
             expiry_clock_start: (std::time::Instant::now(), now_millis()),
             expiry_first_seen: Mutex::new(HashMap::new()),
             received_expiry_schedule: Mutex::new(None),
+            bulk_upload: Default::default(),
             direct_files: Default::default(),
             runtime_work: Arc::new(super::runtime_work::RuntimeWork::default()),
             #[cfg(test)]

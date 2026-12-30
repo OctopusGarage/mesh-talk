@@ -546,6 +546,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::list_peers,
                 crate::chat_commands::send_dm,
                 crate::chat_commands::call_ice_servers,
+                crate::chat_commands::report_call_pressure,
                 crate::chat_commands::send_call_signal,
                 linked_controller::verify_linked_controller,
                 crate::selection_overlay::selection_overlay_set_active,

@@ -1446,6 +1446,7 @@ impl Node {
         generation: u64,
     ) {
         let control = self.privacy.clone();
+        channel.bulk_upload = Some(self.bulk_upload.clone());
         channel.set_host_generation(generation);
         channel.enable_small_request_window();
         channel.set_io_admission(

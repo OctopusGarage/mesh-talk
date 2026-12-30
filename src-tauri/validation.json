@@ -294,6 +294,7 @@
           "filters": [
             "call_ice_config_scopes_",
             "registered_call_ice_config_requires_an_unlocked_session",
+            "registered_call_pressure_requires_the_current_unlocked_owner",
             "registered_privacy_commands_authorize_and_persist_real_runtime",
             "startup_relay_policy_rejects_authority_or_revision_change_during_policy_wait",
             "chat_commands::models::tests::"

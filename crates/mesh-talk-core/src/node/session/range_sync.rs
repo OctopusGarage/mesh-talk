@@ -433,6 +433,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             .send(&[b"MRX1".as_slice(), &length.to_le_bytes()].concat())
             .await?;
         for block in response.chunks(MAX_PLAINTEXT) {
+            channel.pace_upload(block.len()).await;
             store.lock().expect("store lock").validate_view(view)?;
             channel.send(block).await?;
         }

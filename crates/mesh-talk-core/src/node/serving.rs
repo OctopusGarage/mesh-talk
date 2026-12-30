@@ -2706,9 +2706,14 @@ impl Node {
             }
             return;
         }
-        if super::session::request_file_round_paged(&mut channel, &store, fc)
-            .await
-            .is_ok()
+        if super::session::request_file_round_paged(
+            &mut channel,
+            &store,
+            fc,
+            super::session::FileRound::Pull,
+        )
+        .await
+        .is_ok()
         {
             self.recycle_sync_channel(channel);
         }
