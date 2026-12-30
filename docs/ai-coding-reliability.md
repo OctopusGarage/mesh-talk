@@ -4947,6 +4947,13 @@ freshness before using that same selection. A valid retained lease does not prov
 that its answer includes a newly accepted record. Cover both boundaries together:
 the original continuation stays valid, while a fresh custody query sees the append.
 
+For separate live channel arrivals, wait for the receiver's callback and
+match its event ID to stored history before sending the next message. Send
+completion only guarantees local acceptance. Two decryptable messages in
+one [receive preview](ARCHITECTURE.md#storage-replay-and-query-budgets) form
+a catch-up batch. Keep the paired preview and terminal assertions in
+`channel_checkpoint_budget_yield_preserves_live_and_catch_up_provenance`.
+
 When a test asserts that deletion cancels a pending retry, keep the original
 write failure active until deletion commits. Inject the fault at the operation
 being retried so the deletion can still write. Then restore writes and exercise

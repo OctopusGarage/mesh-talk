@@ -7203,26 +7203,27 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         std::future::pending(),
     ));
     let _initial_recovery_guard = AbortStalledFixtureTasks(vec![initial_recovery.abort_handle()]);
-    alice_node
-        .send_channel_message(channel, b"m0")
-        .await
-        .unwrap();
-    alice_node
-        .send_channel_message(channel, b"m1")
-        .await
-        .unwrap();
 
-    // Bob receives both via the sender-key ratchet.
-    let mut texts: Vec<Vec<u8>> = Vec::new();
-    for _ in 0..2 {
-        let got = tokio::time::timeout(std::time::Duration::from_secs(5), b_ch_r.recv())
+    // A send only guarantees local acceptance. Two pending decryptions form a
+    // catch-up batch, so observe each live receipt before sending the next.
+    for expected in [b"m0", b"m1"] {
+        alice_node
+            .send_channel_message(channel, expected)
+            .await
+            .unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), b_ch_r.recv())
             .await
             .expect("bob received a channel message within 5s")
             .expect("channel stream open");
+        assert_eq!(got.channel_id, channel);
+        assert_eq!(got.from, alice_node.user_id());
+        assert_eq!(got.text.as_slice(), expected);
         assert!(got.received_at > 0);
         assert_eq!(got.arrival_kind, "live");
         assert_eq!(got.received_via, Some(crate::node::ReceivedVia::Sender));
         assert!(!got.own_device);
+        assert!(!got.reception_only);
+        assert!(got.batch_id.is_none());
         assert_eq!(got.batch_size, 1);
         assert!(got.batch_complete);
         assert!(
@@ -7232,10 +7233,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
                 .iter()
                 .any(|entry| entry.id == got.event_id && entry.wall_clock == got.wall_clock)
         );
-        texts.push(got.text);
     }
-    texts.sort();
-    assert_eq!(texts, vec![b"m0".to_vec(), b"m1".to_vec()]);
 
     // Bob's history is served from his received store (single-use keys consumed).
     let bob_hist = bob_node.channel_history(channel, 10).unwrap();

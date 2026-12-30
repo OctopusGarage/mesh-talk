@@ -53,6 +53,10 @@ endpoint. Use the existing [delivery admission budget](network-design-reference.
 for direct live channel fanout so it can follow that owner. Keep the peer
 deadline, reservations and background repair policy unchanged.
 
+Use [receiver evidence](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+to separate live deliveries in loopback tests. A second send after local
+acceptance can legitimately share a catch-up batch with the first.
+
 ## Replay existing fixtures without recording user sessions
 
 [Native backend](testing-feedback-loop.md#replay-a-native-backend-scenario)
