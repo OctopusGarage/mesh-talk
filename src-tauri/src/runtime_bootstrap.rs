@@ -2,7 +2,7 @@
 //! Session authority and runtime installation stay together at this boundary.
 
 pub(crate) mod phone_tls;
-mod publication;
+pub(crate) mod publication;
 
 use crate::chat_commands::RuntimeAuthority;
 use tauri::{Emitter, Manager};

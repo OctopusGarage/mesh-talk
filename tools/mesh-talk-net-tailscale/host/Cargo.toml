@@ -1,0 +1,14 @@
+[package]
+name = "mesh-talk-tailscale"
+version = "0.1.0"
+publish = false
+edition = "2024"
+license = "MIT"
+
+# The experimental host must build without the desktop application.
+[workspace]
+
+[dependencies]
+tokio = { version = "1.54", features = ["net", "process", "io-util", "io-std", "time", "macros", "rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

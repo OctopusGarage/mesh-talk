@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { produceDelta } from "./delta.mjs";
+import { bundleAssets } from "../../tools/mesh-talk-net-tailscale/platform.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -32,7 +33,7 @@ export function updaterFailure(error, env = process.env) {
   return `Could not prepare signed updater artifacts: ${details.slice(0, 16384)}`;
 }
 
-export function updaterConfig(env) {
+export function updaterConfig(env, target) {
   const pubkey = env.MESH_TALK_UPDATER_PUBLIC_KEY?.trim() || "";
   const privateKey = env.TAURI_SIGNING_PRIVATE_KEY?.trim() || "";
   assert.equal(
@@ -48,7 +49,10 @@ export function updaterConfig(env) {
     );
   }
   return {
-    bundle: { createUpdaterArtifacts: Boolean(pubkey) },
+    bundle: {
+      createUpdaterArtifacts: Boolean(pubkey),
+      ...(target ? bundleAssets(target) : {}),
+    },
     plugins: {
       updater: {
         pubkey,
@@ -106,8 +110,16 @@ function deltaHelper() {
 }
 
 async function main() {
-  const config = updaterConfig(process.env);
+  const config = updaterConfig(
+    process.env,
+    process.argv[2] === "prepare" ? process.argv[3] : undefined,
+  );
   if (process.argv[2] === "prepare") {
+    const target = process.argv[3];
+    assert.ok(
+      Object.hasOwn(targets, target),
+      "release target required for desktop staging",
+    );
     mkdirSync("tmp", { recursive: true });
     writeFileSync("tmp/updater-build.json", JSON.stringify(config));
   } else if (process.argv[2] === "collect") {
@@ -120,7 +132,11 @@ async function main() {
       target,
       sign: (file, version) => {
         if (target.endsWith("-apple-darwin")) {
-          execFileSync("bash", ["scripts/release/package-app.sh", "verify-macos-updater", file], { stdio: "inherit" });
+          execFileSync(
+            "bash",
+            ["scripts/release/package-app.sh", "verify-macos-updater", file],
+            { stdio: "inherit" },
+          );
         }
         return execFileSync(
           process.execPath,

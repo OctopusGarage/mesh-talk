@@ -2,12 +2,11 @@
 """Validate release contents without extracting archives or executing installers.
 
 Signature and source-provenance verification are separate mandatory CI steps.
-Native metadata tools: exiftool, msiinfo, dpkg-deb and rpm (Ubuntu verifier).
+Native metadata tools: exiftool, msiinfo, dpkg-deb, rpm and rpm2archive (Ubuntu verifier).
 """
 
 import argparse
 import hashlib
-import io
 import json
 import plistlib
 import re
@@ -37,6 +36,12 @@ MAX_UNCOMPRESSED = 2 * 1024**3
 # independently so compression cannot conceal an oversized installer.
 MACOS_MANUAL_SIZE_LIMIT = 24 * 1024**2
 MAX_CHECKSUM_MANIFEST = 64 * 1024
+HELPER = "mesh-talk-net-tailscale"
+NOTICES = "Tailscale-NOTICES.txt"
+MAC_HELPER = "mesh-talk.app/Contents/MacOS/" + HELPER
+MAC_NOTICES = "mesh-talk.app/Contents/Resources/" + NOTICES
+LINUX_HELPER = "usr/bin/" + HELPER
+LINUX_NOTICES = "usr/lib/mesh-talk/" + NOTICES
 
 
 def require(condition, message):
@@ -44,22 +49,25 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def archive_member(path, suffix):
+def archive_member(path, suffix, *, exact=False, maximum=512 * 1024**2):
     tool = sevenzip_tool()
     require(tool, "7-Zip is required to inspect installer contents")
     listing = subprocess.check_output([tool, "l", "-slt", str(path)], text=True, timeout=60)
+    require("BadCmd=" not in listing, "incompatible NSIS decoder")
     members = []
     for block in re.split(r"\r?\n\s*\r?\n", listing):
         fields = dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
         name = fields.get("Path", "")
-        if name.endswith(suffix) and fields.get("Folder") == "-":
+        matches = name == suffix or (not exact and name.endswith("/" + suffix))
+        if matches and fields.get("Folder", "-" if exact else "") == "-":
             size = fields.get("Size", "")
             require(size.isdecimal(), "invalid installer archive member size")
             members.append((name, int(size)))
     require(len(members) == 1, "missing or ambiguous installer archive member")
     name, size = members[0]
-    data = subprocess.check_output([tool, "x", "-so", str(path), name], timeout=60)
-    require(len(data) >= size, "truncated installer archive member")
+    require(0 < size <= maximum, "installer archive member size exceeds limit")
+    data = subprocess.check_output([tool, "x", "-so", "-spd", "--", str(path), name], timeout=60)
+    require(len(data) == size if exact else len(data) >= size, "truncated or oversized installer archive member")
     # macOS 7zz can append bytes after the listed HFS file length on stdout.
     return data[:size]
 
@@ -91,8 +99,68 @@ def appimage_payload_offset(path):
     return payload_offset
 
 
-def appimage_executable(path):
-    return subprocess.check_output(["unsquashfs", "-cat", "-no-wildcards", "-o", str(appimage_payload_offset(path)), str(path), "usr/bin/mesh-talk"], timeout=60)
+def appimage_executable(path, member="usr/bin/mesh-talk"):
+    return subprocess.check_output(["unsquashfs", "-cat", "-no-wildcards", "-o", str(appimage_payload_offset(path)), str(path), member], timeout=60)
+
+
+def embedded_identity(platform, app, helper, notices):
+    require(0 < len(helper) <= 32 * 1024**2, "invalid Tailscale executable size")
+    verify_binary(helper, platform, "Tailscale")
+    digest = hashlib.sha256(helper).hexdigest()
+    require(digest.encode() in app, "Tailscale helper does not match embedded pin")
+    require(0 < len(notices) <= 4 * 1024**2 and b"tailscale.com v" in notices, "missing Tailscale notices")
+    return digest, hashlib.sha256(notices).hexdigest()
+
+
+def windows_identity(path, platform, msi):
+    names = ["mesh-talk.exe", HELPER + ".exe", NOTICES]
+    with tempfile.TemporaryDirectory(prefix="mesh-talk-cab-") as tmp:
+        if msi:
+            # The repository WiX template embeds one app.cab. Cabinet entries
+            # are keyed by File identifiers, not by their installed names.
+            def rows(table):
+                data = subprocess.check_output(["msiinfo", "export", str(path), table], text=True, timeout=60)
+                records = [line.split("\t") for line in data.splitlines()[3:]]
+                require(records and all(len(row) >= 3 and row[0] for row in records)
+                        and len({row[0] for row in records}) == len(records), "invalid MSI " + table)
+                return records
+            components = {row[0]: row[2] for row in rows("Component")}
+            files = rows("File")
+            for index, name in enumerate(names):
+                matches = [row for row in files if row[2].split("|")[-1] == name]
+                require(len(matches) == 1 and components.get(matches[0][1]) == "INSTALLDIR",
+                        "missing or misplaced MSI application or Tailscale file")
+                names[index] = matches[0][0]
+            cabinet = Path(tmp) / "app.cab"
+            with cabinet.open("wb") as output:
+                subprocess.run(["msiinfo", "extract", str(path), "app.cab"], stdout=output, check=True, timeout=60)
+            path = cabinet
+        return embedded_identity(platform, *(archive_member(path, name, exact=True, maximum=mib * 1024**2)
+                                            for name, mib in zip(names, [512, 32, 4])))
+
+
+def linux_package(path, platform, *, rpm):
+    # Inspect the actual installed bytes. The RPM header alone cannot prove
+    # that its desktop executable was built with this helper's pin.
+    with tempfile.TemporaryFile() as payload:
+        if rpm:
+            with path.open("rb") as source:
+                subprocess.run(["rpm2archive", "-n", "-"], stdin=source, stdout=payload, check=True, timeout=60)
+        else:
+            subprocess.run(["dpkg-deb", "--fsys-tarfile", str(path)], stdout=payload, check=True, timeout=60)
+        require(0 < payload.tell() <= MAX_UNCOMPRESSED, "invalid Linux package size")
+        payload.seek(0)
+        with tarfile.open(fileobj=payload, mode="r:") as archive:
+            def read(name, maximum_mib):
+                matches = [member for member in archive.getmembers() if member.name.removeprefix("./") == name]
+                require(len(matches) == 1 and matches[0].isfile()
+                        and 0 < matches[0].size <= maximum_mib * 1024**2, "invalid or ambiguous Linux package file")
+                if name.startswith("usr/bin/"):
+                    require(matches[0].mode & 0o111, "Linux package binary is not executable")
+                return archive.extractfile(matches[0]).read()
+            binary = read("usr/bin/mesh-talk", 512)
+            return {"elf": elf_fingerprint(binary, platform),
+                    "tsnet": embedded_identity(platform, binary, read(LINUX_HELPER, 32), read(LINUX_NOTICES, 4))}
 
 
 def elf_fingerprint(binary, platform=None, *, require_stripped=False):
@@ -141,6 +209,7 @@ def native_metadata(path, extension, version, platform=None):
         require(len(records) == 1, "Windows executable metadata")
         for field in ("ProductVersion", "FileVersion"):
             require(records[0].get(field) in (version, version + ".0"), "Windows executable version")
+        return {"tsnet": windows_identity(path, platform, False)}
     elif extension == "msi":
         rows = command("msiinfo", "export", str(path), "Property").splitlines()
         properties = dict(row.split("\t", 1) for row in rows if "\t" in row)
@@ -148,18 +217,16 @@ def native_metadata(path, extension, version, platform=None):
         summary = command("msiinfo", "suminfo", str(path))
         architecture = "Arm64" if platform == "windows_arm64" else "x64"
         require(re.search(rf"^Template:\s*{architecture};", summary, re.MULTILINE), "Windows MSI architecture")
+        return {"tsnet": windows_identity(path, platform, True)}
     elif extension == "deb":
         require(command("dpkg-deb", "-f", str(path), "Version") == version, "Debian version")
         architecture = "arm64" if platform == "linux_aarch64" else "amd64"
         require(command("dpkg-deb", "-f", str(path), "Architecture") == architecture, "Debian architecture")
-        payload = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(path)], timeout=60)
-        with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
-            matches = [member for member in archive.getmembers() if member.name.removeprefix("./") == "usr/bin/mesh-talk" and member.isfile()]
-            require(len(matches) == 1, "missing Debian executable")
-            return {"elf": elf_fingerprint(archive.extractfile(matches[0]).read(), platform)}
+        return linux_package(path, platform, rpm=False)
     elif extension == "rpm":
         architecture = "aarch64" if platform == "linux_aarch64" else "x86_64"
         require(command("rpm", "-qp", "--qf", "%{VERSION}\n%{ARCH}", str(path)).splitlines() == [version, architecture], "RPM version/architecture")
+        return linux_package(path, platform, rpm=True)
     elif extension == "AppImage":
         with path.open("rb") as binary:
             header = binary.read(20)
@@ -168,7 +235,10 @@ def native_metadata(path, extension, version, platform=None):
         require(header[8:11] == b"AI\x02", "AppImage Type 2 format")
         # AppImage has no application-version field. Bind its actual executable
         # code/constants to the independently versioned Debian package below.
-        return {"elf": elf_fingerprint(appimage_executable(path), platform)}
+        binary = appimage_executable(path)
+        return {"elf": elf_fingerprint(binary, platform),
+                "tsnet": embedded_identity(platform, binary, appimage_executable(path, LINUX_HELPER),
+                                           appimage_executable(path, LINUX_NOTICES))}
     elif extension == "dmg":
         require(path.stat().st_size >= 512, "invalid DMG size")
         with path.open("rb") as image:
@@ -180,6 +250,8 @@ def native_metadata(path, extension, version, platform=None):
         expected_cpu = 0x0100000C if platform == "macos_arm64" else 0x01000007
         require(binary[:8] == b"\xcf\xfa\xed\xfe" + expected_cpu.to_bytes(4, "little"), "DMG embedded application architecture")
         return {"macho": hashlib.sha256(binary).hexdigest(),
+                "tsnet": embedded_identity(platform, binary, archive_member(path, MAC_HELPER),
+                                           archive_member(path, MAC_NOTICES)),
                 "iconKit": icon_metadata(metadata, lambda name: archive_member(path, "mesh-talk.app/" + name), expected_cpu)}
     return {}
 
@@ -188,7 +260,7 @@ def mac_updater_metadata(source, version, platform):
     found = {}
     total = 0
     seen = set()
-    required = {"mesh-talk.app/Contents/Info.plist", "mesh-talk.app/Contents/MacOS/mesh-talk",
+    required = {"mesh-talk.app/Contents/Info.plist", "mesh-talk.app/Contents/MacOS/mesh-talk", MAC_HELPER, MAC_NOTICES,
                 *("mesh-talk.app/" + relative for relative in ICON_FILES)}
     parents = {str(parent) for name in required for parent in PurePosixPath(name).parents if str(parent) != "."}
     with tarfile.open(fileobj=source, mode="r|gz") as archive:
@@ -205,17 +277,20 @@ def mac_updater_metadata(source, version, platform):
                 require(member.isdir(), "linked or invalid updater icon ancestor")
             if name in required:
                 limit = 512 * 1024**2 if name == "mesh-talk.app/Contents/MacOS/mesh-talk" else 8 * 1024**2
+                if name == MAC_HELPER:
+                    limit = 32 * 1024**2
                 require(member.isfile() and name not in found and 0 < member.size <= limit, "invalid updater executable or metadata")
                 found[name] = archive.extractfile(member).read()
-                if name.endswith(("/mesh-talk", "/MeshTalkTile")):
+                if name == MAC_HELPER or name.endswith(("/mesh-talk", "/MeshTalkTile")):
                     require(member.mode & 0o111, "updater binary is not executable")
-    require(len(found) == 2 + len(ICON_FILES), "missing updater executable, metadata or icon kit")
+    require(found.keys() == required, "missing updater executable, Tailscale, metadata or icon kit")
     metadata = plistlib.loads(found["mesh-talk.app/Contents/Info.plist"])
     require(metadata.get("CFBundleShortVersionString") == version and metadata.get("CFBundleExecutable") == "mesh-talk", "updater application version")
     binary = found["mesh-talk.app/Contents/MacOS/mesh-talk"]
     cpu = 0x0100000C if platform == "macos_arm64" else 0x01000007
     require(binary[:8] == b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), "updater application architecture")
     return {"macho": hashlib.sha256(binary).hexdigest(),
+            "tsnet": embedded_identity(platform, binary, found[MAC_HELPER], found[MAC_NOTICES]),
             "iconKit": icon_metadata(metadata, lambda name: found["mesh-talk.app/" + name], cpu)}
 
 
@@ -368,7 +443,7 @@ def verify_archive(path, platform, version, check_installers, updater=None, delt
         if updater and platform.startswith("macos_") and check_installers:
             with (path.parent / updater).open("rb") as source:
                 metadata = mac_updater_metadata(source, version, platform)
-            require(metadata == installer_metadata["dmg"], "updater/versioned DMG executable mismatch or icon kit mismatch")
+            require(metadata == installer_metadata["dmg"], "updater/versioned DMG executable mismatch or icon kit or Tailscale mismatch")
         if updater and not platform.startswith("macos_"):
             extension = "exe" if platform.startswith("windows_") else "AppImage"
             original = next(name for name in installers if name.endswith("." + extension))
@@ -376,21 +451,27 @@ def verify_archive(path, platform, version, check_installers, updater=None, delt
         require(all(name.count("/") == 1 for name in files), "unexpected installer archive content")
         if check_installers and platform.startswith("linux_"):
             require(installer_metadata["AppImage"]["elf"] == installer_metadata["deb"]["elf"], "AppImage/versioned Debian executable mismatch")
+        if check_installers and len(installer_metadata) > 1:
+            require(len({entry["tsnet"] for entry in installer_metadata.values()}) == 1, "Tailscale payloads differ across installers")
         return installer_checksums
 
 
 def verify_post_office_binary(binary, platform):
+    verify_binary(binary, platform, "post-office")
+
+
+def verify_binary(binary, platform, role):
     if platform.startswith("macos_"):
         cpu = 0x0100000C if platform == "macos_arm64" else 0x01000007
-        require(binary[:8] == b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), "post-office macOS architecture")
+        require(binary[:8] == b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), role + " macOS architecture")
     elif platform.startswith("linux_"):
         machine = b"\xb7\x00" if platform == "linux_aarch64" else b"\x3e\x00"
-        require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == machine, "post-office Linux architecture")
+        require(binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == machine, role + " Linux architecture")
     else:
-        require(len(binary) >= 64 and binary[:2] == b"MZ", "post-office Windows executable")
+        require(len(binary) >= 64 and binary[:2] == b"MZ", role + " Windows executable")
         offset = int.from_bytes(binary[0x3C:0x40], "little")
         machine = b"\x64\x86" if platform == "windows_x86_64" else b"\x64\xaa"
-        require(binary[offset:offset + 6] == b"PE\0\0" + machine, "post-office Windows architecture")
+        require(binary[offset:offset + 6] == b"PE\0\0" + machine, role + " Windows architecture")
 
 
 def verify_post_office_archive(path, platform, check_binaries):

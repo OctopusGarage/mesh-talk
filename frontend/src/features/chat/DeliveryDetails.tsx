@@ -9,6 +9,14 @@ import { MessageStatus } from "./MessageStatus";
 import { useDeliveryRecovery } from "./deliveryRecovery";
 import type { ChatMessage } from "@/store/conversationModel";
 
+const observationKeys = {
+  attempting: "attempted",
+  retry_scheduled: "retryScheduled",
+  awaiting_receipt: "awaitingReceipt",
+  embedded_retry_scheduled: "embeddedRetryScheduled",
+  embedded_retry_paused: "embeddedRetryPaused",
+} as const;
+
 /** Past local runtime evidence, independent of the sender's wall clock and receipt. */
 function observationAge(
   observation: ChatMessage["deliveryObservation"],
@@ -16,7 +24,7 @@ function observationAge(
 ) {
   if (
     !observation ||
-    !["attempting", "retry_scheduled"].includes(observation.kind) ||
+    !Object.prototype.hasOwnProperty.call(observationKeys, observation.kind) ||
     !Number.isFinite(observation.ageMs) ||
     observation.ageMs < 0 ||
     !Number.isFinite(observation.sampledAt) ||
@@ -267,6 +275,11 @@ export function DeliveryDetails({
       {({ close, trigger }) => {
         const age = observationAge(message.deliveryObservation, i18n.language);
         const observation = message.deliveryObservation;
+        const awaitingReceipt = age && observation?.kind === "awaiting_receipt";
+        const embedded =
+          age &&
+          (observation?.kind === "embedded_retry_scheduled" ||
+            observation?.kind === "embedded_retry_paused");
         const reason =
           observation &&
           (observation.kind === "attempting" ||
@@ -281,20 +294,25 @@ export function DeliveryDetails({
               : reason === "attempt_timed_out"
                 ? "attemptTimedOut"
                 : undefined;
+        const settings = reason === "post_office_disabled";
         return (
           <>
             <MessageTimes message={message} />
             <p>{label}</p>
             <p>
-              {age
-                ? t(
-                    `message.delivery.${message.deliveryObservation?.kind === "attempting" ? "attempted" : "retryScheduled"}`,
-                    { age },
-                  )
+              {age && observation
+                ? t(`message.delivery.${observationKeys[observation.kind]}`, {
+                    age,
+                  })
                 : t("message.delivery.noDetails")}
             </p>
             {reasonKey && <p>{t(`message.delivery.${reasonKey}`)}</p>}
-            <p>{t("message.delivery.automaticRetry")}</p>
+            {embedded && observation?.reason === "attempt_timed_out" && (
+              <p>{t("message.delivery.embeddedAttemptTimedOut")}</p>
+            )}
+            {!embedded && !awaitingReceipt && (
+              <p>{t("message.delivery.automaticRetry")}</p>
+            )}
             <p>
               {t(
                 custody
@@ -309,15 +327,19 @@ export function DeliveryDetails({
                 onClick={() => {
                   close();
                   recover(
-                    reason === "post_office_disabled"
-                      ? "settings"
-                      : "diagnostics",
+                    embedded
+                      ? "tailscale"
+                      : settings
+                        ? "settings"
+                        : "diagnostics",
                     trigger.current,
                   );
                 }}
               >
                 {t(
-                  `message.delivery.${reason === "post_office_disabled" ? "reviewSettings" : "openDiagnostics"}`,
+                  embedded
+                    ? "settings.embeddedTailscale.title"
+                    : `message.delivery.${settings ? "reviewSettings" : "openDiagnostics"}`,
                 )}
               </button>
             )}

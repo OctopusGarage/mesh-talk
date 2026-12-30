@@ -1277,6 +1277,9 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                     match observation.map(|item| item.kind) {
                         Some(DeliveryObservationKind::Attempting) => "attempting",
                         Some(DeliveryObservationKind::RetryScheduled) => "retry_scheduled",
+                        Some(DeliveryObservationKind::EmbeddedRetryScheduled) => "embedded_retry_scheduled",
+                        Some(DeliveryObservationKind::EmbeddedRetryPaused) => "embedded_retry_paused",
+                        Some(DeliveryObservationKind::AwaitingReceipt) => "awaiting_receipt",
                         None => "unknown",
                     },
                 );

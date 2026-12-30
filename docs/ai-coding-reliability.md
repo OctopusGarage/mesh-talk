@@ -555,6 +555,13 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+For a recoverable child process, observe exit while idle as well as during
+requests. Keep stop, retry and grant replacement under one owner. Drop stale
+grants before reopening a profile and recheck current authority and saved
+intent at restart. Kill each side separately in tests. Verify recovery
+without a UI refresh, lock release on host loss and no respawn on deliberate
+disconnect. See [desktop recovery](../tools/mesh-talk-net-tailscale/README.md#desktop-recovery-and-coexistence-check).
+
 A pooled connection can outlive its last page. Keep the selection pinned
 while a cursor still needs it. After the final reply, test that a second
 consumer can check out the same qualified work before disconnect, as in
@@ -984,6 +991,20 @@ with translated flows and return packets on both sides. A route in the client
 and a listening TURN process do not prove that an internal bridge passes
 traffic. Compare the zero-flow direct attempt with the relay-only call.
 
+For an encapsulated transport, a handshake and a small probe can both pass
+while full segments stall. Hold the route and payload constant, vary the
+outer packet budget, and require exact data in both directions. Include
+the first reply and both inner address families. The [embedded TCP
+fixture](../tools/mesh-talk-net-tailscale/README.md#embedded-tcp-packet-budget)
+also counts oversized segments so a later retransmission cannot hide a
+size regression.
+
+For an on-demand path sample, distinguish discovery that never started from
+a missing reply. A delayed second request must preserve a still-valid first
+reply and share its deadline. The [embedded probe tests](../tools/mesh-talk-net-tailscale/probe_test.go)
+check request counts, winning RTT, cancellation and quiescence with a virtual
+clock. Keep these observations independent of delivery and route selection.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible
@@ -1133,6 +1154,13 @@ probe's completion before the follow-up recreates the serial dependency inside
 otherwise concurrent futures. The held-early-probe regression requires the exact
 signed receipt and Delivered before releasing the other connection, while the
 held-all-receipts control still requires Awaiting despite positive custody.
+
+When reducing round trips by sending a single record, use the same outgoing
+authorization view as reconciliation. Qualify storage only for that exact
+record. Exercise a missing ancestor and prove the repair delivers both events
+once. The [embedded stream checks](../crates/mesh-talk-core/src/node/privacy_runtime/overlay/routing.rs)
+also hold the first frame to verify that the body can leave before a history
+exchange and that a stalled attempt retains its original recovery owner.
 
 Do not encode failed, unchanged and completed work as one empty-result boolean
 when their retry policies differ. A qualified unchanged result needs fresh exact
@@ -1296,6 +1324,10 @@ event-only owners cannot park behind a timer that does not exist.
 When admission consumes a ready entry, a wake alone cannot resume that work.
 Exercise claim, completion and selection of the exact event, including exhaustion
 of its continuation budget, as in `claimed_destination_more_returns_exact_event_to_admission`.
+For a private route with no public presence edge, also stall the first
+authenticated reply. Prove recovery without a second publication, and
+distinguish exhaustion from scheduled work in the observation owner. See
+`stalled_first_reply_recovers_without_a_new_send_or_lan_presence`.
 File scheduler
 admission likewise checks retained relay/consent holds before route and consent
 preparation; its owning scan handles expiry and accepted-consent release. The
@@ -1783,7 +1815,19 @@ An open settings dialog waits for the chat store’s startup outcome before its 
 
 Separate remembered routes, fresh availability and synchronization demand. A
 certificate or cached endpoint permits neither an assumption of online presence
-nor endless bulk retries. Scope private authenticated availability to the exact
+nor endless bulk retries. When a route changes retry policy, exercise a retained
+address after its discovery evidence expires, including a fresh introduction on
+a different route. Check the number of foreground dials and recovery of the same
+event in `stalled_first_reply_recovers_with_only_a_cached_address_and_binding`.
+
+When claiming a destination consumes its ready entry, recording a peer
+cooldown alone cannot schedule the next attempt. Preserve the failing
+transport leg through fallback and rearm the exact authorized work before
+reporting a retry. Exercise a missed network change as well as a change
+that cancels an admitted dial. The [delivery interruption tests](../crates/mesh-talk-core/src/node/privacy_runtime/overlay/routing/outage_tests.rs)
+require the original receipt without a second send, probe or rebind.
+
+Scope private authenticated availability to the exact
 identity, current authority and a finite deadline; public invisibility must not
 disable authorized private recovery. A repeated live heartbeat is not new data,
 while expired-to-fresh evidence at the same endpoint is a reconnect. Preserve
@@ -4015,6 +4059,11 @@ instead of reimplementing a `debug/deps` assumption. The
 qualifies Cargo v2 metadata, signed Mach-O execution and genuine counters from the
 relocated binary, with malformed and escaping paths rejected. Local execution
 does not replace actual Windows qualification.
+
+When packaging builds a matching native plug-in, compile its fixture host for
+the supported deployment architectures. System utilities can include private
+CPU subtypes that the build SDK cannot target. The [real DMG regression](../scripts/diagnostics/release-assets.test.mjs)
+checks both desktop architectures, nested signing and mounted contents.
 
 Read transient browser state with one nonwaiting DOM snapshot when an outer
 assertion already owns readiness. Attachment waits nested inside that assertion

@@ -679,6 +679,9 @@ pub(crate) enum SendTrigger {
     PeerOnline,
     // One ordinary admission after a live payload exhausted its local socket wait.
     RetryPayload,
+    // Volatile work on a particular approved binding. Attempt zero is
+    // a newly restored route, never a synthetic LAN presence announcement.
+    OverlayRetry { revision: u64, attempt: u8 },
     // One additional bounded batch per admitted direct attempt. Neither
     // continuation rearms itself or acquires interactive priority.
     ContinuePayload,
@@ -687,39 +690,74 @@ pub(crate) enum SendTrigger {
 }
 
 impl SendTrigger {
+    pub(super) fn after_overlay_failure(self, revision: u64) -> Option<Self> {
+        let attempt = match self {
+            Self::Accepted | Self::PeerOnline | Self::RetryPayload => 1,
+            Self::OverlayRetry {
+                revision: prev,
+                attempt,
+            } if prev == revision && attempt < 4 => attempt + 1,
+            _ => return None,
+        };
+        Some(Self::OverlayRetry { revision, attempt })
+    }
+
+    pub(super) fn paced(self) -> bool {
+        matches!(self, Self::RetryPayload | Self::OverlayRetry { .. })
+    }
+
     pub(super) fn continuation(self, fresh_hold: bool) -> Option<Self> {
         match (self, fresh_hold) {
             (
-                Self::Accepted | Self::PeerOnline | Self::RetryPayload | Self::ContinuePayload,
+                Self::Accepted
+                | Self::PeerOnline
+                | Self::RetryPayload
+                | Self::OverlayRetry { .. }
+                | Self::ContinuePayload,
                 true,
             ) => Some(Self::ContinueReceipt),
-            (Self::Accepted | Self::PeerOnline | Self::RetryPayload, false) => {
-                Some(Self::ContinuePayload)
-            }
+            (
+                Self::Accepted | Self::PeerOnline | Self::RetryPayload | Self::OverlayRetry { .. },
+                false,
+            ) => Some(Self::ContinuePayload),
             _ => None,
         }
     }
 }
 
-/// One volatile deadline per unconfirmed recipient envelope. The durable message
-/// rebuilds it after restart; a receipt, cancellation or exact custody removes it.
-#[derive(Default)]
-struct MailboxRetries {
+/// One volatile deadline per unconfirmed recipient envelope and repair path.
+/// A replacement supersedes the old deadline. No payload or socket is retained.
+struct DestinationDeadlines<T> {
     due: BTreeSet<(std::time::Instant, EventId)>,
-    events: BTreeMap<EventId, (std::time::Instant, std::time::Duration)>,
+    events: BTreeMap<EventId, (std::time::Instant, T)>,
 }
 
-impl MailboxRetries {
-    fn schedule(&mut self, event: EventId, now: std::time::Instant, delay: std::time::Duration) {
-        let deadline = now + delay;
-        self.events.insert(event, (deadline, delay));
+impl<T> Default for DestinationDeadlines<T> {
+    fn default() -> Self {
+        Self {
+            due: BTreeSet::new(),
+            events: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> DestinationDeadlines<T> {
+    fn insert(&mut self, event: EventId, deadline: std::time::Instant, value: T) {
+        self.remove(event);
+        self.events.insert(event, (deadline, value));
         self.due.insert((deadline, event));
     }
 
-    fn remove(&mut self, event: EventId) {
-        if let Some((deadline, _)) = self.events.remove(&event) {
-            self.due.remove(&(deadline, event));
-        }
+    fn remove(&mut self, event: EventId) -> Option<T> {
+        let (deadline, value) = self.events.remove(&event)?;
+        self.due.remove(&(deadline, event));
+        Some(value)
+    }
+}
+
+impl DestinationDeadlines<std::time::Duration> {
+    fn schedule(&mut self, event: EventId, now: std::time::Instant, delay: std::time::Duration) {
+        self.insert(event, now + delay, delay);
     }
 }
 
@@ -753,7 +791,8 @@ pub(crate) struct DeliveryStore {
     ready_destinations: BTreeMap<EventId, SendTrigger>,
     // Volatile subset of the bounded ready map. Never promote restored history.
     first_attempts: BTreeSet<EventId>,
-    mailbox_retries: MailboxRetries,
+    mailbox_retries: DestinationDeadlines<std::time::Duration>,
+    overlay_retries: DestinationDeadlines<SendTrigger>,
     #[cfg(test)]
     active_work: BTreeSet<EventId>,
     work_events: BTreeMap<EventId, EventId>,
@@ -1194,7 +1233,8 @@ impl DeliveryStore {
             online_scans: VecDeque::new(),
             ready_destinations: BTreeMap::new(),
             first_attempts: BTreeSet::new(),
-            mailbox_retries: MailboxRetries::default(),
+            mailbox_retries: DestinationDeadlines::default(),
+            overlay_retries: DestinationDeadlines::default(),
             #[cfg(test)]
             active_work: BTreeSet::new(),
             work_events: BTreeMap::new(),
@@ -2699,6 +2739,27 @@ impl DeliveryStore {
     }
 
     pub(super) fn queue_recent_repair(&mut self, peer: &PublicIdentity, now: u64) -> bool {
+        self.queue_recent_for(peer, now, SendTrigger::PeerOnline)
+    }
+
+    #[cfg(any(test, feature = "embedded-tailscale"))]
+    pub(super) fn queue_overlay_repair(
+        &mut self,
+        peer: &PublicIdentity,
+        now: u64,
+        revision: u64,
+    ) -> bool {
+        self.queue_recent_for(
+            peer,
+            now,
+            SendTrigger::OverlayRetry {
+                revision,
+                attempt: 0,
+            },
+        )
+    }
+
+    fn queue_recent_for(&mut self, peer: &PublicIdentity, now: u64, demand: SendTrigger) -> bool {
         let key = |time, byte| {
             (
                 peer.ed25519_pub,
@@ -2715,16 +2776,17 @@ impl DeliveryStore {
             .rev()
             .take(16)
         {
+            self.overlay_retries.remove(entry.3);
             self.ready_destinations
                 .entry(entry.3)
                 .and_modify(|trigger| {
                     // New direct demand supersedes mailbox work and bounded
                     // continuations. Preserve interactive first sends.
-                    if !matches!(*trigger, SendTrigger::Accepted | SendTrigger::PeerOnline) {
-                        *trigger = SendTrigger::PeerOnline;
+                    if *trigger != SendTrigger::Accepted {
+                        *trigger = demand;
                     }
                 })
-                .or_insert(SendTrigger::PeerOnline);
+                .or_insert(demand);
             scheduled = true;
         }
         scheduled
@@ -2767,6 +2829,59 @@ impl DeliveryStore {
         scheduled
     }
 
+    /// Keep the first two retries on normal peer pacing. If quick failures
+    /// exhaust them before connectivity returns, park only the exact event
+    /// and binding until a later turn of the same delivery worker.
+    pub(super) fn schedule_overlay_retry(
+        &mut self,
+        event: EventId,
+        next: SendTrigger,
+        now: std::time::Instant,
+    ) -> bool {
+        if !self.work_events.contains_key(&event)
+            || self
+                .ready_destinations
+                .get(&event)
+                .is_some_and(|t| *t != SendTrigger::RelayRecovery)
+        {
+            return false;
+        }
+        let delay = match next {
+            SendTrigger::OverlayRetry { attempt: 1 | 2, .. } => {
+                self.restore_interrupted_destination(event, next);
+                return true;
+            }
+            SendTrigger::OverlayRetry { attempt: 3, .. } => 20,
+            SendTrigger::OverlayRetry { attempt: 4, .. } => 45,
+            _ => return false,
+        };
+        self.overlay_retries
+            .insert(event, now + std::time::Duration::from_secs(delay), next);
+        true
+    }
+
+    pub(super) fn admit_overlay_retries(
+        &mut self,
+        network_changed: bool,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        for _ in 0..16 {
+            let &(deadline, event) = self.overlay_retries.due.first()?;
+            if !network_changed && deadline > now {
+                return Some(deadline);
+            }
+            let next = self
+                .overlay_retries
+                .remove(event)
+                .expect("indexed overlay deadline");
+            self.restore_interrupted_destination(event, next);
+        }
+        self.overlay_retries
+            .due
+            .first()
+            .map(|(due, _)| (*due).max(now + std::time::Duration::from_millis(500)))
+    }
+
     pub(super) fn mailbox_retry_deadline(&self) -> Option<std::time::Instant> {
         self.mailbox_retries
             .due
@@ -2776,7 +2891,11 @@ impl DeliveryStore {
 
     pub(super) fn mailbox_held(&mut self, event: EventId) {
         self.mailbox_retries.remove(event);
-        if self.ready_destinations.get(&event) == Some(&SendTrigger::RelayRecovery) {
+        self.overlay_retries.remove(event);
+        if matches!(
+            self.ready_destinations.get(&event),
+            Some(SendTrigger::RelayRecovery | SendTrigger::OverlayRetry { attempt: 1.., .. })
+        ) {
             self.first_attempts.remove(&event);
             self.ready_destinations.remove(&event);
         }
@@ -2924,7 +3043,7 @@ impl DeliveryStore {
                 let pending = self.ready_destinations.entry(event).or_insert(trigger);
                 // A direct retry already includes the relay pass. A mailbox timer
                 // firing during the claimed attempt must not suppress that dial.
-                if trigger == SendTrigger::RetryPayload && *pending == SendTrigger::RelayRecovery {
+                if trigger.paced() && *pending == SendTrigger::RelayRecovery {
                     *pending = trigger;
                 }
             }
@@ -2934,6 +3053,9 @@ impl DeliveryStore {
     pub(crate) fn claim_destination(&mut self, event: EventId, trigger: SendTrigger) -> bool {
         if self.ready_destinations.get(&event) != Some(&trigger) {
             return false;
+        }
+        if trigger != SendTrigger::RelayRecovery {
+            self.overlay_retries.remove(event);
         }
         self.first_attempts.remove(&event);
         self.ready_destinations.remove(&event);
@@ -3399,6 +3521,7 @@ impl DeliveryStore {
                             .any(|d| d.event_id == destination.event.id)
                         {
                             self.mailbox_retries.remove(destination.event.id);
+                            self.overlay_retries.remove(destination.event.id);
                             self.first_attempts.remove(&destination.event.id);
                             self.ready_destinations.remove(&destination.event.id);
                         }
@@ -3435,6 +3558,7 @@ impl DeliveryStore {
                     .get_mut(&id)
                     .ok_or_else(|| invalid("unknown completed delivery"))?;
                 self.mailbox_retries.remove(event);
+                self.overlay_retries.remove(event);
                 self.first_attempts.remove(&event);
                 self.ready_destinations.remove(&event);
                 if let Some(time) = timing
@@ -3500,6 +3624,7 @@ impl DeliveryStore {
                 {
                     for d in message.destinations {
                         self.mailbox_retries.remove(d.event.id);
+                        self.overlay_retries.remove(d.event.id);
                         self.first_attempts.remove(&d.event.id);
                         self.ready_destinations.remove(&d.event.id);
                     }
@@ -3512,6 +3637,7 @@ impl DeliveryStore {
                 {
                     for d in message.remaining {
                         self.mailbox_retries.remove(d.event_id);
+                        self.overlay_retries.remove(d.event_id);
                         self.first_attempts.remove(&d.event_id);
                         self.ready_destinations.remove(&d.event_id);
                     }

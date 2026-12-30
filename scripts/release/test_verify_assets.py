@@ -199,7 +199,7 @@ class ReleaseAssetsTests(unittest.TestCase):
         from unittest.mock import patch
         self.add_updater_assets()
         def native(path, extension, version, platform):
-            return {"macho": "expected", "iconKit": "expected"} if extension == "dmg" else {"elf": "expected"}
+            return {"macho": "expected", "iconKit": "expected"} if extension == "dmg" else {"elf": "expected", "tsnet": "expected"}
         def updater(source, version, platform):
             self.assertEqual(source.read(), b"signed updater payload")
             return {"macho": "expected", "iconKit": "expected"}
@@ -243,7 +243,12 @@ class ReleaseAssetsTests(unittest.TestCase):
         launcher = b"".join(kind + (len(image) + 8).to_bytes(4, "big") + image
                             for kind, image in ((b"ic09", png(512)), (b"ic10", png(1024))))
         launcher = b"icns" + (len(launcher) + 8).to_bytes(4, "big") + launcher
-        def bundle(version="0.1.5", cpu=0x0100000C, mode=0o755, missing=None, linked_parent=False):
+        helper = "mesh-talk.app/Contents/MacOS/mesh-talk-net-tailscale"
+        notices = "mesh-talk.app/Contents/Resources/Tailscale-NOTICES.txt"
+        signed_helper = b"\xcf\xfa\xed\xfe" + (0x0100000C).to_bytes(4, "little") + b"tsnet"
+        pin = hashlib.sha256(signed_helper).hexdigest().encode()
+        def bundle(version="0.1.5", cpu=0x0100000C, mode=0o755, missing=None, linked_parent=False,
+                   child=signed_helper, child_mode=0o755):
             result = io.BytesIO()
             with tarfile.open(fileobj=result, mode="w:gz") as archive:
                 if linked_parent:
@@ -259,7 +264,9 @@ class ReleaseAssetsTests(unittest.TestCase):
                 records = [
                     ("mesh-talk.app/Contents/Info.plist", plistlib.dumps({"CFBundleShortVersionString": version, "CFBundleVersion": version, "CFBundleExecutable": "mesh-talk", "CFBundleIconFile": "icon.icns", "CFBundleIdentifier": identifier, "NSDockTilePlugIn": "MeshTalkTile.docktileplugin"}), 0o644),
                     ("mesh-talk.app/Contents/Resources/icon.icns", launcher, 0o644),
-                    ("mesh-talk.app/Contents/MacOS/mesh-talk", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), mode),
+                    ("mesh-talk.app/Contents/MacOS/mesh-talk", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little") + pin, mode),
+                    (helper, child, child_mode),
+                    (notices, b"tailscale.com v1.2.3\nBSD license", 0o644),
                     (plugin + "Info.plist", plistlib.dumps({"CFBundleIdentifier": identifier + ".tile", "MeshTalkHostIdentifier": identifier, "CFBundleVersion": version, "CFBundlePackageType": "BNDL", "NSPrincipalClass": "MeshTalkTile", "CFBundleExecutable": "MeshTalkTile"}), 0o644),
                     (plugin + "MacOS/MeshTalkTile", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), 0o755),
                     (plugin + "_CodeSignature/CodeResources", b"signature fixture", 0o644),
@@ -277,6 +284,11 @@ class ReleaseAssetsTests(unittest.TestCase):
             return result
         self.assertIn("macho", mac_updater_metadata(bundle(), "0.1.5", "macos_arm64"))
         self.assertIn("iconKit", mac_updater_metadata(bundle(), "0.1.5", "macos_arm64"))
+        for source in (bundle(missing=helper), bundle(missing=notices), bundle(child_mode=0o644),
+                       bundle(child=signed_helper + b"changed")):
+            with self.assertRaises(ValueError):
+                mac_updater_metadata(source, "0.1.5", "macos_arm64")
+        self.assertEqual(mac_updater_metadata(bundle(), "0.1.5", "macos_arm64")["tsnet"][0], pin.decode())
         for alias in (True, "dot", "double"):
             with self.subTest(linked_parent=alias), self.assertRaises(ValueError):
                 mac_updater_metadata(bundle(linked_parent=alias), "0.1.5", "macos_arm64")
@@ -295,6 +307,15 @@ class ReleaseAssetsTests(unittest.TestCase):
                     {"release/installer 0.1.5.dmg"},
                 )
         self.assertEqual(len(self.verify()), 12)
+
+    def test_installers_must_agree_on_embedded_tailscale(self):
+        from unittest.mock import patch
+        for different in ("rpm", "AppImage", "msi"):
+            def native(path, extension, version, platform):
+                return {"elf": "same", "tsnet": "other" if extension == different else "expected"}
+            with self.subTest(different=different), patch("verify_assets.native_metadata", side_effect=native), \
+                    patch("verify_assets.verify_post_office_archive"), self.assertRaisesRegex(ValueError, "Tailscale"):
+                verify_directory(self.root, "v0.1.5", "0.1.5")
 
     def test_missing_post_office_archive(self):
         (self.root / self.post_office_name("linux_x86_64")).unlink()
@@ -459,8 +480,10 @@ class ReleaseAssetsTests(unittest.TestCase):
             path = self.root / "bootstrapper.exe"
             path.write_bytes(header)
             metadata = json.dumps([{"ProductVersion": "0.1.5.0", "FileVersion": "0.1.5.0"}])
-            with patch("verify_assets.subprocess.check_output", return_value=metadata):
-                native_metadata(path, "exe", "0.1.5")
+            with patch("verify_assets.subprocess.check_output", return_value=metadata), \
+                    patch("verify_assets.windows_identity", return_value=("helper", "notices")) as identity:
+                native_metadata(path, "exe", "0.1.5", "windows_x86_64")
+                identity.assert_called_once_with(path, "windows_x86_64", False)
 
     def test_non_dmg_file_is_rejected(self):
         path = self.root / "fake.dmg"
@@ -498,12 +521,13 @@ class ReleaseAssetsTests(unittest.TestCase):
             with self.subTest(extension=extension), patch("verify_assets.subprocess.check_output", side_effect=outputs):
                 with self.assertRaisesRegex(ValueError, "architecture"):
                     native_metadata(path, extension, "0.1.5", platform)
-        for extension, platform, outputs in [
-            ("rpm", "linux_aarch64", ["0.1.5\naarch64"]),
-            ("msi", "windows_arm64", ["ProductVersion\t0.1.5", "Template: Arm64;1033"]),
+        for extension, platform, outputs, inspector, result in [
+            ("rpm", "linux_aarch64", ["0.1.5\naarch64"], "linux_package", {"tsnet": ("helper", "notices")}),
+            ("msi", "windows_arm64", ["ProductVersion\t0.1.5", "Template: Arm64;1033"], "windows_identity", ("helper", "notices")),
         ]:
-            with self.subTest(extension=extension), patch("verify_assets.subprocess.check_output", side_effect=outputs):
-                native_metadata(path, extension, "0.1.5", platform)
+            with self.subTest(extension=extension), patch("verify_assets.subprocess.check_output", side_effect=outputs), \
+                    patch("verify_assets." + inspector, return_value=result):
+                self.assertEqual(native_metadata(path, extension, "0.1.5", platform)["tsnet"], ("helper", "notices"))
 
     def test_dmg_embedded_version_and_architecture_are_checked(self):
         from unittest.mock import patch
@@ -526,6 +550,71 @@ class ReleaseAssetsTests(unittest.TestCase):
         ):
             self.assertEqual(archive_member(self.root / "test.dmg", "mesh-talk.app/Contents/Info.plist"), b"hello")
 
+    def test_application_paths_require_complete_components(self):
+        from unittest.mock import patch
+        listing = "Path = disk/other-mesh-talk.app/Contents/Info.plist\nFolder = -\nSize = 5\n"
+        with patch("verify_assets.sevenzip_tool", return_value="7zz"), patch(
+            "verify_assets.subprocess.check_output", side_effect=[listing, b"hello"]
+        ), self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            archive_member(self.root / "test.dmg", "mesh-talk.app/Contents/Info.plist")
+
+    def test_nsis_rejects_unknown_instructions_before_reading_sidecars(self):
+        from unittest.mock import patch
+        listing = "Type = Nsis\nSubType = NSIS-3 Unicode BadCmd=13\n\nPath = mesh-talk.exe\nSize = 4\n"
+        with patch("verify_assets.sevenzip_tool", return_value="7zz"), patch(
+            "verify_assets.subprocess.check_output", side_effect=[listing]
+        ), self.assertRaisesRegex(ValueError, "NSIS decoder"):
+            archive_member(self.root / "test.exe", "mesh-talk.exe", exact=True)
+
+    def test_wix_helper_must_install_beside_desktop(self):
+        from unittest.mock import patch
+        from verify_assets import windows_identity
+        tables = ["columns\ntypes\nkeys\ncomponent\tid\tINSTALLDIR\nother\tid\tOTHER",
+                  "columns\ntypes\nkeys\nmain\tcomponent\tmesh-talk.exe\n"
+                  "side\tcomponent\tSHORT.EXE|mesh-talk-net-tailscale.exe\n"
+                  "notice\tcomponent\tTailscale-NOTICES.txt"]
+        with patch("verify_assets.subprocess.check_output", side_effect=tables), patch(
+            "verify_assets.subprocess.run"
+        ), patch("verify_assets.archive_member", return_value=b"data") as member, patch(
+            "verify_assets.embedded_identity", return_value="ok"
+        ):
+            self.assertEqual(windows_identity(self.root / "test.msi", "windows_arm64", True), "ok")
+            self.assertEqual([call.args[1] for call in member.call_args_list], ["main", "side", "notice"])
+        for row in ("side\tother", "side"):
+            with patch("verify_assets.subprocess.check_output", side_effect=[
+                tables[0], tables[1].replace("side\tcomponent", row)
+            ]), self.assertRaisesRegex(ValueError, "MSI"):
+                windows_identity(self.root / "test.msi", "windows_arm64", True)
+
+    def test_linux_packages_require_matching_regular_executables_and_notices(self):
+        from unittest.mock import patch
+        from verify_assets import LINUX_HELPER, LINUX_NOTICES
+        path = self.root / "package"
+        path.write_bytes(b"native package")
+        helper = self.elf_fixture()
+        pin = hashlib.sha256(helper).hexdigest()
+        def payload(*args, stdout, **kwargs):
+            with tarfile.open(fileobj=stdout, mode="w") as archive:
+                for name, data in [("usr/bin/mesh-talk", self.elf_fixture() + pin.encode()),
+                                   (LINUX_HELPER, helper + change), (LINUX_NOTICES, b"tailscale.com v1.2.3")]:
+                    member = tarfile.TarInfo("./" + name)
+                    member.size = len(data)
+                    member.mode = mode if name == LINUX_HELPER else 0o755
+                    if linked and name == LINUX_NOTICES:
+                        member.type = tarfile.SYMTYPE
+                    archive.addfile(member, io.BytesIO(data))
+        for ext, meta in [("deb", ["0.1.5", "amd64"]), ("rpm", ["0.1.5\nx86_64"])]:
+            for mode, change, linked in [(0o755, b"", False), (0o644, b"", False),
+                                         (0o755, b"changed", False), (0o755, b"", True)]:
+                with self.subTest(ext=ext, mode=mode, change=change, linked=linked), patch(
+                    "verify_assets.subprocess.check_output", side_effect=meta
+                ), patch("verify_assets.subprocess.run", side_effect=payload):
+                    if change or mode == 0o644 or linked:
+                        with self.assertRaisesRegex(ValueError, "executable|pin|file"):
+                            native_metadata(path, ext, "0.1.5", "linux_x86_64")
+                    else:
+                        self.assertEqual(native_metadata(path, ext, "0.1.5", "linux_x86_64")["tsnet"][0], pin)
+
     def test_invalid_appimage_is_rejected(self):
         path = self.root / "fake.AppImage"
         path.write_bytes(b"not an AppImage")
@@ -545,10 +634,16 @@ class ReleaseAssetsTests(unittest.TestCase):
         struct.pack_into("<QQ", runtime, 64 + 24, 128, 16)
         path = self.root / "fixture.AppImage"
         path.write_bytes(runtime + b"runtime padding!" + b"hsqs" + bytes(92))
-        executable = self.elf_fixture()
-        with patch("verify_assets.subprocess.check_output", return_value=executable) as command:
-            self.assertEqual(native_metadata(path, "AppImage", "0.1.5"), {"elf": elf_fingerprint(executable)})
-            command.assert_called_once_with(["unsquashfs", "-cat", "-no-wildcards", "-o", "144", str(path), "usr/bin/mesh-talk"], timeout=60)
+        helper = self.elf_fixture()
+        pin = hashlib.sha256(helper).hexdigest()
+        executable = self.elf_fixture() + pin.encode()
+        with patch("verify_assets.subprocess.check_output", side_effect=[executable, helper, b"tailscale.com v1.2.3"]) as command:
+            result = native_metadata(path, "AppImage", "0.1.5", "linux_x86_64")
+            self.assertEqual(result["elf"], elf_fingerprint(executable))
+            self.assertEqual(result["tsnet"][0], pin)
+            self.assertEqual(command.call_count, 3)
+            for name in ("usr/bin/mesh-talk", "usr/bin/mesh-talk-net-tailscale", "usr/lib/mesh-talk/Tailscale-NOTICES.txt"):
+                command.assert_any_call(["unsquashfs", "-cat", "-no-wildcards", "-o", "144", str(path), name], timeout=60)
         for bad in [runtime[:64], runtime + b"not squashfs" + bytes(96)]:
             path.write_bytes(bad)
             with patch("verify_assets.subprocess.check_output") as command:
@@ -606,7 +701,7 @@ class ReleaseAssetsTests(unittest.TestCase):
         def metadata(path, extension, version, platform):
             if extension == "dmg":
                 return {}
-            return {"elf": original}
+            return {"elf": original, "tsnet": "expected"}
         with patch("verify_assets.native_metadata", side_effect=metadata), patch("verify_assets.verify_post_office_archive"):
             verify_directory(self.root, "v0.1.5", "0.1.5")
         for binary in [self.elf_fixture(text=b"changed"), self.elf_fixture(constants=b"different version")]:

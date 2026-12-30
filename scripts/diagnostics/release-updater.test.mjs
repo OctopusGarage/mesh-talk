@@ -7,6 +7,29 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { updaterConfig, collectUpdater, updaterName } from "../release/updater.mjs";
 
+test("release configs include the correct embedded helper with or without updater signing", () => {
+  const env = { MESH_TALK_UPDATER_PUBLIC_KEY: "public", TAURI_SIGNING_PRIVATE_KEY: "private" };
+  for (const arch of ["x86_64", "aarch64"]) {
+    for (const os of ["apple-darwin", "pc-windows-msvc", "unknown-linux-gnu"]) {
+      const target = arch + "-" + os;
+      const dir = "../tmp/tsnet/" + target + "/";
+      const config = updaterConfig(env, target);
+      const { createUpdaterArtifacts, ...assets } = config.bundle;
+      assert.equal(createUpdaterArtifacts, true);
+      assert.equal(config.plugins.updater.pubkey, "public");
+      assert.deepEqual(updaterConfig({}, target).bundle, { ...assets, createUpdaterArtifacts: false });
+      assert.deepEqual(assets.resources, { [dir + "Tailscale-NOTICES.txt"]: "Tailscale-NOTICES.txt" });
+      if (os === "apple-darwin") {
+        assert.equal(assets.macOS.files["MacOS/mesh-talk-net-tailscale"], dir + "mesh-talk-net-tailscale-" + target);
+        assert.equal(assets.externalBin, undefined);
+      } else {
+        assert.deepEqual(assets.externalBin, [dir + "mesh-talk-net-tailscale"]);
+      }
+    }
+  }
+  assert.throws(() => updaterConfig({}, "invalid"), /Unsupported/);
+});
+
 test("updater signing is opt-in, paired and restricted to trusted release sources", () => {
   assert.equal(updaterConfig({}).bundle.createUpdaterArtifacts, false);
   const env = { MESH_TALK_UPDATER_PUBLIC_KEY: "public", TAURI_SIGNING_PRIVATE_KEY: "private", GITHUB_REF: "refs/heads/main" };

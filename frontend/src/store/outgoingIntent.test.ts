@@ -990,6 +990,39 @@ it("projects only recognized recovery reasons from exact local observations", as
   }
 });
 
+it("separates storage evidence from an embedded retry on the original event", async () => {
+  const store = session();
+  store.setState({ messages: { [key]: [row("event-a")] } });
+  invoke.mockResolvedValue([
+    {
+      id: "event-a",
+      status: "awaiting",
+      observation: { kind: "awaiting_receipt", age_ms: 50 },
+    },
+  ]);
+  await refreshDeliveryStatuses(store.setState, store.getState);
+  expect(store.getState().messages[key][0]).toMatchObject({
+    delivery: "awaiting",
+    deliveryObservation: { kind: "awaiting_receipt", ageMs: 50 },
+  });
+  for (const kind of ["embedded_retry_scheduled", "embedded_retry_paused"]) {
+    invoke.mockResolvedValue([
+      {
+        id: "event-a",
+        status: "awaiting",
+        observation: { kind, age_ms: 0, reason: "attempt_timed_out" },
+      },
+    ]);
+    await refreshDeliveryStatuses(store.setState, store.getState);
+    expect(store.getState().messages[key][0].deliveryObservation).toMatchObject(
+      {
+        kind,
+        reason: "attempt_timed_out",
+      },
+    );
+  }
+});
+
 const groupConversation: Conversation = {
   kind: "channel",
   id: "group",

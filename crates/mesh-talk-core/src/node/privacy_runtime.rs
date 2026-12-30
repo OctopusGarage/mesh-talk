@@ -75,6 +75,7 @@ pub(in crate::node) struct StoredManifestScope {
     pub(in crate::node) event: crate::eventlog::EventId,
 }
 pub(in crate::node) struct PrivacyControl {
+    pub overlay: overlay::Directory,
     pub state: RwLock<Option<PrivacyState>>,
     pub gate: Arc<tokio::sync::RwLock<()>>,
     pub generation: AtomicU64,
@@ -88,6 +89,7 @@ pub(in crate::node) struct PrivacyControl {
 impl Default for PrivacyControl {
     fn default() -> Self {
         Self {
+            overlay: Default::default(),
             state: RwLock::default(),
             gate: Arc::default(),
             generation: AtomicU64::default(),
@@ -109,6 +111,8 @@ impl PrivacyControl {
         }
     }
 }
+const NO_PEER_ROUTE: &str = "no peer route available";
+
 fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "privacy operation denied")
 }
@@ -1213,7 +1217,24 @@ impl Node {
         ip: std::net::IpAddr,
         publicly_visible: bool,
     ) -> Result<(), TransportError> {
-        let ip = crate::transport::net::canonical_peer_ip(ip);
+        self.remember_authenticated_peer(
+            public,
+            announce,
+            Some((
+                crate::transport::net::canonical_peer_ip(ip),
+                publicly_visible,
+            )),
+        )
+    }
+
+    // An authenticated overlay may supply a signed account proof without
+    // giving the host any dialable address or public presence observation.
+    fn remember_authenticated_peer(
+        &self,
+        public: &PublicIdentity,
+        announce: Option<&Announce>,
+        route: Option<(std::net::IpAddr, bool)>,
+    ) -> Result<(), TransportError> {
         let Some(announce) = announce else {
             return Ok(());
         };
@@ -1281,7 +1302,9 @@ impl Node {
                     .map_err(|_| TransportError::AdmissionDenied)?;
                 proof_wake.changed |= state.proofs.revision() != revision;
             }
-            if direct || group_member.unwrap_or(false) {
+            if let Some((ip, _)) = route
+                && (direct || group_member.unwrap_or(false))
+            {
                 let known_route = state.routes.contains(public, ip);
                 state
                     .routes
@@ -1291,6 +1314,9 @@ impl Node {
             }
             break;
         }
+        let Some((ip, publicly_visible)) = route else {
+            return Ok(());
+        };
         self.observe_sibling_availability(public);
         let mut roster = self.roster.lock().expect("roster lock not poisoned");
         if publicly_visible {
@@ -1856,7 +1882,7 @@ impl Node {
                 .retain(|candidate| self.current_recipient_endpoint(*candidate, expected, now));
         }
         if candidates.is_empty() {
-            return Err(TransportError::Noise("no peer route available".into()));
+            return Err(TransportError::Noise(NO_PEER_ROUTE.into()));
         }
         // A departed LAN endpoint may still accept TCP through a proxy/TUN but
         // never complete Noise. Give a second verified candidate a turn after
@@ -2120,7 +2146,7 @@ impl Node {
         // second route can race it, including after local admission waits.
         const STAGGER: Duration = Duration::from_millis(200);
         let mut next_race = tokio::time::Instant::now() + STAGGER;
-        let mut last_error = TransportError::Noise("no peer route available".into());
+        let mut last_error = TransportError::Noise(NO_PEER_ROUTE.into());
         let mut successful = None;
         let mut shared_pressure = None;
         while !attempts.is_empty() {
@@ -2313,3 +2339,5 @@ mod session_pool_tests;
 #[cfg(test)]
 #[path = "group_membership_query_tests.rs"]
 mod group_membership_query_tests;
+
+pub(super) mod overlay;

@@ -10,11 +10,16 @@ import type {
 } from "../types";
 import { invokeSensitive } from "./sensitiveInvoke";
 
-/** Local scheduling facts only; absence means unknown. */
+/** Local runtime observations only. Absence means unknown. */
 export type DeliveryCustody = "post_office" | "recipient_registered_office";
 
 export interface DeliveryObservation {
-  kind: "attempting" | "retry_scheduled";
+  kind:
+    | "attempting"
+    | "retry_scheduled"
+    | "awaiting_receipt"
+    | "embedded_retry_scheduled"
+    | "embedded_retry_paused";
   age_ms: number;
   reason?: "post_office_disabled" | "no_known_route" | "attempt_timed_out";
 }
@@ -159,7 +164,55 @@ export type ImageTextRegion = {
   bounds: [number, number, number, number];
 };
 
+export type TailscaleAction =
+  | { kind: "status" | "connect" | "login" | "disconnect" | "logout" }
+  | { kind: "probe"; scope: string; peer: string; device: string }
+  | {
+      kind: "bind";
+      scope: string;
+      peer: string;
+      device: string;
+      fingerprint: string;
+    }
+  | { kind: "unbind"; peer: string };
+
+export interface TailscaleView {
+  account: string | null;
+  state: string;
+  scope: string;
+  enabled: boolean;
+  enrolled: boolean;
+  mismatch: boolean;
+  network: {
+    id: string;
+    name: string;
+    ips: string[];
+    truncated: boolean;
+    peers: { id: string; name: string; online: boolean }[];
+  } | null;
+  contacts: { name: string; device: string; fingerprint: string }[];
+  bindings: {
+    peer: string;
+    device: string;
+    active: boolean;
+    path?: {
+      kind:
+        | "direct"
+        | "derp"
+        | "peer_relay"
+        | "unknown"
+        | "unavailable"
+        | "status_timed_out"
+        | "timed_out";
+      latency_ms?: number;
+      retried?: boolean;
+    };
+  }[];
+}
+
 export const chat = {
+  embeddedTailscale: (owner: string, action: TailscaleAction) =>
+    invoke<TailscaleView>("embedded_tailscale", { owner, action }),
   imageTextRegions: (owner: string, png: string) =>
     invoke<ImageTextRegion[]>("owner_recognize_image_text", {
       owner,

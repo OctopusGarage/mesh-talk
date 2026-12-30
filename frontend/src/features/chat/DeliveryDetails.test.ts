@@ -182,6 +182,111 @@ it("opens local past-tense facts with monotonic age, accessible description, and
   clock.mockRestore();
 });
 
+it("keeps recipient storage distinct from a retry and a signed receipt", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  await i18n.changeLanguage("en");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DeliveryFooter, {
+          message: {
+            ...base,
+            deliveryObservation: {
+              kind: "awaiting_receipt",
+              ageMs: 5000,
+              sampledAt: performance.now(),
+            },
+          },
+          isChannel: false,
+        }),
+      ),
+    );
+    const button = host.querySelector<HTMLButtonElement>(
+      '[data-testid="delivery-details-trigger"]',
+    )!;
+    await act(async () => button.click());
+    const popup = document.querySelector('[data-testid="delivery-details"]')!;
+    expect(popup.textContent).toContain("reported storing the message");
+    expect(popup.textContent).toContain("Waiting for a signed receipt");
+    expect(popup.textContent).not.toMatch(/retry|retries|Delivered|timed out/i);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("distinguishes an embedded retry from exhausted attempts without promising another send", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  await i18n.changeLanguage("en");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    for (const [kind, fact, reason] of [
+      ["embedded_retry_scheduled", "Tailscale retry scheduled", undefined],
+      ["embedded_retry_paused", "Tailscale retries paused", undefined],
+      [
+        "embedded_retry_scheduled",
+        "Tailscale retry scheduled",
+        "attempt_timed_out",
+      ],
+      [
+        "embedded_retry_paused",
+        "Tailscale retries paused",
+        "attempt_timed_out",
+      ],
+    ] as const) {
+      await act(async () =>
+        root.render(
+          createElement(DeliveryFooter, {
+            message: {
+              ...base,
+              id: kind,
+              deliveryObservation: {
+                kind,
+                reason,
+                ageMs: 0,
+                sampledAt: performance.now(),
+              },
+            },
+            isChannel: false,
+          }),
+        ),
+      );
+      const button = host.querySelector<HTMLButtonElement>(
+        '[data-testid="delivery-details-trigger"]',
+      )!;
+      await act(async () => button.click());
+      const popup = document.querySelector('[data-testid="delivery-details"]')!;
+      expect(popup.textContent).toContain(fact);
+      expect(/timeout|timed out/i.test(popup.textContent ?? "")).toBe(
+        reason === "attempt_timed_out",
+      );
+      expect(popup.textContent).not.toMatch(
+        /automatic retry remains active|Delivery retries automatically/,
+      );
+      const settings = [...popup.querySelectorAll("button")].find(
+        (item) => item.textContent === "Built-in Tailscale",
+      );
+      expect(settings).toBeDefined();
+      await act(async () => settings!.click());
+      const target = document.querySelector(
+        '[data-testid="recovery-settings"]',
+      )!;
+      expect(target.textContent).toContain(
+        "connection:setting-embedded-tailscale",
+      );
+      await act(async () => target.querySelector("button")!.click());
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it("uses explicit fallback for missing or malformed facts and closes across message, session and navigation changes", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const host = document.createElement("div");

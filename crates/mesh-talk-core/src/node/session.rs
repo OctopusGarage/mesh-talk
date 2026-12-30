@@ -255,6 +255,42 @@ pub(in crate::node) fn event_fits_frame(event: &crate::eventlog::Event) -> bool 
     })
 }
 
+/// Reuse the outgoing range selection, including consent and parent closure.
+/// Stop preparing after a few bounded pages. A large or peer-dependent view
+/// belongs to ordinary range reconciliation, with its own continuation.
+pub(in crate::node) async fn can_export_record<S: NetworkSyncStore>(
+    store: &Mutex<S>,
+    event: &crate::eventlog::Event,
+) -> Result<bool, SessionError> {
+    use crate::eventlog::sync::network::{ExportPageBudget, RequestedExportStatus};
+    let view = store
+        .lock()
+        .expect("store lock")
+        .open_view(&event.conversation_id)?;
+    let budget = ExportPageBudget {
+        examined: 1,
+        events: 1,
+        encoded_bytes: MAX_PLAINTEXT,
+        allocated_bytes: MAX_PLAINTEXT,
+    };
+    for _ in 0..8 {
+        let page = store.lock().expect("store lock").requested_export(
+            &view,
+            &[event.id],
+            budget,
+            Default::default(),
+        )?;
+        match page.status {
+            RequestedExportStatus::Preparing => tokio::task::yield_now().await,
+            RequestedExportStatus::Complete => {
+                return Ok(page.events.as_slice() == std::slice::from_ref(event));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// Upload one immutable signed record without requesting an inventory or any
 /// historical bodies. The peer's ordinary admission/causal checks still apply;
 /// the result qualifies only this record's storage, never whole-scope completion.

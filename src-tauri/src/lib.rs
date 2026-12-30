@@ -38,6 +38,7 @@ pub mod diagnostics;
 mod drafts;
 mod drive;
 mod easytier_discovery;
+mod embedded_tailscale;
 pub mod events;
 pub mod favorites;
 mod google_drive;
@@ -133,6 +134,15 @@ pub(crate) fn data_dir() -> std::path::PathBuf {
 /// Tauri application entry point. The serverless node is the whole product now;
 /// it starts per-session on login (see `commands::login` → `spawn_node_runtime`).
 pub fn run_tauri() {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--verify-embedded-tailscale")])
+    {
+        if !embedded_tailscale::check_package() {
+            std::process::exit(1);
+        }
+        return;
+    }
     run_tauri_configured(None, None, |builder| builder);
 }
 
@@ -571,6 +581,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_to_account,
                 crate::chat_commands::account_history,
                 crate::chat_commands::start_linking,
+                crate::embedded_tailscale::embedded_tailscale,
                 crate::runtime_bootstrap::phone_tls::phone_gateway_settings,
                 crate::runtime_bootstrap::phone_tls::revoke_phone_access,
                 crate::chat_commands::start_phone_linking,

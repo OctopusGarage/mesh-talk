@@ -154,7 +154,10 @@ impl Reconciliation {
             Self::Advanced
         } else {
             match continuation {
-                TransferContinuation::None | TransferContinuation::PeerBusy => Self::Deferred,
+                TransferContinuation::None
+                | TransferContinuation::PeerBusy
+                | TransferContinuation::OverlayRetry
+                | TransferContinuation::OverlayPaused => Self::Deferred,
                 TransferContinuation::More => Self::More,
                 TransferContinuation::Limited => Self::Limited,
             }
@@ -165,16 +168,43 @@ impl Reconciliation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferOutcome {
     PeerBusy,
-    DialTimedOut,
+    TimedOut,
+    OverlayInterrupted,
     Held,
     More,
     Limited,
     Failed,
 }
 
+impl TransferOutcome {
+    // A deadline, a broken stream and a rejected identity require different
+    // recovery and UI evidence. Only the payload exchange supplies this fact.
+    fn transport_failure(path: MessageRoute, error: &crate::transport::TransportError) -> Self {
+        use crate::transport::TransportError;
+        use std::io::ErrorKind;
+        if super::session_pool::remote_dial_timed_out(error) {
+            return Self::TimedOut;
+        }
+        if path == MessageRoute::Embedded {
+            if matches!(error, TransportError::Io(e) if e.kind() == ErrorKind::TimedOut) {
+                return Self::TimedOut;
+            }
+            if super::session_pool::retryable_transport_error(error)
+                || matches!(error, TransportError::Io(e) if matches!(e.kind(),
+                    ErrorKind::NetworkDown | ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable | ErrorKind::ConnectionRefused))
+            {
+                return Self::OverlayInterrupted;
+            }
+        }
+        Self::Failed
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferContinuation {
     PeerBusy,
+    OverlayRetry,
+    OverlayPaused,
     None,
     More,
     Limited,
@@ -2203,7 +2233,7 @@ impl Node {
         conversation: ConversationId,
     ) -> bool {
         self.transfer_delivery_destination_with_admission(
-            peer,
+            Some(peer),
             destination,
             conversation,
             super::session_pool::AuthenticationAdmission::RecipientDelivery,
@@ -2213,24 +2243,55 @@ impl Node {
         .0 == TransferOutcome::Held
     }
 
+    // An accepted DM or its sealed receipt has exactly one intended device
+    // on this stream. History, files, sibling copies and receipt pulls still
+    // need ordinary reconciliation.
+    fn embedded_record_candidate(
+        &self,
+        destination: &DeliveryDestination,
+        conversation: ConversationId,
+    ) -> bool {
+        let event = &destination.event;
+        let me = self.identity.public();
+        let peer = &destination.device;
+        if conversation != event.conversation_id
+            || event.kind != crate::eventlog::EventKind::Message
+            || event.author.ed25519_pub() != &me.ed25519_pub
+            || destination.account.is_none()
+            || self.certified_sibling(peer)
+        {
+            return false;
+        }
+        if destination.receipt_eligible {
+            super::session_pool::is_live_chat()
+                && conversation == super::conversation::dm_conversation_id(&me, peer)
+        } else {
+            conversation == super::delivery_receipt::delivery_conversation_id(&me, peer)
+                && super::delivery_receipt::valid_sealed_wire(&event.ciphertext)
+        }
+    }
+
     async fn transfer_delivery_destination_with_admission(
         self: &Arc<Self>,
-        peer: &crate::discovery::PeerRecord,
+        peer: Option<&crate::discovery::PeerRecord>,
         destination: &DeliveryDestination,
         conversation: ConversationId,
         admission: super::session_pool::AuthenticationAdmission,
         follow_receipts: bool,
     ) -> (TransferOutcome, bool) {
+        let route = self.privacy.overlay.lease(&destination.device);
+        let address = peer.map(|p| p.addr);
         for fresh in [false, true] {
             let started = std::time::Instant::now();
-            let mut dial = if fresh {
-                self.privacy_dial_with_admission(peer.addr, &destination.device, admission)
-                    .await
-                    .map(|channel| (channel, false))
-            } else {
-                self.privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
-                    .await
-            };
+            let mut dial = self
+                .message_dial(
+                    address,
+                    &destination.device,
+                    admission,
+                    fresh,
+                    route.as_ref(),
+                )
+                .await;
             // The first live payload can race recovery on all four peer sockets.
             // No bytes have been sent. Wait once without occupying TCP capacity,
             // then recheck authority and current routes under the original deadline.
@@ -2239,7 +2300,7 @@ impl Node {
                 && super::session_pool::is_live_chat()
                 && dial
                     .as_ref()
-                    .is_err_and(super::session_pool::DialFailure::peer_busy)
+                    .is_err_and(|(_, error)| super::session_pool::DialFailure::peer_busy(error))
                 && self
                     .sessions
                     .wait_for_peer_socket(&destination.device)
@@ -2253,38 +2314,47 @@ impl Node {
                     .contains_work_event(destination.event.id)
             {
                 dial = self
-                    .privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
+                    .message_dial(
+                        address,
+                        &destination.device,
+                        admission,
+                        false,
+                        route.as_ref(),
+                    )
                     .await;
             }
-            let (mut channel, reused) = match dial {
+            let (mut channel, reused, path) = match dial {
                 Ok(channel) => channel,
-                Err(error) => {
+                Err((path, error)) => {
                     #[cfg(test)]
-                    self.trace_account_client(&peer.public, || {
+                    self.trace_account_client(&destination.device, || {
                         format!("delivery_range_failed stage=dial error={error}")
                     });
-                    let outcome = if super::session_pool::remote_dial_timed_out(&error) {
-                        TransferOutcome::DialTimedOut
-                    } else if !fresh && super::session_pool::DialFailure::peer_busy(&error) {
+                    let outcome = if !fresh && super::session_pool::DialFailure::peer_busy(&error) {
                         TransferOutcome::PeerBusy
                     } else {
-                        TransferOutcome::Failed
+                        TransferOutcome::transport_failure(path, &error)
                     };
                     return (outcome, false);
                 }
             };
-            if !self.delivery_destination_allowed(destination)
+            let current = || {
+                self.delivery_destination_allowed(destination)
+                    && self
+                        .delivery
+                        .lock()
+                        .expect("delivery lock not poisoned")
+                        .contains_work_event(destination.event.id)
+            };
+            if !current()
                 || channel.peer_announcement().is_some_and(|p| {
                     destination.account.is_some() && p.account_id() != destination.account
                 })
-                || !self
-                    .delivery
-                    .lock()
-                    .expect("delivery lock not poisoned")
-                    .contains_work_event(destination.event.id)
             {
                 return (TransferOutcome::Failed, false);
             }
+            let pairwise = path == MessageRoute::Embedded
+                && self.embedded_record_candidate(destination, conversation);
             let exchange = async {
                 let store = self.sync_store(channel.peer_identity());
                 // A response can accept a reverse-direction DM before this
@@ -2293,6 +2363,22 @@ impl Node {
                 let _reception = self
                     .request_reception_scope(&store, &channel)
                     .ok_or(SessionError::UnexpectedMessage)?;
+                if pairwise && super::session::can_export_record(&store, &destination.event).await?
+                {
+                    if !current() {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                    if super::session::push_signed_record(&mut channel, &destination.event).await? {
+                        // Have covers only this immutable record. Preserve the
+                        // original stream for signed receipt collection below.
+                        return Ok((true, false, false));
+                    }
+                    // A missing parent can reject the isolated record. Repair
+                    // it on this stream under the same deadline and admission.
+                    if !current() {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                }
                 let mut remaining_turns = 3;
                 loop {
                     let result =
@@ -2300,7 +2386,7 @@ impl Node {
                             .await;
                     self.dispatch_received_sync_work(&store);
                     #[cfg(test)]
-                    self.trace_account_client(&peer.public, || match &result {
+                    self.trace_account_client(&destination.device, || match &result {
                         Ok(outcome) => format!(
                             "delivery_range_done message={} complete={} limited={} applied={}",
                             conversation == destination.event.conversation_id,
@@ -2314,7 +2400,9 @@ impl Node {
                     // This framed range turn has actually completed. Publish its
                     // measured cost before the separate Have RPC, so the existing
                     // adaptive owner can use its existing deadline ceiling in time.
-                    self.observe_control_exchange(&channel, started);
+                    if path == MessageRoute::Direct {
+                        self.observe_control_exchange(&channel, started);
+                    }
                     let (complete, limited) = (outcome.complete, outcome.limited);
                     if conversation != destination.event.conversation_id {
                         return Ok((false, complete, limited));
@@ -2325,17 +2413,7 @@ impl Node {
                         destination.event.id,
                     )
                     .await?;
-                    if held
-                        || complete
-                        || limited
-                        || remaining_turns == 0
-                        || !self.delivery_destination_allowed(destination)
-                        || !self
-                            .delivery
-                            .lock()
-                            .expect("delivery lock")
-                            .contains_work_event(destination.event.id)
-                    {
+                    if held || complete || limited || remaining_turns == 0 || !current() {
                         return Ok((held, complete, limited));
                     }
                     // Preparation can finish before the peer receives the event. Continue
@@ -2348,13 +2426,15 @@ impl Node {
             match exchange {
                 Ok((held, complete, limited)) => {
                     #[cfg(test)]
-                    self.trace_account_client(&peer.public, || {
+                    self.trace_account_client(&destination.device, || {
                         format!(
                             "delivery_range_have message={} held={held} complete={complete} limited={limited}",
                             conversation == destination.event.conversation_id
                         )
                     });
-                    self.observe_control_exchange(&channel, started);
+                    if path == MessageRoute::Direct {
+                        self.observe_control_exchange(&channel, started);
+                    }
                     let held = held && self.delivery_destination_allowed(destination);
                     if held && follow_receipts {
                         self.emit_new_messages(conversation);
@@ -2362,14 +2442,7 @@ impl Node {
                     // This authenticated original stream owns its follow-up.
                     // A separate early receipt probe can remain blocked on a
                     // different snapshot or connection; it is not a prerequisite.
-                    let follow_receipt = held
-                        && follow_receipts
-                        && self.delivery_destination_allowed(destination)
-                        && self
-                            .delivery
-                            .lock()
-                            .expect("delivery lock not poisoned")
-                            .contains_work_event(destination.event.id);
+                    let follow_receipt = held && follow_receipts && current();
                     if follow_receipt {
                         // Keep the exact authenticated stream after positive Have.
                         // The enclosing attempt still owns its original deadline.
@@ -2377,7 +2450,13 @@ impl Node {
                             &self.identity.public(),
                             &destination.device,
                         );
-                        let store = self.sync_store(channel.peer_identity());
+                        // The embedded receiver publishes its own receipts.
+                        // This follow-up only needs to collect the peer's.
+                        let store = if pairwise {
+                            self.pull_sync_store(channel.peer_identity())
+                        } else {
+                            self.sync_store(channel.peer_identity())
+                        };
                         let Some(_reception) = self.request_reception_scope(&store, &channel)
                         else {
                             return (TransferOutcome::Held, false);
@@ -2390,7 +2469,7 @@ impl Node {
                             )
                             .await;
                             #[cfg(test)]
-                            self.trace_account_client(&peer.public, || match &result {
+                            self.trace_account_client(&destination.device, || match &result {
                                 Ok(outcome) => format!(
                                     "delivery_receipt_followup complete={} limited={} applied={}",
                                     outcome.complete, outcome.limited, outcome.applied
@@ -2416,7 +2495,9 @@ impl Node {
                             }
                         }
                     }
-                    if held || !complete || conversation != destination.event.conversation_id {
+                    if path == MessageRoute::Direct
+                        && (held || !complete || conversation != destination.event.conversation_id)
+                    {
                         self.recycle_sync_channel(channel);
                     }
                     let outcome = if !self.delivery_destination_allowed(destination) {
@@ -2433,6 +2514,9 @@ impl Node {
                     return (outcome, follow_receipt);
                 }
                 Err(error) if reused && super::session_pool::retryable_sync_error(&error) => {}
+                Err(SessionError::Transport(error)) => {
+                    return (TransferOutcome::transport_failure(path, &error), false);
+                }
                 Err(_) => return (TransferOutcome::Failed, false),
             }
         }
@@ -2691,6 +2775,7 @@ impl Node {
             }
         }
         ControlRoutes {
+            overlay: self.privacy.overlay.revision(peer),
             peer: peer.clone(),
             endpoints,
             relays,
@@ -2849,6 +2934,7 @@ impl Node {
                     progress,
                     observation,
                     fresh_hold,
+                    continuation,
                 } = completion;
                 if let Some((owner, active)) = owners.finished(task)
                     && owner == key
@@ -2877,8 +2963,41 @@ impl Node {
                         fresh_hold,
                         now,
                     );
+                    let mut kind = if fresh_hold {
+                        // Only a positive Have from this device qualifies.
+                        // A relay copy or a quiet round carries no such proof.
+                        DeliveryObservationKind::AwaitingReceipt
+                    } else {
+                        DeliveryObservationKind::RetryScheduled
+                    };
+                    if matches!(
+                        continuation,
+                        TransferContinuation::OverlayRetry | TransferContinuation::OverlayPaused
+                    ) {
+                        kind = DeliveryObservationKind::EmbeddedRetryPaused;
+                        // A peer cooldown alone cannot put a claimed event back
+                        // in the ready set. Report a retry only after admission.
+                        if continuation == TransferContinuation::OverlayRetry
+                            && progress == Reconciliation::Unreachable
+                            && let ControlWork::Destination(event) = key
+                            && let Some(revision) = routes.overlay
+                            && let Some(next) = active
+                                .trigger
+                                .and_then(|t| t.after_overlay_failure(revision))
+                            && routes.same_endpoints(&current_routes)
+                            && routes.policy_generation == current_routes.policy_generation
+                            && self
+                                .delivery
+                                .lock()
+                                .expect("delivery lock")
+                                .schedule_overlay_retry(event, next, now)
+                        {
+                            self.delivery_notify.notify_one();
+                            kind = DeliveryObservationKind::EmbeddedRetryScheduled;
+                        }
+                    }
                     if let Some((token, reason)) = observation {
-                        self.finish_delivery_observation_with_reason(token, reason);
+                        self.finish_delivery_observation_with_reason(token, kind, reason);
                     }
                     if matches!(progress, Reconciliation::More | Reconciliation::PeerBusy) {
                         // Claiming a destination consumed its ready entry. A wake alone
@@ -3014,9 +3133,10 @@ impl Node {
         let mut deferred_scans =
             std::collections::VecDeque::<(tokio::time::Instant, AccountCopyScan)>::new();
         let mut roster_open = true;
-        let mut mailbox_deadline = None;
+        let mut repair_deadline = None;
         loop {
             let mut office_returned = false;
+            let mut network_changed = false;
             tokio::select! {
                 result = file_scheduler.workers.join_next(), if !file_scheduler.workers.is_empty() => {
                     if let Some(result) = result {
@@ -3094,7 +3214,7 @@ impl Node {
                     }
                 },
                 _ = async {
-                    match mailbox_deadline {
+                    match repair_deadline {
                         Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending().await,
                     }
@@ -3107,14 +3227,25 @@ impl Node {
                     self.relay_retry_after.lock().expect("relay retry lock not poisoned").clear();
                     controls.shutdown().await;
                     self.clear_delivery_observations();
+                    // An interface handoff can interrupt an already claimed
+                    // payload. Join old sockets first, then return only that
+                    // destination under its unchanged grant and remaining budget.
+                    for (key, active) in &control_owners.current {
+                        if let ControlWork::Destination(event) = key
+                            && let Some(revision) = active.routes.overlay
+                            && let Some(next) = active.trigger.and_then(|t| t.after_overlay_failure(revision))
+                            && self.privacy.overlay.revision(&active.routes.peer) == Some(revision)
+                            && self.privacy.generation.load(Ordering::Acquire) == active.routes.policy_generation
+                        {
+                            self.delivery.lock().expect("delivery lock").restore_interrupted_destination(*event, next);
+                        }
+                    }
                     control_owners.clear();
                     retries.clear();
                     self.channel_recovery_notify.notify_one();
                     self.account_sync_notify.notify_one();
                     self.bridge_notify.notify_one();
-                    if idle_repair.is_none() {
-                        continue;
-                    }
+                    network_changed = true;
                 },
                 result = controls.join_next_with_id(), if !controls.is_empty() => {
                     if !self
@@ -3172,7 +3303,16 @@ impl Node {
             // Reading next_destination advances its per-message cursor. Only
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
-            mailbox_deadline = self.next_mailbox_retry(office_returned);
+            let overlay_deadline = self
+                .delivery
+                .lock()
+                .expect("delivery lock")
+                .admit_overlay_retries(network_changed, std::time::Instant::now());
+            repair_deadline = self
+                .next_mailbox_retry(office_returned)
+                .into_iter()
+                .chain(overlay_deadline.map(tokio::time::Instant::from_std))
+                .min();
             let mut destinations = control_owners
                 .current
                 .iter()
@@ -3237,7 +3377,9 @@ impl Node {
                 if prefer_first && trigger == SendTrigger::Accepted {
                     self.yield_recovery_for_send(&mut control_owners, &destination.device);
                 }
-                if trigger == SendTrigger::PeerOnline && !routes.publicly_observed {
+                if (trigger == SendTrigger::PeerOnline && !routes.publicly_observed)
+                    || matches!(trigger, SendTrigger::OverlayRetry { revision, .. } if routes.overlay != Some(revision))
+                {
                     self.delivery
                         .lock()
                         .expect("delivery lock")
@@ -3249,7 +3391,7 @@ impl Node {
                     .count()
                     < 2
                     && !control_owners.current.contains_key(&key)
-                    && (trigger != SendTrigger::RetryPayload
+                    && (!trigger.paced()
                         || retries.peers.ready(
                             &key.retry_key(&destination.device),
                             &input,
@@ -3290,7 +3432,8 @@ impl Node {
                         let node = self.clone();
                         let owner = key.clone();
                         let task = controls.spawn(work.track(async move {
-                            let progress = node.collect_destination_receipt(id, &destination).await;
+                            let progress =
+                                Box::pin(node.collect_destination_receipt(id, &destination)).await;
                             ControlCompletion::exchange(key, progress)
                         }));
                         control_owners.insert(owner, routes, task).trigger =
@@ -3421,7 +3564,9 @@ impl Node {
                                 // Keep Awaiting until the recipient's real receipt;
                                 // new demand and changed routes retain their wakes.
                                 Reconciliation::Quiet
-                            } else if reason.is_some() {
+                            } else if reason.is_some()
+                                || continuation == TransferContinuation::OverlayRetry
+                            {
                                 Reconciliation::Unreachable
                             } else {
                                 Reconciliation::Deferred
@@ -3433,6 +3578,7 @@ impl Node {
                                 progress: reconciliation,
                                 observation,
                                 fresh_hold: direct_hold,
+                                continuation,
                             }
                         }));
                         control_owners.insert(owner, routes, task).trigger = Some(trigger);
@@ -3483,6 +3629,7 @@ impl Node {
                             ),
                             observation: None,
                             fresh_hold: false,
+                            continuation: TransferContinuation::None,
                         }
                     }));
                     control_owners.insert(owner, routes, task);
@@ -3802,6 +3949,9 @@ impl Node {
         if let Some(routes) = immediate {
             let next = match continuation {
                 TransferContinuation::PeerBusy => Some(SendTrigger::RetryPayload),
+                TransferContinuation::OverlayRetry => routes
+                    .overlay
+                    .and_then(|revision| SendTrigger::Accepted.after_overlay_failure(revision)),
                 TransferContinuation::More => SendTrigger::Accepted.continuation(fresh_hold),
                 _ => None,
             };
@@ -3847,32 +3997,29 @@ impl Node {
         if !current() {
             return Reconciliation::Deferred;
         }
-        let Some(peer) = self
+        let peer = self
             .routing_peer(&destination.device.user_id())
             .filter(|peer| {
                 peer.public == destination.device
                     && (destination.account.is_none() || peer.account_id == destination.account)
-            })
-        else {
+            });
+        let route = self.privacy.overlay.lease(&destination.device);
+        if peer.is_none() && route.is_none() {
             return Reconciliation::Deferred;
-        };
+        }
         let control = super::delivery_receipt::delivery_conversation_id(
             &self.identity.public(),
             &destination.device,
         );
-        let exchange = self.adaptive_control_timeout(&peer.public, async {
+        let exchange = self.adaptive_control_timeout(&destination.device, async {
             for fresh in [false, true] {
                 let started = std::time::Instant::now();
                 let admission = super::session_pool::AuthenticationAdmission::RecipientDelivery;
-                let dial = if fresh {
-                    self.privacy_dial_with_admission(peer.addr, &peer.public, admission)
-                        .await
-                        .map(|channel| (channel, false))
-                } else {
-                    self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
-                        .await
-                };
-                let (mut channel, reused) = dial.map_err(SessionError::from)?;
+                let address = peer.as_ref().map(|p| p.addr);
+                let (mut channel, reused, path) = self
+                    .message_dial(address, &destination.device, admission, fresh, route.as_ref())
+                    .await
+                    .map_err(|(_, error)| SessionError::from(error))?;
                 if !current()
                     || channel.peer_announcement().is_some_and(|proof| {
                         destination.account.is_some() && proof.account_id() != destination.account
@@ -3902,7 +4049,7 @@ impl Node {
                 self.dispatch_received_sync_work(&store);
                 match result {
                     Ok(outcome) => {
-                        self.observe_control_exchange(&channel, started);
+                        if path == MessageRoute::Direct { self.observe_control_exchange(&channel, started); }
                         if current() && !outcome.complete && !outcome.limited && tick + 1 < 4 {
                             // This clean four-turn receipt exchange still has bounded
                             // work. Retry pacing belongs to the scheduling boundary,
@@ -3910,7 +4057,7 @@ impl Node {
                             tokio::task::yield_now().await;
                             continue;
                         }
-                        self.recycle_sync_channel(channel);
+                        if path == MessageRoute::Direct { self.recycle_sync_channel(channel); }
                         return Ok(if !current() {
                             Reconciliation::Advanced
                         } else if outcome.limited {
@@ -3924,7 +4071,7 @@ impl Node {
                     Err(error) if reused && super::session_pool::retryable_sync_error(&error) => break,
                     Err(error) => {
                         #[cfg(test)]
-                        self.trace_account_client(&peer.public, || {
+                        self.trace_account_client(&destination.device, || {
                             format!("receipt_collect_failed error={error}")
                         });
                         return Err(error);
@@ -3969,9 +4116,16 @@ impl Node {
                     && (destination.account.is_none() || p.account_id == destination.account)
                     && self.known_account_allowed(&p.public)
             });
-        // Snapshot only locally known and permitted alternatives. No remote
-        // presence conclusion follows from an empty eligible route set.
-        let reason = if direct_peer.is_none() {
+        // routing_peer also returns historical address hints after discovery
+        // expires. Keep them for normal dial admission, but only a current
+        // direct route may displace the binding's single-dial and retry policy.
+        let overlay_only = direct_peer
+            .as_ref()
+            .is_none_or(|peer| !peer.has_current_direct_route(std::time::Instant::now()))
+            && self.privacy.overlay.revision(&destination.device).is_some()
+            && self.known_account_allowed(&destination.device);
+        let has_direct = direct_peer.is_some() || overlay_only;
+        let reason = if !has_direct {
             if !self
                 .post_office_enabled
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -3996,30 +4150,31 @@ impl Node {
         // Immediate best-effort flush preserves payload-before-control ordering.
         // Retained recovery can already have a genuine receipt at the recipient,
         // including for a manifest whose bytes still await download consent.
-        let independent_receipts =
-            destination.receipt_eligible && context == DeliveryAttemptContext::RetainedRecovery;
+        // An interactive first send cannot have a prior receipt for the
+        // new event. Avoid racing two cold dials through one helper command
+        // queue. A positive Have still collects receipts on this stream.
+        // Recovery retains its independent pull if a prior reply was lost.
+        let independent_receipts = destination.receipt_eligible
+            && context == DeliveryAttemptContext::RetainedRecovery
+            && !(overlay_only && super::session_pool::is_live_chat());
         let started = std::time::Instant::now();
         let budget = super::route_timing::MAX_CONTROL_DEADLINE;
         let direct_more = std::sync::atomic::AtomicBool::new(false);
         let direct_limited = std::sync::atomic::AtomicBool::new(false);
-        let has_direct = direct_peer.is_some();
         let direct = async {
-            let mut held = false;
-            let mut timed_out = false;
-            let mut peer_busy = false;
-            if let Some(peer) = direct_peer {
+            let result = if has_direct {
                 let control = super::delivery_receipt::delivery_conversation_id(
                     &self.identity.public(),
-                    &peer.public,
+                    &destination.device,
                 );
                 // A signed receipt already travels in this control conversation.
                 // Its exact durable Have covers this publication in one exchange.
                 let distinct_control = destination.event.conversation_id != control;
-                let outcome = Box::pin(self.adaptive_control_timeout(&peer.public, async {
+                let outcome = Box::pin(self.adaptive_control_timeout(&destination.device, async {
                     let messages = async {
                         let held = self
                             .transfer_delivery_destination_with_admission(
-                                &peer,
+                                direct_peer.as_ref(),
                                 destination,
                                 destination.event.conversation_id,
                                 super::session_pool::AuthenticationAdmission::RecipientDelivery,
@@ -4042,7 +4197,7 @@ impl Node {
                     let receipts = || async {
                         let control_outcome =
                             Box::pin(self.transfer_delivery_destination_with_admission(
-                                &peer,
+                                direct_peer.as_ref(),
                                 destination,
                                 control,
                                 super::session_pool::AuthenticationAdmission::RecipientDelivery,
@@ -4092,18 +4247,15 @@ impl Node {
                     }
                 }))
                 .await;
-                timed_out = matches!(outcome, None | Some(TransferOutcome::DialTimedOut));
-                held = outcome == Some(TransferOutcome::Held);
-                // Only the payload result qualifies, never a speculative receipt dial.
-                peer_busy = outcome == Some(TransferOutcome::PeerBusy);
-            }
+                outcome.unwrap_or(TransferOutcome::TimedOut)
+            } else {
+                TransferOutcome::Failed
+            };
             (
-                held,
+                result,
                 started.elapsed(),
-                timed_out,
                 direct_more.load(Ordering::Acquire),
                 direct_limited.load(Ordering::Acquire),
-                peer_busy,
             )
         };
         let relay = async {
@@ -4145,7 +4297,7 @@ impl Node {
                 _ = &mut retired => break,
                 result = &mut direct, if direct_result.is_none() => {
                     direct_result = Some(result);
-                    if context == DeliveryAttemptContext::ReceiptRecovery && result.0 {
+                    if context == DeliveryAttemptContext::ReceiptRecovery && result.0 == TransferOutcome::Held {
                         break;
                     }
                 }
@@ -4171,8 +4323,10 @@ impl Node {
         }
         // Dropping an unfinished alternative releases its socket and peer lane.
         // Custody or another destination's receipt leaves this event pending.
-        let (held, direct_elapsed, direct_timeout, more, limited, peer_busy) =
-            direct_result.unwrap_or((false, started.elapsed(), false, false, false, false));
+        let (outcome, direct_elapsed, more, limited) =
+            direct_result.unwrap_or((TransferOutcome::Failed, started.elapsed(), false, false));
+        let held = outcome == TransferOutcome::Held;
+        let direct_timeout = outcome == TransferOutcome::TimedOut;
         let (relay_held, relay_elapsed, relay_timeout) =
             relay_result.unwrap_or((false, started.elapsed(), false));
         if started.elapsed() >= std::time::Duration::from_secs(10) {
@@ -4208,8 +4362,18 @@ impl Node {
                 TransferContinuation::More
             } else if limited {
                 TransferContinuation::Limited
-            } else if peer_busy && !relay_held && !relay_timeout {
+            } else if outcome == TransferOutcome::PeerBusy && !relay_held && !relay_timeout {
                 TransferContinuation::PeerBusy
+            } else if overlay_only
+                && !held
+                && !relay_held
+                && context != DeliveryAttemptContext::ReceiptRecovery
+            {
+                if direct_timeout || outcome == TransferOutcome::OverlayInterrupted {
+                    TransferContinuation::OverlayRetry
+                } else {
+                    TransferContinuation::OverlayPaused
+                }
             } else {
                 TransferContinuation::None
             },
@@ -4228,6 +4392,42 @@ fn delivery_log_error(error: NodeError) -> LogError {
 
 #[cfg(test)]
 mod diagnostic_tests {
+    #[test]
+    fn embedded_recovery_requires_a_transport_interruption() {
+        use super::{MessageRoute, TransferOutcome};
+        use crate::transport::TransportError;
+        use std::io::ErrorKind;
+        for error in [
+            TransportError::AdmissionDenied,
+            TransportError::IdentityMismatch,
+            TransportError::Noise("invalid proof".into()),
+            TransportError::Io(ErrorKind::PermissionDenied.into()),
+            TransportError::Io(ErrorKind::NotFound.into()),
+            TransportError::Io(ErrorKind::InvalidData.into()),
+            TransportError::Io(ErrorKind::WouldBlock.into()),
+        ] {
+            assert_eq!(
+                TransferOutcome::transport_failure(MessageRoute::Embedded, &error),
+                TransferOutcome::Failed
+            );
+        }
+        for kind in [
+            ErrorKind::NetworkUnreachable,
+            ErrorKind::ConnectionReset,
+            ErrorKind::NotConnected,
+        ] {
+            let error = TransportError::Io(kind.into());
+            assert_eq!(
+                TransferOutcome::transport_failure(MessageRoute::Embedded, &error),
+                TransferOutcome::OverlayInterrupted
+            );
+            assert_eq!(
+                TransferOutcome::transport_failure(MessageRoute::Direct, &error),
+                TransferOutcome::Failed
+            );
+        }
+    }
+
     #[tokio::test]
     async fn receipt_recovery_without_direct_or_relay_custody_keeps_durable_queue() {
         use super::super::test_support::node_with_files;
@@ -4645,6 +4845,7 @@ mod diagnostic_tests {
         let mut tasks = tokio::task::JoinSet::new();
         let mut owners = super::ControlTaskOwners::default();
         let routes = |policy_generation| super::ControlRoutes {
+            overlay: None,
             peer: crate::identity::device::DeviceIdentity::generate().public(),
             relays: Default::default(),
             endpoints: Default::default(),
@@ -4779,15 +4980,15 @@ mod diagnostic_tests {
             .enqueue_to_account(&account.account_id(), b"paged", None)
             .await
             .unwrap();
-        let event = node
+        let destination = node
             .delivery
             .lock()
             .unwrap()
             .message(id)
             .unwrap()
             .destinations[0]
-            .event
-            .id;
+            .clone();
+        let event = destination.event.id;
         let mut owners = super::ControlTaskOwners::default();
         let mut jobs = tokio::task::JoinSet::new();
         let mut retries = super::ControlRetries::default();
@@ -4824,9 +5025,11 @@ mod diagnostic_tests {
             );
             let key = ControlWork::Destination(event);
             let owner = key.clone();
+            let token = node.begin_delivery_observation(id, &destination).unwrap();
             let task = jobs.spawn(async move {
                 let mut result = ControlCompletion::exchange(owner, progress);
                 result.fresh_hold = fresh_hold;
+                result.observation = Some((token, None));
                 result
             });
             owners
@@ -4840,6 +5043,17 @@ mod diagnostic_tests {
                     &mut diagnostic
                 )
                 .await
+            );
+            let facts = node.account_delivery_observations(&account.account_id(), &[id]);
+            let expected_kind = if fresh_hold {
+                crate::node::DeliveryObservationKind::AwaitingReceipt
+            } else {
+                crate::node::DeliveryObservationKind::RetryScheduled
+            };
+            assert_eq!(facts[0].2.unwrap().kind, expected_kind);
+            assert_eq!(
+                node.delivery_status(id),
+                Some(crate::node::DeliveryStatus::Awaiting)
             );
             let next = node
                 .delivery
@@ -7012,12 +7226,12 @@ mod bounded_sync_retry_tests {
 
     #[tokio::test]
     async fn live_payload_resumes_after_same_peer_capacity_returns() {
-        exercise_peer_capacity(false).await;
+        Box::pin(exercise_peer_capacity(false)).await;
     }
 
     #[tokio::test]
     async fn claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence() {
-        exercise_peer_capacity(true).await;
+        Box::pin(exercise_peer_capacity(true)).await;
     }
 
     async fn exercise_peer_capacity(expire_wait: bool) {
@@ -7167,14 +7381,14 @@ mod bounded_sync_retry_tests {
         );
         let (outcome, followed) = node
             .transfer_delivery_destination_with_admission(
-                &record,
+                Some(&record),
                 &destination,
                 destination.event.conversation_id,
                 super::super::session_pool::AuthenticationAdmission::RecipientDelivery,
                 true,
             )
             .await;
-        assert_eq!(outcome, TransferOutcome::DialTimedOut);
+        assert_eq!(outcome, TransferOutcome::TimedOut);
         assert!(!followed);
         assert!(
             node.delivery

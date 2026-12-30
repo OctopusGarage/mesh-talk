@@ -42,6 +42,9 @@ it("provides one unique destination for every approved settings task", () => {
   );
   expect(settingsCategoryForControl("setting-navigation")).toBe("appearance");
   expect(settingsCategoryForControl("setting-language")).toBe("appearance");
+  expect(settingsCategoryForControl("setting-embedded-tailscale")).toBe(
+    "connection",
+  );
   expect(settingsCategoryForControl("setting-media-device-check")).toBe(
     "notifications",
   );

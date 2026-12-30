@@ -245,6 +245,11 @@ pub use postbox::{
 };
 pub use privacy::{AllowedAccount, PermissionSource, PrivacyPolicy, PrivacySnapshot};
 pub use privacy_runtime::AccountBindingChange;
+#[cfg(any(test, feature = "embedded-tailscale"))]
+pub use privacy_runtime::overlay::{
+    EmbeddedTailscale, TailscaleManager, TailscalePathProbe, TailscalePin, TailscaleStatus,
+};
+pub use privacy_runtime::overlay::{MessageRoute, OverlayMessage, OverlaySync};
 pub use profile::{MAX_AVATAR_BYTES, MAX_PUBLISHED_AVATAR_BYTES, ProfilePayload};
 pub use ratchet_sessions::RatchetSessions;
 pub use reaction::ReactionPayload;

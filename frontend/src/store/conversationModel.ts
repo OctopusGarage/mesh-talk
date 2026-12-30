@@ -1,4 +1,5 @@
 import type { ChannelInfo } from "@/lib/types";
+import type { DeliveryObservation } from "@/lib/api/chat";
 import type { SendFailReason } from "@/lib/error";
 
 export type ConvKind = "account" | "channel";
@@ -55,10 +56,10 @@ export interface ChatMessage {
   deliveryCustody?: import("@/lib/api/chat").DeliveryCustody;
   /** Local runtime fact sampled at a monotonic response boundary; never persisted. */
   deliveryObservation?: {
-    kind: "attempting" | "retry_scheduled";
+    kind: DeliveryObservation["kind"];
     ageMs: number;
     sampledAt: number;
-    reason?: "post_office_disabled" | "no_known_route" | "attempt_timed_out";
+    reason?: DeliveryObservation["reason"];
   };
   replicas?: number;
   postOfficeCopies?: number;

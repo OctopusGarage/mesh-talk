@@ -1,3 +1,4 @@
+import { TailscaleSettings } from "./TailscaleSettings";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
@@ -515,6 +516,9 @@ export function NetworkSettings({
                 includeSharedNetwork
               />
             </SettingsSection>
+          )}
+          {c.owner && (
+            <TailscaleSettings key={c.identity + c.owner} owner={c.owner} />
           )}
           <SettingsSection title={t("settings.sections.crossNetwork")}>
             <PrivacySettings />

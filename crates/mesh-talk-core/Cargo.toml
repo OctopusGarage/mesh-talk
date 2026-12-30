@@ -7,6 +7,7 @@ repository.workspace = true
 description = "Mesh-Talk core: a serverless, end-to-end-encrypted LAN messaging protocol — identity & device certificates, an encrypted event log with peer sync, Double Ratchet + sender-key forward secrecy, a Noise transport, LAN discovery, a store-and-forward post office, and the node runtime. UI-free application runtime composed from Mesh Foundation mechanisms."
 
 [features]
+embedded-tailscale = ["dep:mesh-talk-tailscale"]
 # TEST-ONLY: collapses the password KDFs (Argon2 + PBKDF2) to a trivial cost so downstream
 # test suites (notably src-tauri, which links this crate normally and so doesn't see our own
 # `cfg(test)`) don't pay ~12s per key derivation. Enable it ONLY from `[dev-dependencies]`
@@ -28,6 +29,7 @@ name = "mesh-talk-node"
 path = "src/bin/mesh-talk-node.rs"
 
 [dependencies]
+mesh-talk-tailscale = { path = "../../tools/mesh-talk-net-tailscale/host", optional = true }
 rustls-native-certs = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
@@ -91,6 +93,7 @@ libc = "0.2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security"] }
 
 [dev-dependencies]
+mesh-talk-tailscale = { path = "../../tools/mesh-talk-net-tailscale/host" }
 mesh-talk-protocol = { path = "../mesh-talk-protocol", features = ["test-observability"] }
 mesh-storage = { version = "=0.1.0-alpha.8", package = "mesh-foundation-storage", features = ["test-observability"] }
 mesh-connect = { version = "=0.1.0-alpha.8", package = "mesh-foundation-connect", default-features = false, features = ["test-observability"] }

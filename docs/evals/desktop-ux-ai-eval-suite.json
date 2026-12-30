@@ -1405,14 +1405,18 @@
       "name": "Discover peers and connect manually",
       "subject_file": "frontend/src/features/chat/settings/NetworkSettings.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to discover peers and connect manually.",
+      "scenario": "Review how a desktop user discovers peers, connects manually or pairs a known device through built-in Tailscale.",
       "rubric": [
-        "Separate discovery scope from actual reachability and explain invalid or blocked destinations."
+        "Separate discovery scope from actual reachability and explain invalid or blocked destinations.",
+        "Check that users can distinguish the built-in node from the system client, follow browser sign-in or administrator approval, and refresh after a failure.",
+        "Verify that users can identify both devices before binding, remove stale bindings after a network change and understand which bindings survive disconnect or sign-out."
       ],
       "context_files": [
         "frontend/src/features/chat/OfflineConnectDialog.tsx",
         "frontend/src/features/chat/LanReviewDialog.tsx",
         "frontend/src/features/chat/settings/NetworkSettings.test.ts",
+        "frontend/src/features/chat/settings/TailscaleSettings.tsx",
+        "frontend/src/features/chat/settings/TailscaleSettings.test.ts",
         "frontend/src/locales/en.json",
         "frontend/src/features/chat/useAsyncFeedback.ts",
         "frontend/src/lib/api/diagnostics.ts",

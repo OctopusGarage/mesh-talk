@@ -14,6 +14,13 @@ pub(super) enum AccountControl {
     Recall(RecallEnvelope),
 }
 
+// An explicit device needs no IP address. Account fanout always selects
+// destinations from the final authorized snapshot.
+enum DmTarget {
+    Device(PublicIdentity),
+    Account(String),
+}
+
 impl Node {
     pub(in crate::node) fn account_fanout_targets(
         &self,
@@ -209,19 +216,14 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         authorize(&mut || Ok(()))?;
-        let peer = self
+        let device = self
             .routing_peer(recipient)
+            .map(|p| p.public)
+            .or_else(|| self.privacy.overlay.device(recipient))
             .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
-        self.initiate_device_locally_if(&peer.public, &mut authorize)
+        let id = self
+            .enqueue_device_dm_if(device, text, reply_to, &mut authorize)
             .await?;
-        let id = self.enqueue_encoded_if(
-            vec![peer],
-            None,
-            MessageBody::new(text.to_vec(), reply_to).encode(),
-            None,
-            &mut authorize,
-            None,
-        )?;
         self.flush_delivery(id).await;
         Ok(())
     }
@@ -413,6 +415,7 @@ impl Node {
         let self_target = target == self.account_id();
         let dests = self.account_fanout_targets(target);
         if !self_target
+            && self.privacy.overlay.devices(target).is_empty()
             && !dests
                 .iter()
                 .any(|p| p.account_id.as_deref() == Some(target))
@@ -425,10 +428,10 @@ impl Node {
         }
         // Host admission -> account policy -> delivery journal. No network
         // wait or host callback can intervene between grant selection and WAL.
-        let mut inputs = Some((dests, inner, request));
+        let mut inputs = Some((inner, request));
         let mut accepted = None;
         authorize(&mut || {
-            let (dests, inner, request) = inputs
+            let (inner, request) = inputs
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
             let _guard = self.recall_policy_commit.lock().expect("recall policy");
@@ -436,8 +439,7 @@ impl Node {
             let envelope =
                 DmEnvelope::new(self.account_id(), target.to_owned(), msg_id, inner).encode();
             accepted = Some(self.enqueue_encoded_authorized(
-                dests,
-                Some(target.to_owned()),
+                DmTarget::Account(target.to_owned()),
                 envelope,
                 Some(EventId::new(msg_id)),
                 request,
@@ -454,27 +456,33 @@ impl Node {
         })
     }
 
-    fn enqueue_encoded_if(
+    pub(super) async fn enqueue_device_dm_if(
         &self,
-        dests: Vec<PeerRecord>,
-        target: Option<String>,
-        plaintext: Vec<u8>,
-        logical: Option<EventId>,
-        authorize: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
-        request: Option<super::delivery_store::RequestRecord>,
+        device: PublicIdentity,
+        text: &[u8],
+        reply_to: Option<EventId>,
+        authorize: &mut (
+                 impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send
+             ),
     ) -> Result<EventId, NodeError> {
+        self.initiate_device_locally_if(&device, authorize).await?;
+        let plaintext = MessageBody::new(text.to_vec(), reply_to).encode();
         authorize(&mut || {
             let mut store = self.delivery.lock().expect("delivery lock not poisoned");
             self.recover_delivery(&mut store).map_err(NodeError::Log)
         })?;
-        let mut inputs = Some((dests, target, plaintext, logical, request));
+        let mut inputs = Some((device, plaintext));
         let mut accepted = None;
         authorize(&mut || {
-            let (dests, target, plaintext, logical, request) = inputs
+            let (device, plaintext) = inputs
                 .take()
                 .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
-            accepted =
-                Some(self.enqueue_encoded_authorized(dests, target, plaintext, logical, request)?);
+            accepted = Some(self.enqueue_encoded_authorized(
+                DmTarget::Device(device),
+                plaintext,
+                None,
+                None,
+            )?);
             Ok(())
         })?;
         accepted.ok_or_else(|| {
@@ -586,53 +594,72 @@ impl Node {
     // Host authority precedes the delivery journal across preparation and WAL.
     fn enqueue_encoded_authorized(
         &self,
-        dests: Vec<PeerRecord>,
-        target: Option<String>,
+        recipient: DmTarget,
         plaintext: Vec<u8>,
         logical: Option<EventId>,
         request: Option<super::delivery_store::RequestRecord>,
     ) -> Result<EventId, NodeError> {
-        let dests = if let Some(target_account) = target.as_deref() {
-            // Account fanout needs durable bindings for own siblings as well as
-            // the external recipient. Select from this exact persisted snapshot
-            // inside final host authorization, after the awaited privacy grant.
-            let mut peers = self
-                .cached_peer_snapshot()
-                .map_err(|error| NodeError::Log(crate::eventlog::LogError::Io(error)))?;
-            let mut seen: std::collections::HashSet<_> =
-                peers.iter().map(|peer| peer.public.user_id()).collect();
-            peers.extend(
-                self.cached_routing_peers()
+        let (target, dests) = match recipient {
+            DmTarget::Device(device) => (None, vec![(device, None)]),
+            DmTarget::Account(account) => {
+                let target_account = account.as_str();
+                // Account fanout needs durable bindings for own siblings as well as
+                // the external recipient. Select from this exact persisted snapshot
+                // inside final host authorization, after the awaited privacy grant.
+                let mut peers = self
+                    .cached_peer_snapshot()
+                    .map_err(|error| NodeError::Log(crate::eventlog::LogError::Io(error)))?;
+                let mut seen: std::collections::HashSet<_> =
+                    peers.iter().map(|peer| peer.public.user_id()).collect();
+                peers.extend(
+                    self.cached_routing_peers()
+                        .into_iter()
+                        .filter(|peer| seen.insert(peer.public.user_id())),
+                );
+                let mut dests: Vec<_> = self
+                    .select_account_fanout_targets(target_account, peers)
                     .into_iter()
-                    .filter(|peer| seen.insert(peer.public.user_id())),
-            );
-            let dests = self.select_account_fanout_targets(target_account, peers);
-            if target_account != self.account_id()
-                && !dests
-                    .iter()
-                    .any(|peer| peer.account_id.as_deref() == Some(target_account))
-            {
-                return Err(NodeError::UnknownPeer(target_account.to_owned()));
+                    .map(|p| (p.public, p.account_id))
+                    .collect();
+                let own = self.account_id();
+                for id in [target_account, own.as_str()] {
+                    if id == own && !self.device_sync_policy().history {
+                        continue;
+                    }
+                    for device in self.privacy.overlay.devices(id) {
+                        if !dests
+                            .iter()
+                            .any(|(known, _)| known.user_id() == device.user_id())
+                        {
+                            dests.push((device, Some(id.to_owned())));
+                        }
+                    }
+                }
+                if target_account != own
+                    && !dests
+                        .iter()
+                        .any(|(_, id)| id.as_deref() == Some(target_account))
+                {
+                    return Err(NodeError::UnknownPeer(target_account.to_owned()));
+                }
+                (Some(account), dests)
             }
-            dests
-        } else {
-            dests
         };
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let mut bindings: Vec<_> = dests
             .into_iter()
-            .map(|peer| {
+            .map(|(device, account)| {
                 let proof_account = self
-                    .historical_author(&peer.public.ed25519_pub)
-                    .filter(|p| p.public() == peer.public)
+                    .historical_author(&device.ed25519_pub)
+                    .filter(|p| p.public() == device)
                     .and_then(|p| p.account_id());
-                if target.is_some() && proof_account != peer.account_id {
+                if target.is_some() && proof_account != account {
                     return Err(NodeError::Authorization(
                         "account fanout binding changed before acceptance".into(),
                     ));
                 }
-                Ok((peer.public, proof_account))
+                Ok((device, proof_account))
             })
             .collect::<Result<_, NodeError>>()?;
         if let Some(account) = target.as_deref().filter(|a| *a != self.account_id()) {

@@ -13,6 +13,59 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep embedded network sessions out of host routing
+
+Independent tailnets can assign the same IP and node ID. The experimental
+[embedded transport](../tools/mesh-talk-net-tailscale/README.md#mesh-talk-core)
+therefore hands the core a single stream and a separately selected Mesh Talk
+identity. A local bridge endpoint cannot serve as a peer route. Keep the
+[session reuse contract](network-design-reference.md#session-reuse-contract)
+scoped to the network that authenticated a connection.
+
+Use [session-scoped bindings](../tools/mesh-talk-net-tailscale/README.md#managed-nodes-and-route-selection)
+for managed delivery. A binding is an alternate path for one independently
+trusted device. The existing delivery owner keeps the same journal entry
+and receipt semantics across path changes. Reconsider direct routes on
+every attempt. A rejected identity or privacy policy ends that attempt.
+
+Persist only [local opt-in and pinned references](../tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery)
+for each desktop owner, account and device. The installed runtime owns
+automatic recovery and child teardown. A new WebView can recover the same
+preferences. Replacing a network or identity cannot silently transfer grants.
+Use process exit and bridge closure to wake that same owner. Bound repeated
+restarts separately from login probes. A user disconnect or logout takes
+precedence over a pending retry.
+
+Keep [embedded delivery retries and path probes](../tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies)
+independent. The existing delivery owner retries the original destination
+under a finite budget. A retained address without current direct evidence
+preserves this budget and the single interactive dial. Use the last attempted
+route to classify failures. Keep two delayed recovery opportunities after
+the two quick retries because connectivity can return without a LAN or
+binding change. An interface change may release a wait early but cannot
+renew the budget. Only an explicit user
+action probes a binding. Allow one delayed second ping within the original
+deadline to tolerate a lost reply. A discovery pong describes that sample
+and cannot explain a past timeout.
+
+For an approved interactive DM over the embedded network, let the existing
+outgoing selection authorize a single signed record before the first history
+exchange. Reuse the same stream for missing-parent repair and signed receipt
+collection. Keep [recipient storage evidence](network-design-reference.md#runtime-delivery-observations)
+separate from both scheduled retries and delivery confirmation.
+
+Constrain the [embedded TCP segment size](../tools/mesh-talk-net-tailscale/README.md#embedded-tcp-packet-budget)
+at the private sender so full-sized packets fit an outer 1280-byte link.
+Reducing the whole virtual interface below 1280 breaks IPv6. Keep host
+interfaces, path selection and delivery retry limits unchanged.
+
+Include the [minimized tsnet helper](../tools/mesh-talk-net-tailscale/README.md#desktop-releases)
+and notices in every desktop release. Keep enrollment opt-in and keep Go out
+of ordinary Rust builds and the headless node. Pin the target helper after
+nested signing. Reuse those bytes for full updates and raw deltas. The desktop
+disables only the embedded feature on macOS versions below the helper's
+deployment minimum. Verify the private pipe protocol before enrollment.
+
 ## Separate draft feedback from merge evidence
 
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
@@ -1679,11 +1732,11 @@ Measure recovery separately from quiet idle.
 
 ## Preserve native installer compatibility when reducing downloads
 
-Keep Intel DMGs compatible with older macOS by optimizing the desktop binary
-for size and limiting Rust exports before signing. Measure both the download
-and the installed executable. Keep Apple Silicon speed optimization and use
-LZMA for its manual DMG. Retain LZFSE for Intel and standard Deflate for
-headless ZIP consumers. Prefer the signed standalone Windows installer when
+Optimize both Mac desktop binaries for size and limit Rust exports before
+signing. Measure the download and installed footprint independently. Use
+LZMA for Apple Silicon and bzip2 for Intel so the desktop image can still
+mount on older systems. Keep standard Deflate for headless ZIP consumers.
+Prefer the signed standalone Windows installer when
 the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
 own format selection and verification.
 

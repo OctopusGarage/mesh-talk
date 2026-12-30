@@ -668,6 +668,85 @@ fn accepted_destination_precedes_repair_and_interruption_restores_exact_trigger(
 }
 
 #[test]
+fn overlay_reply_retries_are_paced_bounded_and_revision_scoped() {
+    let first = SendTrigger::Accepted.after_overlay_failure(7).unwrap();
+    assert!(first.paced());
+    assert_eq!(first.after_overlay_failure(8), None);
+    let second = first.after_overlay_failure(7).unwrap();
+    assert!(second.paced());
+    let third = second.after_overlay_failure(7).unwrap();
+    let fourth = third.after_overlay_failure(7).unwrap();
+    assert_eq!(third.after_overlay_failure(8), None);
+    assert_eq!(fourth.after_overlay_failure(7), None);
+    assert_eq!(
+        second.continuation(true),
+        Some(SendTrigger::ContinueReceipt)
+    );
+    for other in [
+        SendTrigger::RelayRecovery,
+        SendTrigger::ContinueReceipt,
+        SendTrigger::ContinuePayload,
+    ] {
+        assert_eq!(other.after_overlay_failure(7), None);
+    }
+}
+
+#[test]
+fn overlay_recovery_waits_out_blackouts_and_retires_with_the_original() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let clock = super::super::node::now_millis();
+    let tx = outgoing_at(dir.path(), 7, None, clock);
+    let DeliveryTransaction::Outgoing { message, .. } = &tx else {
+        unreachable!()
+    };
+    let id = message.logical_id;
+    let event = message.destinations[0].event.id;
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    let mut now = Instant::now();
+    let mut trigger = SendTrigger::Accepted;
+    for seconds in [0, 0, 20, 45] {
+        trigger = trigger.after_overlay_failure(7).unwrap();
+        assert!(store.schedule_overlay_retry(event, trigger, now));
+        let due = now + Duration::from_secs(seconds);
+        if seconds > 0 {
+            assert_eq!(
+                store.admit_overlay_retries(false, due - Duration::from_millis(1)),
+                Some(due)
+            );
+            assert!(store.next_ready_destination(None, clock).is_none());
+        }
+        assert_eq!(store.admit_overlay_retries(false, due), None);
+        assert!(store.claim_destination(event, trigger));
+        now = due;
+    }
+    assert!(trigger.after_overlay_failure(7).is_none());
+    assert!(store.schedule_overlay_retry(event, trigger, now));
+    store.mailbox_held(event);
+    assert_eq!(store.admit_overlay_retries(false, now), None);
+    assert!(store.next_ready_destination(None, clock).is_none());
+    assert!(store.schedule_overlay_retry(event, trigger, now));
+    assert!(store.queue_overlay_repair(&message.destinations[0].device, clock, 8));
+    assert_eq!(store.admit_overlay_retries(false, now), None);
+    let rebound = SendTrigger::OverlayRetry {
+        revision: 8,
+        attempt: 0,
+    };
+    assert!(!store.claim_destination(event, trigger));
+    assert!(store.claim_destination(event, rebound));
+    let delayed = SendTrigger::OverlayRetry {
+        revision: 8,
+        attempt: 3,
+    };
+    assert!(store.schedule_overlay_retry(event, delayed, now));
+    store.confirm_destination(id, event, None).unwrap();
+    assert_eq!(store.admit_overlay_retries(false, now), None);
+    assert!(!store.schedule_overlay_retry(event, trigger, now));
+    assert!(store.next_ready_destination(None, clock).is_none());
+}
+
+#[test]
 fn online_retry_recent_repair_is_device_scoped_newest_first_and_bounded() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
@@ -706,6 +785,33 @@ fn online_retry_recent_repair_is_device_scoped_newest_first_and_bounded() {
             .ready_destinations
             .contains_key(&EventId::new([17; 32]))
     );
+    store.ready_destinations.clear();
+    store
+        .ready_destinations
+        .insert(first, SendTrigger::Accepted);
+    assert!(!store.queue_overlay_repair(&DeviceIdentity::generate().public(), now, 1));
+    assert!(!store.queue_overlay_repair(&bob, now + RETRY_WINDOW_MS, 1));
+    assert!(store.queue_overlay_repair(&bob, now, 1));
+    assert!(store.queue_overlay_repair(&bob, now, 2));
+    // An independent binding change is fresh demand even if a previous
+    // mailbox attempt reports custody before this turn can start.
+    store.mailbox_held(relay);
+    assert_eq!(store.ready_destinations.len(), 16);
+    assert_eq!(store.ready_destinations[&first], SendTrigger::Accepted);
+    assert_eq!(
+        store.ready_destinations[&relay],
+        SendTrigger::OverlayRetry {
+            revision: 2,
+            attempt: 0
+        }
+    );
+    assert!(!store.claim_destination(
+        relay,
+        SendTrigger::OverlayRetry {
+            revision: 1,
+            attempt: 0
+        }
+    ));
 }
 
 #[test]
