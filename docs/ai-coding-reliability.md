@@ -1584,6 +1584,11 @@ after each page, including replacements and independent namespaces. Keep
 the charge and admitted writes in one transaction. The range storage test
 `cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes`
 forces an accounting failure and checks rollback before retry and rebuild.
+For conflict-tolerant inserts, count actual new rows per table. A repeated
+key in one table can still be new in another. The selection writer in
+`selection_retention_checks_are_bounded_and_preserve_the_resume_point`
+checks the independent receipt, a repeated page and charge failure before
+retry. Keep every writer inside the same accounting rule.
 
 Carry fairness through the last shared admission queue. The session pool's
 `short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every

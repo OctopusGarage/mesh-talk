@@ -461,7 +461,12 @@ shorter tails. Check the domain, conversation and exclusive commit cutoff for
 each slot, including repeated IDs. A 128-row turn must use eight retention
 statements and zero scalar checks. This still performs 128 indexed lookups.
 Exercise `selection_retention_checks_are_bounded_and_preserve_the_resume_point`
-for a failed second page and retry.
+for a failed second page and retry. In the same fixture, 128 new selection
+rows and 64 new receipts with a shorter cursor require 194 SQLite changes
+instead of 385. Count the charge update and cursor once each. Repeating
+the batch with the same cursor requires zero changes. A new receipt for
+an existing row requires two changes. These are runtime scratch changes.
+Measure disk traffic separately.
 
 In each active export transaction, prepare the next-rank and flag-update
 statements once. Prepare the parent query only if a candidate needs closure.

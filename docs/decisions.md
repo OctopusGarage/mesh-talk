@@ -757,6 +757,11 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+The selection writer also owns all inserts of selected IDs and receipt
+IDs. Charge both tables once in the existing batch transaction. Count
+successful inserts independently so a duplicate selection can still gain
+a receipt. Keep the variable size of the resume cursor under its own rule.
+
 ## Reuse checked scope metadata within a committed source
 
 A repository may reuse a history binding during network validation or

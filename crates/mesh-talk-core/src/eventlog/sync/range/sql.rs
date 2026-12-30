@@ -331,7 +331,7 @@ impl SqlIndex {
     }
     fn insert_sorted_page(
         &self,
-        tx: &Connection,
+        tx: &rusqlite::Transaction<'_>,
         ids: &[[u8; 32]],
         mut computed: Option<&mut Vec<Singleton>>,
     ) -> Result<(), LogError> {
@@ -486,17 +486,8 @@ impl SqlIndex {
         // n - 1 branches, so only the first ID in an empty lane adds no branch.
         // Replacing an ancestor does not grow the tree. Charge before commit
         // so a missing or overflowing counter rolls back the entire page.
-        let added = 3 * page.len() as i64 - i64::from(self.revision == 0);
-        let charged = tx
-            .prepare_cached(
-                "UPDATE participant_work.participant_sync_cache_charge
-                 SET bytes=bytes+?1 WHERE view=?2",
-            )?
-            .execute(params![added * 256, self.view.as_slice()])?;
-        if charged != 1 {
-            return Err(LogError::StaleCursor);
-        }
-        Ok(())
+        let added = 3 * page.len() - usize::from(self.revision == 0);
+        crate::eventlog::repository::selection::charge_selection_rows(tx, &self.view, added)
     }
     fn put(
         &self,

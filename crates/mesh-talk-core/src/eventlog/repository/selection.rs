@@ -214,16 +214,14 @@ fn initialize_selection_schema(c: &Connection, storage: SelectionStorage) -> Res
     Ok(())
 }
 
-/// Runtime-only scalar charges. SqlIndex charges both range tables once per
-/// page in the inserting transaction. Other rows use triggers. Charges survive
-/// deletes or smaller contexts. MAIN schema/legacy authority is unchanged.
+/// The selection and range writers charge newly inserted rows in their
+/// own transaction. Other tables use triggers. Charges survive deletes or
+/// smaller contexts. MAIN schema and legacy authority are unchanged.
 fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS participant_work.participant_sync_cache_charge(view BLOB PRIMARY KEY, bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=65536)) WITHOUT ROWID;
         CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_view AFTER INSERT ON participant_sync_views BEGIN INSERT INTO participant_sync_cache_charge(view,bytes) VALUES(NEW.id,65536); END;")?;
     for (table, keys) in [
-        ("rows", "view,id"),
         ("have", "view,id"),
-        ("receipts", "view,id"),
         ("ancestors", "view,id"),
         ("departures", "view,pass,member,event"),
         ("authors", "view,author"),
@@ -240,6 +238,32 @@ fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     // growth twice, but must never omit a newly larger context.
     c.execute_batch("CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_progress BEFORE INSERT ON participant_sync_progress WHEN NOT EXISTS(SELECT 1 FROM participant_sync_progress WHERE view=NEW.view) OR length(NEW.context)>(SELECT length(context) FROM participant_sync_progress WHERE view=NEW.view) BEGIN UPDATE participant_sync_cache_charge SET bytes=bytes+max(0,length(NEW.context)-coalesce((SELECT length(context) FROM participant_sync_progress WHERE view=NEW.view),-256)) WHERE view=NEW.view; END;")?;
     c.execute_batch("CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_context AFTER UPDATE OF context ON participant_sync_progress WHEN length(NEW.context)>length(OLD.context) BEGIN UPDATE participant_sync_cache_charge SET bytes=bytes+length(NEW.context)-length(OLD.context) WHERE view=NEW.view; END;")?;
+    Ok(())
+}
+
+/// Charge each new scalar row once. The table constraint rejects overflow
+/// of the accumulated charge. Losing the counter must also abort the batch.
+pub(in crate::eventlog) fn charge_selection_rows(
+    tx: &rusqlite::Transaction<'_>,
+    view: &[u8; 16],
+    added: usize,
+) -> Result<(), LogError> {
+    if added == 0 {
+        return Ok(());
+    }
+    let bytes = i64::try_from(added)
+        .ok()
+        .and_then(|n| n.checked_mul(256))
+        .ok_or(LogError::RepositoryCounterExhausted)?;
+    let charged = tx
+        .prepare_cached(
+            "UPDATE participant_work.participant_sync_cache_charge
+             SET bytes=bytes+?1 WHERE view=?2",
+        )?
+        .execute(params![bytes, view.as_slice()])?;
+    if charged != 1 {
+        return Err(LogError::StaleCursor);
+    }
     Ok(())
 }
 

@@ -819,13 +819,16 @@ impl EventRepository {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
             if !rows.is_empty() {
+                // This is the only writer for both tables. An existing ID
+                // can gain a receipt, so count the two inserts independently.
+                let mut added = 0;
                 let mut insert = c.prepare_cached(
                     "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
                 )?;
                 for page in rows.chunks(MAX_MESSAGE_RUN) {
                     self.require_retained_page_on(c, view, page)?;
                     for row in page {
-                        insert.execute(params![
+                        added += insert.execute(params![
                             selection.id.as_slice(),
                             row.header.id.as_bytes().as_slice(),
                             row.rank,
@@ -834,12 +837,13 @@ impl EventRepository {
                             row.own,
                         ])?;
                         if row.receipt {
-                            c.prepare_cached(
+                            added += c.prepare_cached(
                                 "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
                             )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
                         }
                     }
                 }
+                charge_selection_rows(c, &selection.id, added)?;
             }
             // Repeated observation of the same selected page must not publish
             // another durable cursor. Authority/source checks above still run.
@@ -971,6 +975,9 @@ mod tests {
             .unwrap();
         let late = event(&author, 129, vec![], 129, EventKind::Message);
         repo.append(&late).unwrap();
+        let charge = || repo.selection_cache_bytes(&selection).unwrap();
+        let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+        let base = charge();
         // Fail after a full page, both in the short tail and in a second full page.
         for width in [17, 32] {
             let original = rows[16].header;
@@ -988,6 +995,7 @@ mod tests {
                 rows[16].header = rejected;
                 assert!(matches!(save(&rows[..width]), Err(LogError::StaleCursor)));
                 assert_eq!(counts(), (0, 0));
+                assert_eq!(charge(), base);
                 assert_eq!(
                     repo.selection_progress(&selection, &view)
                         .unwrap()
@@ -1005,10 +1013,36 @@ mod tests {
             db.read(|c| Ok(c.prepare_cached(RETAINED_PAGE)?.get_status(Run)))
                 .unwrap()
         };
+        // A failed charge must roll back both sets of IDs and the resume cursor.
+        let set_charge = |bytes: i64| {
+            db.selection_work_transaction(|tx| {
+                tx.execute(
+                    "UPDATE participant_work.participant_sync_cache_charge SET bytes=?1 WHERE view=?2",
+                    params![bytes, selection.id.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set_charge(i64::MAX);
+        assert!(save(&rows[..17]).is_err());
+        assert_eq!(counts(), (0, 0));
+        assert_eq!(
+            repo.selection_progress(&selection, &view)
+                .unwrap()
+                .as_deref(),
+            Some(b"before".as_slice())
+        );
+        set_charge(base as i64);
         let initial_pages = page_runs();
+        let initial_changes = changes();
         let before = scalar_runs();
         save(&rows).unwrap();
         assert_eq!(counts(), (128, 64));
+        assert_eq!(charge(), base + (128 + 64) * 256);
+        // The shorter progress value needs no additional context charge.
+        assert_eq!(changes() - initial_changes, 128 + 64 + 1 + 1);
+        let saved_changes = changes();
         assert_eq!(page_runs() - initial_pages, 8);
         assert_eq!(
             scalar_runs() - before,
@@ -1020,9 +1054,21 @@ mod tests {
         save(&rows[..8]).unwrap();
         rows[1].header = saved;
         save(&rows[..7]).unwrap();
+        assert_eq!(
+            changes(),
+            saved_changes,
+            "a retry must not write or recharge"
+        );
+        assert_eq!(charge(), base + (128 + 64) * 256);
         assert_eq!(page_runs() - initial_pages, 9);
         assert_eq!(scalar_runs() - before, 7);
         assert_eq!(counts(), (128, 64));
+        // A new receipt can arrive for an already selected ID.
+        rows[1].receipt = true;
+        save(&rows[..8]).unwrap();
+        assert_eq!(changes() - saved_changes, 2);
+        assert_eq!(counts(), (128, 65));
+        assert_eq!(charge(), base + (128 + 65) * 256);
         assert_eq!(
             repo.selection_progress(&selection, &view)
                 .unwrap()
