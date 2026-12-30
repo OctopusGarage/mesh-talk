@@ -911,6 +911,7 @@
             "source_terminal_fanout_coalesces_history_per_group_and_rebuilds_on_reopen",
             "node_restart_recovers_prepared_effect_before_terminal_and_later_allocation",
             "account_budget_resumes_without_repeating_the_same_priority_probe",
+            "interleaved_control_replays_share_preparation_but_keep_independent_receipts",
             "control_history_budget_limits_account_recovery_even_with_a_confirmation_target",
             "control_history_budget_paces_held_rows_but_keeps_upload_capacity",
             "control_history_budget_paces_only_long_dense_continuations",
@@ -5055,6 +5056,7 @@
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
             "control_history_budget_",
             "control_history_reuses_the_local_selection_across_mailboxes",
+            "interleaved_control_replays_share_preparation_but_keep_independent_receipts",
             "history_publication_relay_eviction_reuses_the_exact_ready_selection",
             "cancelled_ready_history_confirmation_releases_unrelated_scope_capacity",
             "confirmed_target_asks_each_unchanged_mailbox_once",
@@ -5250,6 +5252,10 @@
           {
             "name": "Cold publication rejections contribute exactly one fixed reason to the existing aggregate without an additional lookup, callback or key. Stale epoch, source and session evidence remain distinct from unreadable envelopes, invalid bodies and structural failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
+            "name": "An idle control or account publication may offer its ready local selection for the same recipient and current history stamp. Paused routes keep their own progress. Only the final owner can extend or park the selection. Independent routes still check every unacknowledged wrapper.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
             "name": "Opt-in tracing distinguishes account fanout and control replay under the same relay, mailbox and wrapper. Count repeated probes, confirmed uploads, account misses after acknowledgement and overlap between the two workers separately. Completed history publication skips only acknowledged ranks within the qualified order and relay floors. At most 64 runs survive gaps. Newly eligible rows and explicit custody requests retain their checks.",

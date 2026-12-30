@@ -4414,6 +4414,14 @@ In `control_history_budget_resumes_without_reprobing_or_certifying_a_partial_pag
 the first destination must resume on its own selection and the second must
 establish its own progress.
 
+When multiple destinations can use the same prepared input, test them
+with interleaved budget refusals. A completed local selection can have
+several readers even while each delivery remains incomplete. Revalidate
+the exact source and authority on checkout, keep progress per destination
+and require exclusive ownership for mutation or retirement. Count both
+preparation work and actual requests, as in
+`interleaved_control_replays_share_preparation_but_keep_independent_receipts`.
+
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard
 budgets and plan eviction before mutation when a class may refuse admission. The

@@ -105,7 +105,7 @@ impl Node {
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
                 if entry.view.is_none() {
                     temporary = state(p).history_done;
-                    entry.view = Some(store.open_history_upload(&conversation)?);
+                    entry.view = Some(Arc::new(store.open_history_upload(&conversation)?));
                 }
                 let (step, advanced) = {
                     let view = entry.view.as_ref().expect("confirmation view");

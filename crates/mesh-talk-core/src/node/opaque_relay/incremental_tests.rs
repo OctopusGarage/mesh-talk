@@ -4870,6 +4870,133 @@ async fn control_history_budget_limits_account_recovery_even_with_a_confirmation
 }
 
 #[tokio::test(start_paused = true)]
+async fn interleaved_control_replays_share_preparation_but_keep_independent_receipts() {
+    use crate::node::channels::ControlReplayTargets;
+    use crate::storage::database::observations::READ_GUARDS;
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let count = 2 * page + 7;
+    let (_directory, node, remote, conversation, previous) = cold_history(count as u64);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    let (_, _, pairs) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(pairs.len(), count);
+    let routes = [DeviceIdentity::generate(), DeviceIdentity::generate()];
+    let mut metadata_rows = Vec::new();
+    let mut reads = Vec::new();
+    for turn in 0..4 {
+        for (index, relay) in routes.iter().enumerate() {
+            let budget = ControlHistoryBudget::default();
+            budget
+                .admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT - page))
+                .unwrap();
+            let recovery = if index == 0 {
+                ControlReplayTargets::account_turn(&budget, 0)
+            } else {
+                ControlReplayTargets::new(&budget, std::slice::from_ref(&peer))
+            };
+            let (mut channel, task) = connect_recording_relay(&node, office.clone(), relay).await;
+            let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+            let scope = mailbox.id();
+            incremental::HISTORY_METADATA_ROWS.set(0);
+            let before = READ_GUARDS.get();
+            let result = node
+                .opaque_mailbox_round_confirmed_observing(
+                    &mut channel,
+                    &peer,
+                    Some(conversation),
+                    mailbox,
+                    None,
+                    MailboxIntent::HistoryPublication,
+                    RoundObservation::ControlReplay(&recovery),
+                )
+                .await;
+            metadata_rows.push(incremental::HISTORY_METADATA_ROWS.get());
+            reads.push(READ_GUARDS.get() - before);
+            drop(channel);
+            let (_, observed) = task.await.unwrap();
+            let expected: Vec<_> = pairs
+                .iter()
+                .skip(turn * page)
+                .take(page)
+                .map(|&(_, outer)| (scope, outer, true))
+                .collect();
+            assert_eq!(observed, expected, "route {index}, turn {turn}");
+            if turn < 2 {
+                assert!(matches!(
+                    result,
+                    Err(crate::node::session::SessionError::ResourceUnavailable)
+                ));
+            } else {
+                result.unwrap();
+            }
+        }
+        tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+    }
+    // This counter includes both selection work and the ID pages read before
+    // budget admission. Allow one page and its lookahead on either route.
+    eprintln!("metadata rows {metadata_rows:?}, loopback read guards {reads:?}");
+    for (turn, pair) in metadata_rows.as_chunks::<2>().0.iter().enumerate() {
+        let limit = count.saturating_sub(turn * page).min(2 * page);
+        assert!(
+            pair.iter().all(|&rows| rows <= limit),
+            "turn {turn}, rows {pair:?}"
+        );
+    }
+
+    // Extending one sender's cut must leave the other sender's selection
+    // usable. Each must discover the append without replaying old wrappers.
+    let next = count as u64 + 1;
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        next,
+        previous.into_iter().collect(),
+        next,
+        0,
+        EventKind::Message,
+        vec![8; 8192],
+    );
+    let appended = event.id;
+    node.log.lock().unwrap().append_durable(event).unwrap();
+    for relay in &routes {
+        let (_, probes, selected) = recorded_scope_exchange(
+            &node,
+            office.clone(),
+            relay,
+            &peer,
+            conversation,
+            true,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+        .await;
+        assert!(selected.iter().any(|(inner, _)| *inner == appended));
+        assert!(
+            probes
+                .iter()
+                .all(|(_, outer, _)| !pairs.iter().any(|(_, old)| old == outer))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn account_budget_resumes_without_repeating_the_same_priority_probe() {
     use crate::node::channels::ControlReplayTargets;
     let page = incremental::WRAPPER_PAGE_IDS;

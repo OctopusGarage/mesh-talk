@@ -3919,6 +3919,19 @@ selection row inserts. Confirm both deliveries independently in
 the four upload slots and existing prepared view limits. Measure actual
 replay traffic and physical reads separately from these fixture counts.
 
+Exercise the same local history with two independent authenticated routes
+while the first publication is still waiting for capacity. In
+`interleaved_control_replays_share_preparation_but_keep_independent_receipts`,
+start with a ready 39-row selection. Each route must check 16, 16, 7
+and then zero wrappers. Count all metadata work, including candidate
+pages examined before budget refusal. Allow at most 32, 23, 7 and zero
+row visits per route. Rebuilding the selection on the second route
+previously took 110 visits on its first attempt. In the loopback fixture
+that attempt now takes 32 visits and 47 read guards, down from 68 guards.
+Both routes must discover a subsequent append without probing earlier
+wrappers. Shared readers occupy existing slots and add no timer,
+persistent hint or startup scan.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a

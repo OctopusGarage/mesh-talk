@@ -348,9 +348,11 @@ See the [dispatch limits](performance-requirements.md).
 A recipient and conversation can have multiple relay attempts in flight.
 Keep the exact selection of a displaced, unfinished upload in the
 existing bounded plan cache. A competing relay can use an ordinary plan
-without taking the selection needed by the interrupted cursor. Once a
-publication is complete and idle, a cold control replay may move its
-ready local selection through the same cache. Leave dispatch evidence
+without taking the selection needed by the interrupted cursor. While a
+publication is paused, another control or account replay can read the
+same ready local selection under a fresh source and authority check.
+A completed idle owner can relinquish its selection directly. Only the
+sole owner may extend or park it. Leave dispatch evidence
 with the mailbox that earned it. Retain no
 new durable state. See the [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 

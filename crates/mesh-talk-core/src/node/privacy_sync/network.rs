@@ -74,10 +74,17 @@ pub(in crate::node) struct HistoryUpload {
 impl HistoryUpload {
     // An append may advance a mailbox cursor without replacing the
     // selection's original metadata stamp. Keep that view with its owner.
-    pub(in crate::node) fn can_offer_history(&self, stamp: &HistorySyncStamp) -> bool {
-        self.cache_eligible
-            && self.view.metadata_stamp.as_ref() == Some(stamp)
-            && self.ready_selection_id().is_some()
+    pub(in crate::node) fn reusable_history_selection(
+        &self,
+        stamp: &HistorySyncStamp,
+    ) -> Option<[u8; 16]> {
+        if !self.cache_eligible
+            || self.view.metadata_stamp.as_ref() != Some(stamp)
+            || !*self.export_ready.try_lock().ok()?
+        {
+            return None;
+        }
+        self.ready_selection_id()
     }
 
     /// Only the same live SQL selection can reuse a retired rank cursor.

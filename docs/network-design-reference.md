@@ -4127,13 +4127,22 @@ arrives during the turn. Group mailbox candidates need an exact historical
 device proof before canonical membership is checked, and each identity is
 qualified once per selection turn.
 
-On a control replay with no view or displaced prefix, the upload owner
-may relinquish a completed, unleased publication for the same recipient
-and current history stamp. Only the ready local selection passes through
-the existing history cache. Release the entry and cache locks before
-revalidating it. Each mailbox still negotiates its own delta, uses its
-own confirmed ranks and performs its own required custody checks.
-A busy owner or a missing stamp leaves normal preparation in charge.
+On account or control replay without a view, check the four upload
+slots for an unleased publication with the same recipient and exact
+history stamp. A completed publication with a matching receipt can
+transfer its ready local export. An interrupted publication with at
+least one acknowledged row can share that export read-only while
+retaining its cursor. A displaced prefix requires its exact selection
+ID. Release the entry and cache locks before rechecking the stamp,
+participant policy and logical order. A busy owner, unknown source
+or unfinished export leaves normal preparation in charge.
+
+Each mailbox negotiates its own delta, advances its own confirmed
+ranks and performs its own custody checks. A shared export stays at
+its original cutoff. If a sender needs a new cutoff while another
+reader remains, open a separate selection. Only the last reader may
+park the export in the existing bounded history cache. No new
+persistent state or background work is required.
 
 Completed upload qualifications are kept in the existing bounded signed
 checkpoint store independently of those four heavyweight views. Rotating through

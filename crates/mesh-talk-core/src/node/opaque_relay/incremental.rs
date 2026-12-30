@@ -699,7 +699,9 @@ struct UploadEntry {
     used: std::time::Instant,
     progress_at: std::time::Instant,
     progress_generation: u64,
-    view: Option<HistoryUpload>,
+    // Only a ready export can have multiple readers. Each entry owns its
+    // cursor and remote evidence. Extending the local cut requires exclusivity.
+    view: Option<Arc<HistoryUpload>>,
     rank: i64,
     complete: bool,
     stamp: Option<HistorySyncStamp>,
@@ -974,27 +976,33 @@ impl UploadCache {
             }
         }
     }
-    // A second control destination needs its own dispatch, but it can check
-    // out the exact same local selection. Never wait for another lease or
-    // transfer its cursor, remote floors, acknowledgements or custody proof.
-    fn take_idle_publication(
+    // A paused sender still needs its exact export for the next page. Share
+    // only the ready local cut. Never wait for an entry or take its progress.
+    fn idle_publication(
         &self,
         peer: &PublicIdentity,
         stamp: &HistorySyncStamp,
-    ) -> Option<HistoryUpload> {
+        resume: Option<[u8; 16]>,
+    ) -> Option<Arc<HistoryUpload>> {
         self.entries.values().find_map(|owner| {
             let mut entry = owner.try_lock().ok()?;
             if entry.active_leases != 0
                 || !entry.history_publication
-                || !entry.complete
                 || entry.displaced_prefix.is_some()
                 || entry.stamp.as_ref() != Some(stamp)
-                || &entry.receipt.as_ref()?.completed.as_ref()?.local != stamp
             {
                 return None;
             }
             let view = entry.view.as_ref()?;
-            if view.recipient() != peer || !view.can_offer_history(stamp) {
+            let selection = view.reusable_history_selection(stamp)?;
+            if view.recipient() != peer || resume.is_some_and(|id| id != selection) {
+                return None;
+            }
+            if !entry.complete {
+                entry.last?; // At least one acknowledged row, no preparation in flight.
+                return Some(Arc::clone(view));
+            }
+            if &entry.receipt.as_ref()?.completed.as_ref()?.local != stamp {
                 return None;
             }
             // The receipt keeps the donor's acknowledged ranks. Retire the
@@ -1722,7 +1730,12 @@ impl Node {
         }
     }
 
-    fn retain_mailbox_selection(&self, upload: HistoryUpload, resume: Option<[u8; 16]>) {
+    fn retain_mailbox_selection(&self, upload: Arc<HistoryUpload>, resume: Option<[u8; 16]>) {
+        // Parking a selection changes its SQL ownership. Only the final
+        // reader may do that, including when two entries retire concurrently.
+        let Some(upload) = Arc::into_inner(upload) else {
+            return;
+        };
         let recipient = upload.recipient().clone();
         let owner = self.sync_store(&recipient);
         if let Err(error) = owner
@@ -3934,24 +3947,33 @@ impl Node {
                     }
                 }
             }
+            let mut shared = None;
             if p.intent == MailboxIntent::HistoryPublication
                 && matches!(observe, RoundObservation::ControlReplay(_))
                 && let Some(current) = stamp.as_ref()
-                && {
+                && let (true, resume) = {
                     let entry = state(p).lease.0.lock().expect("upload entry");
-                    entry.view.is_none() && entry.displaced_prefix.is_none()
+                    let resume = entry
+                        .displaced_prefix
+                        .as_ref()
+                        .map(|prefix| prefix.selection);
+                    (entry.view.is_none(), resume)
                 }
                 && store.needs_history_selection(conv)
             {
-                // Release both the cache and entry guards before validation,
-                // SQL retirement or checkout through the normal history owner.
+                // Release both guards before checking the exact source again.
+                // This selection is still active, so no SQL park/activate cycle.
                 let candidate = self
                     .opaque_upload_cache
                     .try_lock()
                     .ok()
-                    .and_then(|cache| cache.take_idle_publication(&p.recipient, current));
-                if let Some(upload) = candidate {
-                    store.retain_history_upload_for(upload, None)?;
+                    .and_then(|cache| cache.idle_publication(&p.recipient, current, resume));
+                if let Some(upload) = candidate
+                    && store.history_sync_stamp(&conv)?.as_ref() == Some(current)
+                {
+                    store.validate_history_upload(&upload)?;
+                    self.observe_mailbox_work(reason::QUERY_VIEW_REUSED, None);
+                    shared = Some(upload);
                 }
             }
             let mut e = state(p).lease.0.lock().expect("upload entry");
@@ -3973,14 +3995,19 @@ impl Node {
             if e.view.is_none() {
                 self.observe_mailbox_work(reason::VIEW_ABSENT, None);
                 let resume = e.displaced_prefix.as_ref().map(|prefix| prefix.selection);
-                e.view = Some(store.open_history_upload_for(&conv, resume)?);
+                e.view = Some(match shared {
+                    Some(view) => view,
+                    None => Arc::new(store.open_history_upload_for(&conv, resume)?),
+                });
                 e.rank = -1;
                 e.last = None;
                 e.complete = false;
                 if let Some(prefix) = e.displaced_prefix.take()
                     && (e.history_publication || p.intent == MailboxIntent::FileDispatch)
                     && stamp.as_ref() == Some(&prefix.stamp)
-                    && e.view.as_ref().and_then(HistoryUpload::ready_selection_id)
+                    && e.view
+                        .as_deref()
+                        .and_then(HistoryUpload::ready_selection_id)
                         == Some(prefix.selection)
                 {
                     e.rank = prefix.rank;
@@ -3993,7 +4020,7 @@ impl Node {
                     Ok(()) => {}
                     Err(LogError::StaleCursor) => {
                         self.observe_mailbox_work(reason::VIEW_STALE, None);
-                        e.view = Some(store.open_history_upload(&conv)?);
+                        e.view = Some(Arc::new(store.open_history_upload(&conv)?));
                         e.rank = -1;
                         e.last = None;
                         e.pending_dispatch = None;
@@ -4010,7 +4037,12 @@ impl Node {
                     },
                     None,
                 );
-                let reused = store.resume_history_upload(e.view.as_mut().expect("upload view"))?;
+                // A sibling still using this finite cut must never observe an
+                // append to its selection. Reopen independently in that case.
+                let reused = match Arc::get_mut(e.view.as_mut().expect("upload view")) {
+                    Some(view) => store.resume_history_upload(view)?,
+                    None => false,
+                };
                 self.observe_mailbox_work(
                     if reused {
                         reason::VIEW_RESUMED
@@ -4020,7 +4052,7 @@ impl Node {
                     None,
                 );
                 if !reused {
-                    e.view = Some(store.open_history_upload(&conv)?);
+                    e.view = Some(Arc::new(store.open_history_upload(&conv)?));
                 }
                 if !reused || p.private_manifest_target().is_some() {
                     // A resumed order may still end at the old target. Replay
@@ -4981,7 +5013,7 @@ mod upload_admission_tests {
             let mut entry = lease.0.lock().unwrap();
             assert!(entry.receipt.as_ref() == Some(&receipt));
             entry.history_publication = true;
-            entry.view = Some(view);
+            entry.view = Some(Arc::new(view));
             entry.stamp = Some(stamp.clone());
             entry.last = Some(last);
             entry.rank = 42;
@@ -4989,7 +5021,7 @@ mod upload_admission_tests {
         }
         assert!(
             cache
-                .take_idle_publication(&peer.public(), &stamp)
+                .idle_publication(&peer.public(), &stamp, None)
                 .is_none(),
             "a completed lease is still in use until the owner releases it"
         );
@@ -5003,12 +5035,31 @@ mod upload_admission_tests {
             entry.complete = false;
         }
         drop(lease);
+        let mut unrelated = selection;
+        unrelated[0] ^= 1;
         assert!(
             cache
-                .take_idle_publication(&peer.public(), &stamp)
-                .is_none(),
-            "unfinished prefixes stay with their owner"
+                .idle_publication(&peer.public(), &stamp, Some(unrelated))
+                .is_none()
         );
+        assert!(
+            cache
+                .idle_publication(&node.identity.public(), &stamp, None)
+                .is_none()
+        );
+        let shared = cache
+            .idle_publication(&peer.public(), &stamp, Some(selection))
+            .unwrap();
+        assert_eq!(shared.ready_selection_id(), Some(selection));
+        assert!(Arc::ptr_eq(
+            &shared,
+            cache.entries[&[1, 0][..]]
+                .lock()
+                .unwrap()
+                .view
+                .as_ref()
+                .unwrap()
+        ));
         let (lease, _) = cache
             .acquire(&[2, 0], UploadScope::History, 1, now + UNFINISHED_IDLE)
             .unwrap();
@@ -5496,13 +5547,13 @@ mod upload_admission_tests {
                     .acquire(&[key], UploadScope::History, generation, now)
                     .unwrap();
                 assert!(retired.is_none());
-                lease.0.lock().unwrap().view = Some(
+                lease.0.lock().unwrap().view = Some(Arc::new(
                     node.sync_store(&peer.public())
                         .lock()
                         .unwrap()
                         .open_history_upload(&conversation)
                         .unwrap(),
-                );
+                ));
                 drop(lease);
             }
             cache
