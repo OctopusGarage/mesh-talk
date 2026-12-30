@@ -1794,7 +1794,10 @@ recipient binding.
 
 When a managed copy is present and the same peer repeatedly supplies no
 missing chunks, pace background repair per file and source. Keep consent,
-durable demand and verification with the receiver. Unrelated notifications
+durable demand and verification with the receiver. For ordinary small
+downloads, back off only after a confirmed empty window and a completed
+fallback with no progress. Preserve the initial publication retry and cap
+the local pause at the delivery schedule's limit. Unrelated notifications
 must neither redial a parked source nor extend its wait. See the
 [receive schedule](architecture/scheduled-work.md).
 

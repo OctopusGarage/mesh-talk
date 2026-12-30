@@ -110,6 +110,30 @@ struct RepairAttempt {
     confirmed_empty: bool,
 }
 
+impl RepairAttempt {
+    fn record_result(
+        self,
+        retries: &mut FileSourceRetries,
+        retained: u32,
+        cached: bool,
+        now: std::time::Instant,
+    ) {
+        let input = self.source.input;
+        if retained != input.retained {
+            return;
+        }
+        if input.cached_media {
+            if cached || self.confirmed_empty {
+                retries.settled(self.key, self.source, self.delay, now);
+            }
+        } else if self.confirmed_empty {
+            // Independent queue wakes can outpace the worker's own backoff.
+            // Grow only this source's local pause, with no peer failure credit.
+            retries.pause_ready(self.key, self.source, self.delay, now);
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum SignedPull {
     Advanced,
@@ -2648,7 +2672,7 @@ impl Node {
             } else if input.cached_media {
                 Duration::from_secs(60)
             } else {
-                // An unfinished transfer must still get the normal repair cadence.
+                // Use the ordinary interval as the floor after the publication grace.
                 Duration::from_secs(super::participant_runtime::FILE_PULL_INTERVAL_SECS)
             };
             attempts.push(RepairAttempt {
@@ -2818,12 +2842,7 @@ impl Node {
                 .lock()
                 .expect("file source retries");
             for attempt in attempts {
-                let input = attempt.source.input;
-                if (attempt.confirmed_empty || (cached && input.cached_media))
-                    && progress.done == input.retained
-                {
-                    retries.settled(attempt.key, attempt.source, attempt.delay, now);
-                }
+                attempt.record_result(&mut retries, progress.done, cached, now);
             }
         }
         Ok(AttachmentPullStatus::default())
@@ -5802,28 +5821,42 @@ mod file_recovery_tests {
             cached_media: false,
         };
         let select = |ms, job, source| {
+            let now = start + Duration::from_millis(ms);
+            // Simulate fresh LAN announcements for the same endpoint. Letting
+            // presence expire would legitimately start a new source attempt.
             let mut selected = peers.clone();
-            let mut result = node.select_file_repairs(
-                job,
-                source,
-                &mut selected,
-                start + Duration::from_millis(ms),
-            );
+            selected[0].last_seen = now;
+            for route in &mut selected[0].routes {
+                route.last_seen = now;
+            }
+            assert!(selected[0].scheduling_deadline(now).is_some());
+            let mut result = node.select_file_repairs(job, source, &mut selected, now);
             assert_eq!(result.len(), selected.len());
             result.pop()
         };
         let before = READ_GUARDS.get();
-        for (ms, delay) in [(0, 500), (500, 3000)] {
-            let turn = select(ms, work, input).unwrap();
-            assert_eq!(turn.delay, Duration::from_millis(delay));
-            node.file_source_retries.lock().unwrap().settled(
-                turn.key,
-                turn.source,
-                turn.delay,
+        let record = |turn: super::RepairAttempt, ms, retained| {
+            turn.record_result(
+                &mut node.file_source_retries.lock().unwrap(),
+                retained,
+                false,
                 start + Duration::from_millis(ms),
             );
-            assert!(select(ms + delay - 1, work, input).is_none());
+        };
+        // An interrupted exchange and a concurrent advance give no empty result.
+        record(select(0, work, input).unwrap(), 0, 0);
+        let mut advanced = select(0, work, input).unwrap();
+        advanced.confirmed_empty = true;
+        record(advanced, 0, 1);
+        let mut admitted = Vec::new();
+        for ms in (0..60_000).step_by(100) {
+            if let Some(mut turn) = select(ms, work, input) {
+                admitted.push(ms);
+                turn.confirmed_empty = true;
+                record(turn, ms, 0);
+            }
         }
+        assert_eq!(admitted, [0, 500, 3500, 9500, 21_500, 36_500, 51_500]);
         let newer = crate::node::filebook::FileDownload {
             revision: 8,
             ..work
@@ -5832,11 +5865,12 @@ mod file_recovery_tests {
             author: super::Author::from_ed25519([23; 32]),
             ..input
         };
-        assert!(select(3499, newer, input).is_some());
-        assert!(select(3499, work, another).is_some());
+        let edge = 66_499;
+        assert!(select(edge, newer, input).is_some());
+        assert!(select(edge, work, another).is_some());
         assert!(
             select(
-                3499,
+                edge,
                 work,
                 super::RepairInput {
                     retained: 1,
@@ -5845,8 +5879,27 @@ mod file_recovery_tests {
             )
             .is_some()
         );
-        assert!(select(3499, work, input).is_none());
-        assert!(select(3500, work, input).is_some());
+        let mut network = input;
+        network.epoch.network += 1;
+        assert!(select(edge, work, network).is_some());
+        assert!(select(edge, work, input).is_none());
+        let due = select(edge + 1, work, input).unwrap();
+        assert!(
+            !node
+                .file_source_retries
+                .lock()
+                .unwrap()
+                .previously_failed(&due.key, &due.source)
+        );
+
+        // A real wake resets the short publication grace period for this file.
+        let mut requested = input;
+        requested.epoch.demand += 1;
+        let mut fresh = select(edge + 1, work, requested).unwrap();
+        fresh.confirmed_empty = true;
+        record(fresh, edge + 1, 0);
+        assert!(select(edge + 500, work, requested).is_none());
+        assert!(select(edge + 501, work, requested).is_some());
         assert_eq!(READ_GUARDS.get(), before);
     }
 

@@ -2888,9 +2888,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Share the same 256 entries with ordinary signed downloads outside short
    custody and range repair. Scope a confirmed empty result to one source.
    Leave the first 500 ms repair available. Eight unrelated wakes in the next
-   three seconds must add zero admissions for that peer. Selection of a new
-   revision, author or retained count must require zero database reads from
-   the pacing check. Exercise
+   three seconds must add zero admissions for that peer. On consecutive
+   empty rounds, use the existing per-source schedule to back off from 3 to
+   6, 12 and 15 seconds without recording peer failures. In 600 simulated
+   wakes 100 ms apart, admit seven attempts instead of 21. Ordinary wakes
+   can be less frequent. This hint can add up to 12 seconds of ineligibility
+   after a silent source change. Explicit pull, fresh demand, progress and
+   route recovery bypass it. Selection of a new revision, author or retained
+   count must require zero database reads from the pacing check. Exercise
    `empty_signed_window_paces_only_the_unchanged_background_source` and
    `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
    Measure receiving and serving hosts separately when assessing live traffic.

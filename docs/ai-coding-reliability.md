@@ -3609,7 +3609,12 @@ preference change in `one_attachment_decision_does_not_rediscover_other_offers`.
 Scope a negative availability result to the exact source and requested
 window. Validate the reply and finish any required fallback before pacing
 the next attempt. An unavailable extension, unclaimed lane, timeout or
-cancelled pull cannot establish absence. Check that explicit demand bypasses
+cancelled pull cannot establish absence. Exercise continuous unrelated
+wakes past several deadlines and the cap. The receiver may lengthen a
+local wait only after another confirmed empty round. Check that this does
+not penalize the peer or move the deadline on a skip in
+`empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
+Check that explicit demand bypasses
 a wait for that file, a decision on a different file preserves the wait,
 and a restored source completes the pending transfer in
 `empty_signed_window_paces_only_the_unchanged_background_source`.
