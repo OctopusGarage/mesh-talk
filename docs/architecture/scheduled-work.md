@@ -586,3 +586,9 @@ the same transaction as their conversation checkpoint. Pause between batches
 when hidden or offline. See [phone history](../decisions.md) and the
 [operator bridge](../network/post-office-federation.md#browser-access-and-public-post-office)
 for separate storage and notification budgets.
+
+For a native account writer, use the mailbox retry deadline for a failed
+directed upload. Keep at most one additional expedited turn for that ID.
+Permission denial retires that turn and requires authoritative inventory
+recovery. A lost hint leaves the ordinary custody cursor available.
+An empty writer has no extra deadline.

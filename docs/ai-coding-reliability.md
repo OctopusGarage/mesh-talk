@@ -1152,6 +1152,19 @@ lanes. Commit a paced export before yielding. Exercise sustained changes
 at one hot mailbox while all other mailboxes remain pending in
 `new_mail_preempts_history_without_moving_the_fair_cursor_or_bypassing_retry`.
 
+Test an entire backlog of changed mailboxes, including the case where
+all have already requested expedited work. An exact live ID and a pushed
+read must still overtake repair. See
+`directed_mail_overtakes_all_changed_repair_routes_and_keeps_scan_fair`.
+Race the two admission paths in both orders. When a repair wins,
+deduplicating the durable write must still allow a verified live offer
+to wake the exporter once. Repeat that exact offer and require no second
+wake. See `trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise`.
+When restoring service, publish only current, activated routes without
+waiting for each historical exchange. Exercise absent, gated and foreign
+checkpoints in
+`restored_authorized_outlet_does_not_wait_for_history_or_reopen_a_phone_gate`.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

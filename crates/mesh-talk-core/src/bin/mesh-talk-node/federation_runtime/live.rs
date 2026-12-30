@@ -1,6 +1,7 @@
 //! The federation loop owns both slots. A slow destination cannot take both.
 //! These are disposable hints; custody and history never wait on this queue.
 use super::{Duration, Edge, EdgeKey, HashMap, Instant, PublicIdentity, SocketAddr};
+use crate::service_output::live::{Stage, note};
 use mesh_talk_core::{
     eventlog::ConversationId,
     postoffice::live::{Arrival, ArrivalSource},
@@ -58,9 +59,12 @@ impl Dispatch {
     }
 
     pub fn enqueue(&mut self, arrival: Arrival) {
-        if arrival.source == ArrivalSource::Federation {
-            return;
-        }
+        let stage = match arrival.source {
+            ArrivalSource::Federation => return,
+            ArrivalSource::Participant => Stage::Local,
+            ArrivalSource::Upstream => Stage::Received,
+        };
+        note(stage, Duration::ZERO);
         if self.pending.len() + self.active.len() == CAPACITY {
             // A disconnected route must not starve fresh mail for a healthy one.
             let Some((oldest, _)) = self
@@ -221,6 +225,16 @@ impl Dispatch {
     pub fn finish(&mut self, attempt: Attempt, accepted: bool, failed: bool, now: Instant) {
         let scope = attempt.arrival.mailbox;
         let key = self.active.remove(&scope).expect("active handoff");
+        let outcome = match (accepted, failed, attempt.arrival.source) {
+            (true, _, ArrivalSource::Upstream) => Stage::Returned,
+            (true, _, _) => Stage::Forwarded,
+            (_, true, _) => Stage::Failed,
+            _ => Stage::NoRoute,
+        };
+        note(
+            outcome,
+            now.saturating_duration_since(attempt.expires - FRESH),
+        );
         let route = (scope, attempt.arrival.source);
         self.learned.remove(&route);
         if accepted {

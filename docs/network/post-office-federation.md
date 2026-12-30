@@ -540,7 +540,11 @@ existing custody. Signing in alone never advertises that service.
 A regular MTF3 locator is opaque and bidirectional. A new local append
 publishes a volatile locator and event ID after commit. A connected
 account or transit writer advertises its armed scopes locally only after
-inventory and export activation. Disconnection clears this hint. A
+inventory and export activation. Disconnection clears this hint. On
+restart, restore existing ungated export checkpoints in the signed
+inventory transaction, scoped to this upstream and principal. A phone
+activation cannot stand in for an ungated checkpoint. New scopes still
+capture the original exclusion boundary before advertising an outlet. A
 local exporter takes precedence for participant deposits. An authenticated
 upstream import starts a separate search for a participating LAN after
 its custody, echo exclusions and import cursor commit together. This
@@ -600,8 +604,17 @@ origin in seconds and one signed opaque envelope. Verify the scope and
 use ordinary storage admission at each hop. Preserve the earliest known
 origin when forwarding. Recheck the requested terminal evidence before accepting the envelope. Return `MTFL1A`
 and the exact ID only after downstream acceptance. A missed reply can
-leave an authorized duplicate. History arrivals wake eligible local
-exporters without starting another live search. Authorized inventory
+leave an authorized duplicate. Bulk history commits wake eligible local
+exporters through the coalesced change watch, leaving the exact-ID ring
+available to live senders. If repair wins the race to store an ID,
+the terminal exporter may spend one recent repair hint after verifying
+the directed offer and current custody. The hint grants no access and
+cannot trigger a second search. Keep at most 64 IDs for use within
+120 seconds. Eviction leaves ordinary cursor recovery in charge.
+Mailbox-specific WebSocket reads and exact
+uploads get the first expedited turn. Alternate these with ordinary
+cursor work. One failed exact upload can retry after the mailbox backoff.
+Permission denial still requires a fresh inventory. Authorized inventory
 repair still covers old peers, congestion, misses and short-lived attachments.
 
 The public office may push contiguous ciphertext on an authenticated

@@ -3811,6 +3811,18 @@ when reporting is suppressed. Eviction discards it. No timer or history is added
 This sample excludes time before first dispatch and cannot identify a message,
 peer, mailbox or route. The two-second threshold only controls diagnostics.
 
+The managed one-shot [activity sample](network/post-office-federation.md#verify-the-indexed-office-budget)
+also enables sparse `operation=relay_live` observations for 65 minutes.
+Each fixed stage admits at most 64 records, separated by at least ten
+seconds. No additional timer or background task is started. Local append,
+upstream import and export queue signals have zero duration. An offer
+reports elapsed milliseconds since admission, including any route wait.
+A successful upload measures the signed deposit through receipt validation.
+A failed live export includes preparation and local checkpoint work.
+Cursor uploads and expedited uploads have separate labels. Contention can
+drop a sample. These observations identify neither a message nor a user.
+Never subtract unrelated stages to infer an individual route or receipt.
+
 A recovery reports the last failure class. Use the first retained transition
 for the initial class and count the cumulative failures once per episode.
 Episode numbers correlate records without a peer

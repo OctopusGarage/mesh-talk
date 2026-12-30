@@ -25,8 +25,11 @@ impl IndexedRelayState {
         };
         // Count only after final session authority and commit/rollback finish.
         self.observe_ingest(&result);
+        // session_policy_transaction already wakes the mailbox change
+        // watch after commit. Bulk repair must not evict directed traffic
+        // from the 64-ID broadcast or compete for expedited uploads.
         if matches!(result, Ok(AppendOutcome::Appended)) {
-            self.notify_committed_mail(event, ArrivalSource::Federation);
+            self.live.note_repair(event.id, std::time::Instant::now());
         }
         result
     }

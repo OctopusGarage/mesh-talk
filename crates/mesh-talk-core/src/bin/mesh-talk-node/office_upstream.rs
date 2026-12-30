@@ -6,6 +6,7 @@ mod socket;
 
 use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
+use crate::service_output::live::{Stage, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::postoffice::mailbox_http::{
     IO_TIMEOUT, MailPage, MailboxHttp, Socket, fixed_hex, reply_status,
@@ -661,11 +662,13 @@ impl OfficeUpstream {
         .map_err(io::Error::other)?;
         let Some(item) = item else { return Ok(()) };
         let mut socket = None;
+        let started = Instant::now();
         tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
             result = self.deposit(&item.id, &item.wire, item.expires_ms, &mut socket) => result?,
         }
+        note(Stage::Exported, started.elapsed());
         let upstream = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             upstream.with_mail_authority(|| {
@@ -710,11 +713,13 @@ impl OfficeUpstream {
                 .map_err(io::Error::other)?;
             if !excluded {
                 self.check_mail_authority()?;
+                let started = Instant::now();
                 tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
                     result = self.deposit(&item.id, &item.wire, item.expires_ms, socket) => result?,
                 }
+                note(Stage::Repaired, started.elapsed());
             }
             let upstream = Arc::clone(self);
             let next = item.cursor;

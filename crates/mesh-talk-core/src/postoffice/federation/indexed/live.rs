@@ -161,13 +161,28 @@ impl IndexedRelayEndpoint {
         if event.conversation_id != scope || (onward.is_none() && !query.available(&self.office)) {
             return Err("live mailbox no longer eligible".into());
         }
-        self.office.state.record(&event, unix_now(), Some(origin))?;
+        let outcome = self.office.state.record(&event, unix_now(), Some(origin))?;
         if !self
             .office
             .state
             .durable_have_at(&scope, &event.id, unix_now())?
         {
             return Err("live mailbox unavailable".into());
+        }
+        if onward.is_none()
+            && destination == Destination::Exporter
+            && outcome == crate::eventlog::AppendOutcome::Duplicate
+            && self
+                .office
+                .state
+                .live
+                .take_repair(event.id, std::time::Instant::now())
+        {
+            let _ = self.office.state.live.arrivals.send(Arrival {
+                mailbox: scope,
+                id: event.id,
+                source: ArrivalSource::Federation,
+            });
         }
         if let Some(link) = onward.as_mut() {
             // A local copy can be older than the offer. Re-read its original

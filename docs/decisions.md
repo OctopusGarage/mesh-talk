@@ -59,7 +59,9 @@ does not inherit those grants. Use a [bounded live path](network/post-office-fed
 through authenticated neighbours. For each opaque mailbox, route local
 deposits to exporters and committed public imports to a participant's
 office. An exporter alone cannot return a reply to the originating LAN.
-Keep both searches independent of history repair. Retain a bounded live
+Keep both searches independent of history repair. Keep the bounded
+arrival ring for individual handoffs. Reconciliation updates the mailbox
+change watch so a large history batch cannot evict incoming live IDs. Retain a bounded live
 offer during discovery and transport backoff without spending an attempt
 until a route is usable. The path conveys no device reachability or new
 grants. Preserve reconciliation, expiry and signed recipient evidence.

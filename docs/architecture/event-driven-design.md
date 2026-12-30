@@ -146,8 +146,10 @@ uses the relay storage owner's post-commit notifications. A bounded
 broadcast carries exact IDs alongside the existing change watch. The
 federation loop directs participant appends towards exporters and committed
 upstream imports towards local participants. Account writers consume
-committed local, live and reconciled arrivals for their own activated
-scopes. Imports carry durable echo exclusions and skip urgent export.
+individual arrivals for their activated scopes. Bulk reconciliation
+publishes through the existing post-commit change watch. The writer
+checks mailbox stamps and resumes the ordinary export cursor. Upstream
+imports carry durable echo exclusions and skip urgent export.
 An inbound probe may continue along a bounded authenticated path within
 its handler. A federation replica never starts another search.
 The federation loop includes waiting offers in its existing earliest

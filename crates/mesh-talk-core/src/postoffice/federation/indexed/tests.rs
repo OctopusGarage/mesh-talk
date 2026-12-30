@@ -55,11 +55,24 @@ async fn trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise() {
     let recipient = DeviceIdentity::generate();
     let first = opaque_event(1, &author, &recipient);
     let second = opaque_event(2, &author, &recipient);
+    let mut ingress = a.subscribe_arrivals();
     a.ingest(first.clone()).unwrap();
     b.ingest(second.clone()).unwrap();
     prepare(&a);
     prepare(&b);
-    let endpoint = IndexedRelayEndpoint::new(a.clone(), None, None);
+    let incoming = ingress.try_recv().unwrap();
+    let mut realtime = a.subscribe_arrivals();
+    let mut terminal = b.subscribe_arrivals();
+    let changes = a.subscribe_changes();
+    let scope = first.conversation_id;
+    let before = a.mailbox_watch_snapshot(&[scope]).unwrap();
+    let endpoint = IndexedRelayEndpoint::new(
+        a.clone(),
+        None,
+        Some(IndexedRelayTrust::Pinned(Arc::new(HashSet::from([
+            server_identity.user_id(),
+        ])))),
+    );
     let server_endpoint = IndexedRelayEndpoint::new(
         b.clone(),
         None,
@@ -70,11 +83,16 @@ async fn trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let channel = SecureChannel::accept(stream, &server_identity)
-            .await
-            .unwrap();
-        server_endpoint.serve_connection(channel, None).await
+        for _ in 0..3 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let channel = SecureChannel::accept(stream, &server_identity)
+                .await
+                .unwrap();
+            server_endpoint
+                .serve_connection(channel, None)
+                .await
+                .unwrap();
+        }
     });
     let result = endpoint
         .sync_with_relay(addr, &client_identity, &expected)
@@ -83,9 +101,40 @@ async fn trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise() {
         server.abort();
     }
     assert_eq!(result.unwrap(), 1);
-    server.await.unwrap().unwrap();
+    // A live offer can arrive *after* reconciliation has already stored
+    // this exact ID. It still needs one urgent turn at the exporter.
+    assert!(terminal.try_recv().is_err());
+    let outlet = b.live_outlet();
+    outlet.replace(std::iter::once(*scope.as_bytes()));
+    for _ in 0..2 {
+        assert!(
+            endpoint
+                .offer_live_mail(addr, &client_identity, &expected, incoming)
+                .await
+                .unwrap()
+        );
+    }
+    server.await.unwrap();
+    let promoted = terminal.try_recv().unwrap();
+    assert_eq!(promoted.id, first.id);
+    assert_eq!(
+        promoted.source,
+        crate::postoffice::live::ArrivalSource::Federation
+    );
+    assert!(terminal.try_recv().is_err());
     assert!(a.durable_have(&second.conversation_id, &second.id).unwrap());
     assert!(b.durable_have(&first.conversation_id, &first.id).unwrap());
+    // Repair wakes the cursor owner, but cannot evict a directed handoff
+    // from the bounded broadcast even when the reader is busy.
+    assert!(changes.has_changed().unwrap());
+    assert!(a.mailbox_watch_snapshot(&[scope]).unwrap() != before);
+    assert!(matches!(
+        realtime.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    let next = opaque_event(3, &author, &recipient);
+    a.ingest(next.clone()).unwrap();
+    assert_eq!(realtime.try_recv().unwrap().id, next.id);
 }
 fn compatible_office() -> (tempfile::TempDir, IndexedPostOffice) {
     let (root, mut office) = office(DeviceIdentity::generate());

@@ -221,7 +221,11 @@ Legacy completion records stay readable. Older builds cannot read the new
 outbox variant. Replayed controls cannot advance the first confirmation.
 The message time disclosure uses existing account-authorized status batches
 of at most 256 identifiers and local reception metadata. Missing facts stay
-absent. Opening details creates no network requests or timer.
+absent. Opening details creates no network requests or timer. While a
+delivered DM is open, a delivery invalidation or a legacy unscoped reset
+refreshes that single message even if the summary has not changed. Coalesce
+overlapping reads into one trailing read and recheck the current owner,
+runtime and account conversation before rendering additional confirmations.
 
 For newly received private messages the signed confirmation and local reception
 share one acceptance timestamp, including journal recovery. Older senders of

@@ -5,6 +5,7 @@ use super::{
     DISCOVER, IO_TIMEOUT, MailSocket, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote,
     fixed_hex, invalid, stopped,
 };
+use crate::service_output::live::{Stage, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::{
     eventlog::ConversationId,
@@ -99,9 +100,43 @@ struct Route {
     live: std::collections::VecDeque<Arrival>,
     transfer: Option<Arc<OfficeUpstream>>,
     armed: bool,
+    restored: bool,
     urgent: bool,
+    pushed: bool,
+    retry_head: bool,
     stamp: Option<MailboxWatchToken>,
     retry: Instant,
+}
+
+impl Route {
+    fn pending(&self) -> bool {
+        self.pending.any() || (self.armed && !self.live.is_empty())
+    }
+
+    // A transport failure must not demote the most recent envelope to
+    // the end of a potentially long history scan. Keep only one retry,
+    // under the existing per-mailbox deadline and authorization checks.
+    fn finish_live(&mut self, result: &io::Result<()>) {
+        if !self.retry_head
+            && result
+                .as_ref()
+                .is_err_and(|error| error.kind() != io::ErrorKind::PermissionDenied)
+        {
+            self.retry_head = true;
+        } else {
+            self.live.pop_front();
+            self.retry_head = false;
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+        self.pending = Work::default();
+        self.live.clear();
+        self.retry_head = false;
+        self.urgent = false;
+        self.pushed = false;
+    }
 }
 
 #[derive(Default)]
@@ -193,7 +228,7 @@ impl Wake {
         let hints = self.hints.lock().expect("upstream wake");
         if hints.connected && !hints.denied && !hints.discover && !hints.reconcile {
             outlet.replace(routes.iter().filter_map(|(id, route)| {
-                (route.armed && route.transfer.is_some()).then_some(*id)
+                (route.armed && (route.restored || route.transfer.is_some())).then_some(*id)
             }));
         } else {
             outlet.clear();
@@ -498,15 +533,15 @@ impl AccountUpstream {
         let account = self.remote.account_id;
         let issuer = self.remote.key;
         let ending = stop.clone();
-        tokio::task::spawn_blocking(move || {
+        let restored = tokio::task::spawn_blocking(move || {
             if transit {
                 return registry
-                    .reconcile_inventory(&local_ids)
+                    .reconcile_inventory_exports(&local_ids)
                     .map_err(io::Error::other);
             }
             for denial in snapshot.denied {
                 if *ending.borrow() {
-                    return Ok(());
+                    return Ok(HashSet::new());
                 }
                 office
                     .record_denial(&denial.account, &denial.device, &denial.signature)
@@ -517,7 +552,7 @@ impl AccountUpstream {
             }
             office.with_upstream_account(&account, &issuer, || {
                 registry
-                    .reconcile_inventory(&local_ids)
+                    .reconcile_inventory_exports(&local_ids)
                     .map_err(io::Error::other)
             })
         })
@@ -530,10 +565,14 @@ impl AccountUpstream {
                 live: Default::default(),
                 transfer: None,
                 armed: self.gate.is_none(),
+                restored: false,
                 urgent: false,
+                pushed: false,
+                retry_head: false,
                 stamp: None,
                 retry: Instant::now(),
             });
+            route.restored = self.publish && self.gate.is_none() && restored.contains(&id);
             if reconcile {
                 route.pending = Work::all(self.publish);
             }
@@ -611,22 +650,25 @@ impl AccountUpstream {
             .expect("discovered transfer initialized");
         if expedited
             && route.armed
-            && let Some(arrival) = route.live.pop_front()
+            && let Some(&arrival) = route.live.front()
         {
             // A committed arrival may overtake old pages. Keep ordinary work
             // pending even on failure or cancellation.
             route.pending.outbound = true;
-            route.urgent |= !route.live.is_empty();
-            transfer.export_arrival(arrival, stop).await?;
-            return Ok(());
+            let started = Instant::now();
+            let result = transfer.export_arrival(arrival, stop).await;
+            if result.is_err() {
+                note(Stage::ExportFailed, started.elapsed());
+            }
+            route.finish_live(&result);
+            return result;
         }
         if self.remote.transit {
             route.pending.presence = false;
         }
         if route.pending.presence {
             if transfer.check_mail_authority().is_err() {
-                route.armed = false;
-                route.pending = Work::default();
+                route.disarm();
                 return Ok(());
             }
             let was_armed = route.armed;
@@ -638,13 +680,16 @@ impl AccountUpstream {
             }
         }
         if !route.armed || *stop.borrow() {
-            route.pending = Work::default();
+            route.disarm();
             return Ok(());
         }
         let mut inbound_failure = None;
         if route.pending.inbound {
             match transfer.import_page(stop, &mut None).await {
-                Ok(more) => route.pending.inbound = more,
+                Ok(more) => {
+                    route.pending.inbound = more;
+                    route.pushed = false;
+                }
                 Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
                 Err(error) => inbound_failure = Some(error),
             }
@@ -696,7 +741,7 @@ impl AccountUpstream {
             }
             for (id, hint) in hints.routes {
                 if let Some(route) = routes.get_mut(&id) {
-                    route.urgent |= hint.inbound && route.armed;
+                    route.pushed |= hint.inbound && route.armed;
                     route.pending.inbound |= hint.inbound && route.armed;
                     route.pending.presence |= hint.presence;
                 } else {
@@ -759,7 +804,7 @@ impl AccountUpstream {
                 .then(|| {
                     routes
                         .values()
-                        .filter(|r| r.pending.any())
+                        .filter(|r| r.pending())
                         .map(|r| r.retry)
                         .min()
                 })
@@ -779,8 +824,7 @@ impl AccountUpstream {
                 _ = denials.changed() => {
                     for route in routes.values_mut() {
                         if route.transfer.as_ref().is_some_and(|route| route.check_mail_authority().is_err()) {
-                            route.armed = false;
-                            route.pending = Work::default();
+                            route.disarm();
                         }
                     }
                 }
@@ -814,9 +858,10 @@ fn queue_arrival(routes: &mut BTreeMap<Mailbox, Route>, arrival: Arrival) {
     {
         if route.live.len() == 8 {
             route.live.pop_front();
+            route.retry_head = false;
         }
         route.live.push_back(arrival);
-        route.urgent = true;
+        note(Stage::Queued, Duration::ZERO);
         route.pending.outbound = true;
     }
 }
@@ -836,28 +881,32 @@ impl Priority {
         previous: &mut Mailbox,
         now: Instant,
     ) -> Option<(Mailbox, &'a mut Route)> {
-        let choose = |cursor: Mailbox, live: bool| {
+        let choose = |cursor: Mailbox, eligible: fn(&Route) -> bool| {
             routes
                 .range((Excluded(cursor), Unbounded))
                 .chain(routes.range(..=cursor))
-                .find(|(_, route)| {
-                    (!live || route.urgent) && route.pending.any() && route.retry <= now
-                })
+                .find(|(_, route)| eligible(route) && route.pending() && route.retry <= now)
                 .map(|(id, _)| *id)
         };
         let urgent = (!self.yield_to_scan)
-            .then(|| choose(self.previous.unwrap_or(CONTROL), true))
+            .then(|| {
+                let cursor = self.previous.unwrap_or(CONTROL);
+                // A pushed read and a directed upload are equally urgent.
+                // Snapshot changes can represent an entire repair backlog.
+                choose(cursor, |route| route.pushed || !route.live.is_empty())
+                    .or_else(|| choose(cursor, |route| route.urgent))
+            })
             .flatten();
         self.yield_to_scan = urgent.is_some();
         let id = if let Some(id) = urgent {
             self.previous = Some(id);
             id
         } else {
-            *previous = choose(*previous, false)?;
+            *previous = choose(*previous, |_| true)?;
             *previous
         };
         let route = routes.get_mut(&id)?;
-        route.urgent = !route.live.is_empty();
+        route.urgent = false;
         Some((id, route))
     }
 }
@@ -878,7 +927,10 @@ mod tests {
                     live: Default::default(),
                     transfer: None,
                     armed: true,
+                    restored: false,
                     urgent: false,
+                    pushed: false,
+                    retry_head: false,
                     stamp: None,
                     retry: now,
                 },
@@ -912,6 +964,190 @@ mod tests {
             priority
                 .select(&mut routes, &mut cursor, now + RETRY)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn directed_mail_overtakes_all_changed_repair_routes_and_keeps_scan_fair() {
+        use mesh_talk_core::{eventlog::EventId, postoffice::live::ArrivalSource};
+        let now = Instant::now();
+        let mut routes = BTreeMap::new();
+        for n in 1..=64 {
+            routes.insert(
+                [n; 32],
+                Route {
+                    pending: Work {
+                        outbound: true,
+                        ..Default::default()
+                    },
+                    live: Default::default(),
+                    transfer: None,
+                    armed: true,
+                    restored: false,
+                    urgent: true,
+                    pushed: false,
+                    retry_head: false,
+                    stamp: None,
+                    retry: now,
+                },
+            );
+        }
+        let last = [64; 32];
+        let id = EventId::new([9; 32]);
+        queue_arrival(
+            &mut routes,
+            Arrival {
+                mailbox: ConversationId::new(last),
+                id,
+                source: ArrivalSource::Federation,
+            },
+        );
+        let mut priority = Priority::default();
+        let mut cursor = [0; 32];
+        let (chosen, _) = priority.select(&mut routes, &mut cursor, now).unwrap();
+        assert_eq!(chosen, last, "a fresh handoff waited behind repair");
+        assert_eq!(cursor, [0; 32]);
+        assert_eq!(
+            priority.select(&mut routes, &mut cursor, now).unwrap().0,
+            [1; 32]
+        );
+        assert_eq!(cursor, [1; 32]);
+        let failed = Err(io::ErrorKind::TimedOut.into());
+        let route = routes.get_mut(&last).unwrap();
+        route.finish_live(&failed);
+        route.retry = now + RETRY;
+        // Even if a concurrent repair snapshot has no more pages, retry
+        // the same ID once at the original retry deadline.
+        route.pending = Work::default();
+        let other = routes.get_mut(&[17; 32]).unwrap();
+        other.pushed = true;
+        other.pending.inbound = true;
+        assert_eq!(
+            priority.select(&mut routes, &mut cursor, now).unwrap().0,
+            [17; 32]
+        );
+        routes.get_mut(&[17; 32]).unwrap().pushed = false;
+        assert_eq!(
+            priority.select(&mut routes, &mut cursor, now).unwrap().0,
+            [2; 32]
+        );
+        let (chosen, route) = priority
+            .select(&mut routes, &mut cursor, now + RETRY)
+            .unwrap();
+        assert_eq!(chosen, last);
+        assert_eq!(route.live.front().unwrap().id, id);
+        route.finish_live(&failed);
+        assert!(route.live.is_empty() && !route.pending());
+        for n in 0..10 {
+            queue_arrival(
+                &mut routes,
+                Arrival {
+                    mailbox: ConversationId::new(last),
+                    id: EventId::new([n; 32]),
+                    source: ArrivalSource::Participant,
+                },
+            );
+            if n == 0 {
+                routes.get_mut(&last).unwrap().finish_live(&failed);
+            }
+        }
+        let route = routes.get_mut(&last).unwrap();
+        assert_eq!(route.live.len(), 8);
+        assert!(!route.retry_head);
+        assert_eq!(route.live[0].id, EventId::new([2; 32]));
+        route.finish_live(&Err(io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(route.live.len(), 7);
+        route.disarm();
+        assert!(route.live.is_empty() && !route.pending());
+    }
+
+    #[test]
+    fn restored_authorized_outlet_does_not_wait_for_history_or_reopen_a_phone_gate() {
+        use mesh_talk_core::{
+            identity::device::DeviceIdentity, storage::profile::ProfileStorageLease,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "loopback-test",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let id = |n| {
+            let mut id = CONTROL;
+            id[4] = n;
+            id
+        };
+        let saved = id(1);
+        let gated = id(2);
+        let new = id(3);
+        let absent = id(4);
+        let registry = office.office_ingress([7; 32], [9; 32], CONTROL).unwrap();
+        for m in [saved, absent] {
+            office
+                .office_ingress([7; 32], [9; 32], m)
+                .unwrap()
+                .enable_export()
+                .unwrap();
+        }
+        office
+            .office_ingress([7; 32], [9; 32], gated)
+            .unwrap()
+            .activate_export(&[21; 32])
+            .unwrap();
+        office
+            .office_ingress([7; 32], [18; 32], new)
+            .unwrap()
+            .enable_export()
+            .unwrap();
+        let active = [saved, gated, new];
+        let restored = registry.reconcile_inventory_exports(&active).unwrap();
+        assert_eq!(restored, HashSet::from([saved]));
+        let wake = Wake {
+            outlet: Some(office.live_outlet()),
+            ..Default::default()
+        };
+        wake.link(true);
+        wake.drain();
+        let routes = active
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    Route {
+                        pending: Work::all(true),
+                        live: Default::default(),
+                        transfer: None,
+                        armed: true,
+                        restored: restored.contains(&id),
+                        urgent: false,
+                        pushed: false,
+                        retry_head: false,
+                        stamp: None,
+                        retry: Instant::now(),
+                    },
+                )
+            })
+            .collect();
+        wake.publish_routes(&routes);
+        let available = |m| office.has_live_outlet(&ConversationId::new(m));
+        assert!(
+            available(saved),
+            "activated export was hidden until history catch-up"
+        );
+        assert!(!available(gated) && !available(new) && !available(absent));
+        wake.link(false);
+        assert!(!available(saved));
+        assert!(
+            registry
+                .reconcile_inventory_exports(&[])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            registry.reconcile_inventory_exports(&active).unwrap(),
+            restored
         );
     }
 

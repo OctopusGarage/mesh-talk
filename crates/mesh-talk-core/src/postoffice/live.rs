@@ -43,6 +43,7 @@ pub(crate) struct LiveMail {
     outlets: Mutex<Vec<Weak<Scopes>>>,
     participants: Mutex<Vec<Weak<Scopes>>>,
     recent: Mutex<VecDeque<(ConversationId, Instant)>>,
+    repaired: Mutex<VecDeque<(EventId, Instant)>>,
 }
 
 impl Default for LiveMail {
@@ -52,11 +53,31 @@ impl Default for LiveMail {
             outlets: Mutex::default(),
             participants: Mutex::default(),
             recent: Mutex::default(),
+            repaired: Mutex::default(),
         }
     }
 }
 
 impl LiveMail {
+    // A directed offer and inventory repair race for the same durable row.
+    // Only an authenticated terminal offer can spend this hint, once. Do
+    // not broadcast history into the live queue or retain any ciphertext.
+    pub(super) fn note_repair(&self, id: EventId, now: Instant) {
+        let mut recent = self.repaired.lock().expect("recent repairs");
+        if recent.len() == 64 {
+            recent.pop_front();
+        }
+        recent.push_back((id, now + Duration::from_secs(120)));
+    }
+
+    pub(super) fn take_repair(&self, id: EventId, now: Instant) -> bool {
+        let mut recent = self.repaired.lock().expect("recent repairs");
+        let Some(pos) = recent.iter().position(|(candidate, _)| *candidate == id) else {
+            return false;
+        };
+        recent.remove(pos).is_some_and(|(_, until)| until > now)
+    }
+
     // Cover the gap between a deposit and the next watch, including
     // senders that only support incremental reads. No timer owns the hint.
     pub(super) fn note_participant(&self, mailbox: ConversationId, now: Instant) {
@@ -116,6 +137,20 @@ impl IndexedPostOffice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directed_repair_promotions_are_bounded_expiring_and_single_use() {
+        let live = LiveMail::default();
+        let now = Instant::now();
+        let id = |n| EventId::new([n; 32]);
+        for n in 0..=64 {
+            live.note_repair(id(n), now);
+        }
+        assert!(!live.take_repair(id(0), now));
+        assert!(live.take_repair(id(1), now));
+        assert!(!live.take_repair(id(1), now));
+        assert!(!live.take_repair(id(64), now + Duration::from_secs(120)));
+    }
+
     #[test]
     fn recent_participant_hints_are_bounded_and_expire_even_when_idle() {
         let live = LiveMail::default();

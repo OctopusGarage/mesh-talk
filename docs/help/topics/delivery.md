@@ -14,6 +14,10 @@ recipient confirmation; select it to inspect its meaning. Status details stay
 in the conversation flow without hover overlays. Focus an icon and press Enter
 or Space to toggle its details; Escape closes them and returns focus to the icon.
 
+Keep the message times open to see when additional recipient devices
+confirm the same direct message. The first confirmation changes the check
+mark. Later confirmations appear in the details without reopening them.
+
 When available, details show when a local attempt started or a retry was
 scheduled. The age describes that local observation, not the recipient's
 presence or a promised retry time. Older observations can remain after the

@@ -1,5 +1,6 @@
 import { type Ref, useEffect, useRef, useState } from "react";
 import { chat } from "@/lib/api/chat";
+import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import { savedDownloadTime, useSavedDownloadPath } from "@/lib/savedDownloads";
 import { useChat } from "@/store/chat";
 import { captureChatOwner } from "@/store/ownership";
@@ -47,7 +48,9 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
   >([]);
   const times = useRef<HTMLDListElement>(null);
   const [retry, reload] = useState(0);
-  const [unavailable, setUnavailable] = useState(false);
+  const [savedUnavailable, setSavedUnavailable] = useState(false);
+  const [receiptsUnavailable, setReceiptsUnavailable] = useState(false);
+  const unavailable = savedUnavailable || receiptsUnavailable;
   const [saved, setSaved] = useState<number>();
   const file = m.file?.fileConv;
   const path = useSavedDownloadPath(file ?? "");
@@ -59,27 +62,69 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
     let alive = true;
     setOthers([]);
     setSaved(undefined);
-    setUnavailable(false);
-    const failed = () => {
-      if (alive && lease.current()) setUnavailable(true);
-    };
+    setSavedUnavailable(false);
+    setReceiptsUnavailable(false);
     if (file && path)
       void savedDownloadTime(file)
         .then((at) => {
           if (alive && lease.current()) setSaved(at);
         })
-        .catch(failed);
-    if (delivered && id && active?.kind === "account" && lease.owner)
-      void chat
-        .deliveryStatuses(lease.owner, active.id, [id])
-        .then((rows) => {
-          const row = rows.find((r) => r.id === id && r.status === "delivered");
-          if (alive && lease.current() && row?.other_confirmations)
-            setOthers(row.other_confirmations.slice(0, 7));
-        })
-        .catch(failed);
+        .catch(() => {
+          if (alive && lease.current()) setSavedUnavailable(true);
+        });
+
+    let unsubscribe: (() => void) | undefined;
+    const owner = lease.owner;
+    if (delivered && id && active?.kind === "account" && owner) {
+      const current = () => {
+        const peer = useChat.getState().active;
+        return (
+          alive &&
+          lease.current() &&
+          peer?.kind === "account" &&
+          peer.id === active.id
+        );
+      };
+      // Another device can confirm an already delivered DM. Only the open
+      // disclosure needs the additional timings. Collapse overlapping wakes.
+      let reading = false;
+      let pending = false;
+      const refresh = async () => {
+        if (!current()) return;
+        if (reading) {
+          pending = true;
+          return;
+        }
+        reading = true;
+        do {
+          pending = false;
+          try {
+            const rows = await chat.deliveryStatuses(owner, active.id, [id]);
+            if (!current()) break;
+            const row = rows.find(
+              (r) => r.id === id && r.status === "delivered",
+            );
+            if (row) setOthers(row.other_confirmations?.slice(0, 7) ?? []);
+            setReceiptsUnavailable(false);
+          } catch {
+            if (current()) setReceiptsUnavailable(true);
+          }
+        } while (pending && current());
+        reading = false;
+      };
+      unsubscribe = subscribeSyncInvalidation((change) => {
+        if (
+          change.owner === owner &&
+          (change.kind === "delivery" ||
+            (change.kind === "state" && change.scope == null))
+        )
+          void refresh();
+      });
+      void refresh();
+    }
     return () => {
       alive = false;
+      unsubscribe?.();
     };
   }, [file, path, id, delivered, retry]);
   const fmt = new Intl.DateTimeFormat(i18n.language, {

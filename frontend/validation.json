@@ -1306,7 +1306,7 @@
             "reference": "docs/network-design-reference.md#runtime-delivery-observations"
           },
           {
-            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure",
+            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure. Keep an open delivered DM current on a second device receipt, coalesce overlapping reads and reject stale account responses",
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           },
           {

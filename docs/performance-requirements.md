@@ -1918,6 +1918,23 @@ the page has more work. No idle scans or timers are added. Exercise 64
 pending mailboxes with a continuously changing last mailbox and a delayed
 retry. This measures scheduling fairness independently of network latency.
 
+During signed inventory reconciliation, restore existing ungated export
+eligibility in one bounded query across at most 512 scopes. This does
+not start per-mailbox requests. Keep the eight-ID limit per route across
+retries. One failed head can retain its place for one retry at the existing
+five-second deadline. Overflow, disarm and removal retire retry state.
+Exercise 64 changed routes, a pushed read during backoff, and the separate
+scan cursor. Bulk history must wake the mailbox watch without filling the
+64-ID arrival ring. At most 64 newly repaired IDs can be promoted once via
+a verified terminal offer within 120 seconds. This volatile FIFO evicts
+at capacity and checks expiry on use without an idle timer. Exercise the
+race in `trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise`
+and the bound in `directed_repair_promotions_are_bounded_expiring_and_single_use`.
+
+An open delivered DM can read its own timings once per
+delivery wake with one in-flight read and one pending bit. Closing removes
+the subscription without an idle timer.
+
 [Directed handoff](network/post-office-federation.md#directed-live-handoff)
 uses one volatile ring of 64 committed IDs, at most eight pending IDs per
 admitted route, 256 learned next hops with a two-minute lifetime and no
