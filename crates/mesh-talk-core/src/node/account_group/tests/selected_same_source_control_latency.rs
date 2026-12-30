@@ -242,6 +242,9 @@ impl ColdControlScope {
     pub(super) fn setup_lanes_idle(&self) -> bool {
         !self.directory_busy && !self.optional_busy
     }
+    fn ready_for_role_page(&self, capable: bool) -> bool {
+        capable && self.pair_retired() && self.setup_lanes_idle()
+    }
     pub(super) fn ready(&self) -> bool {
         self.settled && self.pair_retired()
     }
@@ -1337,20 +1340,30 @@ fn executor_setup_waits_for_both_directions_before_the_natural_hold() {
     let observe = |direction: &Mutex<ColdControlScope>, event| {
         direction.lock().unwrap().observe(event, false);
     };
+    let ready =
+        |direction: &Mutex<ColdControlScope>| direction.lock().unwrap().ready_for_role_page(true);
+    assert!(!requester.lock().unwrap().ready_for_role_page(false));
+    observe(&requester, "control_task paired=true protected=true");
+    assert!(!ready(&requester));
     observe(&requester, "page_begin scope=Directory pending=false");
+    observe(&requester, "control_pair_retired");
+    assert!(!ready(&requester));
     observe(&executor, "page_begin scope=Optional pending=false");
     observe(&requester, "page_end scope=Directory pending=true");
     observe(&executor, "page_end scope=Optional pending=false");
     assert!(!idle(), "the requester's next Directory page is still due");
+    assert!(!ready(&requester) && ready(&executor));
     observe(&executor, "page_begin scope=Optional pending=false");
     observe(&requester, "page_end scope=Directory pending=false");
     observe(&executor, "page_end scope=Control pending=false");
     assert!(!idle(), "the executor still owns the Optional page");
+    assert!(ready(&requester) && !ready(&executor));
     observe(
         &executor,
         "page_end scope=Optional pending=false deferred=true",
     );
     assert!(idle(), "the fixture need not wait for future retry timers");
+    assert!(ready(&requester) && ready(&executor));
 }
 
 fn executor_has_processed_current_inputs<const N: usize>(
@@ -2154,18 +2167,19 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     // edges at phase boundaries so setup cannot consume the next phase's lease.
     let refresh_presence = || {
         for ((_, right), address) in devices.iter().zip(&endpoints) {
-            let announce = right.signed_announce("Same-source fixture", address.port());
             for (_, left) in &devices {
                 if left.user_id() != right.user_id() {
-                    left.roster
-                        .lock()
-                        .unwrap()
-                        .update(&announce, address.ip(), &left.user_id());
+                    advertise_configured_peer(left, right, *address);
                 }
             }
         }
     };
     refresh_presence();
+    // Complete the initial discovery writes before any finite comparison.
+    // Later renewals retain these exact proofs, including at admission.
+    for (_, node) in &devices {
+        node.cached_peer_snapshot_async().await.unwrap();
+    }
     let mut servers = tokio::task::JoinSet::new();
     let requester_boot = reference.account_wake_token_for_test();
     let mut requester_start = None;
@@ -2216,7 +2230,10 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 // for real authenticated support in this exact direction.
                 let request = {
                     let mut state = scope.lock().unwrap();
-                    all_ready &= capable && state.pair_retired();
+                    // The simultaneous hosts share peer admission across scopes.
+                    // Finish active startup pages before the role pulls. No
+                    // further idle condition applies to the timed operation.
+                    all_ready &= state.ready_for_role_page(capable);
                     state.take_capability_request(capable)
                 };
                 if request {
@@ -2242,7 +2259,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 );
                 let state = {
                     let scope = scope.lock().unwrap();
-                    (scope.settled, scope.paired, scope.capability_requested)
+                    (
+                        scope.settled,
+                        scope.paired,
+                        scope.capability_requested,
+                        scope.directory_busy,
+                        scope.optional_busy,
+                    )
                 };
                 (
                     *target,
@@ -2274,7 +2297,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             );
         }
         panic!(
-            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired,requested)) {directions:?}",
+            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired,requested,directory_busy,optional_busy)) {directions:?}",
             prefix_metadata.len()
         );
     }

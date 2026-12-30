@@ -557,7 +557,7 @@ test("Windows receipts require approved main evidence and leave room for other w
   const build = workflowJob(workflow, "build");
   const tests = workflowJob(workflow, "tests");
   const name = "Accept verified Windows execution and main coverage publication";
-  assert.ok(tests.includes("max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}"));
+  assert.ok(tests.includes("max-parallel: ${{ inputs.verified_source != '' && 4 || inputs.max_parallel }}"));
   assert.ok(build.includes("verified: ${{ steps.accept.outputs.verified }}"));
   assert.ok(step(build, name).includes("steps.scope.outputs.full == 'true' && inputs.verified_source != ''"));
   const env = { VERIFIED: "true", GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", GITHUB_STEP_SUMMARY: "/dev/null", GITHUB_OUTPUT: "/dev/null" };
@@ -592,7 +592,7 @@ test("the final UI gate rejects failed, cancelled or missing required jobs", () 
 test("the protected Full Linux UI regression name remains a fail-closed check", () => {
   const coverage = read("e2e-ui.yml").split("  coverage:\n")[1]?.split("  reports:\n")[0];
   assert.match(coverage, /name: Full Linux UI regression/);
-  assert.match(coverage, /if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.ok(coverage.includes("if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}"));
   for (const result of ["success", "failure", "cancelled", "skipped"]) {
     assert.equal(runGate("e2e-ui.yml", "Require all browser shards", { BASELINE: result, UNIT_COVERAGE: "success" }).status === 0, result === "success");
   }
@@ -627,7 +627,7 @@ test("full Chromium execution owns portable evidence while unique engines remain
   assert.match(step(read("ui-shards.yml"), "Run UI E2E"), /--reporter=list,blob,json/);
   const reports = ui.split("  reports:\n")[1].split("  packs:\n")[0];
   assert.doesNotMatch(reports, /matrix:/);
-  assert.ok(reports.includes("if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}"),
+  assert.ok(reports.includes("if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}"),
     "failed full-scope producers must still permit diagnostic report rendering");
   assert.match(reports, /chromium-evidence.mjs render-artifacts/);
   assert.match(ui, /chromium-extended:/);
@@ -639,6 +639,23 @@ test("CI runs release workflow diagnostics only through the shared glob", () => 
   assert.match(ci, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/);
   assert.ok(ci.includes("grep -q '\\.github/workflows/'"));
   assert.doesNotMatch(ci, /node --test scripts\/diagnostics\/release-workflow.test.mjs/);
+});
+
+test("Windows rejects a cancelled scope before requesting native runners or starting shards", () => {
+  const caller = workflowJob(read("ci.yml"), "windows");
+  const workflow = read("windows-workspace.yml");
+  const build = workflowJob(workflow, "build");
+  const tests = workflowJob(workflow, "tests");
+  assert.ok(caller.includes("upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}"));
+  assert.match(workflow, /upstream_result:\n        type: string\n        required: true/u);
+  assert.equal(build.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() }}");
+  assert.equal(tests.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() && needs.build.result == 'success' }}");
+  for (const job of [build, tests]) {
+    assert.equal(job.match(/^    runs-on: (.+)$/mu)?.[1],
+      "${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}");
+    assert.ok(job.includes("upstream_result: ${{ inputs.upstream_result || 'failure' }}"));
+    assert.doesNotMatch(job, /continue-on-error: true/u);
+  }
 });
 
 test("Windows builds once then requires eight complete serial archive partitions", () => {
@@ -664,8 +681,8 @@ test("optional pack job retains unique dist checks without repeating baseline br
   assert.match(packs, /name: Optional pack UI and asset check/);
   assert.match(packs, /npm run build && node .*check-variant-assets.mjs/);
   assert.match(packs, /npm run check:build-syntax/);
-  assert.match(packs, /needs: \[scope\]/);
-  assert.doesNotMatch(packs, /playwright install|playwright test|coverage|codecov|download-artifact/);
+  assert.match(packs, /needs: \[scope, health, unit-coverage\]/);
+  assert.doesNotMatch(packs.replaceAll("unit-coverage", ""), /playwright install|playwright test|coverage|codecov|download-artifact/);
 });
 
 
@@ -1209,6 +1226,10 @@ test("dependency updates cannot generate or automatically merge PRs", async () =
       path,
     );
   }
+  const renovate = JSON.parse(
+    readFileSync(new URL("../../.github/renovate.json", import.meta.url), "utf8"),
+  );
+  assert.equal(renovate.enabled, false);
   const advisory = read("glib-0.20-watch.yml");
   assert.match(advisory, /contents: read/u);
   assert.doesNotMatch(
@@ -1266,6 +1287,9 @@ test("Linux archive consumers bind tools, binaries, metadata and receipts to the
   assert.ok(consumer.includes("MESH_LINUX_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}"));
   assert.ok(aggregate.includes("artifact-ids: ${{ needs.checks.outputs.metadataId }}"));
   assert.ok(aggregate.includes("ARCHIVE_PLATFORM: linux"));
+  const lookup = step(aggregate, "Resolve successful Linux execution attempts on partial reruns");
+  assert.ok(lookup.includes("run: &resolve_archive_attempts"));
+  assert.match(lookup, /gh api --paginate --slurp "[^"]+\/jobs\?filter=all&per_page=50"/u);
   for (const role of ["SHARD_1", "SHARD_2", "IGNORED"]) {
     assert.ok(aggregate.includes(`env.MESH_LINUX_${role}_ATTEMPT || github.run_attempt`));
   }
@@ -1357,6 +1381,17 @@ test("Linux native sessions share one verified build while Windows builds indepe
   assert.doesNotMatch(workflowJob(workflow, "linux-build"), /--ci-driver/u);
   assert.doesNotMatch(windows, /needs:/u);
   assert.match(windows, /steps: \*native_checks/u);
+  assert.match(workflow, /upstream_result:\n        type: string\n        required: true/u);
+  assert.ok(linux.includes("upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}"));
+  const choose = Function("github", "inputs", "matrix", "fromJSON", "return " +
+    windows.match(/^    runs-on: \x24\{\{ (.*) \}\}$/mu)[1]);
+  const runner = (upstream_result, event_name = "pull_request", full = "true", verified_sources = "{}") =>
+    choose({ event_name }, { upstream_result, full, verified_sources }, { os: "windows-2022", runner: "windows-2022" }, JSON.parse);
+  for (const outcome of ["failure", "cancelled", "skipped", ""]) assert.equal(runner(outcome), "ubuntu-latest");
+  assert.equal(runner("success"), "windows-2022");
+  assert.equal(runner("", "workflow_dispatch", ""), "windows-2022");
+  assert.equal(runner("failure", "workflow_dispatch"), "ubuntu-latest");
+  assert.equal(runner("success", "push", "true", '{"windows-2022":"receipt"}'), "ubuntu-latest");
   const gate = env => runGate(file, "Require a successful Linux producer before download", {
     RESULT: "success", ARTIFACT: "123", MANIFEST: "a".repeat(64), ...env,
   }).status;
@@ -1393,7 +1428,7 @@ test("main publishes both UI reports or requires fresh unit and Linux browser ex
     assert.ok(workflowJob(ui, id).includes("(github.event_name != 'push' || github.ref != 'refs/heads/main')"), id);
   }
   for (const id of ["unit-coverage", "linux"]) {
-    assert.ok(workflowJob(ui, id).includes("if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''"));
+    assert.ok(workflowJob(ui, id).includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''"));
   }
   for (const name of ["Preserve candidate browser line coverage", "Stage verified line coverage for this push"]) {
     const upload = step(ui, name);

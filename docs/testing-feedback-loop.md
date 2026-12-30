@@ -748,6 +748,17 @@ independent holder route. Release that hold only at the offline cut, then requir
 the source's valid signed observation at the captured or newer order under the
 original custody deadline. Independent held document lanes stay held throughout.
 The custody scenario's independent eight-second assertions remain unchanged.
+
+When the external holder starts offline, keep the source's first Wake behind
+the exact outgoing History row on the sibling and the source's signed report
+for that sibling. Charge the report wait to the existing custody window.
+Require automatic import of that report or a newer signed head and zero
+external copies. Preserve both live hosts through the holder's return and
+positive confirmation. Then pause and join the sibling, withdraw its route
+from the source and use the same device as the sole explicit requester for
+the History policy and signed replay checks. Keep the source's recovery
+worker live through the final repair.
+
 The group-forwarding loopback completes profile and signed-membership setup
 under its thirty-second setup watchdog. Each submitted forwarding operation then
 uses the existing functional convergence owner: individual acceptance and exact
@@ -1248,7 +1259,52 @@ directions inside that budget before observing readiness; a passive wait there
 would have no producer to satisfy it. No extra warmup exchange is added.
 
 Reference Text/Sticker, owner rename and private policy/dissolve scenarios use the
-same ordering. Keep role-bootstrap protocol tests and deliberate capability-refusal
+same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
+observe both existing startup Wake acknowledgements between the requester
+and selected executor alongside both capabilities. Keep the held cold
+case's delayed publisher.
+`cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
+checks proof stability and rejects another peer's acknowledgement, a send
+attempt, a receiver notification and a one-way acknowledgement. The live
+hosts retain the original post-admission deadline and receive no extra
+Wake or pull.
+
+Reuse the configured listener's signed announcement when refreshing presence
+in a partial Control comparison or introducing a fresh File requester. Finish
+initial discovery writes before starting the hosts. The simultaneous File
+case requires authenticated startup Wake acknowledgements in both directions
+before the explicit signed-role pull spends another peer socket. Check both
+File capabilities and retirement of the reverse page before admission.
+Keep the existing cold deadlines and all deliberately gated publishers.
+
+Before the first signed role pull in a same-source comparison, require every
+sibling direction to finish its active Directory and Optional setup pages.
+An immediate continuation still owns the pass. A deferred retry does not.
+Keep this check inside the existing cold budget. No idle condition applies
+to the held read, operation admission, private receipt or recovery.
+
+In the held-History custody fixture, cache only the two siblings' proofs
+before advertising the offline external member. Use independent reactors for
+all three hosts. Start both siblings together, gating only the source's
+outgoing Wake publisher until its first signed report for this event and
+sibling exists and each peer has completed its first successful terminal
+Control and Directory pages. These exchanges share the original 30-second
+setup deadline. A probe can report absence or possession. Both observations
+count as zero external holders. Require the exact same signed metadata on
+both devices, an authenticated acknowledgement at or above the revision
+observed when opening the gate, the outgoing copy and a committed History
+sweep on the sibling. Rows can be visible before import finishes. Require
+a matching custody digest and a successful terminal page of the same
+Optional pass within the original cold deadline. Observe ordinary traffic
+without driving extra pulls. Launch the external host only after the
+authenticated History request reaches the hold. Keep its route unavailable to the sibling and
+require real custody propagation within eight seconds, followed by History
+and custody recovery within eight seconds of release. The legacy inventory
+fixtures also persist discovery before launch. The target starts with neither
+group and must show both in a single listing within eight seconds of startup,
+including when all optional categories are disabled.
+
+Keep role-bootstrap protocol tests and deliberate capability-refusal
 cases focused on their original acceptance boundary rather than warming them.
 First public-fanout fault arrival also belongs to the cold owner: canonical
 publication-order tests still inspect the exact committed result and signed
@@ -1303,10 +1359,12 @@ peers. The test-local `capture_account_sync_before_cleanup` owns that observatio
 boundary while still awaiting all caller-owned cleanup before the assertion.
 Never clear errors or wait for them to disappear. Validate the captured statuses
 with the unchanged no-document-error predicate; diagnostics follow the
-[sensitive diagnostic rules](../specifications/development_conventions.md#sensitive-diagnostics).
-`account_fixture_health_snapshot_precedes_real_peer_shutdown` holds an acknowledged
-real document request, stops its peer and observes the resulting real sync error;
-it verifies that teardown cannot replace the previously captured health evidence.
+[sensitive diagnostic rules](development/conventions.md#sensitive-diagnostics).
+`account_fixture_health_snapshot_precedes_real_peer_shutdown` runs one pulling
+account worker against a real inbound peer. Hold the authenticated Draft response
+and require the client's matching SessionReady before the snapshot. Closing the
+peer must interrupt that same client task and publish a document error. Keep the
+original snapshot clean and join both sides before reporting the result.
 
 Modern self-control fixtures observe validated Directory and Control scope
 completions in both directions for the selected full peer identities. These
@@ -2212,6 +2270,45 @@ required checks before merge. No command here dispatches, retries or merges.
 
 ## Measure feedback before tuning capacity
 
+Run `node scripts/ci/timing-report.mjs OWNER/REPO --window 50` to observe the
+latest 1–100 workflow runs. The first index fixes membership. The reader
+fetches paginated jobs and steps for each attempt serially, rechecks displaced
+runs by ID and rejects attempt drift. Runs changing state are listed as gaps.
+The report excludes their checks from green timing. Missing permissions,
+incomplete app evidence and ambiguous PR associations stay visible as gaps
+or unknown values. Keep temporary JSON in ignored storage and remove it after
+analysis.
+
+Times are seconds from the earliest observed workflow creation for each
+event and SHA. Quick green needs all first-attempt UI health and unit jobs.
+Executed failures and provider-confirmed allocation loss have separate clocks.
+Required terminal and green use the current strict main bindings, exact app
+IDs and observed Actions jobs. They cannot reconstruct historic policy or
+replace GitHub acceptance. The window can truncate a PR's observed lifetime.
+Measure merge groups, pushes and retries separately before claiming savings.
+
+Runner cost uses completed assigned intervals, including cancelled work.
+Peak concurrency uses half-open intervals. Dispatch can include dependencies.
+The retry and cancellation ranking counts an interrupted retry once. Inspect
+its original job before attributing waste. The failure ranking excludes known
+upstream guards but does not deduplicate unrelated failure causes. Platform
+and observed PR scope describe actual jobs. A missing matrix, cache state or
+approval time stays unknown. Use comparable samples and original cache logs
+before drawing conclusions. For planning, multiply hourly candidate arrivals
+by mean runner minutes per candidate and divide by 60, separately per platform.
+This estimates average demand. Repository peaks cannot establish an
+organization's capacity or an invoice.
+
+To compare one cache layer, append `--cache-evidence tmp/cache.json` with an
+array of records containing `head`, `run`, `attempt`, `job` and `state` (cold,
+partial or warm). Record only observations from original logs. Do not combine
+npm and Rust hit rates. Unobserved jobs stay unknown and mismatched evidence
+is rejected. The optional `windowsAfterQuick` projection shifts the intact
+Windows build and its eight consumers behind quick success. It reports the
+start delay and extra time beyond observed required green, holding dispatch
+and execution constant. A missing job, retry or failure suppresses the model.
+Measure actual contention separately before introducing a dependency.
+
 To compare first-pass reliability and time to green across ten main commits, run
 `node scripts/ci/timing-report.mjs OWNER/REPO MAIN_SHA --main-push-history 10`.
 Each first-parent commit uses its own main push workflows. The retry delay runs
@@ -2221,9 +2318,21 @@ Time to green spans workflow creation through the latest successful conclusion f
 all observed workflows; a missing run set or unsuccessful push has no green time.
 
 For hosted CI, run `node scripts/ci/timing-report.mjs OWNER/REPO COMMIT_SHA --history 30`, or add `--json` to preserve the raw API snapshot
-in ignored output. It reads all current-attempt jobs and current-source checks
-without triggering or changing runs. Runner minutes sum known execution, not
-billing. Job creation-to-start intervals may include upstream dependencies and
+in ignored output. It reads jobs from each attempt and current-source checks
+without triggering or changing runs. The latest reported jobs retain their
+verdicts for triage. Earlier attempts are available under `previousAttempts`.
+The `attempts` breakdown counts actual executions, including failed attempts,
+and excludes jobs copied into later attempts. A copy must match an earlier
+execution of that run, including runner, interval, outcome and step history.
+For a skipped job with no runner and no steps, GitHub can replace both
+creation and start with a new timestamp. Match its name, labels and original
+completion within the same run. This exception applies only to timing reports.
+Ambiguous earlier jobs stay unknown. `rerunRunnerMinutes` measures additional
+execution. `unallocatedWaitSeconds` sums waits for jobs cancelled without a
+runner or steps. Overlapping waits can exceed elapsed wall time. These
+measurements do not estimate billing.
+
+Job creation-to-start intervals may include upstream dependencies and
 must not be labeled exact runnable queue time. The latest completing job is an
 observed tail, not a reconstructed critical path. Historical P50/P95 describe
 bounded API run spans for first attempts of the same workflow/event; configuration
@@ -2239,7 +2348,12 @@ make validation-report VALIDATION_ARGS="--repo OctopusGarage/mesh-talk --limit 2
 make validation-report VALIDATION_ARGS="--input tmp/validation-latency.json"
 ```
 
-The JSON output retains its raw snapshot for replay. Reports separate queue and
+The JSON output retains its raw snapshot for replay. The sample limit counts
+workflow runs. Each attempt appears separately, using the same execution
+accounting as the hosted report. Retry elapsed time starts at the attempt's
+`run_started_at`. A confirmed cancellation before allocation contributes to
+elapsed time through its completion. Only jobs that ran contribute to the
+execution span and runner minutes. Reports separate queue and
 execution time, named jobs and OSes, setup/compilation/test steps, cancellations,
 unfinished work, reuse and measured runner-minutes. Quantiles use nearest rank;
 small samples are descriptive, not stable p95 estimates. Queue can include job
@@ -2367,6 +2481,20 @@ The supplying test-report adapter owns this normalized results shape:
 }
 ```
 
+For an optional case-time projection, supply `timings.base` matching the plan's
+merge base, `timings.expected` with one identity per test file or Rust case,
+and `timings.rows` with those same identities plus `durationMs` and `outcome`
+(`passed` or `failed`). The full-run adapter must supply its expected inventory
+independently of observed rows. Duplicate, incomplete or contradictory rows
+invalidate the projection. Keep failures in the original `failures` array.
+Only modifications to existing non-executable text test files in a single
+supported family can produce a proposal. The tool inspects Git modes and
+content type and retains other families, browser, native and integration
+work. Overrides, absent history or missing selectors suppress the projection.
+`shadow.wouldSkip` names the proposed omissions. Any failure suppresses the
+time estimate. Summed case milliseconds can overlap, so they cannot establish
+runner savings. The comparison never changes a real selection or gate.
+
 Rust entries refer to library tests selected by this runner; integration/process
 failures require a scenario/native review entry rather than assuming a matching
 library name proves execution. Complete/source/suite fields are assertions made
@@ -2381,19 +2509,32 @@ future selection is sound.
 
 ## Merge queues and required merge checks
 
-Required Actions workflows accept `merge_group: checks_requested`, including
-actual base/head dependency review. This prepares them for a queue without
-changing strict branch protection or enabling a queue. Check GitHub plan support,
-required external CodeQL/Codecov statuses, candidate SHA/evidence semantics and
-actual hosted completion before activation. Workflows cancel superseded candidate
-work where safe; publication/release operations retain their own policies.
+All eight protected Actions workflows accept `merge_group: checks_requested`.
+Validate the repository, queue ref and checked-out head against the event and
+compare its base and head for dependency review. Run the full selection for
+the combined commit. The [draft policy](ci-maintenance.md#pull-request-admission-and-capacity)
+and provider-specific prose shortcuts do not apply to merge groups.
 
-Protected platform/browser/native and health checks remain required before merge.
-Fast PR publication does not change workflow triggers, required checks or branch
-protection. Queueing protects combined changes against the latest base; it can
-add verification work and does not itself make tests faster. Keep agent tasks
-small, identify owner/acceptance commands before edits, and validate the combined
-diff after integration.
+Keep strict app-bound protection and [independent review](ci-maintenance.md#handling-incoming-contributions)
+on `main`. Qualify a queue with one build and
+one entry at a time, squash merges and only successful candidates. Verify a
+real hosted group from a trusted checkout using
+`node scripts/ci/verify-merge-group.mjs MERGE_GROUP_SHA`, replacing the argument
+with the full queue SHA. This read-only check requires every protected context
+including CodeQL and Codecov on that SHA and the expected successful Actions
+suites. Run it while the group is live. All suites must agree on the queue
+ref. Its tip must include current main, and the tip, main and protection
+must remain stable across the read. Recheck the new SHA after a front entry
+fails, main advances, a group is cancelled or a candidate re-enters. Rehearse
+these cases in `scripts/diagnostics/required-checks.test.mjs` before a hosted
+pilot. Investigate missing, skipped or mismatched evidence before rollout.
+Never remove a required check to accommodate a provider. Retain the current
+protected PR path until the pilot passes. Measure additional builds and queue
+latency before raising concurrency.
+
+After squash, check the [main result reuse rules](development/pr-merge-flow.md#post-merge-test-results).
+A queue check does not replace the existing PR provenance proof. Run fresh
+work whenever that proof fails. Publication still needs exact main results.
 
 ## Fast PR creation and optional full local preparation
 
@@ -2408,6 +2549,12 @@ arguments, whitespace, structural standards and repository hygiene. It does not
 start Docker, SSH, browser suites or full health. Required hosted checks run
 after publication and must all pass before merge. Local results do not replace
 those checks.
+
+To run the same checks locally or on a fork without opening a PR, use
+`./scripts/create-pr.sh --check-only --`. It rejects publication options and
+prints the verified candidate and base commits after the final clean-tree
+check. When publishing with a separate client, match both commits again and
+repeat validation if either changed.
 
 To finish comprehensive local validation before creating a PR, opt in:
 
@@ -2655,10 +2802,10 @@ host is not a protocol pass. Windows fixtures, working directories, profiles and
 temporary files belong on drive D. No installed relay or network service needs
 to be stopped.
 
-- `scripts/e2e-routed-sibling.py`: build `network-acceptance` for arm64 and Intel
+- `scripts/e2e/routed-sibling.py`: build `network-acceptance` for arm64 and Intel
   macOS, then exercise real SDK pairing, restart, history sharing off/on and
   continued catch-up across mac2015 and mac-mini.
-- `scripts/e2e-federation-recovery.py`: build `mesh-talk-node` for arm64 macOS,
+- `scripts/e2e/federation-recovery.py`: build `mesh-talk-node` for arm64 macOS,
   Intel macOS and Windows GNU, plus the arm64 `network-acceptance` example.
   Exercise preferred-relay outage, a surviving three-relay route, consented file
   delivery with sender restart and SHA-256, and bridge partition/recovery.

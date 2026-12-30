@@ -987,7 +987,7 @@ it("keeps stickers open during IME Escape and refocuses the draft after sending"
     await act(async () => button("composer-emoji").click());
     await act(async () => button("composer-stickers").click());
     await act(async () => {
-      await import("./StickerPicker");
+      await import("./stickers/StickerPicker");
     });
     const option = button("sticker-option-pack:cats:wave");
     option.focus();

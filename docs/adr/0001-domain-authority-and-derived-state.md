@@ -11,7 +11,7 @@ custody records, and delivery evidence. Treating these as interchangeable would
 allow reachability, cache state, or a relay acknowledgment to be mistaken for
 membership, recipient delivery, or read state.
 
-The terms used here are defined in the [domain glossary](../../GLOSSARY.md).
+The terms used here are defined in the [domain glossary](../glossary.md).
 
 ## Decision
 

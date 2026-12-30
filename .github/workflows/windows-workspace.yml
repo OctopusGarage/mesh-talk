@@ -2,13 +2,19 @@ name: Windows workspace archive
 
 on:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
     inputs:
+      max_parallel:
+        type: number
+        default: 8
       full:
         type: string
         default: 'true'
       upstream_result:
         type: string
-        default: success
+        required: true
       frontend_artifact:
         type: string
         required: true
@@ -34,7 +40,8 @@ jobs:
   build:
     if: ${{ !cancelled() }}
     name: Windows workspace build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
+    # Preserve the required failure on Linux if the caller could not verify scope.
+    runs-on: ${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
       verified: ${{ steps.accept.outputs.verified }}
@@ -53,7 +60,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || 'failure' }}
       - name: Accept verified Windows execution and main coverage publication
         id: accept
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
@@ -137,15 +144,16 @@ jobs:
           retention-days: 3
 
   tests:
-    if: ${{ !cancelled() && (inputs.full != 'true' || needs.build.result == 'success') }}
+    # A missing scope output cannot authorize a reduced eight-job matrix.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     name: Windows workspace tests (${{ matrix.shard }}/8)
     needs: build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       # Preserve all eight check names without reserving eight runners for receipts.
-      max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}
+      max-parallel: ${{ inputs.verified_source != '' && 4 || inputs.max_parallel }}
       matrix:
         # Offer longer serial shards first when shared runner capacity is tight.
         shard: [3, 8, 5, 1, 4, 6, 2, 7]
@@ -163,7 +171,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || 'failure' }}
       - name: Accept verified Windows execution and main coverage publication
         if: ${{ inputs.verified_source != '' }}
         env:

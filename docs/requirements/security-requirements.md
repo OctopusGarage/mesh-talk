@@ -145,7 +145,7 @@ mail service cannot substitute for a media relay. Give clear capture indicators
 and screen selection. Participants can retain recordings.
 
 **Check** — Inspect candidate disclosure and actual connections for both
-[direct calls](../../frontend/src/store/calls.ts) and [group voice](../../frontend/src/store/groupVoice.ts)
+[direct calls](../../frontend/src/store/calls.ts) and [group voice](../../frontend/src/store/groupVoice/index.ts)
 before answer, after joining, during interface changes and after relay loss.
 Verify strict calls stop safely when no permitted media path exists.
 See [WebRTC address handling](https://www.rfc-editor.org/rfc/rfc8828.html).
@@ -208,7 +208,7 @@ A signed installer cannot attest the behavior of a remote member.
 
 **Check** — Cover invalid signatures, revoked keys, interrupted upgrades,
 incompatible peers, recovery without silent downgrade and malformed
-[customization packs](../features/CUSTOMIZATION_PACKS.md). Coordinate with [updates](../updates.md).
+[customization packs](../features/customization-packs.md). Coordinate with [updates](../updates.md).
 
 ## Proposed privacy settings and route policy
 

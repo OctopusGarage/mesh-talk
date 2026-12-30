@@ -52,7 +52,7 @@ struct AccountFileRecallContext {
 
 mod archive;
 mod document_comparisons;
-use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons};
+use document_comparisons::{ControlInputs, DocumentComparisons};
 mod attachment_selection;
 mod availability;
 mod fanout;
@@ -312,7 +312,7 @@ impl ControlComparisonStart {
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-struct DocumentCheckpoint {
+pub(in crate::node) struct DocumentCheckpoint {
     cursor: super::account_documents::sync::DocumentSyncCursor,
     control_start: Option<ControlComparisonStart>,
     exchange_failures: u8,
@@ -338,6 +338,30 @@ impl std::ops::DerefMut for DocumentCheckpoint {
     }
 }
 impl DocumentCheckpoint {
+    pub(in crate::node) async fn pull_page(
+        &mut self,
+        node: &Arc<Node>,
+        peer: &PeerRecord,
+    ) -> Result<(), NodeError> {
+        let close_retry_spent = self.cursor.close_retry_spent();
+        let result = node
+            .pull_account_documents_page(peer, &mut self.cursor)
+            .await;
+        if result.is_ok() {
+            self.exchange_failures = 0;
+        } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
+            let delay = Duration::from_secs((5u64 << self.exchange_failures.min(6)).min(300));
+            self.exchange_failures = self.exchange_failures.saturating_add(1);
+            // Count every failed exchange, but preserve the cursor's one short
+            // retry when this attempt closed before the first document header.
+            let first_close = !close_retry_spent && self.cursor.close_retry_spent();
+            if !first_close && let Some(at) = self.retry_at {
+                self.retry_at = Some(at.max(std::time::Instant::now() + delay));
+            }
+        }
+        result
+    }
+
     fn begin_refresh(&mut self) -> bool {
         if !self.cursor.begin_refresh() {
             return false;
@@ -942,6 +966,27 @@ impl Node {
         result.unwrap_or(false)
     }
 
+    async fn send_account_preferences(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        version: AccountSyncVersion,
+        revision: u64,
+        controls: (u64, [u8; 32]),
+        preferences: impl IntoIterator<Item = AccountPreference>,
+    ) -> Result<(), NodeError> {
+        for record in preferences {
+            self.send_account_history_frame(
+                channel,
+                version,
+                revision,
+                controls,
+                &AccountHistoryFrame::Preference { record },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn serve_account_history_inner(
         self: &Arc<Self>,
         channel: &mut SecureChannel<TcpStream>,
@@ -994,50 +1039,72 @@ impl Node {
             (matches!(a.category, SyncCategory::Contacts), a.key.as_str())
                 .cmp(&(matches!(b.category, SyncCategory::Contacts), b.key.as_str()))
         });
-        let ((records, next_cursor, digest, controls), preferences) =
-            if (offered.history && wanted.history) || (offered.attachments && wanted.attachments) {
-                let result = self
-                    .account_blocking(move |node| {
-                        let page = node.prepare_account_page(
-                            &peer,
-                            cursor,
-                            offered.history && wanted.history,
-                            version.includes_file_cards(
-                                offered.history && wanted.history,
-                                offered.attachments && wanted.attachments,
-                            ),
-                            version,
-                            Some((&preferences, known_digest)),
-                        )?;
-                        Ok((page, preferences))
-                    })
-                    .await;
-                let Ok(page) = result else {
-                    #[cfg(test)]
-                    self.trace_account_client(channel.peer_identity(), || {
-                        format!(
-                            "history_serve_export_failed outcome={} stale_cursor={}",
-                            super::account_session::client_trace_outcome(&result),
-                            matches!(
-                                &result,
-                                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
-                            )
-                        )
-                    });
-                    return false;
-                };
-                page
-            } else {
-                (
-                    (
-                        Vec::new(),
-                        None,
-                        account_history_digest(archive::empty_history_digest(), &preferences),
-                        self.private_dm_control_revision(),
-                    ),
-                    preferences,
+        let export_archive =
+            (offered.history && wanted.history) || (offered.attachments && wanted.attachments);
+        // A fresh pull has no digest to compare. Deliver independently committed
+        // preferences before a concurrent erase can invalidate archive selection.
+        // Keep this exact snapshot for the combined digest.
+        let preferences_first = export_archive
+            && cursor.is_none()
+            && known_digest == [0; 32]
+            && !preferences.is_empty();
+        if preferences_first
+            && self
+                .send_account_preferences(
+                    channel,
+                    version,
+                    revision,
+                    self.private_dm_control_revision(),
+                    preferences.iter().cloned(),
                 )
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        let ((records, next_cursor, digest, controls), preferences) = if export_archive {
+            let result = self
+                .account_blocking(move |node| {
+                    let page = node.prepare_account_page(
+                        &peer,
+                        cursor,
+                        offered.history && wanted.history,
+                        version.includes_file_cards(
+                            offered.history && wanted.history,
+                            offered.attachments && wanted.attachments,
+                        ),
+                        version,
+                        Some((&preferences, known_digest)),
+                    )?;
+                    Ok((page, preferences))
+                })
+                .await;
+            let Ok(page) = result else {
+                #[cfg(test)]
+                self.trace_account_client(channel.peer_identity(), || {
+                    format!(
+                        "history_serve_export_failed outcome={} stale_cursor={}",
+                        super::account_session::client_trace_outcome(&result),
+                        matches!(
+                            &result,
+                            Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
+                        )
+                    )
+                });
+                return false;
             };
+            page
+        } else {
+            (
+                (
+                    Vec::new(),
+                    None,
+                    account_history_digest(archive::empty_history_digest(), &preferences),
+                    self.private_dm_control_revision(),
+                ),
+                preferences,
+            )
+        };
         if cursor.is_none() && known_digest == digest {
             return self
                 .send_account_history_frame(
@@ -1053,22 +1120,14 @@ impl Node {
                 .await
                 .is_ok();
         }
-        if cursor.is_none() {
-            for record in preferences {
-                if self
-                    .send_account_history_frame(
-                        channel,
-                        version,
-                        revision,
-                        controls,
-                        &AccountHistoryFrame::Preference { record },
-                    )
-                    .await
-                    .is_err()
-                {
-                    return false;
-                }
-            }
+        if cursor.is_none()
+            && !preferences_first
+            && self
+                .send_account_preferences(channel, version, revision, controls, preferences)
+                .await
+                .is_err()
+        {
+            return false;
         }
         let channel_hosts: HashSet<_> = records
             .iter()
@@ -3059,7 +3118,6 @@ impl Node {
         let mut document_selected_at_dispatch: HashMap<tokio::task::Id, ControlDemand> =
             HashMap::new();
         let mut same_source_preemptions = HashSet::new();
-        let mut foreground_next = None;
         let mut document_queues: [VecDeque<(DocumentPeer, PeerRecord)>; DOCUMENT_WORKERS] =
             std::array::from_fn(|_| VecDeque::new());
         let mut document_active: HashSet<DocumentPeer> = HashSet::new();
@@ -3340,7 +3398,7 @@ impl Node {
             let control_queue = &mut document_queues[DocumentLane::Control.index()];
             let ready = |key: &DocumentPeer| {
                 comparisons
-                    .deadline(key)
+                    .dispatch_deadline(key, &selected)
                     .is_none_or(|at| at <= std::time::Instant::now())
             };
             #[cfg(test)]
@@ -3396,8 +3454,8 @@ impl Node {
                 {
                     if fresh_same_source {
                         same_source_preemptions.insert(*task);
-                    } else if !selected_waiting {
-                        foreground_next = wake_waiting;
+                    } else if !selected_waiting && let Some(sender) = wake_waiting {
+                        comparisons.replace_for_wake(sender, key);
                     }
                     #[cfg(test)]
                     self.trace_account_client(&key.public(), || {
@@ -3429,12 +3487,9 @@ impl Node {
                 }
             }
             control_queue.make_contiguous().sort_by_key(|(key, _)| {
-                control_queue_priority(
+                comparisons.control_priority(
+                    key,
                     selected.contains(&key.identity()),
-                    foreground_next == Some(key.identity())
-                        || comparisons.credit(key) == Some(ControlPairCredit::Prefix),
-                    comparisons.resume_pending(key)
-                        || comparisons.credit(key) == Some(ControlPairCredit::Resume),
                     hints.iter().position(|hint| hint.public == key.public()),
                 )
             });
@@ -3449,7 +3504,7 @@ impl Node {
                 }
                 let Some((key, peer)) = take_ready_mandatory_peer(
                     &mut document_queues[lane.index()],
-                    |key| comparisons.deadline(key),
+                    |key| comparisons.dispatch_deadline(key, &selected),
                     std::time::Instant::now(),
                 ) else {
                     continue;
@@ -3471,24 +3526,20 @@ impl Node {
                     return;
                 };
                 let owner = key.clone();
+                let replacement = comparisons.replacement_pending(&key);
                 #[cfg(test)]
                 let control_origin = (
                     comparisons.resume_pending(&key) || comparisons.resuming_background(&key),
-                    foreground_next == Some(key.identity()),
+                    replacement,
                 );
                 let protected = key.lane == DocumentLane::Control
-                    && (control_turn_protected(
-                        comparisons.resume_pending(&key),
-                        foreground_next == Some(key.identity()),
-                    ) || comparisons.credit(&key).is_some()
+                    && (control_turn_protected(comparisons.resume_pending(&key), replacement)
+                        || comparisons.credit(&key).is_some()
                         || selected.contains(&key.identity()));
-                if key.lane == DocumentLane::Control {
-                    if foreground_next == Some(key.identity()) {
-                        foreground_next = None;
-                    }
-                    if let Some(hint) = hints.iter().find(|hint| hint.public == key.public()) {
-                        self.consume_control_wake(hint);
-                    }
+                if key.lane == DocumentLane::Control
+                    && let Some(hint) = hints.iter().find(|hint| hint.public == key.public())
+                {
+                    self.consume_control_wake(hint);
                 }
                 #[cfg(test)]
                 if key.lane == DocumentLane::Control {
@@ -3548,19 +3599,9 @@ impl Node {
                             hook(peer.public.clone(), paid_resume).await;
                         }
                     }
-                    let result = node.pull_account_documents_page(&peer, &mut state).await;
-                    if result.is_ok() {
-                        state.exchange_failures = 0;
-                        if state.control_page_completed() {
-                            node.renew_sibling_availability(&peer.public, availability_scope);
-                        }
-                    } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
-                        let delay =
-                            Duration::from_secs((5u64 << state.exchange_failures.min(6)).min(300));
-                        state.exchange_failures = state.exchange_failures.saturating_add(1);
-                        if let Some(at) = state.retry_at {
-                            state.retry_at = Some(at.max(std::time::Instant::now() + delay));
-                        }
+                    if state.pull_page(&node, &peer).await.is_ok() && state.control_page_completed()
+                    {
+                        node.renew_sibling_availability(&peer.public, availability_scope);
                     }
                     (key, peer, state)
                 }));
@@ -3754,7 +3795,7 @@ impl Node {
                 .filter(|lane| !document_active.iter().any(|key| key.lane == *lane))
                 .filter_map(|lane| {
                     mandatory_retry_deadline(&document_queues[lane.index()], |key| {
-                        comparisons.deadline(key)
+                        comparisons.dispatch_deadline(key, &selected)
                     })
                 })
                 .min();
@@ -4049,6 +4090,12 @@ impl Node {
                         let (policy, current_revision) = self.device_sync_policy_snapshot();
                         if current_revision != revision { enqueue_all = true; }
                         else if self.certified_sibling(&peer.public) {
+                            // A capability-only reply can make a withheld request publishable
+                            // without importing a document. Coalesce one local turn for that
+                            // selected executor, without refreshing other peers or polling.
+                            maintenance_requested |= key.lane == DocumentLane::Control
+                                && state.operation_support_gained
+                                && selected.contains(&key.identity());
                             let outcome = comparisons.finish(&key, state, same_source.then_some(&control_inputs), policy);
                             #[cfg(test)]
                             if outcome.retired_pair { self.trace_account_client(&key.public(), || "control_pair_retired".into()); }
@@ -4378,7 +4425,6 @@ impl Node {
                 comparisons = DocumentComparisons::default();
                 document_selected_at_dispatch.clear();
                 same_source_preemptions.clear();
-                foreground_next = None;
                 self.clear_control_wakes();
                 document_active.clear();
                 for queue in &mut document_queues {
@@ -4418,10 +4464,6 @@ impl Node {
                     .collect();
                 comparisons.retain(&document_identities);
                 document_statuses.retain(|key, _| document_identities.contains(&key.identity()));
-                if foreground_next.is_some_and(|identity| !document_identities.contains(&identity))
-                {
-                    foreground_next = None;
-                }
                 sibling_attachments.retain(|id, _| certified.contains(id));
                 queue.retain(|(id, _)| certified.contains(id));
                 for queue in &mut document_queues {

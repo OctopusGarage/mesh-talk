@@ -37,6 +37,19 @@ pub(in crate::node) struct GroupOperationSupport {
     pub observed_at: Instant,
     pub kinds: u16,
 }
+impl GroupOperationSupport {
+    pub(in crate::node) fn current_kinds(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        now: Instant,
+    ) -> u16 {
+        if self.public == *peer && now.duration_since(self.observed_at) < Duration::from_secs(60) {
+            self.kinds
+        } else {
+            0
+        }
+    }
+}
 fn local_operation_capabilities() -> u16 {
     use crate::node::AccountGroupOperationKind::*;
     [
@@ -172,6 +185,8 @@ pub(in crate::node) struct DocumentSyncCursor {
     admission_deferrals: u8,
     page_close_retried: bool,
     page_completed: bool,
+    // A one-page scheduling hint only. The publisher rechecks the live proof.
+    pub(in crate::node) operation_support_gained: bool,
     last_failure_at: Option<Instant>,
     // A failed initial Control negotiation owns no continuation or page bytes.
     // A newer authenticated wake received during or after that failed attempt
@@ -214,6 +229,7 @@ impl Default for DocumentSyncCursor {
             admission_deferrals: 0,
             page_close_retried: false,
             page_completed: false,
+            operation_support_gained: false,
             last_failure_at: None,
             failed_control_negotiation_started_at: None,
             error: None,
@@ -345,6 +361,7 @@ impl DocumentSyncCursor {
         fresh.pending = false;
         fresh.up_to_date = false;
         fresh.page_completed = false;
+        fresh.operation_support_gained = false;
         fresh
     }
     pub(in crate::node) fn control_page_completed(&self) -> bool {
@@ -387,6 +404,18 @@ impl DocumentSyncCursor {
 
     pub(in crate::node) fn admission_deferred(&self) -> bool {
         self.admission_deferrals != 0
+    }
+
+    pub(in crate::node) fn first_control_admission_retry(&self) -> Option<Instant> {
+        if self.scope == DocumentSyncScope::Control && self.admission_deferrals == 1 {
+            self.retry_at
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::node) fn close_retry_spent(&self) -> bool {
+        self.page_close_retried
     }
 
     #[cfg(test)]
@@ -517,10 +546,14 @@ impl DocumentSyncCursor {
         self.pending = true;
         self.up_to_date = false;
     }
-    fn controls_unavailable(&mut self) {
+    fn controls_unavailable(&mut self, group_protocol_known: bool) {
         self.last_failure_at = Some(Instant::now());
         self.control_retry_at = Some(Instant::now() + Duration::from_secs(300));
-        self.custody_retry_at = self.control_retry_at;
+        // A v2 close can indicate a legacy peer. For an exact device that
+        // already completed GroupControl, let v3 establish its own outcome.
+        if self.scope != DocumentSyncScope::Optional || !group_protocol_known {
+            self.custody_retry_at = self.control_retry_at;
+        }
         self.requires_upgrade = true;
         self.control_upgrade = true;
         self.retry_at = None;
@@ -910,6 +943,7 @@ impl Node {
         cursor: &mut DocumentSyncCursor,
     ) -> Result<(), NodeError> {
         cursor.page_completed = false;
+        cursor.operation_support_gained = false;
         #[cfg(test)]
         let started = {
             let enabled = self.account_client_test_hook.lock().unwrap().is_some();
@@ -961,19 +995,21 @@ impl Node {
         result
     }
 
+    fn group_protocol_observed_at(&self, peer: &PeerRecord) -> Option<Instant> {
+        self.account_group_versions
+            .lock()
+            .expect("group versions mutex")
+            .get(&peer.public.user_id())
+            .filter(|support| support.public == peer.public)
+            .map(|support| support.observed_at)
+    }
+
     async fn pull_account_documents_page_inner(
         self: &Arc<Self>,
         peer: &PeerRecord,
         cursor: &mut DocumentSyncCursor,
     ) -> Result<(), NodeError> {
-        let supported_at = self
-            .account_group_versions
-            .lock()
-            .expect("group versions mutex")
-            .get(&peer.public.user_id())
-            .filter(|support| support.public == peer.public)
-            .map(|support| support.observed_at);
-        cursor.observe_group_protocol(supported_at);
+        cursor.observe_group_protocol(self.group_protocol_observed_at(peer));
         if cursor.retry_at.is_some_and(|at| Instant::now() < at) {
             return Ok(());
         }
@@ -1175,6 +1211,27 @@ impl Node {
         }
         result
     }
+    fn record_operation_support(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        kinds: u16,
+    ) -> bool {
+        let mut support = self
+            .group_operation_versions
+            .lock()
+            .expect("operation versions mutex");
+        let now = Instant::now();
+        let previous = support.insert(
+            peer.user_id(),
+            GroupOperationSupport {
+                public: peer.clone(),
+                observed_at: now,
+                kinds,
+            },
+        );
+        let known = previous.map_or(0, |old| old.current_kinds(peer, now));
+        kinds & !known != 0
+    }
     fn retire_operation_support(
         &self,
         peer: &crate::identity::device::PublicIdentity,
@@ -1323,7 +1380,8 @@ impl Node {
                     } else if request.version == 3 {
                         cursor.custody_unavailable();
                     } else {
-                        cursor.controls_unavailable();
+                        cursor
+                            .controls_unavailable(self.group_protocol_observed_at(peer).is_some());
                     }
                 }
                 return Err(error);
@@ -1409,7 +1467,9 @@ impl Node {
                         } else if request.version == 3 {
                             cursor.custody_unavailable();
                         } else {
-                            cursor.controls_unavailable();
+                            cursor.controls_unavailable(
+                                self.group_protocol_observed_at(peer).is_some(),
+                            );
                         }
                     }
                     return Err(failure());
@@ -1759,21 +1819,13 @@ impl Node {
                                 },
                             );
                         if include_operations {
-                            self.group_operation_versions
-                                .lock()
-                                .expect("operation versions mutex")
-                                .insert(
-                                    peer.public.user_id(),
-                                    GroupOperationSupport {
-                                        public: peer.public.clone(),
-                                        observed_at: Instant::now(),
-                                        kinds: complete
-                                            .operation
-                                            .as_ref()
-                                            .expect("matched operation capability")
-                                            .capabilities(),
-                                    },
-                                );
+                            let kinds = complete
+                                .operation
+                                .as_ref()
+                                .expect("matched operation capability")
+                                .capabilities();
+                            cursor.operation_support_gained =
+                                self.record_operation_support(&peer.public, kinds);
                         }
                     }
                     if promote_personal {
@@ -2070,7 +2122,7 @@ mod control_policy_status_tests {
     #[test]
     fn control_only_upgrade_hint_is_hidden_when_history_is_disabled() {
         let mut cursor = DocumentSyncCursor::default();
-        cursor.controls_unavailable();
+        cursor.controls_unavailable(false);
         let mut policy = super::super::super::DeviceSyncPolicy {
             appearance: true,
             history: true,
@@ -2139,34 +2191,31 @@ mod group_control_tests {
 
     #[tokio::test]
     async fn directory_retries_one_headerless_close_before_inventory_cooldown() {
+        use crate::node::account_sync::DocumentCheckpoint;
         for recover in [false, true] {
             let mut fixture = UpgradeFixture::inbound_only().await;
-            let mut cursor = DocumentSyncCursor::directory();
+            let mut cursor = DocumentCheckpoint::from(DocumentSyncCursor::directory());
             let domain = cursor.domain;
             cursor.digests[domain] = [7; 32];
             for turn in 0..2 {
                 if turn == 1 && recover {
-                    fixture
-                        .target
-                        .pull_account_documents_page(&fixture.peer, &mut cursor)
+                    cursor
+                        .pull_page(&fixture.target, &fixture.peer)
                         .await
                         .unwrap();
                     assert!(cursor.page_completed && !cursor.inventory_upgrade);
+                    assert!(!cursor.close_retry_spent());
                     break;
                 }
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                 let mut peer = fixture.peer.clone();
                 peer.addr = listener.local_addr().unwrap();
                 let before = Instant::now();
-                let (result, body) = tokio::join!(
-                    fixture
-                        .target
-                        .pull_account_documents_page(&peer, &mut cursor),
-                    async {
+                let (result, body) =
+                    tokio::join!(cursor.pull_page(&fixture.target, &peer), async {
                         let (_, body) = receive_document_request(&fixture.source, listener).await;
                         body
-                    }
-                );
+                    });
                 assert!(result.is_err());
                 let request: DocumentRequest = serde_json::from_slice(&body).unwrap();
                 assert_eq!(request.domain, AccountDocumentDomain::GroupInventory);
@@ -2181,9 +2230,11 @@ mod group_control_tests {
                             .contains(&cursor.retry_at.unwrap())
                     );
                     assert!(!cursor.begin_refresh());
-                    cursor.retry_at = Some(Instant::now());
+                    tokio::time::sleep_until(cursor.retry_at.unwrap().into()).await;
                 } else {
                     assert!(cursor.inventory_upgrade);
+                    // The short retry still charged the first failed exchange.
+                    assert!(cursor.retry_at.unwrap() >= before + Duration::from_secs(10));
                     assert!(
                         cursor.inventory_retry_at.unwrap() >= before + Duration::from_secs(300)
                     );
@@ -2191,6 +2242,93 @@ mod group_control_tests {
             }
             fixture.stop_provider().await;
         }
+    }
+
+    #[tokio::test]
+    async fn dm_control_closes_keep_custody_live_for_a_proven_group_peer() {
+        use crate::node::{
+            account_sync::DocumentCheckpoint, account_sync_wire::AccountSessionRequest,
+        };
+        let mut fixture = UpgradeFixture::inbound_only().await;
+        assert!(fixture.target.device_sync_policy().history);
+        for (proven, acknowledge) in [(false, false), (true, false), (true, true)] {
+            if proven {
+                fixture.prove_support().await;
+            }
+            let mut cursor = DocumentCheckpoint::from(DocumentSyncCursor::optional());
+            cursor.domain = AccountDocumentDomain::DmReaction as usize;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut peer = fixture.peer.clone();
+            peer.addr = listener.local_addr().unwrap();
+            for attempt in 0..2 {
+                // Close on either side of SessionReady, before the first header.
+                // The failure says nothing about the separate custody request.
+                let close = async {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut channel = fixture.source.privacy_accept(stream).await.unwrap();
+                    let bytes = channel.recv().await.unwrap();
+                    let Some((
+                        _,
+                        AccountHistoryFrame::SessionRequest {
+                            request_id,
+                            request: AccountSessionRequest::Documents { body },
+                        },
+                    )) = AccountHistoryFrame::decode_versioned(&bytes)
+                    else {
+                        panic!("expected a document session request")
+                    };
+                    let request = DocumentRequest::decode(&body).unwrap();
+                    assert_eq!(request.domain, AccountDocumentDomain::DmReaction);
+                    assert_eq!(request.version, 2);
+                    if acknowledge {
+                        channel
+                            .send(
+                                &AccountHistoryFrame::SessionReady { request_id }
+                                    .encode_version(AccountSyncVersion::V2)
+                                    .unwrap(),
+                            )
+                            .await
+                            .unwrap();
+                    }
+                };
+                let before = Instant::now();
+                let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(cursor.pull_page(&fixture.target, &peer), close)
+                })
+                .await
+                .unwrap();
+                assert!(result.is_err());
+                if attempt == 0 {
+                    assert!(!cursor.control_upgrade);
+                    let delay = Duration::from_millis(250);
+                    let retry = cursor.retry_at.unwrap();
+                    assert!((before + delay..=Instant::now() + delay).contains(&retry));
+                    tokio::time::sleep_until(retry.into()).await;
+                } else {
+                    assert!(cursor.control_retry_at.unwrap() >= before + Duration::from_secs(300));
+                }
+            }
+            let cooldown = cursor.control_retry_at;
+            for _ in 0..DOMAINS.len() {
+                if !cursor.pending {
+                    break;
+                }
+                cursor
+                    .pull_page(&fixture.target, &fixture.peer)
+                    .await
+                    .unwrap();
+                assert!(cursor.page_completed);
+            }
+            assert!(!cursor.pending);
+            assert_eq!(cursor.control_retry_at, cooldown);
+            assert!(cursor.status(fixture.target.device_sync_policy()).2);
+            assert_eq!(
+                cursor.visited & (1 << AccountDocumentDomain::ChannelCustody as usize) != 0,
+                proven,
+                "only a proven group peer must still compare custody during DM cooldown"
+            );
+        }
+        fixture.stop_provider().await;
     }
 
     #[tokio::test]
@@ -2203,19 +2341,8 @@ mod group_control_tests {
             .authentication_admission(target.peer_endpoint_key(peer.addr, &peer.public))
             .await
             .unwrap();
-        let mut cursor = DocumentSyncCursor::control();
-        let before = Instant::now();
-        let error = target
-            .pull_account_documents_page(peer, &mut cursor)
-            .await
-            .unwrap_err();
-        assert!(super::super::super::account_sync::local_sync_capacity_busy(
-            &error
-        ));
-        let delay = Duration::from_millis(250);
-        assert!((before + delay..=Instant::now() + delay).contains(&cursor.retry_at.unwrap()));
-        assert!(!cursor.begin_refresh());
         let mut cursors = [
+            DocumentSyncCursor::control(),
             DocumentSyncCursor::directory(),
             DocumentSyncCursor::optional(),
         ];
@@ -2239,6 +2366,11 @@ mod group_control_tests {
                 let delay = Duration::from_millis(millis);
                 let deadline = cursor.retry_at.unwrap();
                 assert!((before + delay..=Instant::now() + delay).contains(&deadline));
+                let first_control = cursor.scope == DocumentSyncScope::Control && millis == 250;
+                assert_eq!(
+                    cursor.first_control_admission_retry(),
+                    first_control.then_some(deadline)
+                );
                 assert_eq!(cursor.domain, domain);
                 assert_eq!(cursor.digests[domain], [7; 32]);
                 assert!(!cursor.begin_refresh());
@@ -2254,6 +2386,7 @@ mod group_control_tests {
                 .await
                 .unwrap();
             assert!(!cursor.admission_deferred());
+            assert_eq!(cursor.first_control_admission_retry(), None);
             assert!(cursor.page_completed);
         }
         fixture.stop_provider().await;
@@ -4531,7 +4664,7 @@ mod group_control_tests {
         cursor.group_unavailable();
         cursor.inventory_unavailable();
         cursor.custody_unavailable();
-        cursor.controls_unavailable();
+        cursor.controls_unavailable(false);
         cursor.domain = AccountDocumentDomain::GroupControl as usize;
         assert!(cursor.group_retry_at.unwrap() > Instant::now() + Duration::from_secs(240));
         cursor
@@ -4539,7 +4672,9 @@ mod group_control_tests {
     #[tokio::test]
     async fn authenticated_operation_probe_establishes_separate_full_source_support() {
         let mut fixture = UpgradeFixture::new().await;
-        fixture.prove_support().await;
+        let mut cursor = DocumentSyncCursor::control();
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.operation_support_gained);
         assert!(
             fixture
                 .target
@@ -4551,7 +4686,44 @@ mod group_control_tests {
                     && support.kinds == (local_operation_capabilities() | crate::node::account_group::operations::legacy_wire::LEGACY_LEAVE_CAPABILITY)),
             "an operation-capable authenticated exchange must establish its own support evidence"
         );
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.control_page_completed());
+        assert!(!cursor.operation_support_gained, "a renewal must stay idle");
+        fixture
+            .target
+            .group_operation_versions
+            .lock()
+            .unwrap()
+            .clear();
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.operation_support_gained, "lost support was restored");
+        cursor.retry_at = Some(Instant::now() + Duration::from_secs(5));
+        fixture.poll(&mut cursor).await;
+        assert!(!cursor.control_page_completed());
+        assert!(
+            !cursor.operation_support_gained,
+            "a deferred turn cannot replay the gain"
+        );
         fixture.servers.shutdown().await;
+    }
+    #[test]
+    fn operation_support_expires_for_the_exact_device_before_renewal() {
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        let mut replacement = peer.clone();
+        replacement.x25519_pub[0] ^= 1;
+        let now = Instant::now();
+        let kinds = crate::node::AccountGroupOperationKind::Text.capability_bit();
+        let support = GroupOperationSupport {
+            public: peer.clone(),
+            observed_at: now,
+            kinds,
+        };
+        assert_eq!(support.current_kinds(&peer, now), kinds);
+        assert_eq!(support.current_kinds(&replacement, now), 0);
+        assert_eq!(
+            support.current_kinds(&peer, now + Duration::from_secs(60)),
+            0
+        );
     }
     #[tokio::test]
     async fn legacy_operation_completion_proves_only_original_control_kinds() {
@@ -5080,7 +5252,7 @@ mod group_control_tests {
             keys.push(key);
         }
         let mut cursor = DocumentSyncCursor::optional();
-        cursor.controls_unavailable();
+        cursor.controls_unavailable(false);
         cursor.after = Some(keys[63].clone());
         fixture.prove_support().await;
         fixture
@@ -5421,7 +5593,7 @@ mod group_control_tests {
         cursor.group_unavailable();
         cursor.inventory_unavailable();
         cursor.custody_unavailable();
-        cursor.controls_unavailable();
+        cursor.controls_unavailable(false);
         cursor.domain = AccountDocumentDomain::GroupControl as usize;
         // Exercise the authenticated exchange itself, as a fresh capability
         // probe, rather than advancing the clock or clearing cooldown flags.

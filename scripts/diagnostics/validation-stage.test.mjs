@@ -847,6 +847,8 @@ test("verification-only finalization rejects source drift after successful recei
 
 test("verification-only leases declare no admitted work and dead readers do not quarantine producers", async t => {
   const f = await fixture(t);
+  const versions = toolVersionFixture(f.root, process.env);
+  await versions.installForTest(t);
   const { verifyStageEvidence } = await import("../validation/stage.mjs");
   const { readFileSync } = await import("node:fs");
   const first = await f.run();
@@ -875,7 +877,11 @@ test("verification-only leases declare no admitted work and dead readers do not 
   try {
     const recovered = await f.run({ fresh: true, signal: controller.signal });
     assert.equal(recovered.code, 0);
+    assert.equal(recovered.key, first.key);
+    await assert.rejects(readFile(path.join(lease, "owner.json")), { code: "ENOENT" });
     assert.equal(await f.count(), 2);
+    const probes = (await readFile(versions.probes, "utf8")).trim().split("\n");
+    assert.deepEqual([...new Set(probes)].sort(), ["cargo", "npm", "rustc"]);
   } finally { clearTimeout(deadline); }
 });
 

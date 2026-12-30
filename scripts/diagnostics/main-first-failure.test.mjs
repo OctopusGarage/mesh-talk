@@ -69,6 +69,40 @@ test("targets exactly one provider-confirmed allocation loss and retains the ori
   assert.match(summary, new RegExp(`macOS remaining tests \\(${macShards[0]}\\/${macShards.length}\\)`));
 });
 
+test("manual main recovery targets only an isolated macOS archive lost before allocation", () => {
+  const archive = { ...allocation, name: "macOS remaining archive", labels: ["macos-latest"] };
+  const done = { ...assertion, conclusion: "success", steps: [] };
+  const scope = { ...done, name: "scope" };
+  const host = { ...done, id: 62, name: "macOS native Host" };
+  const matrix = {
+    ...archive, id: 63, name: "macOS remaining tests (${{ matrix.shard }}/" + macShards.length + ")",
+    conclusion: "skipped", runner_id: null, runner_name: null,
+  };
+  const guard = {
+    ...assertion, id: 64, name: "checks (macos-latest)",
+    steps: [{ number: 6, name: "Require every actual macOS lane before collection", conclusion: "failure" }],
+  };
+  const jobs = [archive, scope, host, matrix, guard];
+  const problem = { ...annotation, path: ".github" };
+  const notice = { annotation_level: "notice", path: ".github", message: "capacity" };
+  const result = inspect(jobs, [problem, notice]);
+  assert.equal(result.rerunJob, archive.id);
+  assert.match(result.summary, /actions\/runs\/25\/attempts\/1/);
+  assert.match(result.summary, /Require every actual macOS lane before collection/);
+  for (const notes of [[notice], [annotation], [problem, problem], [{ ...problem, path: "test.rs" }]])
+    assert.equal(inspect(jobs, notes).rerunJob, undefined);
+  for (const invalid of [
+    ...jobs.map(missing => jobs.filter(job => job !== missing)),
+    [...jobs, { ...assertion, id: 80, name: "Linux static quality checks" }],
+    [...jobs, { ...allocation, id: 81, conclusion: "success" }],
+    [{ ...archive, steps: assertion.steps }, scope, host, matrix, guard],
+    [archive, scope, { ...host, conclusion: "cancelled" }, matrix, guard],
+    [archive, scope, host, { ...matrix, runner_id: 42 }, guard],
+    [archive, scope, host, matrix, { ...guard, steps: assertion.steps }],
+  ]) assert.equal(inspect(invalid, [problem]).rerunJob, undefined);
+  assert.equal(inspect(jobs, [problem], { ...run, conclusion: "cancelled" }).rerunJob, undefined);
+});
+
 test("links each failed job and step, preserving assertions and manual cancellations", () => {
   const response = inspect([assertion, allocation]);
   assert.match(

@@ -452,11 +452,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     for left in [&source, &reference, &external] {
         for (right, address) in [&source, &reference, &external].into_iter().zip(&addresses) {
             if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Send fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+                advertise_configured_peer(left, right, *address);
             }
         }
         // Finish the signed roster write before the first Control exchange.
@@ -540,23 +536,25 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         });
     }
     source.publish_account_group_access(&mut None);
-    let forward = super::message_action_reference::ColdReferenceTrace::install(&reference, &source);
-    let reverse = super::message_action_reference::ColdReferenceTrace::install(&source, &reference);
+    let startup = super::message_action_reference::ColdReferencePair::install(&reference, &source);
     source_host.launch();
     external_host.launch();
     reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            super::has_account_group_operation_support(
-                &reference,
-                &source,
-                Some(AccountGroupOperationKind::Text),
-            ) && super::has_account_group_operation_support(&source, &reference, None)
+            // The held variant deliberately delays the requester publisher.
+            (held_cold_control || startup.ready())
+                && super::has_account_group_operation_support(
+                    &reference,
+                    &source,
+                    Some(AccountGroupOperationKind::Text),
+                )
+                && super::has_account_group_operation_support(&source, &reference, None)
         }),
         pull_group_control(&reference, &source, addresses[0], group),
     )
     .await;
-    drop((forward, reverse));
+    drop(startup);
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member
@@ -772,6 +770,8 @@ async fn reference_member_send_finishes_cold_control_before_role_page_budget() {
 
 #[tokio::test]
 async fn old_operation_source_never_receives_an_unsupported_send_body() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
     let source = node(&dir.path().join("source"), &account);
@@ -786,6 +786,10 @@ async fn old_operation_source_never_receives_an_unsupported_send_body() {
     let address = listener.local_addr().unwrap();
     configure(&source, &dir.path().join("source"), address.port());
     configure(&reference, &dir.path().join("reference"), 9);
+    for node in [&reference, &source] {
+        node.set_device_sync_category(SyncCategory::History, false)
+            .unwrap();
+    }
     source.publish_account_group_access(&mut None);
     let server = inbound_server(source.clone(), listener);
     pull_group_control(&reference, &source, address, group).await;
@@ -823,19 +827,86 @@ async fn old_operation_source_never_receives_an_unsupported_send_body() {
             .is_empty(),
         "an old v1 source must not receive a body which it can only reject as unsupported"
     );
-    reference
-        .group_operation_versions
-        .lock()
+    // Let the real local owner finish publishing under the old capability
+    // before accepting the authenticated upgrade. No status polls or periodic
+    // ticks may rescue a request left out of the signed document.
+    let held = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(tokio::sync::Semaphore::new(0));
+    *reference.account_document_read_test_hook.lock().unwrap() = Some(Arc::new({
+        let held = held.clone();
+        let release = release.clone();
+        let exact = source.identity.public();
+        move |peer, request| {
+            let gate = (peer == exact && request.domain == AccountDocumentDomain::GroupControl)
+                .then(|| (held.clone(), release.clone()));
+            Box::pin(async move {
+                if let Some((held, release)) = gate {
+                    held.store(true, Ordering::Release);
+                    let _ = release.acquire().await;
+                }
+            })
+        }
+    }));
+    let idle = Arc::new(AtomicBool::new(false));
+    *reference.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let idle = idle.clone();
+        move |_, phase| {
+            if let Some(state) = phase.strip_prefix("account_owner_local_state idle=") {
+                idle.store(state == "true", Ordering::Release);
+            }
+        }
+    }));
+    let key = crate::node::AccountDocumentKey::GroupOperation {
+        channel: hex::encode(group.as_bytes()),
+        source_device: reference.user_id(),
+    };
+    let published = || {
+        let document = reference.account_document(&key).unwrap().unwrap();
+        crate::node::account_group::operations::wire::OperationFrame::decode(
+            document.payload(),
+            &account.public().ed25519_pub,
+        )
         .unwrap()
-        .get_mut(&source.user_id())
-        .unwrap()
-        .kinds |= AccountGroupOperationKind::Text.capability_bit();
-    let requests = reference.operation_projection(group).unwrap().requests;
+    };
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(reference.clone().run_account_history_loop_with_tick(None));
+    let prepared = super::cold_account_setup(super::observe_account_fixture_condition(|| {
+        held.load(Ordering::Acquire)
+            && idle.load(Ordering::Acquire)
+            && reference.account_document_meta(&key).is_some()
+    }))
+    .await;
+    let initial = prepared.is_ok().then(published);
+    let mut updates = reference.subscribe_account_documents();
+    release.close();
+    let recovered = super::functional_account_convergence(async {
+        while let Some(first) = initial.as_ref() {
+            if reference
+                .account_document_meta(&key)
+                .is_some_and(|meta| meta.revision > first.revision)
+            {
+                break;
+            }
+            updates.changed().await.unwrap();
+        }
+    })
+    .await;
+    workers.shutdown().await;
+    server.abort();
+    let _ = server.await;
+    prepared.expect("the unsupported publication and authenticated Control read must be ready");
+    assert!(initial.unwrap().projection.requests.is_empty());
+    assert!(reference.account_group_operation_ready_for(
+        &source.identity.public(),
+        AccountGroupOperationKind::Text
+    ));
+    recovered.expect(
+        "newly authenticated Text support must republish the waiting request without polling",
+    );
+    let requests = published().projection.requests;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].reference.id, id);
     assert!(requests[0].body.is_some());
-    server.abort();
-    let _ = server.await;
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ on:
         type: string
         default: success
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '43 8 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -238,5 +238,6 @@ jobs:
           typos
           cargo deny check
           cargo machete
-          shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/*
+          bash scripts/ci/shellcheck.sh
           actionlint
+          node --test scripts/ci/pr-capacity.test.mjs scripts/diagnostics/{merge-queue,required-checks}.test.mjs

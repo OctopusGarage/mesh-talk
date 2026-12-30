@@ -123,7 +123,7 @@ not expose chat history.
 ## Build from source
 
 Install stable Rust, Node.js 22.12+ with npm, Python 3.11+, GNU Make and the
-[platform prerequisites](specifications/deployment_guide.md#prerequisites).
+[platform prerequisites](docs/operations/deployment-guide.md#prerequisites).
 
 ```bash
 git clone https://github.com/OctopusGarage/mesh-talk.git
@@ -150,8 +150,7 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 
 </details>
 
-<details>
-<summary><strong>Architecture and repository map</strong></summary>
+## Architecture and repository map
 
 The desktop app and headless node share a Rust core. Devices discover each other
 through signed announcements on the LAN. Authorized peers synchronize
@@ -160,17 +159,21 @@ and available paths.
 
 [Explore the architecture](https://octopusgarage.github.io/mesh-talk/architecture/)
 
-| Source | Responsibility |
+| Area | Where to start |
 | --- | --- |
-| `crates/mesh-talk-protocol` | Wire formats and compatibility |
-| `crates/mesh-talk-core` | Identity, transport, encrypted messaging, sync and the node CLI |
-| `crates/mesh-talk-integrations` and `crates/mesh-talk-mcp` | Scoped messaging grants, bot host and adapters |
-| `src-tauri` and `frontend` | Tauri 2 shell, React UI and Playwright tests |
+| Protocol and node | [Wire formats](crates/mesh-talk-protocol/), [messaging core and CLI](crates/mesh-talk-core/) |
+| Desktop | [Tauri host](src-tauri/), [React client](frontend/src/), [browser tests](frontend/e2e/) |
+| Phone and web | [Phone client](pwa/), [shared web protocol](packages/web-protocol/), [site](site/) |
+| Post offices | [Native installers and container](services/native-post-office/), [public service](services/public-post-office/) |
+| Integrations | [Local grants and bot host](crates/mesh-talk-integrations/), [MCP adapter](crates/mesh-talk-mcp/) |
+| Build and verification | [Make targets](Makefile), [scripts](scripts/README.md), [Git hooks](hooks/), [fuzz targets](fuzz/), [CI](.github/workflows/) |
+| Documentation | [Guides and component index](docs/README.md), [in-app help](docs/help/), [site and help builder](tools/help/) |
 
-</details>
+For the current scope and its limits, see [implementation status](docs/implementation-status.md).
+The [glossary](docs/glossary.md) defines the terms used throughout the project.
 
 ## Contributing
 
-Start with the [contributor guide](CONTRIBUTING.md) and the
+Start with the [contributor guide](.github/CONTRIBUTING.md) and the
 [documentation map](docs/README.md). Run `make test-plan` to see which tests
 your changes affect, then `make test-changed` to run them.

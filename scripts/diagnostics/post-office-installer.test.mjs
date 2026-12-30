@@ -81,7 +81,7 @@ fi
   writeFileSync(
     installer,
     readFileSync(
-      path.join(root, "scripts/install-post-office-macos.sh"),
+      path.join(root, "services/native-post-office/install-post-office-macos.sh"),
       "utf8",
     ).replace("home_dir=$HOME", "home_dir=$MESH_TALK_INSTALLER_TEST_HOME"),
   );
@@ -279,7 +279,7 @@ test(
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const installer = path.join(
       root,
-      "scripts/install-post-office-windows.ps1",
+      "services/native-post-office/install-post-office-windows.ps1",
     );
     const target = path.join(dir, "not-installed");
     const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
@@ -395,7 +395,7 @@ test(
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const installer = path.join(
       root,
-      "scripts/install-post-office-windows.ps1",
+      "services/native-post-office/install-post-office-windows.ps1",
     );
     const target = path.join(dir, "not-installed");
     const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
@@ -677,7 +677,7 @@ test("TURN deployment isolates secrets and never overwrites a previous installat
   const dest = path.join(dir, "deployment");
   const image = "example.org/office@sha256:" + "a".repeat(64);
   const prepare = (...args) => spawnSync("python3", [
-    path.join(root, "scripts/install-post-office-turn.py"),
+    path.join(root, "services/native-post-office/install-post-office-turn.py"),
     "--prepare-only", "--directory", dest,
     "--office-image", image, "--turn-image", image,
     "--device", "a".repeat(32), "--device", "b".repeat(32),
@@ -727,7 +727,7 @@ test(
         `import runpy
 from unittest.mock import patch
 with patch('subprocess.run') as ssh:
-    runpy.run_path('scripts/e2e-post-office-lan.py')['restart_relay']('fixture')
+    runpy.run_path('scripts/e2e/post-office-lan.py')['restart_relay']('fixture')
     print(ssh.call_args.kwargs['input'])`,
       ],
       { cwd: root, encoding: "utf8" },
@@ -773,7 +773,7 @@ test(
         `import runpy
 from types import SimpleNamespace
 from unittest.mock import patch
-lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+lan = runpy.run_path('scripts/e2e/post-office-lan.py')
 with patch("socket.socket") as sock:
     sock.return_value.__enter__.return_value.getsockname.side_effect = [
         ("", port) for port in [47474, 47478, 52000, 52001]]
@@ -809,7 +809,7 @@ test(
         `import os, runpy, tempfile
 from pathlib import Path
 from unittest.mock import patch
-lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+lan = runpy.run_path('scripts/e2e/post-office-lan.py')
 with tempfile.TemporaryDirectory() as root:
     directory = Path(root)
     def touch(name, stamp):
@@ -851,7 +851,7 @@ test(
         "-c",
         `import runpy
 from unittest.mock import Mock, patch
-queue_pair = runpy.run_path('scripts/e2e-post-office-lan.py')['queue_offline_pair']
+queue_pair = runpy.run_path('scripts/e2e/post-office-lan.py')['queue_offline_pair']
 alice = Mock()
 alice.wait.return_value.group.return_value = 'a' * 64
 events = []

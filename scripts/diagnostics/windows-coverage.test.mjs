@@ -873,6 +873,11 @@ test("partial macOS reruns select only each shard's latest successful execution"
   assert.deepEqual(resolve(later), expected);
   const carried = { ...job(macShards[1], 2), run_attempt: 3 };
   assert.deepEqual(resolve([...later, carried]), expected);
+  // Every shard already has a successful execution, but the final page is missing.
+  const total_count = first.length + later.length + 1;
+  const pages = [{ jobs: first, total_count }, { jobs: later, total_count }];
+  assert.throws(() => macShardAttempts(pages, env), /Incomplete GitHub jobs response/u);
+  assert.deepEqual(macShardAttempts([...pages, { jobs: [carried], total_count }], env), expected);
   assert.throws(() => resolve([...later, { ...carried, runner_id: 0 }]));
   assert.throws(() => macShardAttempts([{ jobs: [job(macShards[1], 1), { ...job(macShards[1], 1), run_attempt: 3 }, job(macShards[0], 3), ...macShards.slice(2).map((shard) => job(shard, 2))] }], env));
   for (const newer of [[job(macShards[0], 3, "failure")], [job(macShards[0], 3), job(macShards[0], 3)], [job(macShards[0], 4)], []]) {

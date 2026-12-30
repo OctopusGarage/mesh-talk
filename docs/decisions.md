@@ -13,6 +13,30 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Separate draft feedback from merge evidence
+
+[PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
+security checks on drafts and defers platform matrices until review. Deferred
+jobs cannot claim protected names. Runner pressure controls parallelism only.
+Keep fork execution approval separate from review. Repository write access
+determines review eligibility. Require one independent approval on the current
+diff and dismiss stale approvals when that diff changes.
+[Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+need complete verification of their own commit before enabling a queue.
+
+Keep Windows release and test-driver Cargo invocations separate. Verify
+the test-only feature boundary from the actual compiler records. Tune
+the example independently and [measure both commands](ci-maintenance.md#measure-the-bottleneck-before-choosing-the-optimization)
+before attributing any improvement to a warm cache or parallel code generation.
+
+## Group files by the task they support
+
+The root README maps source and tools. The [documentation map](README.md)
+owns the guide catalog.
+Keep [development](development/) and [operations](operations/) guides together
+by audience. Two links under `specifications/` still serve help bundled with
+older desktop releases. Keep those links working when moving the guides.
+
 ## Preserve interrupted Control priority across local deferral
 
 The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
@@ -44,12 +68,24 @@ Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
 snapshot cannot authorize a retry or merge. This avoids an idle polling loop
 and keeps the existing first-failure workflow as the only automated retry owner.
 
+Use a fixed [workflow window](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to separate active runner time from dispatch and recovery. Keep case-time
+projections advisory and require an unchanged live queue ref, main and
+protection when qualifying a group.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling
 for the entire legacy cooldown. Keep one bounded retry on the dedicated
 [Directory cursor](performance-requirements.md#bound-recovery-after-scoped-changes).
 Mixed-version probes retain their existing fallback order.
+
+## Preserve the replacement turn across local admission pressure
+
+A sibling Wake can interrupt a read just as other lanes occupy the sender's
+sockets. The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+ties the interrupted resume to the replacement's first short retry. Repeated
+capacity refusals must leave the interrupted peer free to progress.
 
 ## Distinguish Wake acknowledgement from Control eligibility
 
@@ -58,17 +94,43 @@ The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
 The queued-source fixture keeps the latest comparison evidence per peer so
 one busy sibling cannot evict another sibling's proof of retirement.
+Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
+belongs at the shared receiver. A recent session rejection can route a
+certified sibling's next Wake directly over a fresh authenticated socket.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
 An unsuccessful startup Wake can also leave the same route cooling down
-across a later measurement. The [held-peer and single-executor fixtures](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
-order the existing publisher around setup without changing production
-cooldowns or retrying measured operations.
+across a later measurement. The held-History custody and held-peer inventory
+fixtures share the same startup rule. Both directions must finish their
+mandatory pages before the first source Wake. Custody also requires its
+own signed report. Keep the [publisher ordering](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+specific to each fixture, including the single-executor setup. Preserve
+production cooldowns and never retry a measured operation.
+
+In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+with the external holder initially offline, the first source Wake follows
+the signed report and the sibling's receipt of the message. Keep automatic
+propagation and explicit replay checks separate so background work cannot
+supply the result attributed to a manual pull.
+
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication
 otherwise waits ten seconds for reconciliation.
+The publisher admits its startup snapshot on the first poll. Waiting for
+the interval's initial tick can give competing document pulls the available
+sockets. Simultaneous request and result publishers each need a real WakeAck
+before an explicit fixture role pull. The periodic repair cadence and
+remote failure cooldown stay unchanged.
+
+The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+qualifies both executors before each admission. GroupControl can retire a
+previously authenticated capability while the public effect is in flight.
+Only a fresh authenticated observation can restore missing support.
+When it does, the [Control owner](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+must reconsider withheld requests for the selected executor even if no document
+changed. Coalesce that work locally so recovery does not depend on UI polling.
 
 ## Keep first recovery within the active operation
 
@@ -128,12 +190,37 @@ one additional early attempt on the existing directory cursor. Keep optional
 pages, remote errors and sustained contention on their existing schedules.
 See the [admission regression](ai-coding-reliability.md).
 
+The document worker also preserves the cursor's one 250 ms retry when a
+Directory inventory or Optional control or custody exchange closes before
+the first reply. Applying the generic five-second delay here consumed the
+entire mandatory wake window. Count the failure and retain the normal
+cooldown for repeated closure. See the
+[document retry rules](network-design-reference.md#person-presence-contract).
+
+Repeated DM control closes can indicate a legacy device. Once that exact
+sibling has completed GroupControl, copying the DM cooldown to channel
+custody can suppress a supported exchange for five minutes. Keep the two
+cooldowns independent for that sibling.
+
 ## Keep preference admission within the policy change window
+
+A policy change clears the receiver's history cursor and digest. On that
+fresh request, a concurrent archive invalidation could delay an independently
+authorized preference through successive history retries. Send the
+[preference frames](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+before archive selection and keep the history retry budget unchanged.
 
 When Appearance is enabled with History off, one local capacity rejection
 could consume the entire five-second observation window. Give that peer one
 500 ms retry on the existing history scheduler. Repeated pressure retains
 the five-second delay. Ordinary history and remote failures keep their budgets.
+
+Concurrent document transfers can occupy all peer sockets across that retry.
+Let an Appearance-only V2 read wait once for an existing socket before
+its first write, within the negotiation deadline. Reuse the Wake admission
+owner. A Wake probing a legacy device shares one wait across the probe and
+the permitted one-shot dial. See the
+[sibling admission contract](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
 
 ## Isolate delivery control scheduling state
 
@@ -324,7 +411,7 @@ for recovery across restarts.
 ## Reuse complete linked receipt scans
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The
-[receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
+[receipt owner](../frontend/src/lib/linkedDevices/readReceipts.ts) checks History
 consent and probes the first page. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
 session. Local publication remains independent.
@@ -546,7 +633,7 @@ own authenticated listener. Route to a pinned peer or an approved network
 member using signed discovery. Do not expose another office through a
 local TCP proxy. A client preference selects among reachable offices and
 grants no forwarding authority. Verify both directions and consented file
-bytes with the [four-machine rig](../scripts/e2e-four-machine-tailnet.py).
+bytes with the [four-machine rig](../scripts/e2e/four-machine-tailnet.py).
 
 ## Keep cross-app selection separate from chat drafts
 
@@ -627,7 +714,7 @@ row drags never reset access. Stay in the open Accessibility
 pane after reset, without issuing another prompt to open it. Wait for
 stable Settings bounds before presenting the guide, with a bounded fallback.
 A reset does not grant access or resume the original action.
-See [platform permissions](../specifications/platform_permissions.md).
+See [platform permissions](operations/platform-permissions.md).
 
 ## Keep mobile identity independent of gateway location
 
@@ -1047,7 +1134,7 @@ The public build renders selected owning guides from the same checkout as the
 manual. Keep the [publication list](../tools/help/reference.mjs) explicit.
 Resolve links to published sections at build time and retain source-only
 citations as text. The standalone manual and desktop help keep their portable
-links. See the [documentation guidelines](DOCUMENTATION_GUIDELINES.md).
+links. See the [documentation guidelines](development/documentation-guidelines.md).
 
 ## Publish a single English blog
 
@@ -1284,14 +1371,22 @@ protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
 against reverse movement when the virtualizer mounts or remeasures rows
 between wheel steps. A late size update must preserve the settled reading
-position. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
+position. Round the scroll request and keep the same reader offset across
+fractional remeasurements until the first visible row or reader intent changes.
+See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
+
+Keep fork diagnostics read-only even when the provider confirms runner loss.
+For a same-repository recovery, require complete same-head checks and recheck
+all peer PR workflows before writing. Investigate mixed failures together.
 
 Allow one provider-confirmed retry of an interrupted Windows workspace shard
 or ASan archive producer. Require a current open PR and preserve the complete
 evidence chain and original failure. Keep main recovery manual and investigate
-test failures directly. See [CI maintenance](ci-maintenance.md).
+test failures directly. For partial reruns, fetch smaller pages of job history
+to keep long runs readable while retaining all attempts for verification.
+See [CI maintenance](ci-maintenance.md).
 
 ## Protect shared-route audio keys beyond the lifetime of signaling
 
@@ -1321,7 +1416,7 @@ Keep the existing sticker filename and media manifest. A removable image
 metadata record can pin a catalog and archive without requiring a second
 message. Include valid official and third-party origins by default. Only the
 recipient's install action may contact the publisher. Verify the pack and original artwork
-before committing to the scoped library. See [installation from chat](features/CUSTOMIZATION_PACKS.md#install-a-sticker-pack-from-chat).
+before committing to the scoped library. See [installation from chat](features/customization-packs.md#install-a-sticker-pack-from-chat).
 
 ## Keep saved stickers independent of pack membership
 
@@ -1331,7 +1426,7 @@ a pack must preserve the saved bytes. Message Favorites, private sticker
 membership and delivery evidence have independent lifetimes. Keep search
 tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See
-[personal stickers](features/CUSTOMIZATION_PACKS.md#personal-stickers).
+[personal stickers](features/customization-packs.md#personal-stickers).
 
 ## Keep independent resource checks off the Linux archive path
 
@@ -1479,8 +1574,10 @@ time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage
 Allow one targeted PR retry when GitHub confirms a lost runner during Linux
 archive production and the dependent tests never started. Also allow a confirmed
 macOS Host allocation failure when all archive lanes passed and only their
-collector rejected the missing Host. Keep main and
-completed test failures outside this recovery path.
+collector rejected the missing Host. For a confirmed macOS archive allocation
+failure, require a successful Host, an unexpanded skipped test matrix and
+only the collector rejecting the missing archive. Keep main and completed
+test failures outside this recovery path.
 
 ## Separate macOS dependency caches by compilation profile
 
@@ -1511,7 +1608,7 @@ observation and recovery in the [notification settings](features/settings.md#sys
 
 Local and distributed desktop builds sign the complete bundle using its configured identifier.
 Verify the app inside both installer and updater payloads before publication. Keep the
-existing direct-install storage location. See [macOS permissions](../specifications/platform_permissions.md#macos).
+existing direct-install storage location. See [macOS permissions](operations/platform-permissions.md#macos).
 
 ## Scope scanner configuration acceptance on pull requests
 
@@ -1598,7 +1695,7 @@ checks. The [PR merge flow](development/pr-merge-flow.md) owns rollout and recov
 
 Publish the Architecture gallery through the existing GitHub Pages build. Keep
 the source-pinned Archify definitions with their standalone HTML so publishing
-does not depend on the authoring tool. The [documentation guidelines](DOCUMENTATION_GUIDELINES.md)
+does not depend on the authoring tool. The [documentation guidelines](development/documentation-guidelines.md)
 own diagram maintenance.
 
 ## Reserve inline image geometry before decoding
@@ -1839,7 +1936,7 @@ the production signature, both exact origins and lookalike rejection. Device
 enrollment is origin-specific. Publishing Pages must preserve the development
 site, its access and existing enrollments.
 
-Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
+Run the [browser enrollment and messaging scenario](../scripts/e2e/pwa-enrollment.mjs)
 with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set
 `PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1` to include both post offices. The fixture stops the desktop node for this stage.
 Use `PWA_TEST_GATEWAY_OUTAGE=http-only` to keep its native transport online
@@ -1891,7 +1988,7 @@ native record wins, including an empty list or tombstone. Import the matching
 legacy scope once and retire its copy only after successful native commit.
 Use the [storage ownership rule](ai-coding-reliability.md#choose-the-storage-owner)
 when adding a field, cache or native store.
-[Customization packs](features/CUSTOMIZATION_PACKS.md) and [privacy controls](features/privacy-controls.md)
+[Customization packs](features/customization-packs.md) and [privacy controls](features/privacy-controls.md)
 describe the feature-specific recovery behavior.
 
 For linked pack recovery, SQLite indexes pending IDs from the authoritative
@@ -2285,7 +2382,7 @@ The schema-1 catalog exposes app icon libraries through optional
 `appIconPacks` entries. Existing clients validate all entries in `packs` before
 filtering by app, so that array retains its existing pack kinds. The desktop
 loads icon libraries on demand and saves the selected image through the
-device-local app-icon owner. See [Desktop app icon libraries](features/CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+device-local app-icon owner. See [Desktop app icon libraries](features/customization-packs.md#desktop-app-icon-libraries).
 
 ## Apply desktop icon themes as one device-scoped selection
 
@@ -2313,7 +2410,7 @@ identifier for those previews and retains native Dock artwork separately.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.
-See [Desktop app icon libraries](features/CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+See [Desktop app icon libraries](features/customization-packs.md#desktop-app-icon-libraries).
 
 ## Include the offline icon kit in every macOS package
 
@@ -2325,7 +2422,7 @@ fail acceptance instead of producing an app that silently hides the controls.
 Native verification owns signatures, architecture and complete resources; portable
 release acceptance binds the launcher and complete kit between DMG and updater.
 Keep visual Dock/Launchpad evidence separate from package structure. See
-[built-in defaults](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
+[built-in defaults](features/customization-packs.md#built-in-defaults-on-macos).
 
 ## Share renderer refresh scheduling within each WebView
 
@@ -3255,7 +3352,7 @@ delivery, custody and recipient evidence. See [ADR 0003](adr/0003-modular-core-a
 
 TURN media relay and mailbox-backed call signaling are opt-in site-managed call
 paths with pinned issuers, fresh approval and expiring credentials. Native WebView
-media and three-site topology remain unverified evidence gaps. See [ADR 0004](adr/0004-opt_in_site_managed_turn.md).
+media and three-site topology remain unverified evidence gaps. See [ADR 0004](adr/0004-opt-in-site-managed-turn.md).
 
 ## Keep sequential sessions and eventual convergence as the current contract
 
@@ -3275,7 +3372,7 @@ converge through expiry. See [ADR 0006](adr/0006-release-evidence-and-revocation
 Supported cross-site deployment requires a configured routed path or approved
 federation graph. Coturn is site-managed, receives short-lived device-bound
 credentials from the office issuer, and remains separate from conversation
-authority. See [ADR 0007](adr/0007-cross_site_routes_and_coturn_trust.md).
+authority. See [ADR 0007](adr/0007-cross-site-routes-and-coturn-trust.md).
 
 ## Keep originals in merged chat records
 

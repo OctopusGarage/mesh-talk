@@ -13,7 +13,7 @@ introduce another workflow, command catalog or acceptance policy.
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
 | Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](development/documentation-guidelines.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -36,13 +36,22 @@ with a different cached stable release. Keep the manifest compiler comparison
 and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
 The PR first-failure workflow inspects completed first attempts of CI and
-Sanitizers from this repository. Runner allocation failures remain eligible under
+Sanitizers, including forks with a branch named main. The source event must
+be a pull request. Forks receive job links and manual guidance in the read-only
+summary. They can never emit a recovery output or start the write job.
+Same-repository runner allocation failures remain eligible under
 the existing platform rules. The step links carry the same advisory operation
 labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
-These use existing step metadata with no extra workflow requests or jobs.
+These use existing step metadata without reading logs or artifacts.
 They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
-failing at its upstream guard. A capacity notice alone is insufficient.
+failing at its upstream guard. For an unallocated macOS archive require
+successful scope and native Host, one skipped unexpanded matrix with no runner
+or steps, and only the macOS collector failing at that guard. The failed first
+attempt must include GitHub's exact allocation error on `.github`. A capacity
+notice alone is insufficient. Retry the archive and its dependents together.
+The collector still requires all four executed partitions.
+
 Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
 after a hosted runner disconnect.
@@ -59,9 +68,17 @@ sanitizer finding, completed test failure or UI timeout through this path.
 The read-only inspector uses trusted default-branch code. The write job only
 receives a numeric job ID and never executes candidate code or artifacts.
 
+For an otherwise eligible interruption, fetch all check runs on that head.
+Verify the failed job IDs and conclusions. An incomplete inventory, independent
+failure or pending check stops recovery. A test reporting socket capacity or
+an unexpected EOF remains an executed failure, even alongside an unallocated
+host. No log substring can grant a retry.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
-again and match its current head to the failed source. A delayed recovery must
+again and match its current head and repository to the failed source. Recheck
+the PR workflow inventory on the same SHA. A truncated page, retry, unfinished
+workflow or unsuccessful peer stops the request. A delayed recovery must
 never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
@@ -69,8 +86,10 @@ and metadata by immutable artifact ID. The collector checks each receipt against
 the latest execution of its default shard or Linux ignored cohort and requires
 that execution to have succeeded. GitHub copies unchanged jobs into a partial
 rerun with new job IDs. Match their runner ID and execution interval to the
-original attempt that uploaded the receipt. The collector retrieves up to 100
-jobs per page. It retries the paginated lookup and resolution up to three times,
+original attempt that uploaded the receipt. The Linux and macOS collectors
+fetch all attempts in pages of 50 jobs. Larger pages can time out on runs with
+many attempts. Reject incomplete responses even when every shard appears in
+the pages received. Each collector tries the full lookup up to three times,
 waiting 5 and 10 seconds between tries, and exports execution attempts only after
 validating the complete response. If the one-day binary artifact has expired,
 rerun the corresponding archive producer and its dependents.
@@ -94,8 +113,12 @@ on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the
 corresponding collector may also have failed solely at its upstream-result guard
-when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
-and mixed failures leave the original run for operator review.
+when all other prerequisite lanes passed. A manual dispatch can also recover a
+macOS archive that never acquired a runner. The PR and main inspectors share the
+[archive checks](../scripts/ci/runner-recovery.mjs) above. The retry regenerates
+the archive and runs all four partitions and their collector. A push alone
+cannot initiate recovery. Concurrent reruns, ambiguous metadata and mixed
+failures leave the original run for operator review.
 
 UI E2E publishes both frontend reports on main pushes. Check the unit and
 browser uploads independently of the Rust jobs. Linux crash diagnostics
@@ -214,7 +237,7 @@ existing validation plan before publication. A syntax pass or a hand-picked
 filename sample cannot detect stale semantic routing expectations; cheap PR
 checks do not certify those tests passed.
 
-The frontend precheck reads the target from `codecov.yml`, includes partially
+The frontend precheck reads the target from `.github/codecov.yml`, includes partially
 covered branches in the uncovered denominator and rejects omitted changed files.
 Exercise report readers against actual producer output as well as small fixtures;
 negative V8 branch counts remain uncovered rather than invalidating the report.
@@ -277,6 +300,14 @@ which Cargo recompiles with dev features. Keep Thin LTO and the release
 settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
+On Windows the example alone splits core code generation into four units.
+The helper checks the core feature list in Cargo's production and driver
+records before sealing the binaries. Compare the two command durations
+and fresh versus rebuilt artifact counts in the native build log. Fresh
+artifacts can come from the previous command on the same runner. Inspect
+the restore step separately for a remote cache hit. Keep cache writes on
+trusted main only. Remove the example's core codegen override if cold build
+times, memory use or scenario durations regress.
 
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
@@ -296,6 +327,12 @@ artifact/reporting overhead in the accounting rather than silently dropping it.
 Where a step mixes compilation and tests, use its logs or Cargo timings and mark
 any unresolved split as unknown. API dispatch timestamps can include `needs`
 waits; they do not by themselves measure runner queue time.
+
+For partial reruns, keep the latest job verdicts for diagnosis and count
+runner time across all attempts. Use the shared
+[attempt accounting](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to exclude copied jobs, report uncertain origins and separate time spent
+waiting for a runner that was never assigned.
 
 For unexplained native-runner variation, retain comparable complete observations
 and collect resource evidence before changing concurrency or compile profiles.
@@ -482,7 +519,7 @@ When no supported installer exists, keep download logic in its owning script.
 Use the provider's supported asset API, bound transport attempts, verify the
 reviewed digest before extraction and preserve the scanner's exit status.
 Integrity failures must not trigger another source or unverified execution; see
-the [Gitleaks owner](../scripts/ci-gitleaks.sh) and its behavioral controls.
+the [Gitleaks owner](../scripts/ci/gitleaks.sh) and its behavioral controls.
 Classify generic-key matches against their actual source expression before
 adding an exception. The [scanner configuration](../.gitleaks.toml) combines an
 exact fixture path and exact public-field expression with `AND`; the same value
@@ -728,7 +765,7 @@ path-wide exclusions. The pinned scanner checks the same synthetic credential se
 in production, test, documentation, specification and Cargo lockfile paths.
 Since the default scanner excludes npm lockfile paths, the same job also scans
 Cargo and npm lockfile patches through stdin, including deleted files.
-Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+Use `bash scripts/ci/gitleaks.sh --local` with the installed scanner to run both
 history checks. Revoke confirmed credentials before coordinating any history
 cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
@@ -742,6 +779,91 @@ evidence, even at the same source SHA. Add this provenance requirement without
 removing the existing veto from newer failed or pending required checks.
 [Quality gates](quality-gates.md) owns
 acceptance and [updates](updates.md) owns publication requirements.
+
+## Pull request admission and capacity
+
+Use a draft against `main` while iterating. Each push checks the exact PR merge,
+including whitespace, ownership and the existing source, dependency, secret,
+CodeQL and mutation runner checks. Health runs its portable and source checks
+for the selected scope. Full-scope drafts run frontend unit coverage locally on
+the runner without publishing it to Codecov. An external draft with only proven
+unowned prose can omit this unit job. Mixed changes, unusual file modes and
+validation owners still need it. Keep the existing
+[scoped acceptance rules](#documentation-only-pr-scope) for merge candidates.
+
+Opening a ready PR or marking a draft ready starts the platform, backend, UI
+and sanitizer workflows on the current merge. Each subsequent update replaces
+older runs for that PR. Browser workers wait for successful scope, Health and
+unit results on full PRs. Returning to draft cancels superseded product work.
+A skipped job can count as a passing required check. Give deferred collectors
+distinct draft names and skip reusable calls before their protected children
+exist. Require fresh protected execution on promotion even without a new commit.
+Keep `dev`, merge groups, protected pushes and publication outside draft rules.
+
+Require repository-level approval for all external contributors. Review the
+incoming diff, especially workflow and dependency changes, before allowing
+execution. Run fork code only on isolated GitHub-hosted runners with read-only
+repository access. Never execute that code through `pull_request_target` or
+give it publication credentials. Forks retain full provider verification on
+promotion, including documentation edits. A draft summary, label, contributor
+run or cache hit cannot authorize a merge.
+
+### Handling incoming contributions
+
+Use labels to communicate the next action. None grant permissions or start a workflow.
+
+1. Start with `needs-triage`. Check the target, source SHA, diff and local test
+   evidence. Inspect workflow, dependency and build script changes before
+   running any contributor code. Use `needs-changes` for issues the author must fix.
+2. Use `ready-for-ci` when the revision is safe to run. Confirm the head again
+   before approving the fork workflow in GitHub. When capacity is scarce, admit
+   one expensive external candidate at a time, leaving room for main and releases.
+   Reserve `priority:critical` for security fixes, release blockers and severe
+   regressions. All checks still apply.
+3. Inspect the original failing step. Use `ci-failed` for a failing check and
+   `ci-infrastructure` only for a confirmed service or runner failure. Retain
+   failure evidence and retry just the affected work on the current revision.
+4. Use `ready-to-merge` after review and all checks pass. Remove stale labels
+   when the revision changes and review the new diff. Check live protection,
+   approvals and results before merging or queueing.
+
+Use GitHub repository permissions to determine whose approval counts. Any
+reviewer with write access or higher except the author can satisfy the
+one-review requirement on `main`. Keep mandatory code owner review off and
+manage reviewer eligibility through repository access. Dismiss stale approvals
+when the diff changes. After changing protection, verify the live review
+settings, admin enforcement and every strict app binding.
+
+### Scheduling full verification
+
+The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
+workers in each full PR matrix. All original partitions, evidence validators,
+timeouts, fail-fast policy and coverage thresholds remain in force.
+
+| Observed repository work | Windows | ASan | Remaining macOS | Linux Chromium |
+| --- | ---: | ---: | ---: | ---: |
+| Only this PR head | 5 | 5 | 3 | 4 |
+| Other work or one other PR head | 3 | 3 | 2 | 2 |
+| Main or maintenance push, release, merge group, multiple other PR heads or unknown capacity | 2 | 2 | 1 | 2 |
+
+Each matrix-owning scope reads queued and in-progress runs once in parallel,
+with a shared five-second deadline and at most 100 results per state. Public
+fork PRs read the base repository's public inventory without credentials.
+Private forks, missing access, rate limits and partial results select the
+smallest limits. Monday starts in UTC are CI at 06:00, Sanitizers at
+07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
+00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
+repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
+These snapshots cannot reserve organization slots or preempt running work.
+Keep main, Nightly and Stable independent of PR concurrency groups. Compare
+runner minutes, queue time, time to first failure and completion by platform
+before changing widths. Count reruns and cancelled work separately.
+
+Use the same verified NUL-delimited Git inventory for macOS admission. Core
+crate changes require both the Host and the remaining workspace. A failed Git
+read blocks admission. Unknown filenames, empty deltas and forks retain both
+lanes. Verify changes with the [queue checks](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+and the scope, capacity and workflow regressions.
 
 ## Bound parallelism and preserve isolation
 
@@ -760,7 +882,7 @@ faster result does not prove that disk placement caused a prior failure. Preserv
 durability, ordering and deadlines while qualifying the new hosted environment.
 
 Full Chromium uses five Linux partitions, eight macOS and four Windows.
-Linux admits five concurrent single-worker jobs. The additional runner repeats
+Linux admits up to five concurrent single-worker jobs. The additional runner repeats
 installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
 isolated browser context, per-test trace and the complete core or extended
@@ -1061,11 +1183,18 @@ consumer. Linux uses Nextest `count` to alternate runnable cases within each
 binary. Seal the partition method with the schedule and use the same selector
 for both inventories and execution. Windows and macOS retain `hash`.
 
-Windows runs eight parallel shards with serial tests. Order the matrix by
+Keep the required Windows build check active when the upstream scope job
+fails or its runner is cancelled. Reject that result on Ubuntu before
+allocating any Windows runner. Report the upstream outcome even when the
+selection output is empty. Start the eight Windows checks only after the
+build check succeeds, including when it validates a reduced scope or a
+verified main receipt. A failed build still blocks the merge.
+
+Windows runs eight shards with serial tests. Order the matrix by
 descending mean case time summed per shard across comparable full runs.
 This is a scheduling hint. Runner start order is not guaranteed. Keep all
-eight eligible immediately and use the Node installation from scope validation.
-Only verified main receipts use four concurrent slots and rely on the
+eight eligible after the build and use the Node installation from scope validation.
+Verified main receipts use four concurrent slots and rely on the
 producer's explicit scope approval instead of repeating checkout eight times.
 Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.

@@ -9,8 +9,9 @@ on:
   push:
     branches: ["main", "dev"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "43 0 * * *" # Leave 160 minutes before the daily Nightly trigger.
   workflow_dispatch:
     inputs:
       extended:
@@ -34,6 +35,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      limits: ${{ steps.scope.outputs.limits }}
+      draft_prose: ${{ steps.scope.outputs.draft_prose }}
       full: ${{ steps.scope.outputs.full }}
       desktop_source: ${{ steps.desktop.outputs.source }}
       linux_source: ${{ steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source || '' }}
@@ -51,6 +54,8 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: auto
+          capacity: true
+          ui_limit: ${{ vars.UI_LINUX_MAX_PARALLEL }}
       - id: desktop
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.DESKTOP_UI_REUSE != 'off' && vars.MAIN_CI_REUSE != 'off'
         env:
@@ -82,11 +87,10 @@ jobs:
     with:
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
-    secrets: inherit
 
   unit-coverage:
     name: Frontend unit coverage
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && needs.scope.outputs.draft_prose == 'true')
     needs: [scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -136,7 +140,7 @@ jobs:
           path: frontend/coverage/
           if-no-files-found: warn
       - name: Publish frontend coverage
-        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           version: v11.3.2
@@ -145,23 +149,25 @@ jobs:
           name: frontend-ubuntu-latest-${{ github.run_attempt }}
           fail_ci_if_error: true
 
+  # Start PR browser workers only after real Health and unit feedback.
+  # Push, queue and manual jobs still use their own evidence rules.
   linux:
     name: ui-lane-a
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
-    needs: [scope]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' && (github.event_name != 'pull_request' || (needs.health.result == 'success' && needs.unit-coverage.result == 'success')) }}
+    needs: [scope, health, unit-coverage]
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["ubuntu-24.04"]'
       shards: ${{ vars.UI_LINUX_SHARDS != '' && vars.UI_LINUX_SHARDS || '[1,2,3,4,5]' }}
       shard_total: ${{ vars.UI_LINUX_SHARD_TOTAL != '' && fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 5 }}
-      max_parallel: ${{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 5 }}
+      max_parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').chromium || vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 5 }}
 
   coverage:
     # This existing name is required by branch protection. It now certifies
     # successful shards plus their complete current-source coverage upload.
-    name: Full Linux UI regression
+    name: Full Linux UI regression${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [linux, unit-coverage, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -289,9 +295,9 @@ jobs:
           fail_ci_if_error: true
 
   portable-evidence:
-    name: Chromium portable evidence
+    name: Chromium portable evidence${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [linux, scope]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -353,7 +359,7 @@ jobs:
   reports:
     name: Merged UI reports
     needs: [linux, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -409,8 +415,8 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.merged_report.outputs.artifact-digest }}
 
   packs:
-    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
-    needs: [scope]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') && (github.event_name != 'pull_request' || (needs.health.result == 'success' && needs.unit-coverage.result == 'success')) }}
+    needs: [scope, health, unit-coverage]
     name: Optional pack UI and asset check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -433,8 +439,8 @@ jobs:
         run: npm run check:build-syntax
 
   portable-shards:
-    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
-    needs: [scope]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') && (github.event_name != 'pull_request' || (needs.health.result == 'success' && needs.unit-coverage.result == 'success')) }}
+    needs: [scope, health, unit-coverage]
     name: WebKit portable partition (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -509,9 +515,9 @@ jobs:
           retention-days: 14
 
   portable:
-    name: WebKit portable evidence
+    name: WebKit portable evidence${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [portable-shards, scope]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -630,8 +636,8 @@ jobs:
           retention-days: 14
 
   firefox-extended:
-    if: ${{ needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
-    needs: [scope]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main') && (github.event_name != 'pull_request' || (needs.health.result == 'success' && needs.unit-coverage.result == 'success')) }}
+    needs: [scope, health, unit-coverage]
     name: Firefox portable UI
     runs-on: ubuntu-24.04
     # Budget includes browser installation, two Firefox workers, and evidence upload.
@@ -687,9 +693,9 @@ jobs:
           retention-days: 14
 
   ui-gate:
-    name: Playwright UI E2E
+    name: Playwright UI E2E${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
-    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

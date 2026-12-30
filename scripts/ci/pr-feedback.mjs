@@ -5,6 +5,9 @@ const failures = new Set(["failure", "timed_out", "startup_failure", "action_req
 const finished = new Set(["success", "skipped", "neutral"]);
 
 export function stepArea(step) {
+  // These are the actual Linux and Windows workspace execution steps.
+  if (step === "Execute the exact archive cohort" ||
+      step === "Run validated serial shard and export partial coverage") return "tests";
   if (/clippy|eslint|lint|format|prettier|typecheck/i.test(step)) return "static";
   if (/coverage/i.test(step)) return "coverage";
   if (/playwright|browser|e2e|native scenario/i.test(step)) return "scenario";

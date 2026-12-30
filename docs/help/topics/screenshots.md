@@ -55,4 +55,4 @@ The entry is disabled when capture is unavailable. This feature does not provide
 
 ## Further reference
 
-[Platform permissions](https://github.com/OctopusGarage/mesh-talk/blob/main/specifications/platform_permissions.md)
+[Platform permissions](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/platform-permissions.md)

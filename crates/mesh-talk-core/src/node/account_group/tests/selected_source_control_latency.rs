@@ -598,23 +598,57 @@ async fn account_fixture_health_snapshot_precedes_real_peer_shutdown() {
             })
         }
     }));
-    let mut servers = tokio::task::JoinSet::new();
-    let source_server = servers.spawn(source.clone().run_accept_loop(listeners.remove(0)));
-    servers.spawn(reference.clone().run_accept_loop(listeners.remove(0)));
-    super::cold_account_setup(async {
-        held.await.unwrap();
-        while !reference
-            .device_sync_status()
-            .iter()
-            .any(|status| status.device_id == source.user_id())
-        {
-            tokio::task::yield_now().await;
+    // Linked devices have a status row even before a client has read SessionReady.
+    // Bind the interrupted page to the actual child that acknowledged this Draft.
+    let (ready, mut acknowledged) = mpsc::channel(1);
+    let (failed, mut interrupted) = mpsc::channel(1);
+    *reference.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let exact_source = source.identity.public();
+        move |peer, event| {
+            if peer != exact_source {
+                return;
+            }
+            let has = |field| event.split_ascii_whitespace().any(|part| part == field);
+            if event.starts_with("negotiation_end ")
+                && has("domain=Some(Draft)")
+                && has("outcome=ok")
+            {
+                let _ = ready.try_send(tokio::task::id());
+            } else if event.starts_with("page_end ")
+                && has("scope=Optional")
+                && has("domain=Draft")
+                && has("completed=false")
+                && has("outcome=invalid_or_interrupted")
+            {
+                let _ = failed.try_send(tokio::task::id());
+            }
         }
+    }));
+    // Only the reference pulls. Reverse startup exchanges compete for the same
+    // admission slots and can give the peer an error before the intended close.
+    let mut servers = tokio::task::JoinSet::new();
+    let source_server = servers.spawn(
+        source
+            .clone()
+            .run_inbound_connections_for_test(listeners.remove(0)),
+    );
+    servers.spawn(
+        reference
+            .clone()
+            .run_inbound_connections_for_test(listeners.remove(0)),
+    );
+    servers.spawn(reference.clone().run_account_history_loop_with_tick(None));
+    let reader = super::cold_account_setup(async {
+        held.await.ok()?;
+        acknowledged.recv().await
     })
     .await
-    .expect("a real acknowledged read must precede the observation");
+    .ok()
+    .flatten();
     let mut teardown_error = None;
     let snapshot = super::capture_account_sync_before_cleanup(&reference, async {
+        // A page failure can precede publication of its aggregate status.
+        let reading_at_shutdown = reader.is_some() && interrupted.is_empty();
         source.runtime_work.close();
         source_server.abort();
         match servers.join_next_with_id().await.unwrap() {
@@ -624,25 +658,30 @@ async fn account_fixture_health_snapshot_precedes_real_peer_shutdown() {
                 assert!(stopped.is_cancelled());
             }
         }
-        teardown_error = Some(
-            super::cold_account_setup(async {
-                loop {
-                    if let Some(status) =
-                        reference.device_sync_status().into_iter().find(|status| {
-                            status.device_id == source.user_id() && status.document_error.is_some()
-                        })
-                    {
-                        break status;
+        if reading_at_shutdown {
+            teardown_error = Some(
+                super::cold_account_setup(async {
+                    let failed_reader = interrupted.recv().await;
+                    loop {
+                        if let Some(status) =
+                            reference.device_sync_status().into_iter().find(|status| {
+                                status.device_id == source.user_id()
+                                    && status.document_error.is_some()
+                            })
+                        {
+                            break (failed_reader, status);
+                        }
+                        tokio::task::yield_now().await;
                     }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await,
-        );
+                })
+                .await,
+            );
+        }
         reference.runtime_work.close();
         servers.shutdown().await;
         release.close();
         *source.account_session_test_hook.lock().unwrap() = None;
+        *reference.account_client_test_hook.lock().unwrap() = None;
         for node in [&source, &reference] {
             tokio::time::timeout(Duration::from_secs(5), node.runtime_work.drain())
                 .await
@@ -650,9 +689,13 @@ async fn account_fixture_health_snapshot_precedes_real_peer_shutdown() {
         }
     })
     .await;
-    let after = teardown_error
-        .unwrap()
+    let (failed_reader, after) = teardown_error
+        .expect("the acknowledged Draft read must still be live when shutdown starts")
         .expect("closing the real peer must publish a document failure");
+    assert_eq!(
+        failed_reader, reader,
+        "shutdown must interrupt the acknowledged Draft read"
+    );
     assert!(
         after.document_error.as_deref() == Some("account document exchange interrupted"),
         "closing the real peer must interrupt its document exchange"

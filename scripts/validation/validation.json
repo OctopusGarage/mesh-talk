@@ -186,22 +186,22 @@
     {
       "id": "post-office-service-installers",
       "paths": [
-        "scripts/install-post-office-macos.sh",
-        "scripts/install-post-office-turn.py",
-        "scripts/install-post-office-windows.ps1",
+        "services/native-post-office/install-post-office-macos.sh",
+        "services/native-post-office/install-post-office-turn.py",
+        "services/native-post-office/install-post-office-windows.ps1",
         "scripts/diagnostics/post-office-installer.test.mjs",
-        "docs/network/post-office-macos-service.md",
-        "docs/network/post-office-windows-service.md",
-        "scripts/e2e-four-machine-tailnet.py",
-        "scripts/e2e-post-office-lan.py",
-        "docker/post-office/Dockerfile",
-        "scripts/e2e-network-handoff.py",
+        "docs/operations/post-office-macos-service.md",
+        "docs/operations/post-office-windows-service.md",
+        "scripts/e2e/four-machine-tailnet.py",
+        "scripts/e2e/post-office-lan.py",
+        "services/native-post-office/container/",
+        "scripts/e2e/network-handoff.py",
         "scripts/README.md"
       ],
       "node": ["scripts/diagnostics/post-office-installer.test.mjs"],
       "escalation": [
         "Run the four-machine tailnet test with temporary mutual pins and with installed relays. Require all 12 directed DMs, group delivery from each site and consented file hashes in both modes.",
-        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/network/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
+        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/operations/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
       ]
     },
     {
@@ -290,7 +290,7 @@
           },
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
+            "reference": "docs/features/customization-packs.md#built-in-defaults-on-macos"
           },
           {
             "name": "Stable and Nightly share a download-first layout, retain exact-version changes and separate optional operator instructions. Check the current curated entry for ordered categories and replay historical notes without rewriting them.",
@@ -362,6 +362,7 @@
     {
       "id": "validation-tooling",
       "paths": [
+        ".claude/commands/dev.md",
         ".claude/agents/e2e-runner.md",
         "scripts/validation/affected.mjs",
         "scripts/validation/changed.mjs",
@@ -377,7 +378,7 @@
         "scripts/validation/browser.mjs",
         "Makefile",
         "AGENTS.md",
-        "CONTRIBUTING.md",
+        ".github/CONTRIBUTING.md",
         "scripts/diagnostics/affected-plan.test.mjs",
         "scripts/diagnostics/changed-validation.test.mjs",
         "scripts/diagnostics/test-fixtures/tool-versions.mjs",
@@ -422,7 +423,8 @@
         ".github/pull_request_template.md",
         ".github/ISSUE_TEMPLATE/feature_request.yml",
         "docs/evals/validation-velocity-ai-eval-suite.json",
-        "scripts/patch-coverage.mjs",
+        ".github/codecov.yml",
+        "scripts/validation/patch-coverage.mjs",
         "scripts/diagnostics/patch-coverage.test.mjs"
       ],
       "node": [
@@ -464,7 +466,7 @@
           },
           {
             "name": "Documented source setup fetches locked dependencies without compiling ungenerated frontend resources; desktop development and packaging use the installed local Tauri CLI without relying on an ambient Cargo subcommand.",
-            "reference": "specifications/deployment_guide.md#gui-version-deployment"
+            "reference": "docs/operations/deployment-guide.md#gui-version-deployment"
           },
           {
             "name": "Preserve command status only after verified owned-scope retirement; persist lease retirement requirements before detached admission, and never recover unknown ownership from PID death alone. Cancellation and unverifiable cleanup cannot admit later work or create successful reusable evidence.",
@@ -489,6 +491,7 @@
         ]
       },
       "escalation": [
+        "Keep same-source case-time comparisons advisory. Check expected and actual inventory, failures, ordinary Git modes, selection blockers and mixed or unverified inputs. Never reduce execution from these projections.",
         "Windows execution changes require real windows-process-owner.test.mjs execution on Windows: portable receipt-rejection controls alone do not establish native job membership or retirement. Preserve creation-time job ownership, argument/environment/byte-stream fidelity, cancellation and output/log failure cleanup, helper-death quarantine, unrelated-process isolation and declared-input cache invalidation. Qualify actual cold/cached Cargo test completion, original nonzero status and descendant retirement before subsequent real command admission. Hosted Windows Health remains required before merge. Functional CLI report fixtures await natural closure through the canonical process owner and verify descendant retirement before deleting temporary repositories. Verified forced retirement is an ownership diagnostic; preserve the actual command status and execution error separately. Their sixty-second watchdog prevents deadlock; startup latency is not report acceptance. Preserve passing/failing, empty/blocked, reused, invalidated and rejected-destination assertions, and leave explicit cancellation/deadline controls unchanged.",
         "Cheap-only preparation must reuse the static catalog, execute no tests/builds/heavy work, reject ownership blockers and source drift, and keep pending runtime requirements explicit. Verification-only stage reuse must never execute on a miss or wait for/reap a busy lease; no-work readers must not imply admitted Windows child work. Preserve log/artifact/input/environment verification and cancellation/dead-reader recovery controls. Frontend patch prechecks read the authoritative Codecov target, reject omitted changed files and partial branch false positives, and verify current stage evidence before reading LCOV. Raw reports do not establish freshness or Rust/browser-union acceptance. Changes to shared validation/PR infrastructure require its affected workflow diagnostics; this development plan does not replace preflight, health or protected CI. Supervisor Rust thread-policy changes also require full workspace consumers and the real Cargo thread-policy fixture; preserve explicit Windows/sanitizer caller limits."
       ]
@@ -496,6 +499,7 @@
     {
       "id": "repository-hygiene",
       "paths": [
+        ".github/CODE_OF_CONDUCT.md",
         ".gitattributes",
         ".gitignore",
         "hooks/pre-commit",
@@ -513,7 +517,7 @@
     {
       "id": "pr-preparation",
       "paths": [
-        "specifications/git_standards.md",
+        "docs/development/git-workflow.md",
         "scripts/prepare-pr.sh",
         "scripts/create-pr.sh",
         "scripts/pr-preflight.sh",
@@ -541,7 +545,7 @@
         "scripts/diagnostics/standards-wiring.test.mjs"
       ],
       "escalation": [
-        "Windows native CI may tune mesh-talk and mesh-talk-core only in the separate evaluation example build. Keep the production release app and CLI separate from dev features, verify every executable and reject stale proof after a failed driver build.",
+        "Windows native CI may tune mesh-talk and mesh-talk-core only in the separate evaluation example build. Check the actual Cargo feature records, keep the production release app and CLI separate from dev features, verify every executable and reject stale proof after a failed driver build. Compare compiled and reused artifact counts and native scenario durations on equivalent runners.",
         "Fast PR creation forwards explicit --owner/--reason only to the existing affected-plan checker, retaining default ownership blockers and separate platform selectors. Validate literal argument boundaries, malformed selections and checker failure before publication. Fast PR creation checks source integrity; use --full-preflight for comprehensive local preparation. Required CI must pass before merge; focused diagnostics alone do not certify native or platform execution."
       ]
     },
@@ -569,12 +573,24 @@
     {
       "id": "ci-verification",
       "capability": {
-        "summary": "Identify the current PR attempt and triage observed failures without changing checks.",
+        "summary": "Stage PR verification, bound matrix concurrency and identify the current attempt without weakening protected checks.",
         "guide": "docs/ci-maintenance.md",
         "invariants": [
           {
+            "name": "Defer draft matrices without producing protected results. Change concurrency without changing the inventory, coverage or runner trust.",
+            "reference": "docs/ci-maintenance.md#pull-request-admission-and-capacity"
+          },
+          {
+            "name": "Match protected apps and merge group suites to the actual queue head before rollout.",
+            "reference": "docs/testing-feedback-loop.md#merge-queues-and-required-merge-checks"
+          },
+          {
             "name": "Require a complete exact native fixture result before inferring delivery and exclude raw output from replay reports.",
             "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
+          },
+          {
+            "name": "Count executed jobs across retries once. Keep current verdicts separate from copied jobs and unallocated waits.",
+            "reference": "docs/testing-feedback-loop.md#measure-feedback-before-tuning-capacity"
           },
           {
             "name": "Discard stale heads and refresh changed attempts. Keep step classifications advisory.",
@@ -583,6 +599,7 @@
         ]
       },
       "paths": [
+        ".github/renovate.json",
         "_typos.toml",
         "scripts/ai-eval-smoke.sh",
         "scripts/check-health.sh",
@@ -609,6 +626,7 @@
         ".github/workflows/linux-workspace-consumer.yml",
         "scripts/ci/linux-workspace.sh",
         ".github/workflows/check-health.yml",
+        ".github/workflows/scorecard.yml",
         ".github/workflows/e2e-ui.yml",
         ".github/workflows/hidden-contacts-native.yml",
         ".github/workflows/linux-renderer-diagnostics.yml",
@@ -640,7 +658,8 @@
         "scripts/ci/codeql-results.mjs",
         "scripts/diagnostics/codeql-results.test.mjs",
         ".github/workflows/gitleaks.yml",
-        "scripts/ci-gitleaks.sh",
+        "scripts/ci/gitleaks.sh",
+        "scripts/ci/shellcheck.sh",
         "scripts/diagnostics/ci-gitleaks.test.mjs",
         ".github/workflows/dependency-review.yml",
         "scripts/ci/collect-ui-coverage.mjs",
@@ -658,6 +677,7 @@
         ".github/workflows/ai-eval.yml",
         "scripts/ci/required-checks.mjs",
         "scripts/ci/migrate-required-checks.mjs",
+        "scripts/ci/verify-merge-group.mjs",
         "scripts/diagnostics/required-checks.test.mjs",
         "scripts/evals/backend-runner.mjs",
         "scripts/validation/native-scenario.mjs",
@@ -668,9 +688,11 @@
         "scripts/ci/pr-first-failure.mjs",
         ".github/workflows/main-first-failure.yml",
         "scripts/ci/main-first-failure.mjs",
+        "scripts/ci/runner-recovery.mjs",
         "scripts/diagnostics/pr-first-failure.test.mjs",
         "scripts/diagnostics/main-first-failure.test.mjs",
         "scripts/ci/timing-report.mjs",
+        "scripts/ci/timing-window.mjs",
         "scripts/ci/pr-feedback.mjs",
         "scripts/diagnostics/ci-timing-report.test.mjs",
         "scripts/ci/backend-coverage.test.mjs",
@@ -701,6 +723,8 @@
         ".github/actions/ci-scope/",
         ".github/workflows/ci-scope.yml",
         "scripts/ci/docs-scope.mjs",
+        "scripts/ci/pr-capacity.mjs",
+        "scripts/ci/pr-capacity.test.mjs",
         "scripts/release/version.mjs",
         ".github/workflows/dependency-acceptance.yml",
         ".github/dependabot.yml",
@@ -737,6 +761,7 @@
         "scripts/diagnostics/pr-first-failure.test.mjs",
         "scripts/diagnostics/main-first-failure.test.mjs",
         "scripts/diagnostics/ci-timing-report.test.mjs",
+        "scripts/diagnostics/validation-latency.test.mjs",
         "scripts/ci/backend-coverage.test.mjs",
         "scripts/ci/native-host-coverage.test.mjs",
         "scripts/ci/notification-native.test.mjs",
@@ -748,14 +773,18 @@
         "scripts/diagnostics/playwright-artifacts.test.mjs",
         "scripts/ci/rust-profile.test.mjs",
         "scripts/diagnostics/ci-inventory.test.mjs",
-        "scripts/diagnostics/ci-docs-scope.test.mjs"
+        "scripts/diagnostics/ci-docs-scope.test.mjs",
+        "scripts/ci/pr-capacity.test.mjs"
       ],
       "consumers": ["release-publication"],
       "escalation": [
+        "Keep capacity windows read-only and bounded. Validate same-source attempts, app bindings, dispatch, copied jobs, unknowns and half-open peaks. Rehearse supersession and current main, policy and group identity changes offline. A real queue still requires hosted proof and administrator authorization.",
+        "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Verify Linux crash diagnostics have both pinned Cargo tools on fresh and reused runs. Main frontend coverage requires a verified unit and browser pair or fresh execution of both producers. Validate both uploads and candidate checks independently.",
         "Require full candidate and first-pass job proof for every reused Rust platform, including shared frontend build, syntax and upload, separate Linux static checks, and exact execution intervals across retries. Verify the real dispatch run file independently of the GitHub event payload.",
         "Both Ubuntu native sessions require independent execution with the same source and digest verified build. Windows builds independently.",
+        "Missing or unsuccessful upstream scope must fail the required Windows build on Ubuntu before any native allocation. All eight shard checks require that build to succeed. Validate full, reduced and verified main execution, including cancellation with empty selector output.",
         "Idle resource changes require the resource_benchmark.py unit suite and the Linux quiet and pressure controls. The Linux collector requires a fresh-node sample and report even when it accepts tested PR workspace results. Verify single-metric failures, comparable baseline deltas, and absent or incompatible baseline handling. For desktop acceptance check native CLI-to-DOM latency and visible Linux host counters. Weekly/manual Backend E2E requires a full retained-relay idle hour followed by actual recipient recovery. See docs/performance-requirements.md.",
         "CodeQL upload success is not zero-unresolved-finding acceptance. Every matrix analysis must validate actual local SARIF, reject unknown or changed findings and absent/malformed/failed analyses, and match existing reviewed false positives only by exact rule, path, primary-line fingerprint, normalized flow evidence and checked-out source spans. Preserve review provenance, all languages, full PR/main analysis, uploads, query configuration and required check names. Qualify actual full SARIF, changed-flow and unknown-finding controls plus actual hosted analysis. Run typos, actionlint and affected tests. See docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding.",
         "Linux Nextest reserves four slots for each of the hidden-contact delivery, retired file copy, concurrent public chunk, reference invitation decline, reference-only legacy leave, legacy and modern reference owner controls, inventory publication during a held peer sync, and held inventory wake fixtures. The legacy reference owner control and held inventory wake also reserve all four slots on macOS. Only macOS reserves all four slots for the failed private send copy and external custody during held History. Keep each fixture's internal concurrency, real encrypted delivery and storage retirement under the existing deadlines with no Nextest retries.",
@@ -767,7 +796,8 @@
         "Linux, Windows and macOS workspace archives bind the test-only mesh-talk-core opt-level override to both Nextest build passes and reject producer/consumer argument drift. Verify the full partition union and actual instrumented Linux and Windows LCOV before accepting a compiler profile change. The Linux workspace archive protocol requires scripts/ci/linux-workspace-cli.test.mjs with pinned Nextest/llvm-cov and matching LLVM tools. Keep this native-environment fixture outside universal local Node selections: a local Darwin API-only fixture uses a distinct nonnative schema rejected by production CLI and cannot qualify Ubuntu runtime/Host linkage or ELF stack file:line. Native Linux execution must validate actual Ubuntu/runtime package compatibility before product reuse. Preserve the original target/llvm-cov-target and embedded CLI paths, independently derived instrumentation environments, complete default targets and ignored metadata, trusted hashes and disjoint exhaustive four-worker partitions. Seal Linux count partitioning in the schedule and use it for both discovery and execution. Windows and macOS retain hash partitioning. Extract through an owned same-filesystem stage outside artifact roots; rejection after real extraction and partial-write interruption must preserve unrelated native outputs and leave binary-free diagnostics. Record incidental image rollout metadata separately from authoritative compatibility. Protocol qualification does not activate a workflow or replace full hosted product acceptance.",
         "Archived ignored execution stays in scripts/evals/backend-runner.mjs through the existing command/process and real libtest-output validators. Preserve all BACKEND_SUITES, the complete sealed Bridge ignored subset and exact LARGE_FOLDER_SCENARIO, original Cargo cwd/runtime/loader environment and compile-time CLI paths. Keep the original four-suite schema1 report; separate ignored receipts bind complete selections, trusted source/run/attempt/compiler/runtime/archive/manifest identity, executable hashes, successful exits, verified cleanup, genuine coverage and independently redacted stdout/stderr hashes. Cancellation must cover preparation/extraction and stop later admission. Actual scripts/ci/backend-coverage.test.mjs controls include removed producer outputs, real dynamic loader failure, default and ignored selection, partial extraction cancellation, no binary artifacts and password canaries on both channels. The added Linux-specific case runs on GitHub Linux and local Darwin mechanics only; unsupported local Linux, Windows and hosted Darwin skip that case while retaining the file's existing native checks. Declared GitHub Linux with missing environment must fail, not skip. Local mechanics do not replace hosted Linux/full-product evidence or prove all descendant retirement.",
         "Validate portable lane reuse against first-pass producer steps and retained reports, including unrelated retries, expired reports and missing steps. Test bounded UI receipt waiting and macOS eligibility for isolated CI edits.",
-        "Measure main first-attempt outcomes separately from final conclusions. On main only an identified runner allocation failure with no execution evidence can qualify for one manually dispatched infrastructure retry. On same-repository PRs allow one targeted retry after confirmed runner allocation failure or isolated hosted disconnect during Windows shard execution or Linux native or ASan archive compilation. Require successful Windows peers or skipped archive consumers with only the upstream collector guard failing. Linux also requires successful scope, frontend and static checks. An unallocated macOS native Host requires successful scope, archive and all shards with only the upstream collector guard failing. Recheck first attempt, source and open PR before writing. Test assertions and ambiguous failures retain their original evidence and require investigation.",
+        "Inspect forks from trusted default-branch code with read-only permissions and no actionable output. Require a matching same-repository head, complete same-SHA check inventory and a live first-attempt peer workflow recheck before a targeted PR retry. Never authorize recovery from log text or across independent failures.",
+        "Measure main first-attempt outcomes separately from final conclusions. On main only an identified runner allocation failure with no execution evidence can qualify for one manually dispatched infrastructure retry. On same-repository PRs allow one targeted retry after confirmed runner allocation failure or isolated hosted disconnect during Windows shard execution or Linux native or ASan archive compilation. Require successful Windows peers or skipped archive consumers with only the upstream collector guard failing. Linux also requires successful scope, frontend and static checks. An unallocated macOS native Host requires successful scope, archive and all shards with only the upstream collector guard failing. For both the manual main dispatch and same-repository PR recovery, an unallocated macOS archive requires GitHub's allocation error on .github, successful scope and native Host, one skipped unexpanded matrix without a runner or steps and only the upstream collector guard failing. Retry the archive and every dependent partition together. Recheck the first attempt before writing and verify the open PR head for PR recovery. Test assertions and ambiguous failures retain their original evidence and require investigation.",
         "Linux static quality owns current idle measurements even on verified main. Windows retains eight real shards and limits verified main receipts to four concurrent jobs with producer approval. Hosted Linux keeps the checks job ID and workspace-checks-checks cache cohort as its sole main-only native/instrumented writer. Preserve all native Clippy/build/frontend syntax/doctests and actual coverage/crash fixtures; Linux default and ignored archive fixtures must qualify before producing the product archive. Two four-worker default consumers and one serial ignored consumer use the same complete instrumented archive at target/llvm-cov-target, exact producer Rust with matching LLVM, pinned prebuilt tools and actual Tauri runtime packages. Both producer and consumer dependency installers explicitly request every package sealed by the Linux runtime identity, including libc6. Producer, consumer and portable-health APT setup retains strict metadata errors and signed sources while allowing three retries per failed package download; exhausted retries fail setup under the existing job deadline. No consumer Rust cache, frontend build or Cargo compilation. Independently derive coverage environment through scripts/ci/linux-workspace.sh with successful assignment before eval. Runtime ABI/package/compiler/profile equality is authoritative; image rollout metadata remains observation. Every Linux execution runner retains native crash setup/selftest and unconditional verified restoration with unique optional diagnostic transport. The strict checks (ubuntu-latest) aggregate independently verifies docs scope and requires producer, default matrix and ignored success before collecting the successful execution of each role. Bind archive downloads to the producer upload IDs and distinguish the sealed producer attempt from the execution attempt of each required receipt, including on a partial rerun. Reuse the shared default collector and backend-owned ignored validator, trusted job-output hashes, source/run/attempt, exact disjoint default union and four-key backend report. Validate all three genuine LCOV cohorts before the required Linux Codecov upload. Upload ignored evidence once under the historical backend-core-ubuntu-24.04-attempt compatibility artifact; its name does not define ABI. Metadata/receipts retain fourteen days; binary archive one day without recompression. Native Linux ELF stack file:line and strip-debug negative controls distinguish actual stack evidence from panic headers. Actual same-source hosted Host, default, ignored and full-DAG timing remain mandatory; local Darwin mechanics do not certify runtime linkage or a thirty-minute result.",
         "The macos-remaining profile binds its Core-only test codegen override to discovery, archive and receipt identity. The profile in scripts/ci/windows-coverage.mjs requires native Darwin qualification through node --test scripts/ci/macos-remaining-cli.test.mjs with pinned Nextest and Apple dsymutil. Keep this platform-exclusive fixture out of universal local Node selections. Verify exactly Host-excluded complete enabled default targets, disjoint four-worker offline consumers across every owned partition at the identical absolute checkout/target, trusted producer hashes, exact source/compiler/config/profile/attempt identity, and strict pure collection of all four actual execution receipts with explicit successful native/producer/matrix job results. Consumer evidence must omit binaries and fake LCOV. Partial macOS consumer reruns bind the original immutable producer artifacts and each shard receipt to its latest successful job attempt in this run. Require two independent symbol workers, ordered output, and no new admission after a failure while the other worker drains. Preserve selected executable dSYM bundles through official Nextest extras and require stack frame file:line after producer outputs are removed, with a missing-bundle negative control that distinguishes the panic header. Hosted product compilation and complete same-source DAG cost remain required before claiming the migration accepted. The Windows archive CLI fixture requires pinned cargo-nextest0.9.150/cargo-llvm-cov0.9.1 and LLVM tools matching rustc. It creates only an isolated local Git fixture and runs all eight exact partitions from the archive with empty consumers; no real product full suite is replaced by this contract test.",
         "Reusable browser shards retain five Linux, eight macOS and four Windows runners with the same execution/artifact steps. Linux admits five concurrent shards; macOS waits for Health and successful WebKit execution partitions while the required WebKit evidence collector runs independently, Windows waits for Health independently, and each inherits the reusable four-slot per-OS admission budget. The canonical process owner computes its remaining absolute budget after setup, reserving cleanup and upload time inside the existing job timeout. Require actual successful full-shard execution plus interrupted real Playwright proof of nonzero status, joined descendants and preserved active-case/log evidence. Timeout or uncertain cleanup never qualifies acceptance; verified owned-scope termination is recorded separately from the actual command status, including normal Windows empty-job closure; diagnostic partial progress does not replace the existing strict collectors. Actual-tool fixtures own private output directories and use observable startup rather than short cold-start deadlines. Dependencies are readiness gates rather than timed delays; all per-OS inventories and same-attempt artifacts remain required. Linux coverage may depend on Linux plus Health only, but portable collection and final UI acceptance must reject every missing/failed/cancelled/skipped Linux, macOS or Windows result.",
@@ -783,7 +813,10 @@
     {
       "id": "public-help",
       "paths": [
-        "PROJECT.md",
+        "docs/operations/",
+        "docs/features/customization-packs.md",
+        "specifications/platform_permissions.md",
+        "specifications/troubleshooting_guide.md",
         "docs/evals/prompts/blog-review.md",
         "tools/help/",
         "docs/help/",
@@ -829,7 +862,7 @@
         "docs/evals/product-regression-suite.json",
         "scripts/validation/pwa-mobile.mjs",
         "scripts/validation/pwa-shell.mjs",
-        "scripts/e2e-pwa-enrollment.mjs",
+        "scripts/e2e/pwa-enrollment.mjs",
         "scripts/validation/pwa-office-fixture.mjs",
         "scripts/validation/pwa-native-office-fixture.mjs",
         "docs/evals/person-presence-ai-eval-suite.json",

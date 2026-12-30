@@ -241,7 +241,7 @@ test("macOS post-office runbook eval covers credentials and delivery", () => {
     readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"),
   );
   const service = suite.cases.find((entry) => entry.id === "MT-AI-007");
-  assert.equal(service?.subject_file, "docs/network/post-office-macos-service.md");
+  assert.equal(service?.subject_file, "docs/operations/post-office-macos-service.md");
   assert.ok(service.rubric.some((item) => item.includes("password")));
   assert.ok(service.rubric.some((item) => item.includes("sender")));
   assert.ok(service.rubric.some((item) => item.includes("encrypted file bytes")));
@@ -252,7 +252,7 @@ test("Windows post-office runbook eval covers task recovery and delivery", () =>
     readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"),
   );
   const service = suite.cases.find((entry) => entry.id === "MT-AI-008");
-  assert.equal(service?.subject_file, "docs/network/post-office-windows-service.md");
+  assert.equal(service?.subject_file, "docs/operations/post-office-windows-service.md");
   assert.ok(service.rubric.some((item) => item.includes("password")));
   assert.ok(service.rubric.some((item) => item.includes("stale lock")));
   assert.ok(service.rubric.some((item) => item.includes("encrypted file bytes")));
@@ -314,9 +314,9 @@ test("source rubric cases include the owners of delegated guarantees", () => {
     ["validation-velocity", "MT-VALIDATION-001", ["scripts/validation/frontend-graph.mjs"]],
   ];
   contracts.push(
-    ["base", "MT-AI-007", ["scripts/install-post-office-macos.sh", "scripts/e2e-post-office-lan.py", "scripts/e2e-four-machine-tailnet.py", "scripts/e2e-federation-recovery.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs", "crates/mesh-talk-core/src/node/files.rs", "crates/mesh-talk-core/examples/network-acceptance.rs"]],
-    ["base", "MT-AI-008", ["scripts/install-post-office-windows.ps1", "crates/mesh-talk-core/src/bin/mesh-talk-node.rs", "scripts/e2e-post-office-lan.py", "scripts/e2e-four-machine-tailnet.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs"]],
-    ["base", "MT-AI-010", ["crates/mesh-talk-protocol/src/discovery/announce.rs", "crates/mesh-talk-protocol/src/mailbox/mod.rs", "docs/network-design-reference.md", "docs/network/post-office-federation.md", "scripts/e2e-four-machine-tailnet.py", "scripts/e2e-federation-recovery.py", "crates/mesh-talk-core/src/node/postbox.rs", "crates/mesh-talk-core/src/node/bridge_directory.rs", "crates/mesh-talk-core/src/postoffice/mod.rs", "crates/mesh-talk-core/src/postoffice/network.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs"]],
+    ["base", "MT-AI-007", ["services/native-post-office/install-post-office-macos.sh", "scripts/e2e/post-office-lan.py", "scripts/e2e/four-machine-tailnet.py", "scripts/e2e/federation-recovery.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs", "crates/mesh-talk-core/src/node/files.rs", "crates/mesh-talk-core/examples/network-acceptance.rs"]],
+    ["base", "MT-AI-008", ["services/native-post-office/install-post-office-windows.ps1", "crates/mesh-talk-core/src/bin/mesh-talk-node.rs", "scripts/e2e/post-office-lan.py", "scripts/e2e/four-machine-tailnet.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs"]],
+    ["base", "MT-AI-010", ["crates/mesh-talk-protocol/src/discovery/announce.rs", "crates/mesh-talk-protocol/src/mailbox/mod.rs", "docs/network-design-reference.md", "docs/network/post-office-federation.md", "scripts/e2e/four-machine-tailnet.py", "scripts/e2e/federation-recovery.py", "crates/mesh-talk-core/src/node/postbox.rs", "crates/mesh-talk-core/src/node/bridge_directory.rs", "crates/mesh-talk-core/src/postoffice/mod.rs", "crates/mesh-talk-core/src/postoffice/network.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs"]],
     ["group-reception", "MT-GROUP-UX-004", ["frontend/src/store/chat.ts", "frontend/src/store/reception.ts", "frontend/src/store/conversationHistory.ts", "frontend/src/store/conversationState.ts"]],
     ["group-reception", "MT-GROUP-UX-005", ["frontend/src/locales/en.json", "frontend/src/features/chat/ReceiveProgress.tsx", "frontend/src/features/chat/TransferBar.tsx", "frontend/src/store/conversationHistory.ts", "frontend/src/store/ownership.ts", "src-tauri/src/chat_commands/files.rs", "crates/mesh-talk-core/src/node/files.rs"]],
     ["group-reception", "MT-GROUP-UX-006", ["crates/mesh-talk-core/src/storage/record_log.rs", "crates/mesh-talk-core/src/node/expiry_policy.rs", "crates/mesh-talk-core/src/expiry.rs"]],
@@ -334,7 +334,7 @@ test("source rubric cases include the owners of delegated guarantees", () => {
     ["linked-device-sync", "MT-SYNC-AI-008", ["crates/mesh-talk-core/src/node/received_log.rs", "crates/mesh-talk-core/src/storage/record_log.rs"]],
     ["linked-device-sync", "MT-SYNC-AI-009", ["crates/mesh-talk-core/src/storage/record_log.rs", "crates/mesh-talk-core/src/storage/encryption.rs"]],
     ["linked-device-sync", "MT-SYNC-AI-010", ["crates/mesh-talk-core/src/node/media_store.rs", "crates/mesh-talk-core/src/storage/encryption.rs"]],
-    ["linked-device-sync", "MT-SYNC-AI-011", ["frontend/src/lib/linkedPreferencePublisher.ts", "frontend/src/features/chat/LinkDeviceDialog.tsx", "frontend/src/features/chat/ChatApp.tsx"]],
+    ["linked-device-sync", "MT-SYNC-AI-011", ["frontend/src/lib/linkedDevices/preferencePublisher.ts", "frontend/src/features/chat/LinkDeviceDialog.tsx", "frontend/src/features/chat/ChatApp.tsx"]],
     ["linked-device-sync", "MT-SYNC-AI-012", ["crates/mesh-talk-core/src/node/delivery_runtime.rs", "crates/mesh-talk-core/src/node/peer_directory.rs", "crates/mesh-talk-core/src/storage/record_log.rs"]],
     ["person-presence", "MT-PRESENCE-003", ["frontend/src/store/ownership.ts", "frontend/src/store/auth.ts", "frontend/src/features/chat/ChatApp.tsx"]],
     ["person-presence", "MT-PRESENCE-004", ["crates/mesh-talk-core/src/node/bridge_client.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs", "crates/mesh-talk-core/src/node/postbox.rs"]],

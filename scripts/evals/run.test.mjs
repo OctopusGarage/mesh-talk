@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import {
+  fixtureFrame,
   initialCases,
   registryDigest,
   runtimeRegistry,
@@ -20,6 +21,13 @@ import { runProduct } from "./run.mjs";
 const registry = runtimeRegistry();
 const source = { commit: "a".repeat(40), dirty: false };
 const base = { commit: "b".repeat(40), dirty: false };
+
+test("PWA diagnostics accept only known fixture locations with line and column", () => {
+  assert.match("scripts/e2e/pwa-enrollment.mjs:12:8", fixtureFrame);
+  assert.match("scripts/validation/pwa-capture.mjs:5:2", fixtureFrame);
+  assert.doesNotMatch("scripts/e2e/other.mjs:12:8", fixtureFrame);
+  assert.doesNotMatch("/private/scripts/e2e/pwa-enrollment.mjs:12:8", fixtureFrame);
+});
 
 function report(engine, stamp) {
   const profile = {
@@ -67,7 +75,7 @@ function fixture(t, mutate = () => ({})) {
     },
     run: async (program, args, { env }) => {
       assert.equal(program, process.execPath);
-      assert.deepEqual(args, ["scripts/e2e-pwa-enrollment.mjs"]);
+      assert.deepEqual(args, ["scripts/e2e/pwa-enrollment.mjs"]);
       assert.equal(env.PWA_TEST_OFFICE, "1");
       assert.equal(env.PWA_TEST_NATIVE_OFFICE, "1");
       assert.equal(env.AI_EVAL_COMMAND, undefined);
