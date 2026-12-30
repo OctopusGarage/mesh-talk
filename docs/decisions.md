@@ -3535,6 +3535,10 @@ origin encodes a deadline and cannot correct local first-seen metadata.
 When investigating a repeated inventory mismatch, [verify the running
 budget](network/post-office-federation.md#verify-the-indexed-office-budget)
 and the failing phase before changing client retry or retention policy.
+Check the staged executable against the latest managed budget before an
+update. Rebuilding with identical arguments can still shrink the storage
+envelope when a compile-time setting is lost. Compare pressure and expiry
+within a single process when investigating renewed replay.
 
 Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
 at completed rounds and committed maintenance steps. A managed observation

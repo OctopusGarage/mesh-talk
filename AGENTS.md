@@ -204,6 +204,11 @@ requests a backup, follow [macOS rollback handling](docs/development/build-reten
 After a swap or rollback, verify that macOS resolves the bundle identifier to
 the installed app. Hidden directories can still expose old apps to Launch Services.
 
+For managed post-office updates, including direct executable swaps, follow
+the [indexed budget check](docs/network/post-office-federation.md#verify-the-indexed-office-budget).
+Preserve the running capacity unless intentionally changing it. Check the
+staged build before stopping the service and the fresh budget after restart.
+
 ## Commit & Pull Request Guidelines
 
 - Before changing product versions or release automation, read [the version lifecycle](docs/updates.md#version-ownership-and-lifecycle).

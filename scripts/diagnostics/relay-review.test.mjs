@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { client, service } from "./relay-review.mjs";
 
 const start =
@@ -69,6 +71,91 @@ test("service capacity is per process, optional and limited to supported budgets
     ],
   );
   assert.ok(!JSON.stringify(runs).includes("private"));
+});
+
+test("activity keeps pressure and expiry separate and only subtracts same-run snapshots", () => {
+  const activity = (time, pressure) =>
+    `unix_seconds=${time} level=INFO operation=relay_activity cumulative=true approximate=true appended=111 duplicate=2 rejected=3 unavailable=4 failed=5 fresh=6 reused=7 legacy=1 expired=8 pressure=${pressure} retired=9 private=42`;
+  const [orphan, old, next, regression, malformed] = service([
+    activity(95, 1),
+    activity(99, 3),
+    start,
+    activity(400, 1),
+    start,
+    activity(400, 2),
+    activity(4000, 21),
+    start,
+    activity(400, 2),
+    activity(4000, 0),
+    start,
+    activity(400, "private"),
+    activity(4000, 21),
+  ]);
+  for (const run of [orphan, old, regression, malformed]) {
+    assert.equal(run.activity.delta, null);
+  }
+  assert.equal(old.activity.last.pressure, 1);
+  assert.equal(next.activity.samples, 2);
+  assert.equal(next.activity.delta.seconds, 3600);
+  assert.equal(next.activity.delta.pressure, 19);
+  assert.equal(next.activity.delta.expired, 0);
+  assert.equal(next.activity.delta.retired, 0);
+  assert.equal(regression.invalid, 1);
+  assert.equal(malformed.invalid, 1);
+  const [conflict] = service([start, activity(400, 2) + " pressure=3"]);
+  assert.equal(conflict.invalid, 1);
+  assert.equal(conflict.activity.first, null);
+  assert.ok(!JSON.stringify(next).includes("private"));
+});
+
+test("a managed replacement preserves the running budget unless explicitly changed", () => {
+  const budget = (value) =>
+    `unix_seconds=101 level=INFO operation=relay_budget indexed_mib=${value}`;
+  const help = (value) =>
+    `private\r\n  --post-office\r\n      Run an office (indexed_mib=${value})\r\n`;
+  const current = [start, budget(512), start, budget(1024)];
+  const check = (lines, candidate, ...args) =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./relay-review.mjs", import.meta.url)),
+        "upgrade",
+        ...args,
+      ],
+      {
+        input: JSON.stringify({ service: lines.join("\n"), help: candidate }),
+        encoding: "utf8",
+      },
+    );
+  const same = check(current, help(1024));
+  assert.equal(same.status, 0, same.stderr);
+  assert.deepEqual(JSON.parse(same.stdout), {
+    start: 100,
+    runningMiB: 1024,
+    expectedMiB: 1024,
+    stagedMiB: 1024,
+  });
+  assert.equal(check(current, help(512), "512").status, 0);
+  assert.equal(check([start, budget(512)], help(1024), "1024").status, 0);
+  for (const result of [
+    check(current, help(512)),
+    check(current, help(1024), "512"),
+    check(current, help(1024), "2048"),
+    check(current, help("1024x")),
+    check(current, help(1024) + help(512)),
+    check(current, "private"),
+    check([...current, start], help(1024)),
+    check([budget(1024)], help(1024)),
+    check([...current, "operation=service_exit"], help(1024)),
+    check([...current, budget(1024)], help(1024), "1024"),
+    check([start, budget(512) + " indexed_mib=1024"], help(1024)),
+    check([start, budget("01024")], help(1024)),
+    check([start, budget(1024).replace("101", "99")], help(1024)),
+  ]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.doesNotMatch(result.stderr, /private/);
+  }
 });
 
 test("federation keeps the original cause across retries and reads legacy classes", () => {

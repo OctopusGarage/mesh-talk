@@ -16,6 +16,11 @@ directory to mode `700` and its password file to owner-only mode `600`.
 
 ## Build, install, and update
 
+Preserve the [indexed office budget](post-office-federation.md#verify-the-indexed-office-budget)
+on updates. For an existing 1 GiB office, export
+`MESH_TALK_INDEXED_RELAY_MIB=1024` before building. Run the linked
+`upgrade` check before replacing the executable, including direct swaps.
+
 From the desired source revision on a Mac, build the Intel release binary with
 the same stable toolchain for Cargo and rustc:
 

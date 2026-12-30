@@ -22,6 +22,12 @@ whole data directory if durable custody matters.
 
 ## Build, install, and update
 
+Preserve the [indexed office budget](post-office-federation.md#verify-the-indexed-office-budget)
+on updates. For an existing 1 GiB office, export
+`MESH_TALK_INDEXED_RELAY_MIB=1024` before building. Capture staged
+`--help` on Windows and run the linked `upgrade` check before stopping
+the task, including for direct executable replacements.
+
 On an Apple Silicon Mac with the project-compatible stable Rust toolchain and MinGW installed:
 
 ```bash

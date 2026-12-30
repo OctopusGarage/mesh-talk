@@ -335,6 +335,30 @@ on a previously expanded office. Confirm the same value in the managed
 reader reports `indexedMiB` per run. A missing value leaves the budget
 unknown. File size includes indexes, free pages and other data.
 
+Before stopping a managed office, check the exact staged executable on its
+target platform. This includes direct replacements outside the installers.
+Match the live process, listener and service start. Supply the previous and
+active log text in order for that host and the successful staged `--help`
+output as two strings on standard input. For example, given private captures
+in `$service` and `$help` on the deployment machine, run from the repository
+root with pipeline error checking enabled.
+
+```bash
+node -e 'const read = p => require("node:fs").readFileSync(p, "utf8")
+  console.log(JSON.stringify({service: read(process.argv[1]), help: read(process.argv[2])}))' \
+  "$service" "$help" | node scripts/diagnostics/relay-review.mjs upgrade
+```
+
+The command exits unsuccessfully on a mismatch or ambiguous evidence.
+Compare its `start` with the running service. If a record rotated away or
+the office predates budget reporting, check the installed executable and
+deployment configuration directly. Preserve the existing budget on routine
+updates. For an intentional capacity change, supply the intended value
+(`upgrade 512` or `upgrade 1024`). The selected budget must still match the
+staged build. Verify its digest at replacement, then confirm a fresh
+listening record and the new process's budget before continuing to another
+office. Remove temporary captures after verification.
+
 An office can retire a mailbox under pressure while a peer still has it.
 The next inventory then correctly finds missing mail. Bringing that mail
 back can cross the same watermark again, even without a new user message.
@@ -369,6 +393,12 @@ legacy sessions (`fresh`, `reused`, `legacy`). Checkout or a failed round
 does not count. Committed TTL and pressure selections (`expired`, `pressure`)
 count scopes entering cleanup. Completed retirements (`retired`) can include
 work resumed after restart. These counts do not measure physical disk I/O.
+
+The `service` reader reports `activity.first`, `activity.last` and
+`activity.delta` separately for each process. Require the observed
+`delta.seconds` to cover the intended interval. An unknown start, a single
+snapshot, regressing counters or malformed samples leave the delta unknown.
+Use the first sample to examine startup separately.
 
 Enabled counters remain process-local until exit. The existing synchronous
 sink receives only scalar totals outside storage guards. The bounded mode

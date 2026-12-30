@@ -119,6 +119,14 @@ reopen the previous checkpoint. The regression lives in
 
 ## Check service options against the startup path
 
+For service updates, compare effective resource limits across builds before
+stopping the current process. Unchanged service arguments can hide a reset
+compile-time limit. Exercise an unchanged budget, accidental downgrade,
+intentional change and missing startup evidence in the
+[relay review tests](../scripts/diagnostics/relay-review.test.mjs).
+The [office deployment check](network/post-office-federation.md#verify-the-indexed-office-budget)
+also applies to direct executable replacements.
+
 For a multihomed listener, check which interface completes the handshake.
 Rejecting an ineligible peer after accept can still prevent the client from
 trying another address. Verify the listening socket's interface and retain

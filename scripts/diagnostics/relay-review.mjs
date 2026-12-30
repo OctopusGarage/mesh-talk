@@ -51,8 +51,60 @@ const fields = (line) =>
     ),
   );
 
+// One process owns the counters. A pressure selection and completion of
+// an earlier retirement can occur in different observation intervals.
+const activityFields = [
+  "appended",
+  "duplicate",
+  "rejected",
+  "unavailable",
+  "failed",
+  "fresh",
+  "reused",
+  "legacy",
+  "expired",
+  "pressure",
+  "retired",
+];
+
+function observeActivity(run, f, line) {
+  const { last } = run.activity;
+  if (
+    f.cumulative !== "true" ||
+    f.approximate !== "true" ||
+    !Number.isSafeInteger(f.unix_seconds) ||
+    (run.start !== null && f.unix_seconds < run.start) ||
+    (last && f.unix_seconds <= last.unix_seconds) ||
+    activityFields.some(
+      (k) =>
+        !Number.isSafeInteger(f[k]) ||
+        (last && f[k] < last[k]) ||
+        line.indexOf(` ${k}=`) !== line.lastIndexOf(` ${k}=`),
+    )
+  ) {
+    run.invalid++;
+    run.activityInvalid = true;
+    run.activity.delta = null;
+    return;
+  }
+  const sample = { unix_seconds: f.unix_seconds };
+  for (const k of activityFields) sample[k] = f[k];
+  const activity = run.activity;
+  activity.samples++;
+  activity.first ??= sample;
+  activity.last = sample;
+  if (run.start !== null && last && !run.activityInvalid) {
+    activity.delta = {
+      seconds: sample.unix_seconds - activity.first.unix_seconds,
+    };
+    for (const k of activityFields)
+      activity.delta[k] = sample[k] - activity.first[k];
+  }
+}
+
 function summarize({
   start,
+  activity,
   ready,
   exits,
   events,
@@ -86,6 +138,7 @@ function summarize({
   return {
     start,
     indexedMiB,
+    activity,
     ready,
     exits,
     invalid,
@@ -113,6 +166,7 @@ export function service(lines) {
             : null,
         ready: false,
         indexedMiB: null,
+        activity: { samples: 0, first: null, last: null, delta: null },
         budgetSeen: false,
         exits: 0,
         invalid: 0,
@@ -126,8 +180,18 @@ export function service(lines) {
       continue;
     }
     if (line.startsWith("post-office federation ready;")) run.ready = true;
+    if (f.operation === "relay_activity") {
+      observeActivity(run, f, line);
+      continue;
+    }
     if (f.operation === "relay_budget") {
-      if (run.budgetSeen || ![512, 1024].includes(f.indexed_mib)) {
+      if (
+        run.budgetSeen ||
+        !Number.isSafeInteger(f.unix_seconds) ||
+        (run.start !== null && f.unix_seconds < run.start) ||
+        line.split("indexed_mib=").length !== 2 ||
+        !/\bindexed_mib=(512|1024)(?: |$)/.test(line)
+      ) {
         run.indexedMiB = null;
         run.invalid++;
       } else {
@@ -563,17 +627,52 @@ export function client(lines, after = "") {
   return result;
 }
 
+// Run before stopping an office, including direct executable swaps. Read
+// captured help from the target platform. This tool never runs an input path.
+function upgrade(input, expected) {
+  let snapshot;
+  try {
+    snapshot = JSON.parse(input);
+  } catch {
+    // JSON.parse errors can quote arbitrary input.
+    throw Error("Expected JSON containing service and help strings");
+  }
+  if (
+    typeof snapshot?.service !== "string" ||
+    typeof snapshot.help !== "string"
+  )
+    throw Error("Expected JSON containing service and help strings");
+  const run = service(snapshot.service.split(/\r?\n/)).at(-1);
+  if (!run?.start || run.exits || run.invalid || !run.indexedMiB)
+    throw Error("Cannot verify the latest running office budget");
+  const matches = [...snapshot.help.matchAll(/\(indexed_mib=(512|1024)\)/g)];
+  if (matches.length !== 1 || snapshot.help.split("indexed_mib=").length !== 2)
+    throw Error("Expected one supported indexed budget in staged --help");
+  const runningMiB = run.indexedMiB;
+  const expectedMiB = expected === undefined ? runningMiB : Number(expected);
+  const stagedMiB = Number(matches[0][1]);
+  if (stagedMiB !== expectedMiB)
+    throw Error(
+      `Expected ${expectedMiB} MiB, staged ${stagedMiB} MiB. Check MESH_TALK_INDEXED_RELAY_MIB before replacing the office.`,
+    );
+  return { start: run.start, runningMiB, expectedMiB, stagedMiB };
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const [mode, after] = process.argv.slice(2);
+  const [mode, option, ...extra] = process.argv.slice(2);
   if (
-    !["service", "client"].includes(mode) ||
-    (after &&
-      (mode !== "client" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(after)))
+    extra.length ||
+    !["service", "client", "upgrade"].includes(mode) ||
+    (option !== undefined &&
+      !(mode === "upgrade" && ["512", "1024"].includes(option)) &&
+      !(mode === "client" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(option)))
   )
-    throw Error("Expected service or client [YYYY-MM-DDTHH:MM:SS]");
+    throw Error(
+      "Expected service, client [YYYY-MM-DDTHH:MM:SS] or upgrade [512|1024]",
+    );
   let input = "";
   process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) {
@@ -581,8 +680,19 @@ if (
     if (input.length > 1024 * 1024)
       throw Error("Expected one host's retained volumes");
   }
-  const lines = input.split(/\r?\n/);
-  console.log(
-    JSON.stringify(mode === "service" ? service(lines) : client(lines, after)),
-  );
+  if (mode === "upgrade") {
+    try {
+      console.log(JSON.stringify(upgrade(input, option)));
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  } else {
+    const lines = input.split(/\r?\n/);
+    console.log(
+      JSON.stringify(
+        mode === "service" ? service(lines) : client(lines, option),
+      ),
+    );
+  }
 }
