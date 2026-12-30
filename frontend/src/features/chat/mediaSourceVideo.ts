@@ -104,10 +104,10 @@ function playbackRecovery(
       // The target owns the budget, but only repeated failures of this
       // unread suffix should compound the delay. Fresh progress means
       // the competing download is draining its queue.
-      const base = advanced && mode !== "opening" ? 100 : 500;
+      const draining = advanced && mode !== "opening";
       const delay = Math.min(
-        base * 2 ** (mode === "opening" ? attempt : failures),
-        4000,
+        (draining ? 100 : 500) * 2 ** (mode === "opening" ? attempt : failures),
+        draining ? 500 : 4000,
       );
       return new Promise<boolean>((resolve) => {
         const stop = scheduleRefreshDeadline(delay, () => {

@@ -242,6 +242,12 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   the existing sync pool after the final offer check. A later range checks
   out a connection under the usual route, identity and privacy rules.
   Drop the connection on partial replies, timeout or invalid data.
+  Allow two seconds per dial or signed reply. With a live reader and no
+  standby source, sample retained chunk count on the first remote fetch
+  and again at a slow step's deadline. Only a fresh increase and a current
+  offer can keep the same pending operation alive. Charge all overruns
+  against two seconds shared by the range, within the ten-second desktop
+  deadline. A transport error still retires the source immediately.
   An authorized range read on an incomplete attachment also signals demand
   to background signed pulls for that file. At each window boundary, check
   the live reader's last read time. For six seconds after demand, start each

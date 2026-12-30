@@ -618,7 +618,7 @@ four-window turn, reuse the connection and adjust multi-source window sizes
 from observed receive and checkpoint time. Budget the first window of every
 turn as well as subsequent windows. A 32-chunk burst can occupy a 3 Mbit/s
 link for over four seconds, exceeding a concurrent playback request's
-two-second deadline. For [active video reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
+two-second step budget. For [active video reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 keep one monotonic timestamp per live reader slot (at most 16 per node).
 Check on demand without an idle timer. Verify bounded growth, durable
 progress and return to bulk sizing with
@@ -679,6 +679,13 @@ index drops expired keys on the next admission and retains no usable bytes
 between reads. Failed visible players use at most two recovery hints without
 starting an idle timer. Cap a range request at ten seconds and an early
 thumbnail at five.
+For a single remaining source, allow a live reader at most two extra
+seconds across all slow steps in a range. Check same-file progress on
+demand and keep the original I/O future. No idle timer or speculative
+connection is needed. Exercise both a slow handshake and a slow signed
+reply in `progressing_download_keeps_slow_handshake_and_signed_reply_on_one_socket`.
+Check the shared cap and a silent source in
+`playback_overrun_is_shared_and_requires_fresh_progress`.
 An unused reader expires after four hours at most. Release the object URL
 or reader on unmount and on leaving the viewport unless playing. Test
 withdrawal, tail seeks and an offline author with
@@ -732,8 +739,9 @@ current file through the bounded status read. A card can coalesce multiple
 progress updates. Each other attempt requires a new high-water mark in the
 received chunk count. During playback, start at 100 ms with fresh progress
 or 500 ms otherwise. Double the delay for each consecutive failure at the
-same unread byte within a parser read, up to 4 seconds on the shared refresh
-scheduler. A successful short read resets the exponent. Keep the target's
+same unread byte within a parser read. On the shared refresh scheduler,
+cap this delay at 500 ms while the retained count keeps growing and
+4 seconds otherwise. A successful short read resets the exponent. Keep the target's
 spent attempts and progress threshold across reads. After the two stalled retries
 on macOS, allow one pending wait for an incomplete file within the same
 allowance. Only an increased chunk count or completion can resume the

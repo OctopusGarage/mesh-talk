@@ -2973,10 +2973,17 @@ request can expire while the play request remains current. Keep the same
 reader and cancel the wait when the user pauses or replaces the target.
 Share the retry ceiling across a playback target. Increase the delay only
 for consecutive failures of an unread suffix, so an earlier failed page
-cannot slow a later one. Reuse the end of an authenticated signed chunk
+cannot slow a later one. Limit backoff while the same file advances,
+preserving the target's retry count and the outage policy when progress stops.
+Reuse the end of an authenticated signed chunk
 across adjacent parser pages within the same reader and target. Return
 successful signed exchanges to the shared sync pool so small range requests
 can avoid repeated authentication without reserving a playback socket.
+If the last source is slow while the same attachment keeps arriving,
+preserve the pending handshake or signed reply within a shared
+[range allowance](architecture/attachment-transfer.md#preview-an-incomplete-attachment).
+Discarding a partially received frame on every step deadline can repeatedly
+charge a weak link for the same bytes.
 An active attachment reader can follow a verified export through chunk
 reclamation. Keep a handle to the same file and verify each requested chunk
 against the export stream. A path remembered by the UI conveys no read access.

@@ -9,6 +9,28 @@ const EDGE: u32 = 96;
 const INPUT: usize = 32 * 1024 * 1024;
 const RESPONSE: usize = 48 * 1024;
 const RANGE: u64 = 256 * 1024;
+const STEP: Duration = Duration::from_secs(2);
+
+// Keep the partially read frame (or handshake) alive. All network steps
+// in one range share the overrun allowance, including across providers.
+async fn playback_step<T, E>(
+    work: impl std::future::Future<Output = Result<T, E>>,
+    spare: &mut Duration,
+    progressing: impl FnOnce() -> bool,
+) -> Result<T, ()> {
+    use tokio::time::{Instant, timeout_at};
+    let deadline = Instant::now() + STEP;
+    tokio::pin!(work);
+    match timeout_at(deadline, &mut work).await {
+        Ok(result) => result.map_err(|_| ()),
+        Err(_) if !spare.is_zero() && progressing() => {
+            let result = timeout_at(deadline + *spare, work).await;
+            *spare = spare.saturating_sub(deadline.elapsed());
+            result.map_err(|_| ())?.map_err(|_| ())
+        }
+        Err(_) => Err(()),
+    }
+}
 
 fn unavailable() -> NodeError {
     NodeError::Authorization("media preview unavailable".into())
@@ -241,6 +263,8 @@ impl Node {
         let mut output = Vec::with_capacity(len as usize);
         let mut connection = None;
         let mut sources = None;
+        let mut spare = STEP;
+        let mut received = None;
         // One total overlap allowance per read, independent of chunk count.
         let overlap = tokio::time::Instant::now() + Duration::from_millis(50);
         for index in start / stride..=(read.bytes.end - 1) / stride {
@@ -306,6 +330,12 @@ impl Node {
                 let sources = sources.as_mut().unwrap();
                 let route = sources.current().ok_or_else(unavailable)?;
                 let source = &route.public;
+                let progress = || {
+                    if sources.standby().is_some() || self.signed_downloads.export(file).is_none() {
+                        return None;
+                    }
+                    self.retained_attachment_progress(&m).ok().map(|p| p.done)
+                };
                 if !self.attachment_chunk_author_allowed(file, &peer.ed25519_pub)? {
                     return Err(unavailable());
                 }
@@ -315,14 +345,20 @@ impl Node {
                     .ok_or_else(unavailable)?;
                 let reply = flight
                     .get_or_init(|| async {
+                        let seen = received.get_or_insert_with(progress);
+                        let mut advancing = || {
+                            let previous = *seen;
+                            *seen = progress();
+                            matches!((previous, *seen), (Some(before), Some(now)) if now > before)
+                                && self.video_offer(file).is_ok_and(|active| active == binding)
+                        };
                         if connection.is_none() {
-                            let dial = tokio::time::timeout(
-                                Duration::from_secs(2),
+                            let dial = playback_step(
                                 self.privacy_sync_dial(route.addr, source),
+                                &mut spare,
+                                &mut advancing,
                             )
-                            .await
-                            .map_err(|_| ())?
-                            .map_err(|_| ())?;
+                            .await?;
                             connection = Some(dial);
                         }
                         if !self
@@ -331,18 +367,17 @@ impl Node {
                         {
                             return Err(());
                         }
-                        tokio::time::timeout(
-                            Duration::from_secs(2),
+                        playback_step(
                             super::super::session::request_signed_chunk(
                                 connection.as_mut().unwrap(),
                                 file,
                                 author,
                                 idx,
                             ),
+                            &mut spare,
+                            advancing,
                         )
                         .await
-                        .map_err(|_| ())?
-                        .map_err(|_| ())
                     })
                     .await;
                 // Followers independently verify the signed chunk, decrypt it
@@ -397,8 +432,46 @@ mod tests {
         node::test_support::node_with_files,
     };
 
+    #[tokio::test(start_paused = true)]
+    async fn playback_overrun_is_shared_and_requires_fresh_progress() {
+        use tokio::time::{Instant, sleep};
+        let mut spare = STEP;
+        let never = std::future::pending::<Result<(), ()>>;
+        let started = Instant::now();
+        assert!(playback_step(never(), &mut spare, || false).await.is_err());
+        assert_eq!(started.elapsed(), STEP);
+        assert_eq!(spare, STEP);
+
+        let late = async {
+            sleep(STEP + Duration::from_millis(750)).await;
+            Ok::<_, ()>(42)
+        };
+        assert_eq!(playback_step(late, &mut spare, || true).await, Ok(42));
+        assert_eq!(spare, Duration::from_millis(1250));
+        let started = Instant::now();
+        assert!(playback_step(never(), &mut spare, || true).await.is_err());
+        assert_eq!(started.elapsed(), STEP + Duration::from_millis(1250));
+        assert!(spare.is_zero());
+        let started = Instant::now();
+        assert!(
+            playback_step(never(), &mut spare, || panic!())
+                .await
+                .is_err()
+        );
+        assert_eq!(started.elapsed(), STEP);
+    }
+
     #[tokio::test]
     async fn concurrent_cold_seeks_share_one_authenticated_chunk_and_refetch_after_release() {
+        Box::pin(cold_seek(false)).await;
+    }
+
+    #[tokio::test]
+    async fn progressing_download_keeps_slow_handshake_and_signed_reply_on_one_socket() {
+        Box::pin(cold_seek(true)).await;
+    }
+
+    async fn cold_seek(slow: bool) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let source = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
@@ -445,16 +518,23 @@ mod tests {
         b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
         b.process_file_events(offer.conversation_id);
         b.decide_attachment(file, true).unwrap();
+        let addr = listener.local_addr().unwrap();
         let connections = Arc::new(AtomicUsize::new(0));
         let count = connections.clone();
         let server = tokio::spawn(async move {
             let mut jobs = tokio::task::JoinSet::new();
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
-                count.fetch_add(1, Ordering::Relaxed);
+                let delayed = count.fetch_add(1, Ordering::Relaxed) > 0 && slow;
                 let node = a.clone();
                 jobs.spawn(async move {
+                    if delayed {
+                        tokio::time::sleep(Duration::from_millis(2100)).await;
+                    }
                     if let Ok(channel) = node.privacy_accept(stream).await {
+                        if delayed {
+                            tokio::time::sleep(Duration::from_millis(2100)).await;
+                        }
                         node.serve_connection(channel).await;
                     }
                 });
@@ -462,6 +542,31 @@ mod tests {
             }
         });
         let tail = bytes.len() as u64 - 128;
+        if slow {
+            use crate::eventlog::sync::network::NetworkSyncStore;
+            let peer = ap.public();
+            let author = Author::from_ed25519(peer.ed25519_pub);
+            let mut channel = b.privacy_sync_dial(addr, &peer).await.unwrap();
+            let store = b.sync_store(channel.peer_identity());
+            let _reader = b.watch_video_export(file).unwrap();
+            let (result, ()) = tokio::join!(biased;
+                b.video_range(file, offer.id, tail, 128),
+                async {
+                    for index in 0..2 {
+                        tokio::time::sleep(Duration::from_millis(if index == 0 { 200 } else { 2400 })).await;
+                        let event = crate::node::session::request_signed_chunk(&mut channel, file, author, index)
+                            .await.unwrap().unwrap();
+                        store.lock().unwrap().ingest(event).unwrap();
+                    }
+                }
+            );
+            assert_eq!(result.unwrap(), bytes[bytes.len() - 128..]);
+            assert_eq!(connections.load(Ordering::Relaxed), 2);
+            assert_eq!(b.file_progress(file).unwrap().unwrap().done, 2);
+            server.abort();
+            let _ = server.await;
+            return;
+        }
         let (one, two) = tokio::join!(
             b.video_range(file, offer.id, tail, 128),
             b.video_range(file, offer.id, tail + 64, 16)

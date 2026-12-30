@@ -780,6 +780,12 @@ ended before staging or commit, or provides an idempotency guarantee. Preserve
 the same scope and bound consecutive attempts. The [desktop reception tests](../frontend/src/store/chat.test.ts)
 cover delayed admission, no premature ACK, replacement errors and logout.
 
+For a slow framed read, distinguish step expiry from a failed exchange.
+If progress permits more time, retain the same future and debit one shared
+allowance inside the operation deadline. Test a silent peer and successive
+late phases, including the number of connections, as in
+`node::serving::progressive::tests`.
+
 Scope a failed integrity check to the independently verifiable range.
 For [Drive repair](features/mesh-drive.md#resumable-repair), retry a holder only after
 the verified offset advances. Transport failure retires the holder for the

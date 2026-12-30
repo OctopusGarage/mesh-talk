@@ -399,7 +399,15 @@ it.each([
     paused: false,
     counts: Array.from({ length: 13 }, (_, i) => i + 1),
     allowed: 12,
-    expected: [500, 200, 400, 800, 1600, 3200, ...Array(6).fill(4000)],
+    expected: [500, 200, 400, ...Array(9).fill(500)],
+  },
+  {
+    // Six quick rejections at the same offset while the download advances.
+    // Losing progress on the next read restores the normal outage backoff.
+    paused: false,
+    counts: [1, 2, 3, 4, 5, 6, 6, 6],
+    allowed: 7,
+    expected: [500, 200, 400, 500, 500, 500, 4000],
   },
 ])(
   "caps recovery at $allowed additional reads (paused=$paused)",
