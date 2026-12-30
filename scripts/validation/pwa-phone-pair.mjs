@@ -764,6 +764,10 @@ export async function verifyPhoneRemarks(page, capture) {
     };
   });
   await page.locator("#return").click();
+  // The disposable gateway above only implements fetch. It cannot signal a
+  // directory change over the original desktop's live subscription.
+  await page.locator("#people-tab").click();
+  await page.locator("#reload-contacts").click();
   await page
     .locator("#recent strong")
     .filter({ hasText: "Desktop friend" })

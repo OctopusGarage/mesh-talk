@@ -4233,8 +4233,13 @@ const listener = officeListener(
     if (!office && desktops.length) updateNodes(false);
     if (office && !ready && nearby.delete(office.key)) setBaseHints(baseHints);
     const dropped = panel.live(office, ready, rtt);
-    // A desktop may change nicknames while the phone is on another route.
-    if (dropped && !office) directoryDue = true;
+    // A revoked device may never get another ready event. Revalidate the
+    // visible projection once on disconnect, not on every reconnect attempt.
+    if (dropped && !office) {
+      desktopView = undefined;
+      directoryDue = true;
+      if (screen === "choose" && !directoryTimer) flushDirectoryChange();
+    }
     if (ready && office && office.key === officeRoute?.key) showCall();
     if (
       dropped &&

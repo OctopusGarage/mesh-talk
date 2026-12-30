@@ -967,7 +967,10 @@ Bind renewable projections to the subscription and verified snapshot that
 produced them. Invalidate before accepting a replacement and recheck after
 asynchronous proof verification. The [desktop freshness test](../services/public-post-office/custody.test.mjs)
 races a signed renewal against a directory change and rejects a different
-subscription nonce.
+subscription nonce. A revoked subscriber may never reconnect. On loss of a
+live subscription, invalidate its projection and recheck a visible directory
+once. The [revocation scenario](../scripts/e2e-pwa-enrollment.mjs) requires
+the directory itself to reject the phone and clear the rows.
 The [phone diagnostics check](../scripts/validation/pwa-shell.mjs) interleaves
 a service error, a heartbeat and a successful request. Only the last can
 clear the failed request. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)
