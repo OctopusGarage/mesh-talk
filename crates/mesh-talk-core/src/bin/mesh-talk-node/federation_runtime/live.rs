@@ -179,10 +179,11 @@ impl Dispatch {
         }
     }
 
-    pub fn next(
+    pub fn next_with_return_route(
         &mut self,
         edges: &HashMap<EdgeKey, Edge>,
         local: impl Fn(&ConversationId) -> bool,
+        participant: impl Fn(&ConversationId) -> Option<PublicIdentity>,
         now: Instant,
     ) -> Option<Attempt> {
         if self.pending.is_empty() || self.active.len() >= SLOTS {
@@ -225,18 +226,28 @@ impl Dispatch {
             };
             let allowed =
                 |key: &EdgeKey| !matches!(job.turn, Turn::Alternate(previous) if previous == *key);
+            // An export can identify the return neighbour before our first
+            // successful import. Never dial an inbound socket's source port.
+            let reverse = if arrival.source == ArrivalSource::Upstream {
+                participant(&scope).map(|peer| (peer.ed25519_pub, peer.x25519_pub))
+            } else {
+                None
+            };
             let learned = self
                 .learned
                 .get(&(scope, arrival.source))
-                .map(|(key, _)| *key)
+                .map(|(key, _)| *key);
+            let preferred = reverse
+                .into_iter()
+                .chain(learned)
                 .filter(allowed)
-                .filter(|key| {
+                .find(|key| {
                     edges
                         .get(key)
                         .and_then(|edge| self.available_at(*key, edge, arrival.source, now))
                         .is_some_and(|due| due <= now)
                 });
-            let choice = learned.or_else(|| {
+            let choice = preferred.or_else(|| {
                 let routes =
                     cache.get_or_insert_with(|| self.candidates(edges, arrival.source, now));
                 routes.ready.into_iter().flatten().find(allowed)
@@ -323,6 +334,17 @@ mod tests {
     use super::*;
     use crate::federation_runtime::observe_edge;
     use mesh_talk_core::eventlog::EventId;
+
+    impl Dispatch {
+        fn next(
+            &mut self,
+            edges: &HashMap<EdgeKey, Edge>,
+            local: impl Fn(&ConversationId) -> bool,
+            now: Instant,
+        ) -> Option<Attempt> {
+            self.next_with_return_route(edges, local, |_| None, now)
+        }
+    }
 
     fn hint(n: u8) -> Arrival {
         Arrival {
@@ -564,6 +586,53 @@ mod tests {
         assert!(queue.next(&edges, |_| false, now).is_none());
         queue.enqueue(hint(2));
         assert!(queue.next(&edges, |_| false, now + FRESH).is_none());
+    }
+
+    #[test]
+    fn upstream_prefers_the_export_sender_but_still_checks_each_candidate() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        edge(&mut edges, 2);
+        let now = Instant::now();
+        let sender = ([1; 32], [1; 32]);
+        let recent = ([2; 32], [2; 32]);
+        edges.get_mut(&recent).unwrap().last_success = Some(now);
+        let mut queue = Dispatch::default();
+        let reply = Arrival {
+            source: ArrivalSource::Upstream,
+            ..hint(3)
+        };
+        let preferred = |scope: &ConversationId| {
+            assert_eq!(*scope, reply.mailbox);
+            Some(edges[&sender].peer.clone())
+        };
+        let take = |q: &mut Dispatch| {
+            q.next_with_return_route(&edges, |_| false, preferred, now)
+                .unwrap()
+        };
+        queue.enqueue(reply);
+        let first = take(&mut queue);
+        assert_eq!(first.peer, edges[&sender].peer);
+        queue.finish(first, false, false, now);
+        let alternate = take(&mut queue);
+        assert_eq!(alternate.peer, edges[&recent].peer);
+        queue.finish(alternate, true, false, now);
+        queue.enqueue(reply);
+        let fresh = take(&mut queue);
+        assert_eq!(fresh.peer, edges[&sender].peer);
+        queue.finish(fresh, false, true, now);
+        let recovery = take(&mut queue);
+        assert_eq!(recovery.peer, edges[&recent].peer);
+        queue.finish(recovery, true, false, now);
+        queue.enqueue(reply);
+        let held = take(&mut queue);
+        assert_eq!(held.peer, edges[&recent].peer);
+        queue.finish(held, true, false, now);
+        queue.enqueue(hint(4));
+        let local = queue
+            .next_with_return_route(&edges, |_| false, |_| panic!("wrong direction"), now)
+            .unwrap();
+        assert_eq!(local.peer, edges[&recent].peer);
     }
 
     #[test]

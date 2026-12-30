@@ -1312,6 +1312,18 @@ mod tests {
         let hints = wake.drain();
         assert_eq!(hints.routes.len(), 1);
         assert!(hints.routes[&id].inbound && hints.routes[&id].presence);
+        // An overlapping transit wake preserves discovery and urgent mail
+        // in either order, even if the older broad notification was lost.
+        for frames in [
+            ["changed".to_owned(), format!("changed/{first}")],
+            [format!("changed/{first}"), "changed".to_owned()],
+        ] {
+            for frame in frames {
+                wake.note(&frame).unwrap();
+            }
+            let hints = wake.drain();
+            assert!(hints.discover && hints.routes[&id].inbound);
+        }
         for n in 0..=MAX_ACCOUNT_ROUTES as u16 {
             id[5..7].copy_from_slice(&n.to_be_bytes());
             wake.note(&format!("mail/{}", hex::encode(id))).unwrap();

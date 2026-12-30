@@ -1173,6 +1173,11 @@ through its actual commit owner. Check
 `upstream_return_reaches_participant_during_frozen_inventory` and
 `upstream_chain_requires_participant_and_rechecks_after_ready`.
 Do not let imported replicas initiate another search.
+When a broad repair and a fresh arrival share a wake, preserve both
+obligations through the producer, wire format and consumer. Interrupt
+the first notification, commit a second envelope, then check the read
+priority and the legacy repair signal in
+`a pending transit wake keeps the new mailbox urgent without losing repair`.
 
 ### Share a writer between live mail and catch-up
 

@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Prefer the last committed export path for a return
+
+The newest inventory neighbour can be unrelated to the sender. On an
+accepted export, remember only the authenticated previous hop for the
+same opaque mailbox. Use that preference for [return offers](network/post-office-federation.md#directed-live-handoff)
+subject to current routing, membership and terminal evidence. Preserve
+the latest mailbox hint when a [transit wake](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
+also needs reconciliation. Neither observation proves recipient delivery.
+
 ## Budget upstream renewals separately from live mail
 
 Routine directory renewals used the same paced proofs as new mail. Coalesce

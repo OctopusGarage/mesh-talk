@@ -543,7 +543,12 @@ async fn run_federation_loop_inner(
                 }
             });
         }
-        while let Some(job) = dispatch.next(&edges, |scope| store.has_live_outlet(scope), now) {
+        while let Some(job) = dispatch.next_with_return_route(
+            &edges,
+            |scope| store.has_live_outlet(scope),
+            |scope| endpoint.live_participant_hint(scope),
+            now,
+        ) {
             let endpoint = endpoint.clone();
             let identity = identity.clone();
             live.push(async move {

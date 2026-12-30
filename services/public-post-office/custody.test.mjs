@@ -5181,6 +5181,54 @@ test("federated custody survives restart and fences prior policy and membership"
     const address = async (id, device) =>
       hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
     const to = await address(recipient.account, recipient.device);
+    await t.test("a pending transit wake keeps the new mailbox urgent without losing repair", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const config = { ...bindings, TRANSIT_NETWORK: [scope, relay.device].join(",") };
+      const storage = openOfficeStorage(":memory:");
+      const networkStorage = openOfficeStorage(":memory:");
+      const current = [], legacy = [];
+      const network = new Account({
+        storage: networkStorage,
+        getWebSockets: tag => tag === "inventory" ? [current, legacy] : [],
+        getTags: socket => ["account/" + scope, "device/" + relay.device,
+          ...(socket === current ? ["directional"] : [])],
+        sendSocket: (socket, frame) => socket.push(frame),
+      }, config);
+      let unavailable = true;
+      const writer = new Account({storage, getWebSockets: () => []}, {
+        ...config, MAIL: { getByName: key => {
+          assert.equal(key, scope);
+          if (unavailable) throw Error("transit offline");
+          return network;
+        } },
+      });
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, result] = await writer.handle(action, body);
+        assert.equal(status, expected, action);
+        return result;
+      };
+      const pending = () => storage.sql.exec("SELECT COUNT(*) AS n FROM transit_wake").one().n;
+      try {
+        await dispatch("grant", {account, role:"account"});
+        await request(phone, "directory", {transit:1, enabled:true, revision:0, network:scope}, 200, {}, dispatch);
+        const deposit = async () => request(phone, "deposit", await envelope(), 201, {}, dispatch);
+        await deposit();
+        assert.equal(pending(), 1);
+        unavailable = false;
+        await deposit();
+        assert.deepEqual(current, ["changed/" + mailbox]);
+        assert.deepEqual(legacy, ["changed"]);
+        assert.equal(pending(), 0);
+        await deposit();
+        assert.deepEqual(current, ["changed/" + mailbox, "mail/" + mailbox]);
+        assert.deepEqual(legacy, ["changed", "changed/" + mailbox]);
+      } finally {
+        storage.close();
+        networkStorage.close();
+      }
+    });
     await t.test("a stalled direct copy cannot suppress committed mailbox wakes", async () => {
       const storage = openOfficeStorage(":memory:");
       const Account = accountClass(class {

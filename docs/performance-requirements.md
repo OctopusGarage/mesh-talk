@@ -1977,6 +1977,16 @@ periodic discovery work. Share 64 pending or active hints across two
 outbound slots for both directions. Keep at most 256 recent participant
 locators for two minutes. Each of the 64 existing watch sessions can
 replace at most 64 volatile locators. Retire them with the connection.
+Learn the previous hop on a committed export within the existing
+256-entry path cache. A return lookup takes no additional network turn,
+timer or storage write. Exercise competing participants through real
+authenticated links in
+`live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`
+and verify fallback and cooldown in
+`upstream_prefers_the_export_sender_but_still_checks_each_candidate`.
+An overlapping transit notification retains a single durable ticket
+and one frame per eligible reader. It must preserve both current
+mailbox priority and repair of the older work.
 Retire an unsent hint after 120 seconds. When work remains, alternate an ordinary turn with
 a turn for the newest eligible hint. Keep one bit of scheduling state
 and inspect at most 64 queued positions per selection. At capacity,

@@ -587,6 +587,21 @@ locators in memory. Replace watched scopes on the next valid request and
 release them on disconnect. These observations authorize no new read,
 export or federation peer. Trusted peers learn that an office is a candidate
 for the opaque locator. They receive no device identity or address.
+After committing an export, each hop can prefer the authenticated
+neighbour that handed it the envelope when returning mail on the same
+locator. An intermediate office waits for the downstream acceptance
+of that exact ID. A terminal office can also learn on the one-time
+promotion of a recently repaired row. Replaying an ordinary duplicate
+cannot refresh the preference. Never learn from a claimed path prefix,
+an inbound connection's source port or an uncommitted probe.
+
+The preference expires after 120 seconds. Resolve it against eligible
+outgoing routes, exclude visited or busy peers and respect address and
+directional backoff. A miss can retire the observed preference without
+discarding a newer handoff. Recheck trust and terminal participation on
+each probe. Independent offices can serve the same locator, so this is
+a local ranking hint, never a recipient binding.
+
 For either direction the scheduler has two attempts to reach a recently
 observed or successful neighbour. Prefer a free
 neighbour and the last successful handoff for the exact locator. Recent
@@ -1333,7 +1348,13 @@ delivery. A withdrawal fences new reads even if a client misses the wake.
 
 Use the established WebSocket, local commit watch and HTTPS recovery loop.
 An immediate hint targets one route. A lost hint has one durable retry ticket
-per account, armed before commit and reconciled after 30 seconds. A reconnect
+per account, armed before commit and reconciled after 30 seconds. If
+another deposit commits while a ticket is outstanding, send one
+`changed/<mailbox>` to directional transit readers. The writer refreshes
+membership, reconciles the inventory and prioritizes that mailbox if still
+authorized. Older readers and older network partitions retain `changed`.
+A single unambiguous deposit still sends `mail/<mailbox>` to directional
+readers. A reconnect
 reconciles the retained projection. No second custody queue or idle client
 poll is needed. Test with `PWA_TEST_UPSTREAM_DISCOVER=1 PWA_TEST_TRANSIT=1
 node scripts/validation/pwa-office-upstream.mjs` and the public custody suite.

@@ -78,6 +78,7 @@ impl IndexedRelayEndpoint {
                 ArrivalSource::Federation => return Ok(false),
             },
         };
+        let started = Instant::now();
         let Some(mut link) = self
             .probe(
                 identity,
@@ -89,6 +90,11 @@ impl IndexedRelayEndpoint {
             )
             .await?
         else {
+            self.live_routes.lock().expect("live routes").miss(
+                query,
+                (expected.ed25519_pub, expected.x25519_pub),
+                started,
+            );
             return Ok(false);
         };
         let Some(item) = self.office.live_mail(&arrival)? else {
@@ -169,21 +175,10 @@ impl IndexedRelayEndpoint {
         {
             return Err("live mailbox unavailable".into());
         }
-        if onward.is_none()
+        let promoted = onward.is_none()
             && destination == Destination::Exporter
             && outcome == crate::eventlog::AppendOutcome::Duplicate
-            && self
-                .office
-                .state
-                .live
-                .take_repair(event.id, std::time::Instant::now())
-        {
-            let _ = self.office.state.live.arrivals.send(Arrival {
-                mailbox: scope,
-                id: event.id,
-                source: ArrivalSource::Federation,
-            });
-        }
+            && self.office.state.live.take_repair(event.id, Instant::now());
         if let Some(link) = onward.as_mut() {
             // A local copy can be older than the offer. Re-read its original
             // expiry before forwarding. This relay never creates another origin.
@@ -205,6 +200,21 @@ impl IndexedRelayEndpoint {
                 channel.send(MISS).await?;
                 return Ok(());
             }
+        }
+        // A committed export, including a single promotion after repair,
+        // identifies only the authenticated adjacent peer. Never learn from
+        // the advertised prefix, a probe, a failed onward leg or a replay.
+        if destination == Destination::Exporter
+            && (outcome == crate::eventlog::AppendOutcome::Appended || promoted)
+        {
+            self.remember_participant(scope, channel.peer_identity());
+        }
+        if promoted {
+            let _ = self.office.state.live.arrivals.send(Arrival {
+                mailbox: scope,
+                id: event.id,
+                source: ArrivalSource::Federation,
+            });
         }
         let mut reply = ACCEPTED.to_vec();
         reply.extend_from_slice(event.id.as_bytes());

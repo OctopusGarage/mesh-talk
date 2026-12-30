@@ -676,7 +676,7 @@ export function accountClass(Base, checks) {
         socket.close(1008, "Reauthorize");
       }
     }
-    invalidateRoutes(mailbox, kind = "changed", origin) {
+    invalidateRoutes(mailbox, kind = "changed", origin, priorityMailbox) {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
           const tags = this.ctx.getTags(socket);
@@ -687,10 +687,10 @@ export function accountClass(Base, checks) {
             continue;
           }
           if (origin && tags.includes("device/" + origin)) continue;
-          const hint = tags.includes("directional")
-            ? kind
-            : "changed";
-          this.sendSocket(socket, mailbox ? hint + "/" + mailbox : "changed");
+          const directional = tags.includes("directional");
+          const target = mailbox ?? (directional ? priorityMailbox : undefined);
+          const hint = directional && mailbox ? kind : "changed";
+          this.sendSocket(socket, target ? hint + "/" + target : "changed");
         } catch {
           /* reconnect replays the inventory */
         }
@@ -823,9 +823,9 @@ export function accountClass(Base, checks) {
         throw Error("Transit unavailable");
       return transitEcho(this.sql,id,mailbox,event);
     }
-    transitChanged(id, mailbox) {
+    transitChanged(id, mailbox, priorityMailbox) {
       if (transitNetwork(this.config)?.id !== id) throw Error("Transit unavailable");
-      this.invalidateRoutes(mailbox,"mail");
+      this.invalidateRoutes(mailbox, "mail", undefined, priorityMailbox);
     }
     transitConnected(id) {
       const network = transitNetwork(this.config);
@@ -836,13 +836,15 @@ export function accountClass(Base, checks) {
           network.members.some(key => tags.includes("device/"+key));
       });
     }
-    async #flushTransit(mailbox) {
+    async #flushTransit(mailbox, priorityMailbox) {
       const wake = this.sql.exec("SELECT ticket FROM transit_wake").toArray()[0];
       if (!wake) return;
       const network = transitNetwork(this.config);
       if (network) {
         try {
-          await this.config.MAIL.getByName(network.id).transitChanged(network.id,mailbox);
+          // Keep the broad wake in argument two for older partitions.
+          // A directional reader can also prioritize the latest commit.
+          await this.config.MAIL.getByName(network.id).transitChanged(network.id, mailbox, priorityMailbox);
         } catch {
           await arm(this.ctx,Date.now()+30000);
           return;
@@ -1693,7 +1695,7 @@ export function accountClass(Base, checks) {
           : null;
         const [status] = await Promise.all([
           copy(),
-          wakeTransit && this.#flushTransit(singleWake),
+          wakeTransit && this.#flushTransit(singleWake, singleWake ? undefined : b.mailbox),
           answer[0] === 201 && arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity)),
         ]);
         if (status >= 500) return [503, {}];

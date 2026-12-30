@@ -47,13 +47,36 @@ impl Routes {
         }
     }
 
-    fn choose(&self, scope: &Query, visited: &[Hop]) -> Vec<(PeerKey, SocketAddr)> {
-        let now = Instant::now();
-        let best = self
-            .learned
+    fn preferred(&self, scope: &Query, now: Instant) -> Option<PeerKey> {
+        self.learned
             .get(scope)
             .filter(|(_, until)| *until > now)
-            .map(|(key, _)| *key);
+            .map(|(key, _)| *key)
+    }
+
+    fn remember(&mut self, scope: Query, key: PeerKey, now: Instant) {
+        if self.learned.len() >= 256 {
+            self.learned.retain(|_, (_, until)| *until > now);
+        }
+        if self.learned.len() < 256 || self.learned.contains_key(&scope) {
+            self.learned.insert(scope, (key, now + WINDOW));
+        }
+    }
+
+    pub(super) fn miss(&mut self, scope: Query, key: PeerKey, started: Instant) {
+        // A new export can land while an older return probe is in flight.
+        if self
+            .learned
+            .get(&scope)
+            .is_some_and(|(k, until)| *k == key && *until <= started + WINDOW)
+        {
+            self.learned.remove(&scope);
+        }
+    }
+
+    fn choose(&self, scope: &Query, visited: &[Hop]) -> Vec<(PeerKey, SocketAddr)> {
+        let now = Instant::now();
+        let best = self.preferred(scope, now);
         let mut eligible = self
             .peers
             .iter()
@@ -78,6 +101,7 @@ impl Routes {
         scope: Query,
         key: PeerKey,
         addr: SocketAddr,
+        started: Instant,
         success: bool,
         failed: bool,
     ) {
@@ -86,20 +110,13 @@ impl Routes {
             return;
         };
         if success {
-            if self.learned.len() >= 256 {
-                self.learned.retain(|_, (_, until)| *until > now);
-            }
-            if self.learned.len() < 256 || self.learned.contains_key(&scope) {
-                self.learned.insert(scope, (key, now + WINDOW));
-            }
             p.retry[scope.destination as usize] = now;
+            self.remember(scope, key, now);
         } else {
             if failed {
                 p.retry[scope.destination as usize] = now + Duration::from_secs(5);
             }
-            if self.learned.get(&scope).is_some_and(|(k, _)| *k == key) {
-                self.learned.remove(&scope);
-            }
+            self.miss(scope, key, started);
         }
     }
 }
@@ -123,9 +140,40 @@ pub(super) struct Link {
     pub path: Vec<Hop>,
     key: PeerKey,
     addr: SocketAddr,
+    started: Instant,
 }
 
 impl IndexedRelayEndpoint {
+    /// Rank an independently discovered peer for a single mailbox. The
+    /// caller must still validate the address, trust and current outlet.
+    pub fn live_participant_hint(&self, mailbox: &ConversationId) -> Option<PublicIdentity> {
+        let query = Query {
+            mailbox: *mailbox,
+            destination: Destination::Participant,
+        };
+        let (ed25519_pub, x25519_pub) = self
+            .live_routes
+            .lock()
+            .expect("live routes")
+            .preferred(&query, Instant::now())?;
+        Some(PublicIdentity {
+            ed25519_pub,
+            x25519_pub,
+        })
+    }
+
+    pub(super) fn remember_participant(&self, mailbox: ConversationId, peer: &PublicIdentity) {
+        let query = Query {
+            mailbox,
+            destination: Destination::Participant,
+        };
+        self.live_routes.lock().expect("live routes").remember(
+            query,
+            (peer.ed25519_pub, peer.x25519_pub),
+            Instant::now(),
+        );
+    }
+
     pub(super) async fn probe(
         &self,
         identity: &DeviceIdentity,
@@ -144,6 +192,7 @@ impl IndexedRelayEndpoint {
         {
             return Ok(None);
         }
+        let started = Instant::now();
         let mut channel = connect_outbound(addr, identity, peer, self.network()).await?;
         channel.send(scope.destination.request()).await?;
         if channel.recv().await? != SCOPE {
@@ -176,6 +225,7 @@ impl IndexedRelayEndpoint {
             path,
             key: (peer.ed25519_pub, peer.x25519_pub),
             addr,
+            started,
         }))
     }
 
@@ -218,6 +268,7 @@ impl IndexedRelayEndpoint {
                 ed25519_pub: key.0,
                 x25519_pub: key.1,
             };
+            let started = Instant::now();
             let result = tokio::time::timeout(
                 Duration::from_millis(650),
                 self.probe(identity, addr, &peer, &scope, &path, delegated),
@@ -233,17 +284,21 @@ impl IndexedRelayEndpoint {
             self.live_routes
                 .lock()
                 .expect("live routes")
-                .finish(scope, key, addr, false, failed);
+                .finish(scope, key, addr, started, false, failed);
         }
         channel.send(MISS).await?;
         Ok(None)
     }
 
     pub(super) fn finish_link(&self, scope: Query, link: &Link, success: bool) {
-        self.live_routes
-            .lock()
-            .expect("live routes")
-            .finish(scope, link.key, link.addr, success, !success);
+        self.live_routes.lock().expect("live routes").finish(
+            scope,
+            link.key,
+            link.addr,
+            link.started,
+            success,
+            !success,
+        );
     }
 }
 
@@ -266,6 +321,37 @@ mod tests {
         let valid: Vec<_> = (0..6).map(|i| [i; 32]).collect();
         assert_eq!(decode(valid.as_flattened()).unwrap(), valid);
     }
+
+    #[test]
+    fn return_preferences_expire_without_leasing_a_peer_or_losing_newer_evidence() {
+        let mut routes = Routes::default();
+        let at = Instant::now();
+        let peer = ([9; 32], [10; 32]);
+        let scope = |n: u8| Query {
+            mailbox: ConversationId::new([n; 32]),
+            destination: Destination::Participant,
+        };
+        for n in 0..=255 {
+            routes.remember(scope(n), peer, at);
+        }
+        let export = Query {
+            destination: Destination::Exporter,
+            ..scope(5)
+        };
+        routes.remember(export, peer, at);
+        assert_eq!(routes.preferred(&export, at), None);
+        assert!(routes.choose(&scope(5), &[]).is_empty());
+        let later = at + Duration::from_secs(1);
+        routes.remember(scope(5), peer, later);
+        routes.miss(scope(5), peer, at);
+        assert_eq!(routes.preferred(&scope(5), at + WINDOW), Some(peer));
+        assert_eq!(routes.preferred(&scope(6), at + WINDOW), None);
+        routes.remember(export, peer, at + WINDOW);
+        assert_eq!(routes.learned.len(), 2);
+        routes.miss(scope(5), peer, later);
+        assert_eq!(routes.preferred(&scope(5), later), None);
+        assert_eq!(routes.preferred(&export, at + WINDOW), Some(peer));
+    }
     #[tokio::test]
     async fn live_chain_requires_terminal_outlet_deduplicates_and_preserves_age() {
         check_chain(Destination::Exporter).await;
@@ -280,9 +366,9 @@ mod tests {
         let (_da, a) = office(DeviceIdentity::generate());
         let (_db, b) = office(DeviceIdentity::generate());
         let (_dc, c) = office(DeviceIdentity::generate());
-        let alice = DeviceIdentity::generate();
+        let alice = Arc::new(DeviceIdentity::generate());
         let bridge = DeviceIdentity::generate();
-        let exit = DeviceIdentity::generate();
+        let exit = Arc::new(DeviceIdentity::generate());
         let alternate = DeviceIdentity::generate();
         let (_dd, d) = office(DeviceIdentity::generate());
         let alternate_public = alternate.public();
@@ -292,7 +378,9 @@ mod tests {
         let origin = IndexedRelayEndpoint::new(a.clone(), None, pins(&[&bridge]));
         let mid = IndexedRelayEndpoint::new(b.clone(), None, pins(&[&alice, &exit, &alternate]));
         let end = IndexedRelayEndpoint::new(c.clone(), None, pins(&[&bridge]));
-        let event = opaque_event(2, &DeviceIdentity::generate(), &DeviceIdentity::generate());
+        let sender = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let event = opaque_event(2, &sender, &recipient);
         let mut received = c.subscribe_arrivals();
         let mut local = a.subscribe_arrivals();
         let now = unix_now();
@@ -339,23 +427,25 @@ mod tests {
         // A reverse edge is not a valid onward route, even if fresher.
         mid.note_call_route(&alice.public(), addr);
         end.note_call_route(&bridge_public, addr);
-        let serve =
-            |endpoint: IndexedRelayEndpoint, listener: TcpListener, identity: DeviceIdentity| {
-                tokio::spawn(async move {
-                    loop {
-                        let channel =
-                            SecureChannel::accept(listener.accept().await.unwrap().0, &identity)
-                                .await
-                                .unwrap();
-                        let _ = endpoint
-                            .serve_connection_checked(channel, Some(&identity))
-                            .await;
-                    }
-                })
-            };
+        let serve = |endpoint: IndexedRelayEndpoint,
+                     listener: TcpListener,
+                     identity: Arc<DeviceIdentity>| {
+            tokio::spawn(async move {
+                loop {
+                    let channel =
+                        SecureChannel::accept(listener.accept().await.unwrap().0, &identity)
+                            .await
+                            .unwrap();
+                    let _ = endpoint
+                        .serve_connection_checked(channel, Some(&identity))
+                        .await;
+                }
+            })
+        };
         let learned = mid.clone();
-        let s1 = serve(mid, lx, bridge);
-        let s2 = serve(end, ly, exit);
+        let terminal = end.clone();
+        let s1 = serve(mid, lx, Arc::new(bridge));
+        let s2 = serve(end, ly, exit.clone());
         let send = || {
             tokio::time::timeout(
                 Duration::from_secs(3),
@@ -364,6 +454,9 @@ mod tests {
         };
         assert!(!send().await.unwrap().unwrap());
         assert!(b.live_mail(&arrival).unwrap().is_none());
+        let learned_peer =
+            |endpoint: &IndexedRelayEndpoint| endpoint.live_participant_hint(&arrival.mailbox);
+        assert_eq!(learned_peer(&terminal), None);
         let outlet = register(&c);
         outlet.replace(std::iter::once(*event.conversation_id.as_bytes()));
         for _ in 0..2 {
@@ -371,6 +464,12 @@ mod tests {
         }
         let hint = received.try_recv().unwrap();
         assert!(hint.source == ArrivalSource::Federation && received.try_recv().is_err());
+        if destination == Destination::Exporter {
+            assert_eq!(learned_peer(&terminal), Some(bridge_public.clone()));
+            assert_eq!(learned_peer(&learned), Some(alice.public()));
+        } else {
+            assert_eq!(learned_peer(&terminal), None);
+        }
         let item = a.live_mail(&arrival).unwrap().unwrap();
         for store in [&b, &c] {
             let copy = store.live_mail(&arrival).unwrap().unwrap();
@@ -388,8 +487,49 @@ mod tests {
         // The alternate can be negotiated, then lose its outlet between
         // READY and the frame. The intermediate copy must not count as success.
         let lz = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        learned.note_call_route(&alternate_public, lz.local_addr().unwrap());
-        let s3 = serve(alt, lz, alternate);
+        let alternate_addr = lz.local_addr().unwrap();
+        let s3 = serve(alt, lz, Arc::new(alternate));
+        if destination == Destination::Exporter {
+            // Both A and D can accept this opaque mailbox. Even a newer
+            // inventory exchange with D must not divert C -> B -> A.
+            let la = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            learned.note_call_route(&alice.public(), la.local_addr().unwrap());
+            let home = serve(origin.clone(), la, alice.clone());
+            let competing = d.participant_watch();
+            competing.replace(std::iter::once(*arrival.mailbox.as_bytes()));
+            learned.note_call_route(&alternate_public, alternate_addr);
+            let reply = opaque_event(3, &recipient, &sender);
+            assert_eq!(reply.conversation_id, arrival.mailbox);
+            let source = c
+                .office_ingress([1; 32], [2; 32], *arrival.mailbox.as_bytes())
+                .unwrap();
+            c.import_office_mail(
+                &source,
+                &reply,
+                0,
+                1,
+                (now + MAX_RELAY_AGE.as_secs()) * 1000,
+            )
+            .unwrap();
+            let returning = received.try_recv().unwrap();
+            assert_eq!(returning.source, ArrivalSource::Upstream);
+            let hop = learned_peer(&terminal).unwrap();
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    terminal.offer_live_mail(addr, &exit, &hop, returning)
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            );
+            assert_eq!(local.try_recv().unwrap().id, reply.id);
+            assert!(d.live_mail(&returning).unwrap().is_none());
+            home.abort();
+            let _ = home.await;
+        } else {
+            learned.note_call_route(&alternate_public, alternate_addr);
+        }
         let other = register(&d);
         other.replace(std::iter::once(*event.conversation_id.as_bytes()));
         outlet.clear();
