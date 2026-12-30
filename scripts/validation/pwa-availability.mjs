@@ -185,6 +185,34 @@ export async function verifyIndependentAvailability(page, dir) {
           const before = calls;
           await refresh([office]);
           const noRepeatUpload = calls === before + 1;
+          const passive = () => syncNotes(binding, links, [office], [peer], false, noOp, true);
+          // Interrupt the local merge after the network read. It must stay
+          // eligible for a passive retry with the very same device grant.
+          const request = navigator.locks.request.bind(navigator.locks);
+          let interrupted = false;
+          try {
+            navigator.locks.request = (name, ...args) => {
+              if (calls > before + 1 && name.startsWith("contact-notes/")) {
+                interrupted = true;
+                throw new DOMException("Interrupted", "AbortError");
+              }
+              return request(name, ...args);
+            };
+            await passive().catch(e => {
+              if (e.name !== "AbortError") throw e;
+            });
+          } finally {
+            delete navigator.locks.request;
+          }
+          if (!interrupted) throw Error("Passive note merge did not run");
+          await passive();
+          const checked = calls;
+          await passive();
+          if (checked !== before + 3 || calls !== checked)
+            throw Error("Idle roster hints repeated a private note read");
+          await refresh([office]);
+          if (calls !== checked + 1)
+            throw Error("An explicit note refresh was suppressed");
           const removed = await refresh([], [], true);
           const [readded] = await refresh();
           return {

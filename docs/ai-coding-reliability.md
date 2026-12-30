@@ -163,6 +163,12 @@ reader. The [upstream fixture](../scripts/validation/pwa-office-upstream.mjs)
 deposits through an exact mailbox grant and checks delivery to a different
 account bridge without an inventory refresh.
 
+Separate a live subscription's proven scope from the next desired view.
+In the [office tests](../services/public-post-office/custody.test.mjs),
+switch past the recent list, deliver an old primary hint, check that a watch
+alone cannot start a call and repeat during backoff. Count socket creations
+and verify ownership again after replacing the device.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,

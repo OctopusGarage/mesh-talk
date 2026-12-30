@@ -3054,6 +3054,23 @@ try {
     "Cold start left unsent messages without a selected recipient",
   );
   assert.equal(await page.locator("#chat").isVisible(), false);
+  // A refreshed, signed row with local history is just as usable as the
+  // cached row. Hold the desktop lookup unavailable and observe the real UI.
+  await contact.waitFor();
+  await page.locator('#contact-hint[data-cached="false"][data-state="ready"]')
+    .waitFor({ state: "attached" });
+  const lookupCount = recipientRequests;
+  missingRecipient = true;
+  try {
+    await contact.click();
+    await page.locator("#reply-list button").filter({hasText: "Relaunch online"}).waitFor({timeout: 5000});
+    assert.ok(await page.locator("#message-text").isEditable());
+    assert.equal(recipientRequests, lookupCount);
+    await page.locator("#return").click();
+    await page.locator("#recent").waitFor();
+  } finally {
+    missingRecipient = false;
+  }
   await page.evaluate(async (peer) => {
     const { localPreference } = await import("./outbox.js");
     await localPreference("last-recipient", peer);

@@ -2107,7 +2107,10 @@ test("custody survives process replacement, retries and account revocation", asy
     const retained = await signed("read", limited, { after: 0 });
     for (let i = 1; i < 16; i++)
       assert.equal((await call("challenge", limited)).status, 200);
-    assert.equal((await call("challenge", limited)).status, 429);
+    const busy = await call("challenge", limited);
+    assert.equal(busy.status, 429);
+    assert.equal(busy.headers.get("Retry-After"), "5");
+    assert.match(busy.headers.get("Access-Control-Expose-Headers"), /Retry-After/i);
     assert.equal((await call("challenge", roots[1])).status, 200);
     assert.equal((await call("read", limited, retained)).status, 200);
     assert.equal((await call("challenge", limited)).status, 200);
@@ -4735,6 +4738,35 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   assert.ok(sockets.every(s => s.closed));
 });
 
+test("challenge pressure defers metadata for one device without suppressing receipt traffic", async t => {
+  const { mailProof } = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const office = { url:"https://admission.test", key };
+  let clock = 1, requests = 0;
+  t.mock.method(performance,"now", () => clock);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests++;
+    if (url.pathname === "/v1/challenge")
+      return new Response(null, {status:429,headers:{"Retry-After":"3"}});
+    assert.equal(url.pathname, "/v1/identity");
+    const sig = await crypto.subtle.sign("Ed25519", signing.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + JSON.parse(init.body).client));
+    return Response.json({signature:hex(new Uint8Array(sig)), accountAccess:true});
+  });
+  const request = (action, signer = signing) => assert.rejects(
+    mailProof(office, {signing:signer}, key, key, action, "{}"), { status:429 });
+  await request("directory");
+  await request("presence");
+  assert.equal(requests, 2);
+  await request("directory", await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]));
+  await request("deposit");
+  assert.equal(requests, 6);
+  clock += 3001;
+  await request("directory");
+  assert.equal(requests, 8);
+});
+
 test("account subscriptions ignore the roster and native watches require explicit frame support", async (t) => {
   const { mailProof } = await import("../../packages/web-protocol/office-request.js");
   const { federatedMailbox, federatedMailboxId } = await import("../../packages/web-protocol/mailbox.js");
@@ -4772,10 +4804,73 @@ test("account subscriptions ignore the roster and native watches require explici
     const legacy = await proof({inbox:2, inboxFrame});
     assert.match(legacy.packet, /^inbox-v1\//);
     assert.equal(Buffer.from(legacy.packet.slice(9), "base64url").length, 63 * 28);
+    assert.deepEqual([...legacy.watched], ids.slice(0, 63));
+    assert.ok(!JSON.stringify(legacy).includes("watched"));
   }
   const modern = await proof({inbox:2,inboxFrame:true});
   assert.equal(modern.watchFrame.length, 128 * 28);
+  assert.deepEqual([...modern.watched], ids);
   assert.match(modern.packet, /^inbox-v2\//);
+});
+
+test("changing the visible conversation reuses account inboxes without granting mailbox operations", async t => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const boxes = Array.from({ length: 21 }, (_, i) => "4d544633" + (i + 1).toString(16).padStart(56, "0"));
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() { this.readyState = 3; }
+    send() {}
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const changes = [];
+  const pool = officeListener((_, ...event) => changes.push(event), () => {});
+  t.after(() => pool.reset());
+  let greet = false;
+  const sync = async (box, revision = 1, owner = "phone") => {
+    pool.sync(['{"subscribe":true,"inbox":1,"push":1}', "inbox-v1/", '{"subscribe":true}'].map((packet,i) => ({
+      office: { key: String(i) }, url: "https://office" + i + ".test",
+      scope: owner, recent: box, watchRevision: revision, mailbox: box,
+      proof: async (_, live) => {
+        live(true);
+        return { mailbox: box, packet, watched: i === 1 ? new Set(boxes) : undefined };
+      },
+    })));
+    await new Promise(resolve => setImmediate(resolve));
+    if (!greet) return;
+    for (const s of sockets) if (!s.greeted && s.readyState === 1) {
+      s.greeted = true;
+      s.onmessage({data:"heartbeat-v1"});
+    }
+  };
+  await sync(boxes[0]);
+  await sync(boxes[1]);
+  assert.equal(sockets.length, 3, "a slow handshake belongs to the device");
+  greet = true;
+  await sync(boxes[1]);
+  await sync(boxes[1]);
+  assert.equal(sockets.length, 4, "only the obsolete legacy proof needs replacement");
+  for (const box of boxes.slice(2)) await sync(box);
+  assert.equal(sockets.length, 3 + 20, "only the legacy scope reconnects");
+  assert.deepEqual(sockets.slice(0, 3).map(s => s.readyState), [1,1,3]);
+  assert.equal(pool.callSession({key:"1",url:"https://office1.test"},boxes[1]), undefined);
+  sockets[0].onmessage({data:"changed"});
+  sockets[1].onmessage({data:"inbox/" + boxes[1] + "/8"});
+  assert.deepEqual(changes.at(-2), ["changed", boxes[0]]);
+  assert.deepEqual(changes.at(-1), ["inbox", boxes[1], 8]);
+  await sync("4d544633" + "ff".repeat(28));
+  assert.equal(sockets[1].readyState, 3, "unwatched native target needs new proof");
+  assert.equal(sockets[0].readyState, 1);
+  sockets[0].onerror();
+  const pending = sockets.length;
+  for (const box of boxes.slice(0, 4)) await sync(box);
+  assert.equal(sockets.length, pending + 4, "office backoff survives navigation");
+  await sync(boxes[1], 2, "other-device");
+  assert.equal(sockets.length, pending + 4 + 3, "a new device never inherits a retry");
 });
 
 test("only native watch sets reconnect on a directory membership change", async (t) => {

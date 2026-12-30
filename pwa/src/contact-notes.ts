@@ -272,6 +272,9 @@ export async function recordNote(
   });
 }
 
+// Roster hints also carry presence changes. Bound passive journal reads
+// without delaying a local edit, an explicit refresh or a changed grant.
+const readAfter = new Map<string, number>();
 export async function syncNotes(
   binding: Binding,
   grants: NoteLink[],
@@ -279,6 +282,7 @@ export async function syncNotes(
   contacts: Contact[],
   direct: boolean,
   guard: Guard,
+  passive = false,
 ) {
   if (!grants.length) return contacts;
   const links = await authorize(binding, grants);
@@ -297,6 +301,7 @@ export async function syncNotes(
     return state;
   });
   const incoming = new Map<string, Journal>();
+  const checked: string[] = [];
   // Two requests at a time per device. The refresh owner cancels on hide.
   const work = links.flatMap((link) =>
     offices.map((office) => ({ link, office })),
@@ -318,19 +323,30 @@ export async function syncNotes(
         ? snapshot.own
         : (snapshot.received[link.slot] ?? empty());
       const key = keyOf(link, office);
+      const read = key + "/" + link.proof + "/";
+      if (passive && !link.write && (readAfter.get(read + current.revision) ?? 0) > performance.now())
+        continue;
       if (
         !link.write ||
         (current.revision && snapshot.receipts[key] !== current.revision)
       ) {
-        const result = await exchangeNotes(
-          { ...office, signal },
-          binding,
-          device,
-          [link.slot, link.permit, link.proof],
-          current,
-          guard,
-          () => custody.add(key),
-        ).catch(() => undefined);
+        let result;
+        try {
+          result = await exchangeNotes(
+            { ...office, signal },
+            binding,
+            device,
+            [link.slot, link.permit, link.proof],
+            current,
+            guard,
+            () => custody.add(key),
+          );
+        } catch {
+          continue;
+        }
+        guard();
+        if (!link.write && passive)
+          checked.push(read + (result?.revision ?? current.revision));
         if (
           result &&
           result.revision > (incoming.get(link.slot)?.revision ?? 0)
@@ -364,6 +380,12 @@ export async function syncNotes(
       if (!active.has(id)) delete state.applied[id];
     return contacts.map((c) => candidates(state, links, c.account));
   });
+  // An interrupted local commit must leave the next read eligible.
+  for (const read of checked) {
+    readAfter.delete(read);
+    if (readAfter.size >= 128) readAfter.delete(readAfter.keys().next().value!);
+    readAfter.set(read, performance.now() + 30000);
+  }
   const projected: Contact[] = [];
   for (const [i, peer] of contacts.entries()) {
     const options = changes[i];

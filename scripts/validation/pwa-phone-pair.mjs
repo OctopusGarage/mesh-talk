@@ -432,6 +432,21 @@ export async function phoneProfiles(browser, origin) {
           throw Error("Gateway-only recovery or revision check failed");
         const snapshot = { revision: Date.now(), contacts: [peer] };
         await directoryExchange([office], peer, snapshot, () => {});
+        // Publishing an unchanged desktop roster is separate from recovery.
+        // The second call must never reach an identity/nonce or data request.
+        const fetchOffice = window.fetch;
+        let repeated = 0;
+        window.fetch = (...args) => {
+          if (new URL(args[0], location.href).origin === new URL(office.url).origin)
+            repeated++;
+          return fetchOffice(...args);
+        };
+        try {
+          await directoryExchange([office], peer, snapshot, () => {}, true);
+          if (repeated) throw Error("Unchanged directory was published again");
+        } finally {
+          window.fetch = fetchOffice;
+        }
         // Take the phone offline after a real challenge, before the signed
         // directory request. A missing reply alone cannot prove no HTTP send.
         const original = window.fetch;

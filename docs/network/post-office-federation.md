@@ -1680,6 +1680,28 @@ changes invalidate history and directory views. Authorization is rechecked
 before publication. LAN offices compare scoped indexed mailbox watch tokens
 after coalescing commits for 150 ms. Unrelated writes never wake the phone.
 
+The device owns a foreground session for each approved office identity and
+HTTPS origin. Selecting a contact with local history from a verified roster
+can open the editor and transcript without resolving that contact again.
+New live selections still check the desktop. Each submission and retrieval
+uses the selected recipient's certified keys and existing authorization checks.
+
+Keep the signed handshake scopes separate from the desired recent chats.
+Reuse a public account inbox across chats and a native inbox for mailboxes
+in its transmitted watch set. Rebuild for a changed native watch generation,
+an uncovered mailbox or a call needing an explicit scope. A delayed hint for
+a previous primary still identifies that mailbox after it leaves the recent
+set. Resolve the hint through the account index. A failed slot retains its
+deadline and signs the latest desired scopes on retry. Older offices retain
+their bounded explicit subscriptions.
+
+An HTTP challenge refused with 429 may return `Retry-After: 5`. The phone
+defers directory and presence challenges for the same device, account and
+office for the advertised 1–60 seconds, defaulting to five for socket replies
+and missing or invalid delays. Limit the in-memory deadlines to sixteen.
+Receipt and message requests remain eligible. LAN preflight results can be
+cached for 600 seconds. The origin and proof checks on each request still apply.
+
 An office advertises `events: 1` for a signed `/v1/events` upgrade. Check the
 configured PWA origin and a fresh proof for each mailbox. Keep the proof
 in the second WebSocket subprotocol and exclude it from logs. With `multi: 1`,

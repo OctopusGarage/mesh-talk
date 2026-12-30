@@ -28,6 +28,8 @@ type Hint =
 interface Route {
   desktopId?: string;
   scope: string;
+  recent?: string;
+  requireLiveScope?: boolean;
   watchRevision?: number;
   url: string;
   office?: Office;
@@ -42,6 +44,7 @@ interface Link extends Route {
   live?: boolean;
   inbox?: boolean;
   watchesDirectory?: boolean;
+  watched?: ReadonlySet<string>;
   failures: number;
   ready: boolean;
   rtt: number;
@@ -227,6 +230,8 @@ export function officeListener(
   }
   function connect(link: Link) {
     stop(link);
+    // Keep the issued proof distinct from the next desired subscription.
+    const { recent, watchRevision } = link;
     const controller = (link.controller = new AbortController());
     const current = () =>
       !controller.signal.aborted &&
@@ -240,9 +245,11 @@ export function officeListener(
       const next = queue.entries().next().value;
       if (!next && retry) return connect(link);
       links.delete(id);
-      const { scope, url, desktopId, office, mailbox, bias, proof } = link;
+      const { scope, recent, requireLiveScope, url, desktopId, office, mailbox, bias, proof } = link;
       (retry ? queue : unsupported).set(id, {
         scope,
+        recent,
+        requireLiveScope,
         watchRevision: link.watchRevision,
         url,
         desktopId,
@@ -300,6 +307,7 @@ export function officeListener(
       link.watchesDirectory =
         !!subscription?.watchFrame ||
         !!subscription?.packet?.startsWith("inbox-v1/");
+      link.watched = subscription?.watched;
       link.inbox =
         link.watchesDirectory ||
         subscription?.packet === pushInbox ||
@@ -369,6 +377,7 @@ export function officeListener(
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
         if (!link.ready && link.office && subscription) {
+          if (!covers(link, link, recent, watchRevision)) return connect(link);
           reply = attachOfficeSession(
             link.office,
             subscription,
@@ -434,6 +443,16 @@ export function officeListener(
     links.set(id, link);
     connect(link);
   }
+  function covers(link: Link, route: Route, recent?: string, revision?: number) {
+    if (!link.inbox && route.recent !== recent) return false;
+    if (link.watchesDirectory && route.watchRevision !== revision) return false;
+    const box = route.mailbox;
+    if (!box) return box === link.mailbox;
+    // Inbox coverage authorizes wakeups only. Calls need the exact proof.
+    return link.mailboxes.includes(box) ||
+      !!(link.inbox && !route.requireLiveScope &&
+        (!link.watchesDirectory || link.watched?.has(box)));
+  }
   function sync(routes: readonly Route[], active?: Office) {
     const computers = new Map<string, Route>();
     const offices = new Map<string, Route>();
@@ -489,17 +508,13 @@ export function officeListener(
     fill(computers, waiting, 4);
     for (const [id, link] of links) {
       const route = desired.get(id);
-      if (
-        route &&
-        route.scope === link.scope &&
-        (route.watchRevision === link.watchRevision ||
-          (link.ready && !link.watchesDirectory)) &&
-        route.url === link.url &&
-        (route.mailbox === link.mailbox ||
-          (route.mailbox !== undefined &&
-            link.mailboxes.includes(route.mailbox)))
-      ) {
+      // Navigation updates the next proof without cancelling a pending
+      // handshake or its retry timer. Check actual coverage at heartbeat.
+      if (route && route.scope === link.scope && route.url === link.url &&
+          (!link.ready || covers(link, route, link.recent, link.watchRevision))) {
         link.watchRevision = route.watchRevision;
+        link.recent = route.recent;
+        link.requireLiveScope = route.requireLiveScope;
         link.proof = route.proof;
         link.mailbox = route.mailbox;
         continue;

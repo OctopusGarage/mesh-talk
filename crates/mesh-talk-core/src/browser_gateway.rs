@@ -81,6 +81,10 @@ impl PwaOrigins {
         let cors = CorsLayer::new()
             .allow_origin(self.0.clone())
             .allow_methods([Method::POST])
+            // Cache the preflight only. select_origin still runs on every
+            // request, including after a policy change or a restart.
+            .max_age(std::time::Duration::from_secs(600))
+            .expose_headers([header::RETRY_AFTER])
             .allow_headers([header::CONTENT_TYPE]);
         router
             .layer(cors)

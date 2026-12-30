@@ -1723,6 +1723,16 @@ bounded to 16 KiB. Group verified roots by fingerprint in connection details,
 retire download URLs on close and check at most two hosts at once on demand.
 Release all foreground connection timers on hide. See [connection budgets](network/post-office-federation.md#foreground-phone-notifications).
 
+Across twenty covered chat changes, require zero extra account inbox sockets
+and zero extra native inbox sockets with unchanged watches. Count legacy
+reconnects separately. Require zero desktop recipient lookups to reopen a
+signed contact with stored history. On return to idle, suppress repeat
+automatic publication of a confirmed directory revision for five minutes
+(up to sixteen entries) and successful passive note reads for thirty seconds
+(up to 128 grant and endpoint entries). An explicit refresh rechecks both.
+Recheck after expiry on the next ordinary trigger. These process-local
+deadlines add no timers or durable state.
+
 Start a single check on opening or resuming the active chat. Back off quiet
 desktop reads from five to thirty seconds. Fetch at most 32 eligible text
 rows. An approved office conversation renews its 15-second introduction on

@@ -558,7 +558,7 @@ pub(super) fn router(
         challenges: Mutex::default(),
     });
     let router = Router::new()
-        .route("/v1/{action}", post(handler))
+        .route("/v1/{action}", post(http_response))
         .route("/v1/wake", axum::routing::get(public_wake::wake))
         .route("/v1/events", axum::routing::get(events::<false>))
         .route("/v1/device-events", axum::routing::get(events::<true>))
@@ -805,6 +805,24 @@ async fn handler(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     handle(office, action, body, None, origin.map(|v| v.0)).await
+}
+
+async fn http_response(
+    office: State<Arc<Office>>,
+    action: Path<String>,
+    origin: Option<axum::Extension<HeaderValue>>,
+    body: Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let challenge = action.0 == "challenge";
+    let mut response = handler(office, action, origin, body).await.into_response();
+    if challenge && response.status() == StatusCode::TOO_MANY_REQUESTS {
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_static("5"),
+        );
+    }
+    response
 }
 
 async fn handle(
@@ -2347,6 +2365,9 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status().is_success(), allowed);
+            if allowed {
+                assert_eq!(response.headers()["access-control-max-age"], "600");
+            }
             assert_eq!(
                 response
                     .headers()
@@ -2430,10 +2451,9 @@ mod tests {
                     StatusCode::OK
                 );
             }
-            assert_eq!(
-                post("challenge", grant(&first)).await?.status(),
-                StatusCode::TOO_MANY_REQUESTS
-            );
+            let limited = post("challenge", grant(&first)).await?;
+            assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(limited.headers()["retry-after"], "5");
             assert_eq!(
                 post("challenge", grant(&second)).await?.status(),
                 StatusCode::OK

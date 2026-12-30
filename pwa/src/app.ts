@@ -1740,7 +1740,7 @@ function finishDirectoryRead() {
   reloadContacts.removeAttribute("data-automatic");
   contactList.removeAttribute("aria-busy");
 }
-reloadContacts.onclick = () => loadContacts();
+reloadContacts.onclick = () => loadContacts(false, undefined, true);
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new OnlineObservations();
@@ -2005,17 +2005,18 @@ function temporaryFailure(error: unknown) {
   return (error instanceof ConnectionProblem && !status) || status === 408 ||
     status === 429 || (typeof status === "number" && status >= 500);
 }
-async function phoneNotes(binding: Binding, local: Directory, direct: boolean, guard: () => void) {
+async function phoneNotes(binding: Binding, local: Directory, direct: boolean, guard: () => void, manual = false) {
   if (local.denied || !local.noteLinks?.length) return local.contacts;
   const offices = directoryNodes().filter(node =>
     accountOffices.some(route => route.key === node.key && route.url === node.url));
-  return syncNotes(binding,local.noteLinks,offices,local.contacts,direct,guard).catch(() => local.contacts);
+  return syncNotes(binding,local.noteLinks,offices,local.contacts,direct,guard,!manual).catch(() => local.contacts);
 }
 async function syncDirectory(
   binding: Binding,
   local: Directory | undefined,
   guard: () => void,
   onChatRefresh?: (contacts: Contact[]) => void,
+  manual = false,
 ) {
   guard();
   const key = "directory/" + hex(binding.certificate.signature);
@@ -2071,10 +2072,11 @@ async function syncDirectory(
       recipient ?? accountEndpoint,
       local,
       guard,
+      !manual,
     ).catch(() => {});
     if (onChatRefresh) await replication;
   }
-  const projected = await phoneNotes(binding,local,true,guard);
+  const projected = await phoneNotes(binding,local,true,guard,manual);
   guard();
   if (projected !== contacts) onChatRefresh?.(projected);
   return projected;
@@ -2269,9 +2271,11 @@ function renderDirectory(
     updatePreview(row, peer);
     contactPeers.set(row, peer);
     visibility.observe(row);
+    // The signed roster already verified this device and its exchange key.
+    // The local projection selects a view, never a recipient or an address.
     row.onclick = () =>
-      cachedSelection
-        ? withRecipientSelection(() => openChat(peer))
+      cachedSelection || recents.has(chatKey(peer))
+        ? withRecipientSelection(() => openChat(peer), true)
         : selectRecipient(peer.device, peer);
     rows.append(row);
   }
@@ -2280,7 +2284,7 @@ function renderDirectory(
   showOnline();
   orderContacts();
 }
-async function loadContacts(background = false, initial?: Directory) {
+async function loadContacts(background = false, initial?: Directory, manual = false) {
   const view = ++contactView;
   const hint = $("contact-hint");
   // Loading an initial directory and refreshing a usable one are different
@@ -2330,7 +2334,7 @@ async function loadContacts(background = false, initial?: Directory) {
     }
     const nodes = directoryNodes();
     try {
-      contacts = await syncDirectory(binding, local, guard);
+      contacts = await syncDirectory(binding, local, guard, undefined, manual);
     } catch (error) {
       guard();
       const status = httpStatus(error);
@@ -2374,7 +2378,7 @@ async function loadContacts(background = false, initial?: Directory) {
           ).catch(() => {});
       }
       const restored = recovered ? { ...recovered, noteLinks:local?.noteLinks } : local;
-      contacts = (restored ? await phoneNotes(binding,restored,false,guard) : previous)
+      contacts = (restored ? await phoneNotes(binding,restored,false,guard,manual) : previous)
         .slice()
         .sort((a, b) => a.name.localeCompare(b.name));
       if (!contacts.length && !recovered && !local) throw error;
@@ -2463,10 +2467,10 @@ async function selectRecipient(id: string, expected?: Contact) {
 }
 
 // Live and cached contacts share one editor and one pending recipient.
-async function withRecipientSelection(open: () => Promise<void>) {
+async function withRecipientSelection(open: () => Promise<void>, local = false) {
   if (sending || contactList.inert) return;
   const info = $("recipient-status");
-  info.textContent = t("Opening chat…", "正在打开对话…");
+  info.textContent = local ? "" : t("Opening chat…", "正在打开对话…");
   contactList.inert = true;
   reloadContacts.disabled =
     $("recent").disabled =
@@ -3157,9 +3161,7 @@ let shownHints: string | undefined;
 // signed read is required even when an office advertises account access.
 let discovery:
   | {
-      peer: Contact;
       binding: Binding;
-      epoch: number;
       snapshot: string;
       at: number;
     }
@@ -3172,36 +3174,29 @@ function discoverAccountOffices() {
     navigator.onLine;
   if (!available() || !(recipient ?? accountEndpoint) || !shownHints || !linked)
     return;
-  const peer = required(recipient ?? accountEndpoint),
+  const peer = required(accountEndpoint ?? recipient),
     binding = linked,
-    epoch = routeEpoch,
     snapshot = shownHints;
   const previous = discovery;
   if (
-    previous?.peer === peer &&
-    previous.binding === binding &&
+    previous?.binding === binding &&
     previous.snapshot === snapshot &&
-    previous.epoch === epoch &&
     performance.now() - previous.at < 60000
   )
     return;
   const run = (discovery = {
-    peer,
     binding,
-    epoch,
     snapshot,
     at: performance.now(),
   });
   const current = () =>
     discovery === run &&
     available() &&
-    peer === (recipient ?? accountEndpoint) &&
     binding === linked &&
-    epoch === routeEpoch &&
     snapshot === shownHints;
   const suggestions: Suggestion[] = JSON.parse(snapshot);
   const candidates = suggestions.filter(
-    (o) => !backups.some((b) => b.key === o.key),
+    (o) => !accountOffices.some((b) => b.key === o.key && b.url === o.url),
   );
   if (!candidates.length) return;
   void (async () => {
@@ -4137,7 +4132,7 @@ const listener = officeListener(
       if (
         office &&
         (event === "push" || event === "inbox" ||
-          (event === "retry" && !subscriptions.has(mailbox)))
+          !subscriptions.has(mailbox))
       ) {
         void accountHint(office, mailbox, tail, event === "push").catch(() =>
           listener.retryRead(office, mailbox),
@@ -4285,7 +4280,9 @@ async function maintainLinks(
           office,
           mailbox,
           url: office.url,
-          scope: owner + "/" + boxes.join(""),
+          scope: owner,
+          recent: boxes.join(""),
+          requireLiveScope: peer !== accountEndpoint && sameAccount && officeRoute?.key === office.key,
           watchRevision: inboxGeneration,
           bias: addressScope(office.url) === "public" ? 180 : 60,
           async proof(signal: AbortSignal, live: (enabled: boolean) => void) {

@@ -2872,6 +2872,10 @@ Keep account grants, inbox wakeups and outbox recovery independent of the
 visible conversation. An approved account route uses one directory slot
 per installation. Mailbox-only grants retain their original scope. A wakeup
 carries no read authority. Resolve it locally before authenticated retrieval.
+Keep a negotiated [foreground inbox](network/post-office-federation.md#foreground-phone-notifications)
+with the certified device and office across chat changes. Separate the watch
+set, explicit mailbox permissions and next reconnect proof. Opening existing
+local history from a verified roster must work while recipient lookup stalls.
 See [phone directory replicas](network/post-office-federation.md#phone-directory-replicas).
 
 Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).

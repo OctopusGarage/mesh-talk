@@ -37,6 +37,7 @@ export interface Subscription {
   signature: string;
   packet: string;
   watchFrame?: Uint8Array<ArrayBuffer>;
+  watched?: ReadonlySet<string>;
   also?: Subscription[];
 }
 

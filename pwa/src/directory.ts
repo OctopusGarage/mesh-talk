@@ -369,6 +369,9 @@ export async function gatewayExchange(
   });
 }
 
+// Successful publications suppress identical event-driven work. Recovery
+// reads and explicit refreshes always consult the office.
+const published = new Map<string, number>();
 // Each office gets only the paired phone's authenticated ciphertext. The
 // local key stays inside the same privacy boundary as history and drafts.
 export async function directoryExchange(
@@ -376,6 +379,7 @@ export async function directoryExchange(
   peer: Target | undefined,
   local: Snapshot | undefined,
   guard: Guard,
+  publishing = false,
 ) {
   if (local?.denied || !offices.length || !navigator.onLine) return;
   // A route can go offline while waiting for the lock or signing a challenge.
@@ -432,6 +436,9 @@ export async function directoryExchange(
         "directory/" + scope + "/" + office.key,
         async () => {
           guard?.();
+          const id = [scope,office.key,office.url,version].join("/");
+          if (publishing && stable && local && (published.get(id) ?? 0) > performance.now())
+            return;
           let reply = await send({ revision: version });
           if (
             stable &&
@@ -478,7 +485,7 @@ export async function directoryExchange(
               root = { pages };
             }
             guard?.();
-            await send({
+            reply = await send({
               revision: version,
               data: await seal(String(version), root),
             });
@@ -529,6 +536,12 @@ export async function directoryExchange(
             }
             if (contacts.length <= 2048)
               return { revision: reply.revision, contacts };
+          }
+          if (stable && local && reply.revision === version) {
+            guard?.();
+            published.delete(id);
+            if (published.size >= 16) published.delete(published.keys().next().value!);
+            published.set(id, performance.now() + 300000);
           }
         },
       );

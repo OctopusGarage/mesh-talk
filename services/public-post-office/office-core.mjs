@@ -206,7 +206,12 @@ export const office = {
     await signReply(checks, env, action, body, status, value);
     return Response.json(value, {
       status,
-      headers: { ...cors, "Cache-Control": "no-store" },
+      headers: {
+        ...cors, "Cache-Control": "no-store",
+        ...(action === "challenge" && status === 429
+          ? { "Retry-After": "5", "Access-Control-Expose-Headers": "Retry-After" }
+          : {}),
+      },
     });
   },
 };

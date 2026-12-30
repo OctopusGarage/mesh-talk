@@ -12,6 +12,20 @@ import { fingerprint, hex, unhex, utf8, verify } from "./wire.js";
 // One foreground socket per selected office. Only an idle, exact-scope
 // session may take a request. A lost reply never triggers an implicit resend.
 const sessions = new Map();
+// Admission pressure is short lived. Defer optional metadata only, never
+// a delivery, its receipt, a connection repair or another device's request.
+const admission = new Map();
+const admissionKey = (office, body) =>
+  endpoint(office) + "/" + body.account + "/" + body.device;
+function challengePressure(office, body, response) {
+  if (response.status !== 429) return;
+  const key = admissionKey(office, body);
+  const seconds = Number(response.headers?.get("Retry-After"));
+  admission.delete(key);
+  if (admission.size >= 16) admission.delete(admission.keys().next().value);
+  admission.set(key, performance.now() +
+    (seconds >= 1 && seconds <= 60 ? seconds : 5) * 1000);
+}
 // A verified identity can still front an unavailable mailbox. Keep this hint
 // local to one pinned endpoint and one page lifetime, without a retry timer.
 const unavailable = new Map();
@@ -302,6 +316,7 @@ async function request(office, action, body, phoneSocket = false) {
       body: JSON.stringify(body),
     }));
   if (!exchange) recordUnavailable(office, response);
+  if (action === "challenge") challengePressure(office, body, response);
   if (action === "identity") return identityReply(response);
   return officeResult(response);
 }
@@ -344,7 +359,9 @@ async function socketChallenge(office, context, action) {
   if (!pending) return;
   // Only an unsent frame can fall back to HTTPS. A rejected or lost reply
   // ends the exchange without submitting the protected operation.
-  const reply = await officeResult(await pending);
+  const response = await pending;
+  challengePressure(office, context, response);
+  const reply = await officeResult(response);
   await verifyOffice(unhex(office.key, 32), client, reply.signature);
   return reply;
 }
@@ -364,6 +381,9 @@ export async function mailProof(
     ),
   );
   const context = { device: pub, account, mailbox };
+  if (admission.size && phoneMetadata(action) && !office.probe && !office.transitOnly &&
+      admission.get(admissionKey(office, context)) > performance.now())
+    throw new ConnectionProblem(new URL(office.url).origin, 429);
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
@@ -386,7 +406,7 @@ export async function mailProof(
   if (action === "live" && live !== 1)
     throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
-  let watchFrame;
+  let watchFrame, watched;
   if (action === "events") {
     if (office.inbox && inbox === 1 && accountAccess === true && device.certificate)
       value = inboxPush === 1 && office.pushMail ? pushInbox : '{"subscribe":true,"inbox":1}';
@@ -394,9 +414,11 @@ export async function mailProof(
       // MTF3 is constant. A single signed watch set fits the 4096-byte upgrade limit.
       const ids = await office.inbox();
       let suffixes = "";
+      watched = new Set();
       for (const id of ids) {
         if (id === mailbox || !id.startsWith("4d544633")) continue;
         suffixes += String.fromCharCode(...unhex(id.slice(8), 28));
+        watched.add(id);
         if (inboxFrame !== true && suffixes.length === 63 * 28) break;
         if (suffixes.length > 2048 * 28) throw Error("Inbox watch capacity exceeded");
       }
@@ -467,6 +489,9 @@ export async function mailProof(
   };
   if (participantStream === 1 && action === "events" && accountAccess === true && device.certificate)
     Object.defineProperty(proof, "participantStream", {value:1});
+  // Local notification coverage only. Never serialize it into the upgrade
+  // or add it to the set of authenticated read, deposit or call scopes.
+  if (watched) Object.defineProperty(proof, "watched", { value: watched });
   if (watchFrame) Object.defineProperty(proof, "watchFrame", { value: watchFrame });
   if (socketProof === 1 && (action === "events" || action === "presence-bridge"))
     Object.defineProperty(proof, "socketProof", { value: 1 });
