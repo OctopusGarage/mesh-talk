@@ -1160,7 +1160,11 @@ local suppression and recall marks once per owner for the selected result
 page. Batch the indexed mark predicates into one statement per owner.
 Preserve each event position even when its header is missing.
 The caller still compares inputs across materialization and verifies the
-published head. See [performance requirements](performance-requirements.md).
+published head. When a full read is due, stream the authenticated bytes of
+an exact verified ordinary or legacy head through the existing length and
+content checks. Reuse its known projection only after that read succeeds.
+This bounds temporary memory without extending the repair deadline or
+changing the durable format. See [performance requirements](performance-requirements.md).
 
 ## Separate file checks from full group operation verification
 
@@ -1316,7 +1320,11 @@ round, so its context still covers identity discovery.
 An ordered sweep one page larger than the authenticated mapping cache
 can evict the next page on every admission. Replace consecutive slots in
 groups of one lookup page and alternate halves of the existing allocation.
-No cached mapping authorizes an upload or proves custody. See the
+For seven to fifteen entirely cold keys, one padded statement checks
+the actual last key before trying adjacent rowids. Check every key and
+fall back to the unique index within the same snapshot. The extra VM
+steps trade against fewer scattered index pages. No cached mapping
+authorizes an upload or proves custody. See the
 [read budget](performance-requirements.md).
 
 ## Preserve confirmed mailbox keys across overflow

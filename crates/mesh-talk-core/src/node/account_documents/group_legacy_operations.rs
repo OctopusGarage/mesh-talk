@@ -79,39 +79,35 @@ impl Node {
                 let mut store = self.account_documents.lock().expect("documents mutex");
                 let previous = store.meta(&key);
                 let fingerprint = projection.fingerprint();
-                if store.operation_publication_unchanged(previous.as_ref(), fingerprint, verified) {
-                    continue;
-                }
                 if previous.is_none()
                     && projection.requests.is_empty()
                     && projection.results.is_empty()
                 {
                     continue;
                 }
-                let old = store.get(&key).ok().flatten().and_then(|document| {
-                    // Exact verified own bytes need no repeated signature work
-                    // merely to compare the current publication fingerprint.
-                    if verified == Some(document.meta.content_hash)
-                        && let Ok(frame) =
-                            serde_json::from_slice::<LegacyOperationFrame>(document.payload())
-                        && frame.proof.public() == self.identity.public()
-                        && frame.group == group
-                        && frame.revision == document.meta.revision
-                    {
-                        return Some(frame);
-                    }
-                    LegacyOperationFrame::decode(
-                        document.payload(),
-                        &self.account.public().ed25519_pub,
-                    )
-                });
-                if old
-                    .as_ref()
-                    .is_some_and(|old| old.projection.fingerprint() == fingerprint)
-                {
-                    if let Some(meta) = previous {
-                        store.remember_operation_publication(meta, fingerprint);
-                    }
+                if store.operation_head_matches(
+                    previous.as_ref(),
+                    fingerprint,
+                    verified,
+                    |document| {
+                        // Exact verified own bytes need no repeated signature work
+                        // merely to compare the current publication fingerprint.
+                        if verified == Some(document.meta.content_hash)
+                            && let Ok(frame) =
+                                serde_json::from_slice::<LegacyOperationFrame>(document.payload())
+                            && frame.proof.public() == self.identity.public()
+                            && frame.group == group
+                            && frame.revision == document.meta.revision
+                        {
+                            return Some(frame.projection.fingerprint());
+                        }
+                        LegacyOperationFrame::decode(
+                            document.payload(),
+                            &self.account.public().ed25519_pub,
+                        )
+                        .map(|frame| frame.projection.fingerprint())
+                    },
+                ) {
                     continue;
                 }
                 let Some(revision) = previous.map_or(Some(1), |meta| meta.revision.checked_add(1))

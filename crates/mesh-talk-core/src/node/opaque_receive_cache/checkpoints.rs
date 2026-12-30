@@ -68,7 +68,14 @@ pub(super) struct WrapperReads {
     queries: usize,
 }
 
-fn wrapper_page_sql(full: bool) -> &'static str {
+#[derive(Clone, Copy)]
+enum WrapperPage {
+    Indexed,
+    Full,
+    ColdTail,
+}
+
+fn wrapper_page_sql(page: WrapperPage) -> &'static str {
     use std::sync::LazyLock;
     static SLOTS: LazyLock<String> = LazyLock::new(|| {
         (0..WRAPPER_PAGE_IDS)
@@ -76,7 +83,7 @@ fn wrapper_page_sql(full: bool) -> &'static str {
             .collect::<Vec<_>>()
             .join(",")
     });
-    // Keep wanted outermost. Partial pages bind NULL for cached or unused slots.
+    // Keep wanted outermost. Bind NULL for cached or unused slots.
     static INDEXED: LazyLock<String> = LazyLock::new(|| {
         format!(
             "WITH wanted(pos,k) AS (VALUES {slots})
@@ -92,11 +99,22 @@ fn wrapper_page_sql(full: bool) -> &'static str {
     // seek on a mismatch or hole in this same snapshot. Compare the scalar
     // result outside the tail lookup. Binding the tail key inside an EXISTS
     // query can make SQLite recompile the cached statement on every page.
-    static FULL: LazyLock<String> = LazyLock::new(|| {
+    fn dense(tail: bool) -> String {
+        // All tail lengths share one statement. Bind the real endpoint
+        // separately and skip the padding. Full pages need neither.
+        let (filter, last, count) = if tail {
+            (
+                "wanted.k IS NOT NULL AND ",
+                format!("?{}", WRAPPER_PAGE_IDS + 1),
+                WRAPPER_PAGE_IDS + 2,
+            )
+        } else {
+            ("", (WRAPPER_PAGE_IDS - 1).to_string(), WRAPPER_PAGE_IDS)
+        };
         format!(
             "WITH wanted(pos,k) AS (VALUES {slots})
              SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w NOT INDEXED
-             WHERE w.sequence=coalesce(
+             WHERE {filter}w.sequence=coalesce(
                (SELECT p.sequence FROM opaque_wrapper_ids p NOT INDEXED
                 WHERE p.sequence=(SELECT a.sequence FROM opaque_wrapper_ids a
                   WHERE a.key=?1 AND (
@@ -105,11 +123,15 @@ fn wrapper_page_sql(full: bool) -> &'static str {
                   AND p.key=wanted.k),
                (SELECT sequence FROM opaque_wrapper_ids WHERE key=wanted.k))",
             slots = *SLOTS,
-            count = WRAPPER_PAGE_IDS,
-            last = WRAPPER_PAGE_IDS - 1,
         )
-    });
-    if full { &FULL } else { &INDEXED }
+    }
+    static FULL: LazyLock<String> = LazyLock::new(|| dense(false));
+    static TAIL: LazyLock<String> = LazyLock::new(|| dense(true));
+    match page {
+        WrapperPage::Indexed => &INDEXED,
+        WrapperPage::Full => &FULL,
+        WrapperPage::ColdTail => &TAIL,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,14 +201,30 @@ impl WrapperReads {
                 c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
             values[index] = WRAPPERS.read_value(&mut query, keys[index])?;
         } else {
-            // Two misses on a longer page can occupy arbitrary slots.
+            // Only try the extra rowid checks when enough cold keys can
+            // benefit. Two misses on a longer page can occupy arbitrary slots.
+            let page = match misses {
+                WRAPPER_PAGE_IDS => WrapperPage::Full,
+                7.. if misses == keys.len() => WrapperPage::ColdTail,
+                _ => WrapperPage::Indexed,
+            };
             let (sql, bindings) = if keys.len() == 2 {
                 (WRAPPER_PAIR_SQL, &missing[..2])
             } else {
-                (wrapper_page_sql(misses == WRAPPER_PAGE_IDS), &missing[..])
+                (wrapper_page_sql(page), &missing[..])
             };
             let mut query = c.prepare_cached(sql)?;
-            let mut rows = query.query(rusqlite::params_from_iter(bindings))?;
+            let mut rows = if matches!(page, WrapperPage::ColdTail) {
+                for (slot, key) in bindings.iter().enumerate() {
+                    query.raw_bind_parameter(slot + 1, key)?;
+                }
+                let last = keys.len() - 1;
+                query.raw_bind_parameter(WRAPPER_PAGE_IDS + 1, last as i64)?;
+                query.raw_bind_parameter(WRAPPER_PAGE_IDS + 2, keys[last])?;
+                query.raw_query()
+            } else {
+                query.query(rusqlite::params_from_iter(bindings))?
+            };
             while let Some(row) = rows.next()? {
                 let index = usize::from(row.get::<_, u8>(1)?);
                 values[index] = Some(WRAPPERS.checked_value(row)?);
@@ -1100,7 +1138,7 @@ mod tests {
         let keys: [&[u8]; 2] = [b"a", b"a"];
         let mut padded = [None; WRAPPER_PAGE_IDS];
         padded[..2].copy_from_slice(&keys.map(Some));
-        let mut baseline = c.prepare(wrapper_page_sql(false)).unwrap();
+        let mut baseline = c.prepare(wrapper_page_sql(WrapperPage::Indexed)).unwrap();
         {
             let mut rows = baseline.query(rusqlite::params_from_iter(padded)).unwrap();
             assert!(rows.next().unwrap().is_some());
@@ -1393,12 +1431,16 @@ mod tests {
 
     #[test]
     fn full_wrapper_page_checks_every_key_before_reusing_or_publishing() {
+        for width in [7, WRAPPER_PAGE_IDS - 1, WRAPPER_PAGE_IDS] {
+            check_wrapper_page_keys(width);
+        }
+    }
+
+    fn check_wrapper_page_keys(width: usize) {
         let root = tempfile::tempdir().unwrap();
         let c = Connection::open(root.path().join("wrappers.db")).unwrap();
         c.execute_batch(SCHEMA).unwrap();
-        let keys = (0..WRAPPER_PAGE_IDS as u8)
-            .map(|n| vec![n])
-            .collect::<Vec<_>>();
+        let keys = (0..width as u8).map(|n| vec![n]).collect::<Vec<_>>();
         for key in &keys {
             c.execute(
                 "INSERT INTO opaque_wrapper_ids(key,value) VALUES(?1,?1)",
@@ -1440,7 +1482,7 @@ mod tests {
         assert!(reads.entries.contains_key(page[4]));
         page.reverse();
         expected.reverse();
-        for i in [0, WRAPPER_PAGE_IDS - 1] {
+        for i in [0, width - 1] {
             let mut missing = page.clone();
             missing[i] = b"missing";
             let mut result = expected.clone();
@@ -1462,7 +1504,7 @@ mod tests {
         c.execute_batch("PRAGMA page_size=4096").unwrap();
         c.execute_batch(SCHEMA).unwrap();
         // Adjacent rowids, well-separated 64-byte keys in the unique index.
-        let mut keys = (0..4096u32)
+        let keys = (0..4096u32)
             .map(|n| {
                 let mut key = vec![0; 64];
                 key[..4].copy_from_slice(&((n * 251) % 4096).to_be_bytes());
@@ -1480,23 +1522,37 @@ mod tests {
         }
         tx.commit().unwrap();
         drop(c);
-        let measure = |page: &[Vec<u8>], full| {
+        let measure = |page: &[Vec<u8>], production: bool| {
             let c = Connection::open(&path).unwrap();
             c.execute_batch("PRAGMA mmap_size=0").unwrap();
-            let sql = wrapper_page_sql(full);
+            let plan = match (production, page.len()) {
+                (false, _) => WrapperPage::Indexed,
+                (true, WRAPPER_PAGE_IDS) => WrapperPage::Full,
+                (true, _) => WrapperPage::ColdTail,
+            };
+            let sql = wrapper_page_sql(plan);
             let keys = page.iter().map(Vec::as_slice).collect::<Vec<_>>();
             let query = c.prepare_cached(sql).unwrap();
-            assert_eq!(query.parameter_count(), WRAPPER_PAGE_IDS);
+            let extra = if matches!(plan, WrapperPage::ColdTail) {
+                2
+            } else {
+                0
+            };
+            assert_eq!(query.parameter_count(), WRAPPER_PAGE_IDS + extra);
             drop(query);
             let misses = crate::storage::database::cache_misses_for_test(&c, || {
-                if full {
+                if production {
                     let mut reads = WrapperReads::default();
                     let values = reads.select(&c, &keys).unwrap();
                     assert!(values.iter().map(Option::as_ref).eq(page.iter().map(Some)));
                     assert_eq!(reads.queries, 1);
                 } else {
                     let mut indexed = c.prepare_cached(sql).unwrap();
-                    let mut rows = indexed.query(rusqlite::params_from_iter(page)).unwrap();
+                    let mut padded = [None; WRAPPER_PAGE_IDS];
+                    for (slot, key) in padded.iter_mut().zip(page) {
+                        *slot = Some(key.as_slice());
+                    }
+                    let mut rows = indexed.query(rusqlite::params_from_iter(padded)).unwrap();
                     let mut count = 0;
                     while let Some(row) = rows.next().unwrap() {
                         let index = usize::from(row.get::<_, u8>(1).unwrap());
@@ -1507,6 +1563,11 @@ mod tests {
                 }
             });
             let query = c.prepare_cached(sql).unwrap();
+            eprintln!(
+                "wrapper page width={} production={production} misses={misses} steps={}",
+                page.len(),
+                query.get_status(StatementStatus::VmStep)
+            );
             assert!(query.get_status(StatementStatus::VmStep) > 0);
             assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
             assert_eq!(query.get_status(StatementStatus::Sort), 0);
@@ -1522,36 +1583,58 @@ mod tests {
                 .unwrap();
             });
             drop(query);
-            if full {
+            if production {
                 // Use a fresh read cache on the same connection to force
                 // another bind without disturbing the cold pager measurement.
                 let mut reads = WrapperReads::default();
-                assert_eq!(reads.select(&c, &keys).unwrap().len(), page.len());
+                let mut rebound = keys;
+                if matches!(plan, WrapperPage::ColdTail) {
+                    // Change the endpoint and padding on the same cached statement.
+                    let width = if page.len() == 7 {
+                        WRAPPER_PAGE_IDS - 1
+                    } else {
+                        7
+                    };
+                    rebound.resize(width, rebound[0]);
+                }
+                let values = reads.select(&c, &rebound).unwrap();
+                assert!(
+                    values
+                        .iter()
+                        .map(Option::as_deref)
+                        .eq(rebound.iter().copied().map(Some))
+                );
                 assert_eq!(reads.queries, 1);
                 let query = c.prepare_cached(sql).unwrap();
                 assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
             }
             (misses, tail)
         };
-        let page = &mut keys[128..128 + WRAPPER_PAGE_IDS];
-        let (indexed, warm_tail) = measure(page, false);
-        let (dense, cold_tail) = measure(page, true);
-        assert!(dense * 2 <= indexed && indexed > 0, "{dense} vs {indexed}");
-        assert_eq!(warm_tail, 0);
-        assert!(cold_tail > 0, "dense page already read the tail index leaf");
-        page.reverse();
-        let (indexed, _) = measure(page, false);
-        let (reversed, _) = measure(page, true);
-        assert!(reversed <= indexed + 2, "{reversed} vs {indexed}");
         let sparse = keys
             .iter()
             .step_by(211)
             .take(WRAPPER_PAGE_IDS)
             .cloned()
             .collect::<Vec<_>>();
-        let (indexed, _) = measure(&sparse, false);
-        let (scattered, _) = measure(&sparse, true);
-        assert!(scattered <= indexed + 2, "{scattered} vs {indexed}");
+        // A short last page can still have adjacent rowids and scattered keys.
+        for width in [7, WRAPPER_PAGE_IDS - 1, WRAPPER_PAGE_IDS] {
+            let mut page = keys[128..128 + width].to_vec();
+            let (indexed, warm_tail) = measure(&page, false);
+            let (dense, cold_tail) = measure(&page, true);
+            assert!(
+                dense * 2 <= indexed && indexed > 0,
+                "{width} keys: {dense} vs {indexed}"
+            );
+            assert_eq!(warm_tail, 0);
+            assert!(cold_tail > 0, "dense page already read the tail index leaf");
+            page.reverse();
+            let (indexed, _) = measure(&page, false);
+            let (reversed, _) = measure(&page, true);
+            assert!(reversed <= indexed + 2, "{reversed} vs {indexed}");
+            let (indexed, _) = measure(&sparse[..width], false);
+            let (scattered, _) = measure(&sparse[..width], true);
+            assert!(scattered <= indexed + 2, "{scattered} vs {indexed}");
+        }
     }
 
     #[test]

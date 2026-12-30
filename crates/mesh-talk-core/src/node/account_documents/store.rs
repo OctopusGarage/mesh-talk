@@ -219,6 +219,8 @@ pub(in crate::node) struct AccountDocumentStore {
     #[cfg(test)]
     body_reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    buffered_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     pub(super) inventory_body_validations: usize,
     file: EncryptedRecordLog<Vec<u8>>,
     media: MediaStore,
@@ -458,6 +460,8 @@ impl AccountDocumentStore {
             inventory_body_validations: 0,
             #[cfg(test)]
             body_reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            buffered_bytes: std::sync::atomic::AtomicUsize::new(0),
             file,
             media,
             current: BTreeMap::new(),
@@ -622,27 +626,52 @@ impl AccountDocumentStore {
         false
     }
 
-    /// A first publication, replacement or unverified head must take the
-    /// ordinary five-minute repair before it can earn a longer body interval.
-    pub(super) fn operation_file_before_read(
-        &self,
+    /// Called after materializing the live projection. Only a previously
+    /// verified, identical head can skip parsing on a due full read. Its
+    /// entire durable blob must still pass authentication, length and hash.
+    pub(super) fn operation_head_matches(
+        &mut self,
         meta: Option<&AccountDocumentMeta>,
         projection: [u8; 32],
         verified: Option<[u8; 32]>,
-    ) -> Option<MediaStamp> {
-        let meta = meta?;
-        let entry = self.operation_publications.get(&meta.key)?;
-        if !matches!(meta.key, AccountDocumentKey::GroupOperation { .. })
-            || verified != Some(meta.content_hash)
-            || meta.tombstone
-            || entry.meta != *meta
-            || entry.projection != projection
-            || std::time::Instant::now() < entry.repair_at
-        {
-            return None;
+        decode_projection: impl FnOnce(AccountDocument) -> Option<[u8; 32]>,
+    ) -> bool {
+        let Some(meta) = meta else { return false };
+        if self.operation_publication_unchanged(Some(meta), projection, verified) {
+            return true;
         }
-        self.media
-            .publication_stamp(ConversationId::new(meta.content_hash))
+
+        // Missing verification and tombstones retire the entry in the check
+        // above. A cold or replaced head must establish its projection first.
+        let known = self
+            .operation_publications
+            .get(&meta.key)
+            .is_some_and(|entry| entry.meta == *meta && entry.projection == projection);
+        if !known {
+            if self
+                .get(&meta.key)
+                .ok()
+                .flatten()
+                .and_then(decode_projection)
+                != Some(projection)
+            {
+                return false;
+            }
+            self.remember_operation_publication(meta.clone(), projection);
+            return true;
+        }
+
+        let before = if matches!(meta.key, AccountDocumentKey::GroupOperation { .. }) {
+            self.media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+        } else {
+            None
+        };
+        if self.check_document_content(meta, None, None).is_err() {
+            return false;
+        }
+        self.remember_checked_operation(meta, projection, before);
+        true
     }
 
     pub(super) fn operation_publication_input_unchanged(
@@ -708,15 +737,13 @@ impl AccountDocumentStore {
 
     /// Only a successful read of an unchanged own frame gets here. Require
     /// the same locator and regular file on both sides of that verified read.
-    pub(super) fn remember_checked_operation(
+    fn remember_checked_operation(
         &mut self,
         meta: &AccountDocumentMeta,
         projection: [u8; 32],
-        input: Option<[u8; 32]>,
         before: Option<MediaStamp>,
     ) {
         self.remember_operation_publication(meta.clone(), projection);
-        self.qualify_operation_publication(meta, input);
         if let Some(stamp) = before
             && self
                 .media
@@ -1333,6 +1360,12 @@ impl AccountDocumentStore {
         self.body_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub(super) fn buffered_document_bytes(&self) -> usize {
+        self.buffered_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     #[cfg(feature = "fast-test-kdf")]
     pub(super) fn inventory_body_read_count(&self) -> usize {
         INVENTORY_BODY_READS.with(|reads| reads.get())
@@ -1436,32 +1469,55 @@ impl AccountDocumentStore {
         meta: &AccountDocumentMeta,
         page: Option<&LocatorPage>,
     ) -> Result<AccountDocument, LogError> {
-        let payload = if meta.content_len == 0 {
-            Vec::new()
-        } else {
-            struct Bounded {
-                bytes: zeroize::Zeroizing<Vec<u8>>,
-                limit: usize,
-            }
-            impl std::io::Write for Bounded {
-                fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                    if self.bytes.len() + bytes.len() > self.limit {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "oversized account document blob",
-                        ));
-                    }
-                    self.bytes.extend_from_slice(bytes);
-                    Ok(bytes.len())
+        let mut bytes = zeroize::Zeroizing::new(Vec::new());
+        self.check_document_content(meta, page, Some(&mut bytes))?;
+        #[cfg(test)]
+        self.buffered_bytes
+            .fetch_add(bytes.len(), std::sync::atomic::Ordering::Relaxed);
+        Ok(AccountDocument {
+            meta: meta.clone(),
+            payload: std::mem::take(&mut *bytes),
+        })
+    }
+
+    /// Both forms validate the entire selected blob, including the final EOF.
+    /// Verification alone retains no payload across media chunks.
+    #[track_caller]
+    fn check_document_content(
+        &self,
+        meta: &AccountDocumentMeta,
+        page: Option<&LocatorPage>,
+        bytes: Option<&mut Vec<u8>>,
+    ) -> Result<(), LogError> {
+        struct Bounded<'a> {
+            bytes: Option<&'a mut Vec<u8>>,
+            remaining: usize,
+            hash: Sha256,
+        }
+        impl std::io::Write for Bounded<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.remaining = self.remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "oversized account document blob",
+                    )
+                })?;
+                self.hash.update(bytes);
+                if let Some(output) = &mut self.bytes {
+                    output.extend_from_slice(bytes);
                 }
-                fn flush(&mut self) -> std::io::Result<()> {
-                    Ok(())
-                }
+                Ok(bytes.len())
             }
-            let mut output = Bounded {
-                bytes: zeroize::Zeroizing::new(Vec::new()),
-                limit: meta.content_len as usize,
-            };
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut output = Bounded {
+            bytes,
+            remaining: meta.content_len as usize,
+            hash: content_hasher(),
+        };
+        if meta.content_len != 0 {
             #[cfg(test)]
             self.body_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1472,16 +1528,11 @@ impl AccountDocumentStore {
             self.media
                 .copy_from_page(ConversationId::new(meta.content_hash), &mut output, page)
                 .map_err(LogError::Io)?;
-            std::mem::take(&mut *output.bytes)
-        };
-        if payload.len() != meta.content_len as usize || content_hash(&payload) != meta.content_hash
-        {
+        }
+        if output.remaining != 0 || <[u8; 32]>::from(output.hash.finalize()) != meta.content_hash {
             return Err(corrupt());
         }
-        Ok(AccountDocument {
-            meta: meta.clone(),
-            payload,
-        })
+        Ok(())
     }
     pub(super) fn put(
         &mut self,
@@ -2344,6 +2395,75 @@ mod tests {
         assert_eq!(store.meta(&meta.key).as_ref(), Some(&next));
         assert!(store.control_head(&next, &public).is_some());
         assert!(store.intrinsic_cache.contains_key(&meta.key));
+    }
+
+    #[test]
+    fn operation_repair_checks_every_chunk_without_buffering_the_old_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let mut store =
+            AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+        // Store-level fixture. The real ordinary and legacy publishers exercise
+        // signed frames separately. Include several chunks and a short tail.
+        let payload = vec![17; 400 * 1024 + 13];
+        let meta = AccountDocumentMeta::new(
+            &account,
+            "00".repeat(16),
+            AccountDocumentKey::GroupOperation {
+                channel: "01".repeat(32),
+                source_device: "00".repeat(16),
+            },
+            1,
+            &payload,
+            false,
+        );
+        let blob = ConversationId::new(meta.content_hash);
+        store.current.insert(meta.key.clone(), meta.clone());
+        store
+            .media
+            .store_bytes(blob, "document.bin", &payload)
+            .unwrap();
+        let projection = [3; 32];
+        store.remember_operation_publication(meta.clone(), projection);
+        let matches = |store: &mut AccountDocumentStore| {
+            store.operation_head_matches(Some(&meta), projection, Some(meta.content_hash), |_| {
+                panic!("the verified head already has an exact projection")
+            })
+        };
+        store.expire_operation_publications_for_test();
+        let before = store.body_read_count();
+        assert!(matches(&mut store));
+        assert!(matches(&mut store));
+        assert_eq!(store.body_read_count() - before, 1);
+        assert_eq!(store.buffered_document_bytes(), 0);
+        assert_eq!(store.get(&meta.key).unwrap().unwrap().payload(), payload);
+        assert_eq!(store.buffered_document_bytes(), payload.len());
+
+        let mut wrong = payload.clone();
+        *wrong.last_mut().unwrap() ^= 1;
+        let larger = vec![17; payload.len() + 1];
+        for replacement in [&wrong[..], &payload[..payload.len() - 1], &larger[..]] {
+            store.media.remove(blob).unwrap();
+            store
+                .media
+                .store_bytes(blob, "document.bin", replacement)
+                .unwrap();
+            store.expire_operation_publications_for_test();
+            let before = store.body_read_count();
+            assert!(!matches(&mut store));
+            assert!(
+                !matches(&mut store),
+                "failure cannot renew a repair deadline"
+            );
+            assert_eq!(store.body_read_count() - before, 2, "one read per repair");
+        }
+        store.media.remove(blob).unwrap();
+        store
+            .media
+            .store_bytes(blob, "document.bin", &payload)
+            .unwrap();
+        assert!(matches(&mut store));
+        assert_eq!(store.buffered_document_bytes(), payload.len());
     }
 
     #[test]

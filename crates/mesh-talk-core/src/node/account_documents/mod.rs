@@ -511,9 +511,13 @@ impl fmt::Debug for AccountDocument {
             .finish()
     }
 }
-pub(in crate::node) fn content_hash(payload: &[u8]) -> [u8; 32] {
+fn content_hasher() -> Sha256 {
     let mut h = Sha256::new();
     h.update(b"mesh-talk-account-document-content-v1");
+    h
+}
+pub(in crate::node) fn content_hash(payload: &[u8]) -> [u8; 32] {
+    let mut h = content_hasher();
     h.update(payload);
     h.finalize().into()
 }

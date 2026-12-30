@@ -2553,6 +2553,10 @@ before relying on a versioned scalar read.
 An indexed plan and fewer VM steps can still hide recompilation on a
 second bind. Exercise both read orders and a sparse input on the same
 connection in `dense_wrapper_page_avoids_scattered_index_leaves`.
+When a tail shares one prepared statement across lengths, rebind the
+endpoint and every padding slot on each use. Exercise a shorter page
+after a longer one and the reverse. Check holes, duplicates and corrupt
+interior values before publishing any result.
 
 Keep costly permission lookups inside the branch that consumes them.
 The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)
@@ -4717,7 +4721,13 @@ source/destructive and File row/suppression/recall metadata, observed unchanged
 before and after materialization. Pending/query/forwarding decisions and unsupported
 Recall or expiring File inputs retain live projection. Both absolute and first-seen
 expiry require live evaluation. Changed heads, missing verification, missing or
-changed files and due full checks still re-read. The [operation publication regressions](../crates/mesh-talk-core/src/node/account_documents/group_operations.rs)
+changed files and due full checks still re-read. Count bytes buffered
+separately from reads. A repair of an exact verified projection must consume the entire authenticated
+document without rebuilding the old frame. Test a changed final byte,
+short and oversized blobs, failed repair and retry in
+`operation_repair_checks_every_chunk_without_buffering_the_old_head`
+and `settled_file_publication_failed_repair_does_not_acknowledge_inputs`.
+The [operation publication regressions](../crates/mesh-talk-core/src/node/account_documents/group_operations.rs)
 count actual EventRepository body fetches/decodes for real committed Text and File
 results as well as document reads and signatures; a Rename-only fixture or a
 document-store counter cannot detect repeated event preparation. They also cover

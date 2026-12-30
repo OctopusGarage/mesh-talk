@@ -268,35 +268,32 @@ impl Node {
                 owner_phase("store_lock_acquired_read_begin");
                 let previous = store.meta(&key);
                 let fingerprint = projection.fingerprint();
-                if store.operation_publication_unchanged(previous.as_ref(), fingerprint, verified) {
+                if store.operation_head_matches(
+                    previous.as_ref(),
+                    fingerprint,
+                    verified,
+                    |document| {
+                        // The input owner already verified these exact bytes. Reuse
+                        // that fact only for this device's own publication; changed,
+                        // unreadable or foreign frames retain full verification.
+                        if verified == Some(document.meta.content_hash)
+                            && let Ok(frame) =
+                                serde_json::from_slice::<OperationFrame>(document.payload())
+                            && frame.proof.public() == self.identity.public()
+                            && frame.group == group
+                            && frame.revision == document.meta.revision
+                        {
+                            return Some(frame.projection.fingerprint());
+                        }
+                        OperationFrame::decode(
+                            document.payload(),
+                            &self.account.public().ed25519_pub,
+                        )
+                        .map(|frame| frame.projection.fingerprint())
+                    },
+                ) {
                     if let Some(meta) = &previous {
                         store.qualify_operation_publication(meta, input);
-                    }
-                    continue;
-                }
-                let file_before =
-                    store.operation_file_before_read(previous.as_ref(), fingerprint, verified);
-                let old = store.get(&key).ok().flatten().and_then(|document| {
-                    // The input owner already verified these exact bytes. Reuse
-                    // that fact only for this device's own publication; changed,
-                    // unreadable or foreign frames retain full verification.
-                    if verified == Some(document.meta.content_hash)
-                        && let Ok(frame) =
-                            serde_json::from_slice::<OperationFrame>(document.payload())
-                        && frame.proof.public() == self.identity.public()
-                        && frame.group == group
-                        && frame.revision == document.meta.revision
-                    {
-                        return Some(frame);
-                    }
-                    OperationFrame::decode(document.payload(), &self.account.public().ed25519_pub)
-                });
-                if old
-                    .as_ref()
-                    .is_some_and(|old| old.projection.fingerprint() == fingerprint)
-                {
-                    if let Some(meta) = previous {
-                        store.remember_checked_operation(&meta, fingerprint, input, file_before);
                     }
                     continue;
                 }
@@ -1203,6 +1200,14 @@ mod input_tests {
             [0, 0],
             "unchanged locally verified publication must not repeat signed-reference verification under the document lock"
         );
+        let buffered = || {
+            source
+                .account_documents
+                .lock()
+                .unwrap()
+                .buffered_document_bytes()
+        };
+        let before_bytes = buffered();
         let before_repair = source.account_documents.lock().unwrap().body_read_count();
         source
             .account_documents
@@ -1215,6 +1220,11 @@ mod input_tests {
             source.account_documents.lock().unwrap().body_read_count(),
             before_repair + 2,
             "sparse repair must re-read both ordinary and legacy durable heads"
+        );
+        assert_eq!(
+            buffered() - before_bytes,
+            0,
+            "repair must verify both exact heads without buffering their old frames"
         );
         // A new process has no verified-input witness: it must authenticate the
         // durable rows again rather than trusting a stored local-looking key.

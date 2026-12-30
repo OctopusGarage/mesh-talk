@@ -149,6 +149,19 @@ zero), direct access, expiry and loss. Exercise
 `operation_file_check_reopens_same_length_damage_and_retries_failed_writes`
 for replacement and retry after a failed repair.
 
+For a due full check of an exact previously verified operation head,
+materialize the live projection as usual. When it still matches,
+read the durable blob once through the authenticated media reader. Check
+the full length and content hash without accumulating an old frame in
+memory. On success renew that qualification. On failure leave
+repair due and use the ordinary replacement path. New or changed heads,
+eviction, missing verification and reopen keep their normal decode paths.
+In `operation_repair_checks_every_chunk_without_buffering_the_old_head`,
+exercise a 400 KiB payload plus a short tail and count the full reads,
+including retries. Explicit document reads still return the entire body.
+This saves temporary memory and old frame decoding, with no reduction
+in required repair bytes, added cache, startup scan or timer.
+
 For each legacy group departure projection, visit the existing child links
 once and look up only entries whose parent names that group. No links means
 zero entry lookups. The journal guard covers link and child checks and
@@ -2532,18 +2545,28 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    fewer VM steps than the padded page on the same keys. Preserve both
    duplicate slots. Two outstanding keys on a longer page retain their
    original positions. Check `wrapper_reads_two_keys_skip_unused_page_slots`.
-   For 16 cold wrapper keys, use adjacent rowids only as hints. Check both
-   endpoints and verify each key within the same snapshot. Fall back to
+   For seven to sixteen entirely cold wrapper keys, use adjacent rowids
+   only as hints. Keep one shared statement for tails of seven to fifteen,
+   binding the last position and key in addition to the padded slots.
+   One or two keys, shorter tails and mixed cache hits keep their existing
+   paths. The seven-key cutoff keeps the extra VM work off small lookups.
+   Check both endpoints and verify each key in one snapshot. Fall back to
    the unique index for holes or mismatches. A cold page of consecutive
    rows with scattered keys must incur at most half the indexed lookup's
    pager misses on the 4,096-row fixture, without scans, sorting or an
    automatic index. Check `dense_wrapper_page_avoids_scattered_index_leaves`
    and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
    Exercise the production selector on a fresh connection and confirm
-   it executed the full-page statement. Check the tail by candidate rowid
+   it executed the intended statement for 7, 15 and 16 keys. Check the tail
+   by candidate rowid
    so its unique-index leaf stays cold. Require zero SQL recompilations
-   when rebinding the cached full page. Reversed and scattered pages may add
-   at most two pager misses over that order's indexed baseline.
+   when rebinding a full page or changing the tail length on the same
+   statement. Reversed and scattered pages may add at most two pager
+   misses over that order's indexed baseline. Record VM steps alongside
+   misses. With the bundled SQLite, consecutive 7- and 15-key tails
+   reduced misses from 12 and 20 to five each, increasing VM steps from
+   171 to 311 and 227 to 503. These are cold fixture counts. Measure
+   process physical reads separately.
    For exact target lookups, verify live membership before consulting
    the existing authenticated wrapper cache. A repeated selected target
    needs zero additional hint opens in
