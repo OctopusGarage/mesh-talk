@@ -36,12 +36,29 @@ struct Candidates {
     next: Option<Instant>,
 }
 
+// A burst from many mailboxes shares one recovery attempt per direction.
+// Retain failure history beyond the first deadline so an unreachable
+// neighbour cannot get a new fast retry for every arriving envelope.
+struct TransportBackoff {
+    retry_at: Instant,
+    forget_at: Instant,
+}
+
+impl TransportBackoff {
+    fn failed(now: Instant, repeated: bool) -> Self {
+        Self {
+            retry_at: now + Duration::from_secs(if repeated { 30 } else { 1 }),
+            forget_at: now + FRESH,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Dispatch {
     pending: VecDeque<Queued>,
     active: HashMap<ConversationId, EdgeKey>,
     learned: HashMap<(ConversationId, ArrivalSource), (EdgeKey, Instant)>,
-    unavailable: HashMap<(EdgeKey, ArrivalSource), Instant>,
+    unavailable: HashMap<(EdgeKey, ArrivalSource), TransportBackoff>,
 }
 
 pub(super) struct Attempt {
@@ -114,7 +131,7 @@ impl Dispatch {
         Some(
             self.unavailable
                 .get(&(key, source))
-                .map_or(route, |until| route.max(*until)),
+                .map_or(route, |hold| route.max(hold.retry_at)),
         )
     }
 
@@ -159,7 +176,7 @@ impl Dispatch {
         }
         self.learned.retain(|_, (_, until)| *until > now);
         self.unavailable
-            .retain(|(k, _), until| *until > now && edges.contains_key(k));
+            .retain(|(k, _), hold| hold.forget_at > now && edges.contains_key(k));
         let (mut outbound, mut inbound) = (None, None);
         for _ in 0..self.pending.len() {
             let mut job = self.pending.pop_front()?;
@@ -235,29 +252,36 @@ impl Dispatch {
             outcome,
             now.saturating_duration_since(attempt.expires - FRESH),
         );
+        let direction = (key, attempt.arrival.source);
+        if failed {
+            let repeated = self
+                .unavailable
+                .get(&direction)
+                .is_some_and(|hold| hold.forget_at > now);
+            self.unavailable
+                .insert(direction, TransportBackoff::failed(now, repeated));
+        } else {
+            // A definite miss also proves that the link recovered. The
+            // offer itself still cannot use this neighbour again.
+            self.unavailable.remove(&direction);
+        }
         let route = (scope, attempt.arrival.source);
         self.learned.remove(&route);
         if accepted {
             if self.learned.len() < 256 {
                 self.learned.insert(route, (key, now + FRESH));
             }
-        } else {
-            if failed {
-                self.unavailable
-                    .insert((key, attempt.arrival.source), now + Duration::from_secs(30));
-            }
-            if attempt.first && now < attempt.expires {
-                self.pending.push_front(Queued {
-                    arrival: attempt.arrival,
-                    turn: if failed {
-                        Turn::AfterTransport
-                    } else {
-                        Turn::Alternate(key)
-                    },
-                    expires: attempt.expires,
-                    wake: None,
-                });
-            }
+        } else if attempt.first && now < attempt.expires {
+            self.pending.push_front(Queued {
+                arrival: attempt.arrival,
+                turn: if failed {
+                    Turn::AfterTransport
+                } else {
+                    Turn::Alternate(key)
+                },
+                expires: attempt.expires,
+                wake: None,
+            });
         }
     }
 }
@@ -325,10 +349,10 @@ mod tests {
         queue.finish(first, false, true, now);
         assert!(
             queue
-                .next(&edges, |_| false, now + Duration::from_secs(29))
+                .next(&edges, |_| false, now + Duration::from_millis(999))
                 .is_none()
         );
-        let due = now + Duration::from_secs(30);
+        let due = now + Duration::from_secs(1);
         assert_eq!(queue.deadline(), Some(due));
         let last = queue
             .next(&edges, |_| false, due)
@@ -341,6 +365,44 @@ mod tests {
                 .is_none()
         );
         assert!(queue.pending.is_empty());
+    }
+
+    #[test]
+    fn a_failing_neighbour_only_gets_one_fast_probe_across_mailboxes() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        let mut queue = Dispatch::default();
+        let returned = |n| Arrival {
+            source: ArrivalSource::Upstream,
+            ..hint(n)
+        };
+        queue.enqueue(returned(7));
+        let now = Instant::now();
+        let first = queue.next(&edges, |_| false, now).unwrap();
+        queue.finish(first, false, true, now);
+        queue.enqueue(returned(8));
+        assert!(queue.next(&edges, |_| false, now).is_none());
+        let probe_at = now + Duration::from_secs(1);
+        assert_eq!(queue.deadline(), Some(probe_at));
+        let retry = queue.next(&edges, |_| false, probe_at).unwrap();
+        assert_eq!(retry.arrival.id, hint(7).id);
+        assert!(queue.next(&edges, |_| false, probe_at).is_none());
+        queue.finish(retry, false, true, probe_at);
+        let recovery = probe_at + Duration::from_secs(30);
+        assert!(
+            queue
+                .next(&edges, |_| false, recovery - Duration::from_millis(1))
+                .is_none()
+        );
+        assert_eq!(queue.deadline(), Some(recovery));
+        let next = queue.next(&edges, |_| false, recovery).unwrap();
+        assert_eq!(next.arrival.id, hint(8).id);
+        queue.finish(next, true, false, recovery);
+        queue.enqueue(returned(9));
+        let fresh = queue.next(&edges, |_| false, recovery).unwrap();
+        queue.finish(fresh, false, true, recovery);
+        assert!(queue.next(&edges, |_| false, recovery).is_none());
+        assert_eq!(queue.deadline(), Some(recovery + Duration::from_secs(1)));
     }
 
     #[test]
@@ -405,9 +467,10 @@ mod tests {
         let due = now + Duration::from_secs(1);
         let mut queue = Dispatch::default();
         for key in edges.keys() {
-            queue
-                .unavailable
-                .insert((*key, ArrivalSource::Upstream), due);
+            queue.unavailable.insert(
+                (*key, ArrivalSource::Upstream),
+                TransportBackoff::failed(now, false),
+            );
         }
         queue.enqueue(Arrival {
             source: ArrivalSource::Upstream,

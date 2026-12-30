@@ -567,10 +567,15 @@ mailboxes. Recheck local availability before a retry.
 When no usable route exists, retain the offer for at most 120 seconds
 from admission. The federation loop wakes on discovery, link completion
 or the first applicable route deadline. Waiting uses neither a connection
-nor an attempt. A failed transport cools that neighbour in that direction
-for 30 seconds. A different neighbour can serve immediately. With only
-one neighbour, the remaining attempt can use it after backoff. An explicit
-negative reply excludes that neighbour for the rest of this offer.
+nor an attempt. A different eligible neighbour can serve immediately on
+a transport failure. Reconsider the failed neighbour in that direction
+after one second, subject to the existing address backoff. Share this
+recovery opportunity across all mailboxes. A further transport failure
+within 120 seconds without a successful exchange in that direction
+defers that neighbour for 30 seconds. A definite answer, including a
+miss, clears its transport penalty. An explicit negative reply still
+excludes that neighbour for the rest of this offer. No offer gains a
+third attempt.
 The oldest waiting offer yields to new mail when the queue fills.
 Discarding an offer never removes custody or changes a repair cursor.
 An inventory cursor retry does not block this operation. A cold cache

@@ -1169,6 +1169,14 @@ waiting for each historical exchange. Exercise absent, gated and foreign
 checkpoints in
 `restored_authorized_outlet_does_not_wait_for_history_or_reopen_a_phone_gate`.
 
+For live transport failures, exercise both recovery from a single
+disconnect and sustained failures with more than one mailbox. Assert
+the exact-ID acknowledgement before a repair round can rescue it. Keep
+a failure marker past its first retry deadline so another mailbox
+cannot reset the shared penalty. See
+`upstream_return_reconnects_after_authenticated_transport_loss` and
+`a_failing_neighbour_only_gets_one_fast_probe_across_mailboxes`.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

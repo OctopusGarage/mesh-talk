@@ -63,7 +63,10 @@ Keep both searches independent of history repair. Keep the bounded
 arrival ring for individual handoffs. Reconciliation updates the mailbox
 change watch so a large history batch cannot evict incoming live IDs. Retain a bounded live
 offer during discovery and transport backoff without spending an attempt
-until a route is usable. The path conveys no device reachability or new
+until a route is usable. Permit one early retry after transient transport
+loss. Share the subsequent backoff across mailboxes at that neighbour
+in the affected direction to bound retries during outages.
+The path conveys no device reachability or new
 grants. Preserve reconciliation, expiry and signed recipient evidence.
 A foreground device may explicitly subscribe to
 contiguous encrypted mail on an authenticated public socket.

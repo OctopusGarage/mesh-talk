@@ -1960,9 +1960,15 @@ replace the oldest hint waiting for a route. Fold the first route retry
 or expiry into the federation loop's existing deadline. Never wake solely
 for a busy slot. Rank at most two free candidates per direction in a
 single pass over the edges per direction and dispatch decision. No idle
-scan, extra task or durable route write is needed. Run the long
-`live_mail_reconnects_after_authenticated_transport_loss` case explicitly
-with `--ignored` to exercise the real 30-second cooldown. Exercise
+scan, extra task or durable route write is needed. Keep only the
+retry and expiry instants per failed neighbour and direction. Exercise
+one-second recovery and the 30-second repeated failure penalty across
+mailboxes with `a_failing_neighbour_only_gets_one_fast_probe_across_mailboxes`.
+Require the exact ID to arrive within five seconds after a single
+authenticated disconnect on loopback in
+`live_mail_reconnects_after_authenticated_transport_loss` and
+`upstream_return_reconnects_after_authenticated_transport_loss`.
+Exercise
 `upstream_return_reaches_participant_during_frozen_inventory`,
 `watch_scopes_retire_on_replacement_and_disconnect` and
 `recent_participant_hints_are_bounded_and_expire_even_when_idle` and

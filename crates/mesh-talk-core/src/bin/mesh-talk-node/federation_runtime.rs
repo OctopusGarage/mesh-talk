@@ -1325,23 +1325,28 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "exercises the full 30-second live transport cooldown on loopback"]
     async fn live_mail_reconnects_after_authenticated_transport_loss() {
         check_live_mail_during_frozen_inventory(LiveCase::Disconnect).await;
+    }
+
+    #[tokio::test]
+    async fn upstream_return_reconnects_after_authenticated_transport_loss() {
+        check_live_mail_during_frozen_inventory(LiveCase::ReturnDisconnect).await;
     }
 
     enum LiveCase {
         Outbound,
         Return,
         Disconnect,
+        ReturnDisconnect,
     }
 
     async fn check_live_mail_during_frozen_inventory(case: LiveCase) {
         use mesh_talk_core::eventlog::{ConversationId, Event, EventKind};
         use mesh_talk_core::postoffice::opaque::RelayMailbox;
         use mesh_talk_core::transport::SecureChannel;
-        let imported = matches!(case, LiveCase::Return);
-        let disconnect = matches!(case, LiveCase::Disconnect);
+        let imported = matches!(case, LiveCase::Return | LiveCase::ReturnDisconnect);
+        let disconnect = matches!(case, LiveCase::Disconnect | LiveCase::ReturnDisconnect);
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mut origin = local_store(&a);
@@ -1393,7 +1398,10 @@ mod tests {
                 let mut first = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
                     .await
                     .unwrap();
-                assert_eq!(first.recv().await.unwrap(), b"MTFL1Q");
+                assert_eq!(
+                    first.recv().await.unwrap(),
+                    if imported { b"MTFL1D" } else { b"MTFL1Q" }
+                );
                 drop(first);
             }
             let live = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
@@ -1481,7 +1489,7 @@ mod tests {
         } else {
             origin.ingest(message).unwrap();
         }
-        let wait = Duration::from_secs(if disconnect { 35 } else { 2 });
+        let wait = Duration::from_secs(if disconnect { 5 } else { 2 });
         let hint = tokio::time::timeout(wait, incoming.recv())
             .await
             .expect("live handoff blocked by inventory")

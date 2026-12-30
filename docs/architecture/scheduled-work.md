@@ -594,6 +594,13 @@ when hidden or offline. See [phone history](../decisions.md) and the
 [operator bridge](../network/post-office-federation.md#browser-access-and-public-post-office)
 for separate storage and notification budgets.
 
+The federation loop owns the [live route retry](../network/post-office-federation.md#directed-live-handoff).
+On the first transport error, allow one recovery attempt after one
+second. Keep the per-neighbour and direction failure record through
+that attempt. A repeated error backs off for 30 seconds. The record
+expires after 120 seconds of quiet or a definite response. Consult it
+only during dispatch and retain address backoff and slot limits.
+
 For a native account writer, use the mailbox retry deadline for a failed
 directed upload. Keep at most one additional expedited turn for that ID.
 Permission denial retires that turn and requires authoritative inventory
