@@ -4732,7 +4732,13 @@ Endpoint, privacy generation, I/O admission and conversation scope checks remain
 mandatory, including for bare Noise reuse when no announcement or pin exists.
 These compatibility checks apply to generic sync only.
 
-The dedicated office listener sends device identity without in-band presence.
+The dedicated office listener sends the same signed office announcement
+it publishes for discovery, using the existing optional presence extension
+after authenticating the caller. Its device keys, account certificate, role,
+name and bound port must agree. Keep the original handshake deadline and
+per-request authorization. The separate drive-only listener has no office
+announcement. Older office binaries can still authenticate only their device.
+
 A completed drain can lend its socket only to another drain. Require a current
 signed office announcement for that exact identity at checkout. An identity-only
 connection also requires an accountless office and no conflicting historical

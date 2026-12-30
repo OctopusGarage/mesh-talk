@@ -1694,9 +1694,11 @@ The receive owner captures one traversal order per pass. Shared cursors serve
 future attempts. A live transfer can yield its turn without reporting a relay
 failure or admitting a quiet watch. See the [network contract](network-design-reference.md)
 for progress evidence and limits. Keep completed drains in their own protocol
-class within the existing pool. The office authenticates its device without
-sending an in-band announcement. Recheck the signed office role at checkout
-and preserve all account and sibling pin checks.
+class within the existing pool. The dedicated office uses its signed discovery
+announcement in the existing session-bound presence extension. A certified
+advertisement and a device-only handshake cannot qualify the same socket for
+reuse. Keep fresh connections to older listeners available. Recheck the signed
+office role at checkout and preserve all account and sibling pin checks.
 
 A reused connection can close after checkout.
 Allow one fresh connection per batch only for the unanswered first capability

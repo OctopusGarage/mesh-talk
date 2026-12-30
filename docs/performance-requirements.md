@@ -898,9 +898,12 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
-Two completed drains of the same signed accountless office inside the pool
-lifetime should use one authenticated connection under available common
-capacity. Require a fresh handshake if the signed role disappears and
+Two completed drains of the same signed office inside the pool lifetime
+should use one authenticated connection under available common capacity.
+Exercise both an accountless office and a certified office with matching
+session presence. A certified office running a device-only listener must
+still support both drains with two fresh connections.
+Require a fresh handshake if the signed role disappears and
 check isolation in `mailbox_pool_preserves_identity_role_and_account_pins`.
 A background batch of up to eight peers shares one replacement allowance
 for an interrupted opening capability probe on a reused connection. Keep
@@ -1681,6 +1684,15 @@ expired entries on access. Verify expiry and return to idle with the native
 office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
+
+Share the existing signed discovery announcement across dedicated TCP
+handshakes. The bounded presence extension adds no round trip, background
+task, per-drain storage lookup on the relay or idle refresh. Release it
+with the listener and its sessions. Verify the signed role, account, device
+and port on all five CLI modes in `indexed_relay_cli`. Pair this with
+`mailbox_probe_reuses_a_certified_office_only_with_session_presence` on the
+participant and the existing legacy parser test. Measure deployed handshake
+and reuse counts separately from the loopback connection budget.
 
 For a [subscribed public viewer](network/post-office-federation.md#authorized-foreground-availability),
 a renewal without an identity change must use one signed operation and

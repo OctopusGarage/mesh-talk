@@ -5304,6 +5304,10 @@ a fixture must authenticate the same signed role it advertises in the roster;
 identity-only Noise cannot stand in for an authenticated post-office role.
 Keep the matching presence, actual pool checkout and owned server retirement
 rather than weakening the production role-binding check.
+Match the service binary's certificate mode, too. Verify the actual signed
+listener response in [the CLI fixture](../crates/mesh-talk-core/tests/indexed_relay_cli.rs)
+and count connections to both current and legacy listeners in
+`mailbox_probe_reuses_a_certified_office_only_with_session_presence`.
 A multi-stage online fixture must own signed discovery heartbeats through every
 presumed-online stage. One seeded route can outlive its public presence lease;
 a later policy change also invalidates private availability from the old policy.

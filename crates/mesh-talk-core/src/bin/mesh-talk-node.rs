@@ -872,14 +872,15 @@ async fn run_post_office(
     let listener = mesh_talk_core::node::bind_dual_stack_listener(args.port).await?;
     let tcp_port = listener.local_addr()?.port();
 
-    // The relay advertises the post-office role.
-    let announce =
-        Announce::new_post_office_with_account(&identity, &account, args.name.clone(), tcp_port);
-
-    // Two identity copies: one is moved into the durable PostOffice, one is used
-    // for the Noise handshake in the accept loop (same keypair, different owner).
+    // The listener and discovery must present the same certified office.
+    // Storage owns the original device. Only the listener needs its own signer.
     let (ed, x) = identity.secret_bytes();
-    let transport_identity = DeviceIdentity::from_secret_bytes(ed, x);
+    let transport_identity = relay_runtime::OfficeIdentity::new(
+        DeviceIdentity::from_secret_bytes(ed, x),
+        &account,
+        &args.name,
+        tcp_port,
+    )?;
     let relay_path = std::path::Path::new(&args.keystore)
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
@@ -898,7 +899,8 @@ async fn run_post_office(
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));
     let socket = Arc::new(discovery_socket(args.discovery_port)?);
-    let shared_announce = mesh_talk_core::discovery::service::shared_announce(&announce);
+    let shared_announce =
+        mesh_talk_core::discovery::service::shared_announce(&transport_identity.announcement);
     let discovery_identity = DeviceIdentity::from_secret_bytes(ed, x);
     background.handles.extend(
         mesh_talk_core::discovery::service::spawn_discovery_with_routed(
@@ -937,7 +939,7 @@ async fn run_post_office(
     let directory = if federation_enabled || args.bridge {
         let directory = FederationDirectory::new();
         directory.set_office_name(&args.name);
-        directory.set_office_public(transport_identity.public());
+        directory.set_office_public(transport_identity.announcement.public());
         Some(directory)
     } else {
         None

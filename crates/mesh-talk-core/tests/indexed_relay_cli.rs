@@ -374,6 +374,16 @@ async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releas
         )
         .await
         .unwrap();
+        // The dedicated service advertises a certified office. Device-only
+        // authentication cannot satisfy an account-pinned drain checkout.
+        let proof = admitted
+            .peer_announcement()
+            .expect("dedicated relay authenticates its advertised office");
+        assert!(proof.valid_presence() && proof.post_office);
+        assert!(proof.account_cert.is_some());
+        assert_eq!(proof.public(), identity.public());
+        assert_eq!(proof.tcp_port, port);
+        assert_eq!(proof.name, "acceptance");
         relay.stop();
         assert!(
             tokio::time::timeout(Duration::from_secs(1), admitted.recv())

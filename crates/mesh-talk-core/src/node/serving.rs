@@ -5119,6 +5119,8 @@ mod post_office_drain_schedule_tests {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum ProbeCase {
         Pooled,
+        Certified,
+        CertifiedLegacy,
         Recover,
         Fresh,
         Malformed,
@@ -5131,6 +5133,20 @@ mod post_office_drain_schedule_tests {
     #[tokio::test]
     async fn mailbox_probe_reuses_completed_office_turns_on_one_socket() {
         mailbox_probe_case(ProbeCase::Pooled, DrainBatchOutcome::Complete, 1, 2).await;
+    }
+
+    #[tokio::test]
+    async fn mailbox_probe_reuses_a_certified_office_only_with_session_presence() {
+        // Both advertise the same kind of pinned office. A legacy listener
+        // still serves the mailbox but cannot lend its device-only channel.
+        mailbox_probe_case(
+            ProbeCase::CertifiedLegacy,
+            DrainBatchOutcome::Complete,
+            2,
+            2,
+        )
+        .await;
+        mailbox_probe_case(ProbeCase::Certified, DrainBatchOutcome::Complete, 1, 2).await;
     }
 
     #[tokio::test]
@@ -5183,13 +5199,29 @@ mod post_office_drain_schedule_tests {
         client.replace_verified_dm_pull_peers(peers.iter().map(|p| p.public.user_id()).collect());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = DeviceIdentity::generate();
-        let proof =
-            Announce::new_post_office(&relay, "Office", listener.local_addr().unwrap().port());
+        let certified = matches!(case, ProbeCase::Certified | ProbeCase::CertifiedLegacy);
+        let port = listener.local_addr().unwrap().port();
+        let proof = if certified {
+            client
+                .configure_privacy(
+                    dir.path(),
+                    "pw",
+                    &client.signed_announce("Client", 1),
+                    Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+                )
+                .unwrap();
+            Announce::new_post_office_with_account(&relay, &Account::generate(), "Office", port)
+        } else {
+            Announce::new_post_office(&relay, "Office", port)
+        };
         client.roster.lock().unwrap().update(
             &proof,
             "127.0.0.1".parse().unwrap(),
             &client.user_id(),
         );
+        if certified {
+            client.cache_discovered_peers().unwrap();
+        }
         let po = client.routing_peer(&proof.user_id).unwrap();
         let office = std::sync::Mutex::new(
             IndexedPostOffice::open_with_lease(
@@ -5213,9 +5245,16 @@ mod post_office_drain_schedule_tests {
             loop {
                 let (socket, _) = listener.accept().await.unwrap();
                 accepted += 1;
-                let mut channel = crate::node::transport::secure_accept(socket, &relay)
-                    .await
-                    .unwrap();
+                let mut channel = if case == ProbeCase::Certified {
+                    socket.set_nodelay(true).unwrap();
+                    SecureChannel::accept_with_presence(socket, &relay, Some(&proof), |_| true)
+                        .await
+                        .unwrap()
+                } else {
+                    crate::node::transport::secure_accept(socket, &relay)
+                        .await
+                        .unwrap()
+                };
                 let mut authorized = None;
                 while let Ok(frame) = channel.recv().await {
                     if let Some(scope) = probe_scope(&frame)
@@ -5226,7 +5265,9 @@ mod post_office_drain_schedule_tests {
                         let close = match case {
                             ProbeCase::SecondMailbox => requested.len() == 2,
                             ProbeCase::NextPeer => requested.len() != 2,
-                            ProbeCase::Pooled => false,
+                            ProbeCase::Pooled
+                            | ProbeCase::Certified
+                            | ProbeCase::CertifiedLegacy => false,
                             ProbeCase::Recover => accepted == 1,
                             ProbeCase::Malformed => {
                                 channel.send(b"invalid").await.unwrap();
@@ -5259,7 +5300,7 @@ mod post_office_drain_schedule_tests {
                 )
             };
             let connection = match case {
-                ProbeCase::Pooled => {
+                ProbeCase::Pooled | ProbeCase::Certified | ProbeCase::CertifiedLegacy => {
                     assert_eq!(run(None).await, DrainBatchOutcome::Complete);
                     None
                 }

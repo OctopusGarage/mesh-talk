@@ -2743,11 +2743,15 @@
             "postoffice::",
             "node::opaque_relay::",
             "node::session::tests::",
-            "node::session::paged_tests::"
+            "node::session::paged_tests::",
+            "mailbox_probe_reuses_a_certified_office_only_with_session_presence",
+            "mailbox_pool_preserves_identity_role_and_account_pins",
+            "exact_old_parser_interoperates_with_presence_over_handshake_in_both_roles"
           ]
         }
       ],
       "escalation": [
+        "For dedicated listener authentication, run cargo test -p mesh-talk-core --test indexed_relay_cli and cargo test -p mesh-talk-core --bin mesh-talk-node relay_runtime::tests::. Check the actual office announcement, legacy admission and shutdown.",
         "For federation scheduling, run cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime::tests:: including local_failures_and_unfinished_batches_keep_independent_backoff_until_drained. Verify both caps, independent peer progress and reset after draining.",
         "For scheduled V6 batch admission, run slow_mailbox_finishes_before_resuming_on_the_same_socket and the federation_runtime:: binary tests. Require exact counts, paced continuation after a short batch, both durable IDs, socket reuse and a drained refresh.",
         "For conditional inventory staging, run selected_tail_keeps_a_second_append_in_the_same_mailbox_without_certifying_it and a_selected_tail_cannot_expand_to_another_mailbox_or_skip_an_unbounded_gap. Verify exact durable IDs, fresh equality confirmation and unchanged mailbox bounds.",
