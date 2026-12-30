@@ -915,6 +915,7 @@
             "node::account_sync::wake::tests::control_wakes_bound_full_identities_and_prune_changed_bindings",
             "a_new_terminal_publication_retries_a_locally_busy_wake_without_remote_cooldown",
             "local_capacity_retry_requires_a_new_publication_but_remote_failure_keeps_its_cooldown",
+            "reference_owner_rename_commits_one_original_owner_effect_over_noise",
             "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
             "account_wake_admits_the_initial_revision_before_the_first_timer_turn",
             "account_wake_reclaims_a_peer_slot_without_a_new_publication",
@@ -1011,7 +1012,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Ordinary and private-copy retry Text/Sticker fixtures start all hosts together, reuse the advertised host proof and observe authenticated startup Wake acknowledgements in both directions between requester and executor alongside both operation capabilities within cold setup. The deliberately held Control variant starts its requester Wake only after release.",
+            "name": "Ordinary and private-copy retry Text/Sticker fixtures start all hosts together, reuse the advertised host proof and observe authenticated startup Wake acknowledgements in both directions between requester and executor alongside both operation capabilities within cold setup. The deliberately held Control variant starts its requester Wake only after release. Owner Rename publishes the signed role before launch and requires independent bidirectional Wake acknowledgements for each sibling pulling from the owner. The three-second role proof must still reach the exact signed source revision or a valid successor.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {

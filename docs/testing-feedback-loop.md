@@ -1263,6 +1263,16 @@ same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
 observe both existing startup Wake acknowledgements between the requester
 and selected executor alongside both capabilities. Keep the held cold
 case's delayed publisher.
+
+For owner rename, cache the configured hosts' signed announcements and
+publish the owner's role before starting the four independent hosts. Neither
+sibling may have that signed row yet. Within cold setup, require the original
+owner and the reference device to negotiate Rename in both directions. Observe
+the startup Wake acknowledgements separately for each sibling and the owner
+before either explicit pull. Both three-second proofs retain their signed
+revision floors. Keep the original owner's single public effect, the private
+receipt and the reference device's lack of public membership as separate checks.
+
 `cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
 checks proof stability and rejects another peer's acknowledgement, a send
 attempt, a receiver notification and a one-way acknowledgement. The live

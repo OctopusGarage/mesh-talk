@@ -137,8 +137,9 @@ otherwise waits ten seconds for reconciliation.
 The publisher admits its startup snapshot on the first poll. Waiting for
 the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
-before an explicit fixture role pull. The periodic repair cadence and
-remote failure cooldown stay unchanged.
+before an explicit fixture role pull. When two requesters share an owner,
+[each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+The periodic repair cadence and remote failure cooldown stay unchanged.
 
 The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
 qualifies both executors before each admission. GroupControl can retire a
