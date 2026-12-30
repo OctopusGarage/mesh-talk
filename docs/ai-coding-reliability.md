@@ -1177,6 +1177,13 @@ cannot reset the shared penalty. See
 `upstream_return_reconnects_after_authenticated_transport_loss` and
 `a_failing_neighbour_only_gets_one_fast_probe_across_mailboxes`.
 
+A request deadline begins after dispatch. Test waiting time separately
+by holding all slots while new work arrives. Require both the newest
+eligible item and the existing head to advance. Repeat with negative
+replies on every recent turn to catch retries displacing ordinary work.
+See `recent_misses_leave_the_oldest_eligible_offer_in_place` and
+`fresh_live_mail_overtakes_a_burst_during_frozen_inventory`.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

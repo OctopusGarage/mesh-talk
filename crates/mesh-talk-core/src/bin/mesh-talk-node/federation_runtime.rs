@@ -367,6 +367,7 @@ pub(super) async fn run_federation_loop(
 struct LoopObservations {
     successful_rounds: Vec<usize>,
     accepted_live: Option<mesh_talk_core::eventlog::EventId>,
+    arrivals: usize,
     dirty_turns: usize,
     fallback_turns: usize,
     quiescent_dirty_baseline: Option<usize>,
@@ -578,6 +579,10 @@ async fn run_federation_loop_inner(
             result = arrivals.recv(), if dispatch.has_room() => {
                 if let Ok(arrival) = result {
                     dispatch.enqueue(arrival);
+                    #[cfg(test)]
+                    if let Some(control) = &control {
+                        control.observations.send_modify(|o| o.arrivals += 1);
+                    }
                 }
             }
             Some((job, accepted, failed)) = live.next(), if !live.is_empty() => {
@@ -1334,7 +1339,13 @@ mod tests {
         check_live_mail_during_frozen_inventory(LiveCase::ReturnDisconnect).await;
     }
 
+    #[tokio::test]
+    async fn fresh_live_mail_overtakes_a_burst_during_frozen_inventory() {
+        check_live_mail_during_frozen_inventory(LiveCase::Burst).await;
+    }
+
     enum LiveCase {
+        Burst,
         Outbound,
         Return,
         Disconnect,
@@ -1346,6 +1357,9 @@ mod tests {
         use mesh_talk_core::postoffice::opaque::RelayMailbox;
         use mesh_talk_core::transport::SecureChannel;
         let imported = matches!(case, LiveCase::Return | LiveCase::ReturnDisconnect);
+        let burst = matches!(case, LiveCase::Burst);
+        const EARLIER: usize = 8;
+        let (release, held) = tokio::sync::oneshot::channel();
         let disconnect = matches!(case, LiveCase::Disconnect | LiveCase::ReturnDisconnect);
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
@@ -1404,10 +1418,17 @@ mod tests {
                 );
                 drop(first);
             }
-            let live = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
-                .await
-                .unwrap();
-            remote.serve_connection_checked(live, None).await.unwrap();
+            // Keep the first handoff in flight until the whole burst has
+            // reached dispatch. Only permit two further transfers.
+            if burst {
+                held.await.unwrap();
+            }
+            for _ in 0..if burst { 3 } else { 1 } {
+                let live = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
+                    .await
+                    .unwrap();
+                remote.serve_connection_checked(live, None).await.unwrap();
+            }
         });
         let (observations, mut observed) = tokio::sync::watch::channel(LoopObservations::default());
         let runner = tokio::spawn(run_federation_loop_with_control(
@@ -1487,7 +1508,41 @@ mod tests {
             assert_eq!(upstream.cursor().unwrap(), 1);
             assert!(upstream.export_excluded(id.as_bytes()).unwrap());
         } else {
+            if burst {
+                for i in 0..EARLIER {
+                    let earlier = mailbox
+                        .wrap(&Event::new(
+                            &sender,
+                            ConversationId::new([7; 32]),
+                            1,
+                            vec![],
+                            1,
+                            0,
+                            EventKind::Message,
+                            vec![i as u8],
+                        ))
+                        .unwrap();
+                    origin.ingest(earlier).unwrap();
+                }
+            }
             origin.ingest(message).unwrap();
+        }
+        if burst {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while observed.borrow().arrivals < EARLIER + 1 {
+                    observed.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("all hints queued behind the active handoff");
+            release.send(()).unwrap();
+            for _ in 0..2 {
+                let older = tokio::time::timeout(Duration::from_secs(2), incoming.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_ne!(older.id, id, "oldest waiting work also makes progress");
+            }
         }
         let wait = Duration::from_secs(if disconnect { 5 } else { 2 });
         let hint = tokio::time::timeout(wait, incoming.recv())

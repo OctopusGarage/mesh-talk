@@ -66,8 +66,10 @@ offer during discovery and transport backoff without spending an attempt
 until a route is usable. Permit one early retry after transient transport
 loss. Share the subsequent backoff across mailboxes at that neighbour
 in the affected direction to bound retries during outages.
-The path conveys no device reachability or new
-grants. Preserve reconciliation, expiry and signed recipient evidence.
+Alternate the newest and oldest eligible hints under load. Admission
+order survives a retry. A transport timeout only starts after
+dispatch. The path conveys no device reachability or
+new grants. Preserve reconciliation, expiry and signed recipient evidence.
 A foreground device may explicitly subscribe to
 contiguous encrypted mail on an authenticated public socket.
 

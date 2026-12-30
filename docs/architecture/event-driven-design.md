@@ -156,7 +156,11 @@ An inbound probe may continue along a bounded authenticated path within
 its handler. A federation replica never starts another search.
 The federation loop includes waiting offers in its existing earliest
 deadline. Reconsider them on route changes even before that deadline.
-A busy slot wakes on completion. Share a transport recovery deadline by
+A busy slot wakes on completion. A full dispatch queue may still consume
+a fresh arrival by replacing a pending hint under the
+[handoff rules](../network/post-office-federation.md#directed-live-handoff).
+Alternate oldest and newest eligible work on dispatch, with no extra
+wake or worker. Share a transport recovery deadline by
 neighbour and direction. A conclusive response clears the failure, while
 a negative result still excludes that hop for the current offer.
 No timer runs for an empty queue.

@@ -576,7 +576,16 @@ defers that neighbour for 30 seconds. A definite answer, including a
 miss, clears its transport penalty. An explicit negative reply still
 excludes that neighbour for the rest of this offer. No offer gains a
 third attempt.
-The oldest waiting offer yields to new mail when the queue fills.
+
+When offers are queued, alternate the oldest and newest eligible IDs.
+Keep retries in original admission order. A failed recent offer cannot
+claim the next oldest turn by retrying. Recheck the destination, busy
+mailbox, neighbour and deadlines in either order. This only changes
+expedited transfer order. With all 64 positions occupied, evict the
+oldest parked hint first. If a transfer is running and no hint is parked,
+a fresh hint can replace the newest waiting first attempt. Preserve
+in-flight work. If neither option is available, stop consuming arrivals
+until the next dispatch opportunity.
 Discarding an offer never removes custody or changes a repair cursor.
 An inventory cursor retry does not block this operation. A cold cache
 cannot determine a global shortest path.

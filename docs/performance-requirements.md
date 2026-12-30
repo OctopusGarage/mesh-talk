@@ -1955,8 +1955,17 @@ periodic discovery work. Share 64 pending or active hints across two
 outbound slots for both directions. Keep at most 256 recent participant
 locators for two minutes. Each of the 64 existing watch sessions can
 replace at most 64 volatile locators. Retire them with the connection.
-Retire an unsent hint after 120 seconds. At capacity, fresh work can
-replace the oldest hint waiting for a route. Fold the first route retry
+Retire an unsent hint after 120 seconds. When work remains, alternate an ordinary turn with
+a turn for the newest eligible hint. Keep one bit of scheduling state
+and inspect at most 64 queued positions per selection. At capacity,
+replace the oldest parked hint or, with active work, the newest untried
+waiting hint. Keep retry age and the ordinary head across bursts.
+Exercise both occupied slots in
+`a_full_live_queue_serves_new_mail_and_preserves_the_waiting_head`.
+Require the exact latest ID by the third real handoff with eight older
+deposits and no repair in
+`fresh_live_mail_overtakes_a_burst_during_frozen_inventory`.
+Fold the first route retry
 or expiry into the federation loop's existing deadline. Never wake solely
 for a busy slot. Rank at most two free candidates per direction in a
 single pass over the edges per direction and dispatch decision. No idle

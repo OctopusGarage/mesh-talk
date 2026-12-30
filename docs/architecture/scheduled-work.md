@@ -604,6 +604,8 @@ second. Keep the per-neighbour and direction failure record through
 that attempt. A repeated error backs off for 30 seconds. The record
 expires after 120 seconds of quiet or a definite response. Consult it
 only during dispatch and retain address backoff and slot limits.
+Keep the original admission order and expiry on a retry so the
+ordinary turn can make progress during a burst of negative replies.
 
 For a native account writer, use the mailbox retry deadline for a failed
 directed upload. Keep at most one additional expedited turn for that ID.

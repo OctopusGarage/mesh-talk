@@ -56,6 +56,7 @@ impl TransportBackoff {
 #[derive(Default)]
 pub(super) struct Dispatch {
     pending: VecDeque<Queued>,
+    recent_next: bool,
     active: HashMap<ConversationId, EdgeKey>,
     learned: HashMap<(ConversationId, ArrivalSource), (EdgeKey, Instant)>,
     unavailable: HashMap<(EdgeKey, ArrivalSource), TransportBackoff>,
@@ -71,8 +72,28 @@ pub(super) struct Attempt {
 
 impl Dispatch {
     pub fn has_room(&self) -> bool {
-        self.pending.len() + self.active.len() < CAPACITY
-            || self.pending.iter().any(|job| job.wake.is_some())
+        self.pending.len() + self.active.len() < CAPACITY || self.replacement().is_some()
+    }
+
+    fn replacement(&self) -> Option<usize> {
+        // Prefer retiring a parked hint. During a burst, both slots
+        // may be busy before any pending work has been examined. Let
+        // the newest untried hint yield its place, preserving the head
+        // and admitted retries. Durable repair covers a displaced ID.
+        self.pending
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| job.wake.is_some())
+            .min_by_key(|(_, job)| job.expires)
+            .map(|(index, _)| index)
+            .or_else(|| {
+                if self.active.is_empty() {
+                    return None;
+                }
+                self.pending
+                    .iter()
+                    .rposition(|job| matches!(job.turn, Turn::First))
+            })
     }
 
     pub fn enqueue(&mut self, arrival: Arrival) {
@@ -83,17 +104,10 @@ impl Dispatch {
         };
         note(stage, Duration::ZERO);
         if self.pending.len() + self.active.len() == CAPACITY {
-            // A disconnected route must not starve fresh mail for a healthy one.
-            let Some((oldest, _)) = self
-                .pending
-                .iter()
-                .enumerate()
-                .filter(|(_, job)| job.wake.is_some())
-                .min_by_key(|(_, job)| job.expires)
-            else {
+            let Some(index) = self.replacement() else {
                 return;
             };
-            self.pending.remove(oldest);
+            self.pending.remove(index);
         }
         self.pending.push_back(Queued {
             arrival,
@@ -178,19 +192,28 @@ impl Dispatch {
         self.unavailable
             .retain(|(k, _), hold| hold.forget_at > now && edges.contains_key(k));
         let (mut outbound, mut inbound) = (None, None);
-        for _ in 0..self.pending.len() {
-            let mut job = self.pending.pop_front()?;
-            if now >= job.expires {
-                continue;
-            }
-            job.wake = None;
+        // The attempt timeout starts at dispatch. Bound head-of-line
+        // waiting as well: alternate the newest eligible offer with the
+        // oldest. Skipping a busy mailbox must not reorder either end.
+        let recent = self.recent_next;
+        let mut skipped = 0;
+        while skipped < self.pending.len() {
+            let index = if recent {
+                self.pending.len() - 1 - skipped
+            } else {
+                skipped
+            };
+            let job = &self.pending[index];
             let arrival = job.arrival;
             let scope = arrival.mailbox;
-            if self.active.contains_key(&scope) {
-                self.pending.push_back(job);
+            if now >= job.expires || (arrival.source == ArrivalSource::Participant && local(&scope))
+            {
+                self.pending.remove(index);
                 continue;
             }
-            if arrival.source == ArrivalSource::Participant && local(&scope) {
+            skipped += 1;
+            if self.active.contains_key(&scope) {
+                self.pending[index].wake = None;
                 continue;
             }
             // Discovery allows a handshake even when the first history
@@ -222,11 +245,12 @@ impl Dispatch {
                 // Waiting spends no attempt and owns no connection. A busy
                 // neighbour wakes on completion, never on a short poll.
                 let retry = cache.as_ref().and_then(|routes| routes.next);
-                job.wake = Some(retry.unwrap_or(job.expires).min(job.expires));
-                self.pending.push_back(job);
+                self.pending[index].wake = Some(retry.unwrap_or(job.expires).min(job.expires));
                 continue;
             };
             let edge = &edges[&key];
+            let job = self.pending.remove(index).expect("selected offer");
+            self.recent_next = !recent && !self.pending.is_empty();
             self.active.insert(scope, key);
             return Some(Attempt {
                 arrival,
@@ -272,16 +296,24 @@ impl Dispatch {
                 self.learned.insert(route, (key, now + FRESH));
             }
         } else if attempt.first && now < attempt.expires {
-            self.pending.push_front(Queued {
-                arrival: attempt.arrival,
-                turn: if failed {
-                    Turn::AfterTransport
-                } else {
-                    Turn::Alternate(key)
+            // Keep the original admission order. A miss on every
+            // recent turn must not spend the ordinary turn as well.
+            let index = self
+                .pending
+                .partition_point(|job| job.expires <= attempt.expires);
+            self.pending.insert(
+                index,
+                Queued {
+                    arrival: attempt.arrival,
+                    turn: if failed {
+                        Turn::AfterTransport
+                    } else {
+                        Turn::Alternate(key)
+                    },
+                    expires: attempt.expires,
+                    wake: None,
                 },
-                expires: attempt.expires,
-                wake: None,
-            });
+            );
         }
     }
 }
@@ -560,6 +592,66 @@ mod tests {
     }
 
     #[test]
+    fn a_full_live_queue_serves_new_mail_and_preserves_the_waiting_head() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        edge(&mut edges, 2);
+        let mut queue = Dispatch::default();
+        queue.enqueue(hint(0));
+        let a = queue.next(&edges, |_| false, Instant::now()).unwrap();
+        queue.enqueue(hint(1));
+        let b = queue.next(&edges, |_| false, Instant::now()).unwrap();
+        for i in 2..CAPACITY {
+            queue.enqueue(hint(i as u8));
+        }
+        assert!(
+            queue.has_room(),
+            "accept a new hint while both slots are busy"
+        );
+        assert_eq!(queue.deadline(), None);
+        let mut busy = a;
+        for i in 0..12 {
+            let fresh = Arrival {
+                source: ArrivalSource::Upstream,
+                ..hint(100 + i)
+            };
+            queue.enqueue(fresh);
+            assert!(queue.pending.len() + queue.active.len() <= CAPACITY);
+            queue.finish(busy, true, false, Instant::now());
+            let old = queue.next(&edges, |_| false, Instant::now()).unwrap();
+            assert_eq!(old.arrival.id, hint(2 + i).id);
+            queue.finish(old, true, false, Instant::now());
+            busy = queue.next(&edges, |_| false, Instant::now()).unwrap();
+            assert_eq!(busy.arrival.id, fresh.id);
+            assert_eq!(busy.arrival.source, ArrivalSource::Upstream);
+        }
+        queue.finish(busy, true, false, Instant::now());
+        queue.finish(b, true, false, Instant::now());
+    }
+
+    #[test]
+    fn recent_misses_leave_the_oldest_eligible_offer_in_place() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        edge(&mut edges, 2);
+        let mut queue = Dispatch::default();
+        for i in 0..12 {
+            queue.enqueue(hint(i));
+        }
+        let next = |q: &mut Dispatch| q.next(&edges, |_| false, Instant::now()).unwrap();
+        for i in 0..12 {
+            let old = next(&mut queue);
+            assert_eq!(old.arrival.id, hint(i).id);
+            queue.finish(old, true, false, Instant::now());
+            queue.enqueue(hint(100 + i));
+            let recent = next(&mut queue);
+            assert_eq!(recent.arrival.id, hint(100 + i).id);
+            queue.finish(recent, false, false, Instant::now());
+        }
+        assert_eq!(queue.pending.len(), 12);
+    }
+
+    #[test]
     fn occupied_peer_and_mailbox_do_not_block_a_second_direction() {
         let mut edges = HashMap::new();
         edge(&mut edges, 1);
@@ -572,7 +664,9 @@ mod tests {
         edge(&mut edges, 2);
         let second = queue.next(&edges, |_| false, Instant::now()).unwrap();
         assert_ne!(first.peer, second.peer);
-        assert_eq!(second.arrival.mailbox, hint(2).mailbox);
+        // The newest free mailbox gets the second slot. The earlier
+        // one keeps its place for the next ordinary turn.
+        assert_eq!(second.arrival.mailbox, hint(3).mailbox);
         assert!(queue.next(&edges, |_| false, Instant::now()).is_none());
         queue.finish(second, true, false, Instant::now());
         queue.finish(first, false, false, Instant::now());
@@ -581,7 +675,7 @@ mod tests {
         let third = queue
             .next(&edges, |s| *s == hint(1).mailbox, Instant::now())
             .unwrap();
-        assert_eq!(third.arrival.mailbox, hint(3).mailbox);
+        assert_eq!(third.arrival.mailbox, hint(2).mailbox);
         assert!(
             queue
                 .next(&edges, |s| *s == hint(1).mailbox, Instant::now())
