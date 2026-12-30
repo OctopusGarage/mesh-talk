@@ -4259,7 +4259,12 @@ impl Node {
                 && let Some(budget) = &p.control_history
                 && let Some(batch) = state(p).next_control_batch()
             {
-                budget.check_batch(batch, false)?;
+                budget.check_batch(
+                    batch,
+                    HistoryCheck::Preview {
+                        wrote: state(p).wrote,
+                    },
+                )?;
             }
             let (mut page, dense_page, generation, profile) = {
                 let owner = self.sync_store(&p.recipient);

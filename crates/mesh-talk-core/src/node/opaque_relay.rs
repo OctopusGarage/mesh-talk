@@ -217,7 +217,19 @@ enum MailboxIntent {
 #[derive(Clone, Default)]
 pub(in crate::node) struct ControlHistoryBudget {
     window: std::sync::Arc<Mutex<ControlHistoryWindow>>,
-    refusal: std::sync::Arc<std::sync::OnceLock<tokio::time::Instant>>,
+    refusal: std::sync::Arc<std::sync::OnceLock<HistoryRefusal>>,
+}
+
+// Only the refused attempt can yield an additional window. A different
+// group must be able to use the worker's original release time.
+struct HistoryRefusal {
+    release: tokio::time::Instant,
+    held: std::sync::atomic::AtomicBool,
+}
+
+enum HistoryCheck {
+    Reserve,
+    Preview { wrote: bool },
 }
 
 #[derive(Default)]
@@ -273,6 +285,8 @@ enum HistoryBatch {
 
 impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    // Four two-page windows followed by eight single-page windows.
+    const HELD_PREFIX: u64 = (4 * Self::LIMIT) as u64;
     const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
     pub(in crate::node) const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -317,14 +331,51 @@ impl ControlHistoryBudget {
     }
 
     pub(in crate::node) fn refused_at(&self) -> Option<tokio::time::Instant> {
-        self.refusal.get().copied()
+        let refusal = self.refusal.get()?;
+        Some(self.held_retry_at().unwrap_or(refusal.release))
+    }
+
+    pub(in crate::node) fn held_retry_at(&self) -> Option<tokio::time::Instant> {
+        let refusal = self.refusal.get()?;
+        refusal
+            .held
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| refusal.release + Self::WINDOW)
+    }
+
+    // Once direct and relay work have both returned, other failures and
+    // unfinished direct work must retain the ordinary retry.
+    pub(in crate::node) fn keep_ordinary_retry(&self) {
+        if let Some(refusal) = self.refusal.get() {
+            refusal
+                .held
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub(in crate::node) fn blocked(&self) -> bool {
         if let Some(at) = self.resume_at() {
-            let _ = self.refusal.set(at);
+            let _ = self.refusal.set(HistoryRefusal {
+                release: at,
+                held: false.into(),
+            });
         }
         self.refused_at().is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) fn refuse_held_history_for_test(&self) {
+        let page = incremental::WRAPPER_PAGE_IDS;
+        let dense = |prior_rows| HistoryBatch::DensePage {
+            prior_rows,
+            following: 2 * page,
+        };
+        self.admit(dense(256 - page as u64)).unwrap();
+        self.admit_probes(page, page).unwrap();
+        assert!(
+            self.check_batch(dense(256), HistoryCheck::Preview { wrote: false })
+                .is_err()
+        );
     }
 
     #[cfg(test)]
@@ -370,7 +421,7 @@ impl ControlHistoryBudget {
     // Reserve the whole batch before sending its first frame. Never leave
     // unread answers on the stream or promote a partially visited page.
     fn admit(&self, batch: HistoryBatch) -> Result<(), super::session::SessionError> {
-        self.check_batch(batch, true)
+        self.check_batch(batch, HistoryCheck::Reserve)
     }
 
     // The prefix can only predict a refusal. Success reserves nothing, so
@@ -378,7 +429,7 @@ impl ControlHistoryBudget {
     fn check_batch(
         &self,
         batch: HistoryBatch,
-        reserve: bool,
+        check: HistoryCheck,
     ) -> Result<(), super::session::SessionError> {
         let (count, reselect) = match batch {
             HistoryBatch::Selected(count) => (count, None),
@@ -403,7 +454,7 @@ impl ControlHistoryBudget {
             admitted.pop_front();
         }
         if admitted.len() + count <= limit {
-            if reserve {
+            if matches!(check, HistoryCheck::Reserve) {
                 admitted.extend(std::iter::repeat_n(now, count));
             }
             return Ok(());
@@ -447,8 +498,20 @@ impl ControlHistoryBudget {
                 release = at;
             }
         }
+        // A refused preview follows a page actually acknowledged on this
+        // stream. A cold checkout refused by a sibling has no such evidence.
+        // Leave the last two pages, active repairs and sparse work alone.
+        let held = matches!(check, HistoryCheck::Preview { wrote: false })
+            && matches!(batch, HistoryBatch::DensePage { prior_rows, following }
+                if prior_rows >= Self::HELD_PREFIX
+                    && following > incremental::WRAPPER_PAGE_IDS)
+            && matches!(window.pace, HistoryPace::Recovery { last_upload }
+                if last_upload.is_none_or(|at| at + Self::WINDOW * 2 <= now));
         window.resume_at = Some(release);
-        let _ = self.refusal.set(release);
+        let _ = self.refusal.set(HistoryRefusal {
+            release,
+            held: held.into(),
+        });
         drop(window);
         use crate::storage::work_summary::{Activity, activity};
         activity(Activity::ControlHistoryLimited);

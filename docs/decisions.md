@@ -132,6 +132,11 @@ temporarily enables four pages. This trades longer traversal of large held
 histories for fewer checks per minute. Never infer custody from rank or
 from elapsed time. See the [limits](performance-requirements.md).
 
+After 256 contiguous acknowledgements, a long group history with no
+recent upload can yield one additional window to other groups. Keep the
+delay on the interrupted group. Fresh input can wake it early. A shared
+cooldown would also stall unrelated repairs.
+
 An office route update cannot reopen the exhausted control window.
 Merge those updates before preparing group history. Even with credits,
 pace broad repairs for address churn on established offices. Keep the first

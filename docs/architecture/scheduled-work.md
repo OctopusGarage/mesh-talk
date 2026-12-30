@@ -156,6 +156,11 @@ preflight consumes no capacity and authorizes no work. Select and admit
 the actual page as usual. Skip prediction for different orders, gaps,
 priority targets and unavailable evidence. Keep one counter per selection
 and clear it on export reset. No speculative page or timer is retained.
+When that preview refuses a long quiet continuation, use the existing
+account retry or pending control deadline for the extra window. Leave
+the shared release available to other groups. Clear the extra delay
+when direct work also needs a retry. Fresh input still wakes the group,
+and a held page alone consumes no failure backoff step.
 A full dense page rejected at a saturated selection window can wait for
 additional whole pages releasing within 500 ms of its first eligible time.
 Use only the remaining rank bound and existing admission times. Keep the

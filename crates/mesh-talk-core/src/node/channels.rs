@@ -787,16 +787,26 @@ impl ChannelControlReplay {
         targets: ControlReplayTargets,
         progress: FanoutProgress,
     ) {
-        self.pending_progress = self.pending_progress.combine(progress);
-        if progress == FanoutProgress::Complete {
-            self.pending.remove(group.as_bytes());
-            return;
-        }
-        let limited_until = (progress == FanoutProgress::Limited)
-            .then(|| tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL);
-        if let Some(at) = limited_until {
+        let limited_until = match progress {
+            FanoutProgress::Complete => {
+                self.pending.remove(group.as_bytes());
+                return;
+            }
+            FanoutProgress::Limited => {
+                Some(tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL)
+            }
+            FanoutProgress::Deferred => targets.history.held_retry_at(),
+            FanoutProgress::More => None,
+        };
+        let schedule = if let Some(at) = limited_until {
+            // A known per-group deadline is independent of the shared
+            // capacity release and must not spend a failure backoff step.
             self.keep_retry(at);
-        }
+            FanoutProgress::Limited
+        } else {
+            progress
+        };
+        self.pending_progress = self.pending_progress.combine(schedule);
         self.retain_targets(group, targets).limited_until = limited_until;
     }
 
@@ -6235,6 +6245,7 @@ impl Node {
                 if let Some(turn) = replay
                     && (deferred.load(Relaxed) || failed.load(Relaxed) || more.load(Relaxed) || limited.load(Relaxed))
                 {
+                    turn.history.keep_ordinary_retry();
                     turn.invalidate_account_suffix();
                 }
                 Ok(history_refused || deferred.load(Relaxed))
@@ -7472,6 +7483,33 @@ mod fanout_tests {
         node.replay_channel_controls_turn(&mut replay).await;
         assert!(replay.pending.is_empty());
         assert!(replay.quiet);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_retry_targets_held_history_does_not_park_other_groups() {
+        let group = ConversationId::new([1; 32]);
+        let other = ConversationId::new([2; 32]);
+        let mut replay = ChannelControlReplay::new();
+        let targets = replay.take_targets(group, &[]);
+        targets.history.refuse_held_history_for_test();
+        let shared = replay.history.resume_at().unwrap();
+        let retry = shared + super::super::opaque_relay::ControlHistoryBudget::WINDOW;
+        replay.record_progress(group, targets, FanoutProgress::Deferred);
+        let prior = replay.earliest_retry.take();
+        assert_eq!(replay.next_retry(prior), retry);
+        assert!(replay.ordinary_at.is_none());
+        assert_eq!(replay.backoff.idle_rounds, 0);
+        tokio::time::sleep_until(shared).await;
+        replay.retrying = true;
+        assert!(!replay.ready(group));
+        assert!(replay.ready(other));
+        assert!(!replay.take_targets(other, &[]).history.blocked());
+        assert_eq!(replay.earliest_retry, Some(retry));
+        replay.selected_groups.insert(*group.as_bytes());
+        assert!(
+            replay.ready(group),
+            "fresh group input bypasses the quiet wait"
+        );
     }
 
     #[tokio::test(start_paused = true)]

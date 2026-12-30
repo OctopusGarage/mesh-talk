@@ -3697,6 +3697,10 @@ page per rolling window. This uses only the current order's verified
 prefix. Sparse pages, priority targets and terminal pages retain the
 ordinary allowance. Keep probe reservations independent so a two-part
 record can complete. The lower rate never certifies a missing rank.
+After 256 contiguous acknowledgements a quiet group may yield one
+additional window on a refused middle page under the
+[background history limits](performance-requirements.md). Keep the
+shared release and all authority and receipt requirements unchanged.
 Reserve an entire batch before the first request, including both parts
 of a segmented record on first upload or repair. Each newly written part
 still requires its own durable HAVE acknowledgement outside the check

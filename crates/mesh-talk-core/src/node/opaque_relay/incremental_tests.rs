@@ -5365,12 +5365,18 @@ async fn control_history_budget_paces_only_long_dense_continuations() {
     let budget = ControlHistoryBudget::background();
     let start = Instant::now();
     let waiting = budget.new_attempt();
-    waiting.check_batch(long_page(), false).unwrap();
+    waiting
+        .check_batch(long_page(), HistoryCheck::Preview { wrote: false })
+        .unwrap();
     // The other worker can still take the entire page. Its actual
     // admission makes both a fresh preflight and the original grant fail.
     budget.admit(long_page()).unwrap();
     let preflight = budget.new_attempt();
-    assert!(preflight.check_batch(long_page(), false).is_err());
+    assert!(
+        preflight
+            .check_batch(long_page(), HistoryCheck::Preview { wrote: false })
+            .is_err()
+    );
     assert_eq!(
         preflight.refused_at(),
         Some(start + ControlHistoryBudget::WINDOW)
@@ -5417,6 +5423,61 @@ async fn control_history_budget_paces_only_long_dense_continuations() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_parks_only_held_background_continuations() {
+    use tokio::time::{Instant, advance};
+    let window = ControlHistoryBudget::WINDOW;
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let preview = |wrote| HistoryCheck::Preview { wrote };
+    for (rows, following, check, previous_upload, held) in [
+        (255, page + 1, preview(false), 0, false),
+        (256, page, preview(false), 0, false),
+        (256, page + 1, preview(false), 0, true),
+        (256, page + 1, preview(true), 0, false),
+        (256, page + 1, HistoryCheck::Reserve, 0, false),
+        (256, page + 1, preview(false), 59, false),
+        (256, page + 1, preview(false), 60, true),
+    ] {
+        let budget = ControlHistoryBudget::background();
+        if previous_upload != 0 {
+            budget.note_upload();
+            advance(std::time::Duration::from_secs(previous_upload)).await;
+        }
+        let first = budget.new_attempt();
+        first.admit(HistoryBatch::Selected(page)).unwrap();
+        let shared = Instant::now() + window;
+        assert!(
+            first
+                .check_batch(
+                    HistoryBatch::DensePage {
+                        prior_rows: rows,
+                        following
+                    },
+                    check
+                )
+                .is_err()
+        );
+        assert_eq!(budget.resume_at(), Some(shared));
+        assert_eq!(
+            first.refused_at(),
+            Some(if held { shared + window } else { shared })
+        );
+        let sibling = budget.new_attempt();
+        assert!(sibling.blocked());
+        assert_eq!(sibling.refused_at(), Some(shared));
+        first.keep_ordinary_retry();
+        assert_eq!(first.refused_at(), Some(shared));
+        assert!(first.held_retry_at().is_none());
+        advance(window).await;
+        let next = budget.new_attempt();
+        assert!(!next.blocked());
+        next.note_upload();
+        next.admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT))
+            .unwrap();
+    }
+    assert_history_budget_continuation(HistoryRetry::HeldBacklog).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_visits_a_long_held_prefix_once() {
     assert_history_budget_continuation(HistoryRetry::LongBackground).await;
 }
@@ -5438,6 +5499,7 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
 enum HistoryRetry {
     Background,
     LongBackground,
+    HeldBacklog,
     BackgroundUpload,
     Reopen,
     ReopenAfterUpload,
@@ -5461,10 +5523,10 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         })
     };
     let limit = ControlHistoryBudget::LIMIT;
-    let total = if matches!(retry, HistoryRetry::LongBackground) {
-        2 * limit + 3 * incremental::WRAPPER_PAGE_IDS + 7
-    } else {
-        limit + 7
+    let total = match retry {
+        HistoryRetry::LongBackground => 2 * limit + 3 * incremental::WRAPPER_PAGE_IDS + 7,
+        HistoryRetry::HeldBacklog => 4 * limit + 3 * incremental::WRAPPER_PAGE_IDS + 7,
+        _ => limit + 7,
     };
     let (directory, mut node, remote, conversation, last) = cold_history(total as u64);
     if matches!(retry, HistoryRetry::ReopenAfterUpload) {
@@ -5514,7 +5576,10 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     let relay = DeviceIdentity::generate();
     let budget = if matches!(
         retry,
-        HistoryRetry::Background | HistoryRetry::LongBackground | HistoryRetry::BackgroundUpload
+        HistoryRetry::Background
+            | HistoryRetry::LongBackground
+            | HistoryRetry::HeldBacklog
+            | HistoryRetry::BackgroundUpload
     ) {
         ControlHistoryBudget::background()
     } else {
@@ -5527,6 +5592,9 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     let turns: &[usize] = match retry {
         HistoryRetry::Background => &[32, 32, 7, 0],
         HistoryRetry::LongBackground => &[32, 32, 32, 32, 16, 16, 23, 0],
+        HistoryRetry::HeldBacklog => &[
+            32, 32, 32, 32, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 23, 0,
+        ],
         _ => &[limit, 7, 0],
     };
     for (turn, &expected) in turns.iter().enumerate() {
@@ -5577,8 +5645,21 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
                 result,
                 Err(crate::node::session::SessionError::ResourceUnavailable)
             ));
-            assert!(budget.resume_at().is_some());
-            assert_eq!(replay.history.refused_at(), budget.resume_at());
+            let release = budget.resume_at().unwrap();
+            let quiet =
+                matches!(retry, HistoryRetry::HeldBacklog) && matches!(checked.len(), 256 | 272);
+            assert_eq!(
+                replay.history.held_retry_at(),
+                quiet.then_some(release + ControlHistoryBudget::WINDOW)
+            );
+            assert_eq!(
+                replay.history.refused_at(),
+                Some(if quiet {
+                    release + ControlHistoryBudget::WINDOW
+                } else {
+                    release
+                })
+            );
             if matches!(
                 retry,
                 HistoryRetry::Reopen | HistoryRetry::ReopenAfterUpload
@@ -5634,12 +5715,17 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         } else {
             assert!(result.is_ok());
         }
-        if handoff || (interrupted && !matches!(retry, HistoryRetry::AccountHandoff)) {
+        if let Some(at) = replay.history.held_retry_at() {
+            tokio::time::sleep_until(at).await;
+        } else if handoff || (interrupted && !matches!(retry, HistoryRetry::AccountHandoff)) {
             tokio::time::advance(ControlHistoryBudget::WINDOW).await;
         }
     }
     assert_eq!(checked.len(), total);
-    if matches!(retry, HistoryRetry::LongBackground) {
+    if matches!(
+        retry,
+        HistoryRetry::LongBackground | HistoryRetry::HeldBacklog
+    ) {
         eprintln!("long held history metadata {metadata_rows:?}, read guards {read_guards:?}");
         assert_eq!(
             metadata_rows.iter().sum::<usize>(),

@@ -775,6 +775,21 @@ the confirmations. The final seven fit alongside a full page. This costs one ext
 staggered release, full probe pairs and accelerated repair in
 `control_history_budget_paces_only_long_dense_continuations`.
 
+For a single quiet account or control history, allow one 16-row middle
+page per minute after 256 contiguous acknowledgements. Only a refused
+preview after progress on this stream can delay that group by one extra
+30-second window beyond the shared release. Require more than 32 ranks
+left, no writes on the stream and no upload by the worker in the last
+60 seconds. Keep one flag on the refused attempt. Other groups can spend
+the available capacity. A new revision or route can preempt the wait.
+The rule adds no timer, scan, per-row state or startup work. Keep the
+usual retry for a concurrent failure or other unfinished work.
+In `control_history_budget_parks_only_held_background_continuations`,
+visit all 311 held ranks once, with extra waits after 256 and 272.
+The final 23 keep the usual pace. This costs 60 seconds of additional
+scheduled delay in that fixture. It does not reduce the total evidence
+needed for completion or impose a process-wide I/O limit.
+
 At saturation, a denied dense page of 16 on the account
 or control path can combine later releases up to the current allowance. Require
 space in the order and an existing release no later than 500 ms after the

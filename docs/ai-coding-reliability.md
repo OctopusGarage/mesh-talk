@@ -1972,6 +1972,14 @@ tail, and count distinct confirmations across reconnects. See
 `control_history_budget_paces_only_long_dense_continuations` and
 `control_history_budget_visits_a_long_held_prefix_once`.
 
+Separate a shared capacity release from a single group's voluntary wait.
+Test the last ineligible and first eligible page, recent upload expiry
+and competing failure paths. A sibling can use the shared release and
+new work can preempt the local wait. See
+`control_history_budget_parks_only_held_background_continuations`,
+`account_fanout_held_history_keeps_one_local_deadline_until_new_work`
+and `control_retry_targets_held_history_does_not_park_other_groups`.
+
 When recovery regularly spans multiple budgets, test a full close and
 reopen after a successful prefix. In-memory retries alone can hide a
 restart that spends the next allowance on the same prefix. Fill competing

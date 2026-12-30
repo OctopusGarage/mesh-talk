@@ -590,6 +590,32 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn account_fanout_held_history_keeps_one_local_deadline_until_new_work() {
+        let mut queue = FanoutQueue::new();
+        let held = group(1);
+        assert!(queue.observe(held, 1));
+        assert_eq!(queue.start_next(), Some(held));
+        let turn = queue.recovery_targets(held);
+        turn.history.refuse_held_history_for_test();
+        let shared = turn.history.resume_at().unwrap();
+        let retry = shared + ControlHistoryBudget::WINDOW;
+        assert!(queue.defer(held));
+        assert_eq!(queue.next_retry(), Some(retry));
+        tokio::time::sleep_until(shared).await;
+        assert_eq!(queue.start_next(), None);
+        assert!(queue.observe(group(2), 1));
+        assert_eq!(queue.start_next(), Some(group(2)));
+        assert!(!queue.recovery_targets(group(2)).history.blocked());
+        assert!(!queue.finished(group(2)));
+        assert_eq!(queue.next_retry(), Some(retry));
+        assert!(queue.observe(held, 2));
+        assert_eq!(queue.start_next(), Some(held));
+        assert!(!queue.recovery_targets(held).history.blocked());
+        assert!(!queue.finished(held));
+        assert_eq!(queue.next_retry(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn account_fanout_parked_groups_follow_the_shared_history_deadline() {
         let mut queue = FanoutQueue::new();
         // Everyone has already tried direct delivery and reached history.
