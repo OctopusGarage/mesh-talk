@@ -19,17 +19,94 @@ import { chat } from "@/lib/api";
 const MiB = 1024 * 1024;
 export class RangeUnavailable extends Error {}
 
+// The parser requests 64 KiB pages. Adjacent pages can otherwise each
+// fetch and authenticate the same 48 KiB network chunk.
+const CHUNK = 48 * 1024;
+type Recovery = {
+  opening?: boolean;
+  retry(failures: number): Promise<boolean>;
+};
+
+export function videoRangeReader(
+  token: string,
+  size: number,
+  signal: AbortSignal,
+  recovery?: () => Recovery | undefined,
+) {
+  let tail: { owner: Recovery; start: number; bytes: Uint8Array } | undefined;
+  signal.addEventListener(
+    "abort",
+    () => {
+      tail = undefined;
+    },
+    { once: true },
+  );
+  return async (start: number, end: number) => {
+    signal.throwIfAborted();
+    if (end - start > 4 * MiB) throw Error("Oversized media sample");
+    const owner = recovery?.();
+    const bytes = new Uint8Array(end - start);
+    let offset = start;
+    // Never satisfy a request solely from the tail. Even a contiguous
+    // read needs a fresh authorized response for this reader.
+    if (
+      tail &&
+      tail.owner === owner &&
+      tail.start === start &&
+      tail.bytes.length < bytes.length
+    ) {
+      bytes.set(tail.bytes);
+      offset += tail.bytes.length;
+    }
+    tail = undefined;
+    const limit =
+      owner && !owner.opening && bytes.length >= CHUNK
+        ? Math.min(size, Math.ceil(end / CHUNK) * CHUNK)
+        : end;
+    let failures = 0;
+    while (offset < end) {
+      signal.throwIfAborted();
+      const length = Math.min(256 * 1024, limit - offset);
+      let part: ArrayBuffer;
+      try {
+        part = await chat.readVideoRange(token, offset, length);
+      } catch {
+        signal.throwIfAborted();
+        if (
+          owner &&
+          owner === recovery?.() &&
+          (await owner.retry(failures++)) &&
+          owner === recovery?.()
+        )
+          continue;
+        throw new RangeUnavailable();
+      }
+      signal.throwIfAborted();
+      if (!part.byteLength || part.byteLength > length)
+        throw new RangeUnavailable();
+      failures = 0;
+      const used = Math.min(part.byteLength, end - offset);
+      bytes.set(new Uint8Array(part, 0, used), offset - start);
+      offset += used;
+      if (used < part.byteLength && owner && owner === recovery?.()) {
+        tail = { owner, start: end, bytes: new Uint8Array(part.slice(used)) };
+      }
+    }
+    return bytes;
+  };
+}
+
 export function videoInput(
   token: string,
   size: number,
   signal: AbortSignal,
-  recovery?: () => { retry(): Promise<boolean> } | undefined,
+  recovery?: () => Recovery | undefined,
 ) {
   return new Input({
     formats: [MP4, QTFF, WEBM],
     source: new CustomSource({
       getSize: () => size,
-      maxCacheSize: MiB,
+      maxCacheSize: MiB - CHUNK,
       prefetchProfile: "fileSystem",
       // No pending consumer means a speculative prefetch failed. A later
       // packet that needs the bytes will issue its own demand read.
@@ -37,40 +114,7 @@ export function videoInput(
         if (!signal.aborted && !(error instanceof RangeUnavailable))
           throw error;
       },
-      async read(start, end) {
-        // Prefetch can outlive the packet that started it.
-        const owner = recovery?.();
-        // A malformed table must not turn a file length into an allocation.
-        if (end - start > 4 * MiB) throw Error("Oversized media sample");
-        const bytes = new Uint8Array(end - start);
-        for (let offset = start; offset < end;) {
-          signal.throwIfAborted();
-          let part: ArrayBuffer;
-          try {
-            part = await chat.readVideoRange(
-              token,
-              offset,
-              Math.min(256 * 1024, end - offset),
-            );
-          } catch {
-            signal.throwIfAborted();
-            if (
-              owner &&
-              owner === recovery?.() &&
-              (await owner.retry()) &&
-              owner === recovery?.()
-            )
-              continue;
-            throw new RangeUnavailable();
-          }
-          signal.throwIfAborted();
-          if (!part.byteLength || part.byteLength > end - offset)
-            throw new RangeUnavailable();
-          bytes.set(new Uint8Array(part), offset - start);
-          offset += part.byteLength;
-        }
-        return bytes;
-      },
+      read: videoRangeReader(token, size, signal, recovery),
     }),
   });
 }

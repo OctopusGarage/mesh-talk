@@ -2198,6 +2198,11 @@ well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and
 verify that the same reader serves the latest target in the
 [MediaSource playback tests](../frontend/src/features/chat/mediaSourceVideo.test.ts).
+Exercise failures separated by successful pages and failures within one
+short read. Verify the delay resets when the unread offset advances while
+the total retry allowance remains bounded across workers. For mismatched
+page and transport sizes, check repeated chunk coverage and exact bytes
+at the boundary, including a rejected read after a cached prefix.
 Distinguish the deadline of a single read from the lifetime of playback.
 Exhaust the retry deadlines both during a seek and while draining buffered
 media. Check that unchanged progress leaves the reader idle and that fresh

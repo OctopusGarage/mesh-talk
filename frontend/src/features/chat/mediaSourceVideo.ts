@@ -89,18 +89,26 @@ function playbackRecovery(
       resume?.();
     },
     cancel: () => controller.abort(),
-    async retry() {
+    async retry(failures: number) {
       if (attempts >= (mode === "opening" ? 2 : 12)) return false;
-      const delay = Math.min(500 * 2 ** attempts++, 4000);
+      const attempt = attempts++;
       const latest = await progress().catch(() => 0);
       if (signal.aborted || latest === null) return false;
-      if (done === undefined || latest <= done) {
+      const advanced = done !== undefined && latest > done;
+      if (!advanced) {
         if (stalled >= 2)
           return mode === "wait" && done !== Infinity && waitForDownload();
         stalled++;
       }
       done = Math.max(done ?? 0, latest);
-      // Give the competing download time to drain its send queue.
+      // The target owns the budget, but only repeated failures of this
+      // unread suffix should compound the delay. Fresh progress means
+      // the competing download is draining its queue.
+      const base = advanced && mode !== "opening" ? 100 : 500;
+      const delay = Math.min(
+        base * 2 ** (mode === "opening" ? attempt : failures),
+        4000,
+      );
       return new Promise<boolean>((resolve) => {
         const stop = scheduleRefreshDeadline(delay, () => {
           signal.removeEventListener("abort", cancel);

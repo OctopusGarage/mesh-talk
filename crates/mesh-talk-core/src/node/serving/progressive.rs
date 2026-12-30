@@ -375,6 +375,14 @@ impl Node {
         if self.video_offer(file)? != binding {
             return Err(unavailable());
         }
+        // A signed chunk response is a complete sequential sync exchange.
+        // Return only a clean channel after the last authorization check.
+        // Timeouts, cancellation and rejected chunks drop it instead.
+        if let Some(channel) = connection
+            && self.signed_downloads.export(file).is_some()
+        {
+            self.recycle_sync_channel(channel);
+        }
         Ok(output)
     }
 }
@@ -404,6 +412,25 @@ mod tests {
         let bp = Announce::new_with_account(&bob, &bb, "Bob", 9);
         let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
         let (b, _, _) = node_with_files(target.path(), bob, bb, &ap);
+        // The roster pins both accounts. Identity-only test handshakes
+        // cannot be reused against a certified account announcement.
+        for (node, path, own, peer) in
+            [(&a, source.path(), &ap, &bp), (&b, target.path(), &bp, &ap)]
+        {
+            node.configure_privacy(
+                path,
+                "pw",
+                own,
+                Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+            )
+            .unwrap();
+            node.remember_peer(
+                &peer.public(),
+                Some(peer),
+                listener.local_addr().unwrap().ip(),
+            )
+            .unwrap();
+        }
         b.set_attachment_global_auto(false).unwrap();
         let path = source.path().join("seek.mp4");
         let bytes: Vec<u8> = (0..CHUNK_SIZE * 8).map(|i| (i % 251) as u8).collect();
@@ -442,10 +469,21 @@ mod tests {
         assert_eq!(one.unwrap(), bytes[bytes.len() - 128..]);
         assert_eq!(two.unwrap(), bytes[bytes.len() - 64..bytes.len() - 48]);
         assert_eq!(connections.load(Ordering::Relaxed), 1);
+        let _reader = b.watch_video_export(file).unwrap();
         assert_eq!(
             b.video_range(file, offer.id, tail, 8).await.unwrap(),
             bytes[bytes.len() - 128..bytes.len() - 120]
         );
+        assert_eq!(connections.load(Ordering::Relaxed), 2);
+        // Sequential pages must fetch new signed data without another dial.
+        for offset in [0, CHUNK_SIZE + 7, CHUNK_SIZE * 3] {
+            assert_eq!(
+                b.video_range(file, offer.id, offset as u64, 64)
+                    .await
+                    .unwrap(),
+                bytes[offset..offset + 64]
+            );
+        }
         assert_eq!(connections.load(Ordering::Relaxed), 2);
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 0);
         b.decide_attachment(file, false).unwrap();

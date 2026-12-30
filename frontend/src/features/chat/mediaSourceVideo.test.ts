@@ -283,19 +283,127 @@ it.each([false, true])(
   },
 );
 
+it("backs off per unread suffix without replenishing the target budget", async () => {
+  serve();
+  const delays: number[] = [];
+  vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
+    (ms, fire) => {
+      delays.push(ms);
+      queueMicrotask(fire);
+      return () => {};
+    },
+  );
+  const input = vi.spyOn(segments, "videoInput");
+  let chunks = 0;
+  vi.spyOn(segments, "videoSegments").mockImplementation(async function* () {
+    const read = segments.videoRangeReader(
+      "reader",
+      18177530,
+      new AbortController().signal,
+      input.mock.calls[0][3],
+    );
+    // Replay the 83 s seek. The first request fails once. After five
+    // successful pages, signed chunk 286 fails twice on a new page.
+    const page = 65536;
+    const first = 13500416;
+    const target = 286 * 49152;
+    let remaining = 2;
+    readVideoRange
+      .mockRejectedValueOnce(Error("busy"))
+      .mockImplementation(async (_, offset, length) => {
+        if (offset <= target && offset + length > target && remaining-- > 0)
+          throw Error("busy");
+        return new ArrayBuffer(length);
+      });
+    await read(first, first + 3 * page);
+    for (let i = 3; i <= 8; i++)
+      await read(first + i * page, first + (i + 1) * page);
+    yield [];
+    // Distinct subsequent failures still share the original target cap.
+    for (let i = 10; i < 30; i += 2) {
+      readVideoRange.mockRejectedValueOnce(Error("busy"));
+      await read(first + i * page, first + (i + 1) * page);
+      yield [];
+    }
+  });
+  const { reader, source, failed } = start(async () => ++chunks, true);
+  source.addSourceBuffer.mockReturnValue({ buffered: { length: 0 } });
+  try {
+    reader.advance(
+      { currentTime: 83, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("route"));
+    expect(delays).toEqual([500, 100, 200, ...Array(9).fill(100)]);
+  } finally {
+    reader.close();
+  }
+});
+
+it.each(["same", "seek", "revoked"])(
+  "avoids repeated signed chunks only on contiguous authorized reads (%s)",
+  async (action) => {
+    const page = 64 * 1024;
+    const chunk = 48 * 1024;
+    const file = Uint8Array.from({ length: 3 * page }, (_, i) => i % 251);
+    let owner = { retry: vi.fn(async () => false) };
+    const read = segments.videoRangeReader(
+      "reader",
+      file.length,
+      new AbortController().signal,
+      () => owner,
+    );
+    readVideoRange.mockImplementation(async (_, offset, length) => {
+      if (action === "revoked" && offset > 0) throw Error("withdrawn");
+      return file.slice(offset, offset + length).buffer;
+    });
+    expect(Buffer.from(await read(0, page)).equals(file.slice(0, page))).toBe(
+      true,
+    );
+    if (action === "seek") owner = { retry: vi.fn(async () => false) };
+    if (action === "revoked") {
+      expect(owner.retry).not.toHaveBeenCalled();
+      await expect(read(page, 2 * page)).rejects.toBeInstanceOf(
+        segments.RangeUnavailable,
+      );
+      expect(owner.retry).toHaveBeenCalledOnce();
+      return;
+    }
+    for (const index of [1, 2]) {
+      const bytes = await read(index * page, (index + 1) * page);
+      expect(
+        Buffer.from(bytes).equals(file.slice(index * page, (index + 1) * page)),
+      ).toBe(true);
+    }
+    expect(
+      readVideoRange.mock.calls.map(([, offset, length]) => [offset, length]),
+    ).toEqual([
+      [0, 2 * chunk],
+      action === "seek" ? [page, 3 * chunk - page] : [2 * chunk, chunk],
+      [3 * chunk, chunk],
+    ]);
+  },
+);
+
 it.each([
-  { paused: true, counts: [1], allowed: 0 },
-  { paused: false, counts: [null], allowed: 0 },
-  { paused: false, counts: [0, 0, 0], allowed: 2 },
-  { paused: false, counts: [0, 0, 4, 4], allowed: 3 },
+  { paused: true, counts: [1], allowed: 0, expected: [] },
+  { paused: false, counts: [null], allowed: 0, expected: [] },
+  { paused: false, counts: [0, 0, 0], allowed: 2, expected: [500, 1000] },
+  {
+    paused: false,
+    counts: [0, 0, 4, 4],
+    allowed: 3,
+    expected: [500, 1000, 400],
+  },
   {
     paused: false,
     counts: Array.from({ length: 13 }, (_, i) => i + 1),
     allowed: 12,
+    expected: [500, 200, 400, 800, 1600, 3200, ...Array(6).fill(4000)],
   },
 ])(
   "caps recovery at $allowed additional reads (paused=$paused)",
-  async ({ paused, counts, allowed }) => {
+  async ({ paused, counts, allowed, expected }) => {
     serve();
     const delays: number[] = [];
     vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
@@ -311,7 +419,9 @@ it.each([
     vi.spyOn(segments, "videoSegments").mockImplementation(async function* () {
       for (const count of counts) {
         done = count;
-        attempts.push((await input.mock.calls[0][3]!()?.retry()) ?? false);
+        attempts.push(
+          (await input.mock.calls[0][3]!()?.retry(attempts.length)) ?? false,
+        );
         yield [];
       }
       throw new segments.RangeUnavailable();
@@ -323,9 +433,7 @@ it.each([
     try {
       reader.advance({ currentTime: 83, paused } as HTMLVideoElement, true);
       await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("route"));
-      expect(delays).toEqual(
-        Array.from({ length: allowed }, (_, i) => Math.min(500 * 2 ** i, 4000)),
-      );
+      expect(delays).toEqual(expected);
       expect(attempts).toEqual([...Array(allowed).fill(true), false]);
       expect(failed).toHaveBeenCalledOnce();
     } finally {
@@ -346,7 +454,7 @@ it("cancels a pending retry deadline when the user changes target", async () => 
     async function* (_, at) {
       starts.push(at);
       if (at === 83) {
-        if (!(await input.mock.calls[0][3]!()!.retry()))
+        if (!(await input.mock.calls[0][3]!()!.retry(0)))
           throw new segments.RangeUnavailable();
       }
       yield [new Uint8Array([at])];
@@ -432,7 +540,7 @@ it.each(["progress", "export", "seek", "pause", "close", "drain", "complete"])(
         if (at === 83 || event === "drain") {
           const owner = input.mock.calls[0][3]!();
           for (let i = 0; i < 3; i++)
-            attempts.push((await owner?.retry()) ?? false);
+            attempts.push((await owner?.retry(attempts.length)) ?? false);
         }
         yield [new Uint8Array([at])];
       },

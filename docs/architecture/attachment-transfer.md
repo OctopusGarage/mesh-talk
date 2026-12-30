@@ -238,6 +238,10 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   initializer yields to a waiter. A missing chunk excludes that replica until
   verified progress on another provider. A broken connection retires the
   provider for this range. Sequential reads keep the successful connection.
+  With a live video reader, return a fully consumed signed exchange to
+  the existing sync pool after the final offer check. A later range checks
+  out a connection under the usual route, identity and privacy rules.
+  Drop the connection on partial replies, timeout or invalid data.
   An authorized range read on an incomplete attachment also signals demand
   to background signed pulls for that file. At each window boundary, check
   the live reader's last read time. For six seconds after demand, start each
@@ -265,7 +269,12 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   `read_video_range` command
   forwards the token and the invoking WebView label to the same range
   handler used by the URI scheme. Honor short responses, including the
-  first signed chunk boundary. The lazy MediaSource adapter
+  first signed chunk boundary. During active recovery the adapter can
+  request the rest of the final signed chunk of a parser page through
+  the same bounded IPC. Keep one tail smaller than 48 KiB per input.
+  Only the next contiguous read for the same target can use it, and that
+  read still requires a fresh authorized response. Discard the tail on
+  any other read or reader release. The lazy MediaSource adapter
   repackages the primary encoded video and optional audio tracks into
   fragmented MP4 or WebM. It seeks to a keyframe, releases earlier packets
   and retains the normal save path for unsupported streams. A new reader

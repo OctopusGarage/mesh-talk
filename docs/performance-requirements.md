@@ -719,8 +719,8 @@ and compare the final export to the source.
 
 Before playback on macOS, allow the visible MediaSource reader two
 additional range attempts across metadata and the opening fragment.
-Use the same file status check and 0.5 and 1 second backoffs as active
-playback. Never park a speculative read on future download progress.
+Check file status and back off for 0.5 and 1 second respectively.
+Never park a speculative read on future download progress.
 Retire this allowance at the poster buffer margin. If playback starts
 first, carry spent attempts into the active allowance for that target.
 
@@ -730,14 +730,27 @@ requests across all parser workers, including up to two without observed
 download progress. On each rejection within that allowance, sample only the
 current file through the bounded status read. A card can coalesce multiple
 progress updates. Each other attempt requires a new high-water mark in the
-received chunk count. Back off for 0.5, 1, 2 and then at most 4 seconds on
-the shared refresh scheduler. After the two stalled retries
+received chunk count. During playback, start at 100 ms with fresh progress
+or 500 ms otherwise. Double the delay for each consecutive failure at the
+same unread byte within a parser read, up to 4 seconds on the shared refresh
+scheduler. A successful short read resets the exponent. Keep the target's
+spent attempts and progress threshold across reads. After the two stalled retries
 on macOS, allow one pending wait for an incomplete file within the same
 allowance. Only an increased chunk count or completion can resume the
 range. Keep individual read deadlines and reader authorization unchanged.
 Cancel on pause, replacement, release or a full six-second lead. A seek
 also ends its allowance after six seconds of playback. Waiting for data
 adds no timer, polling, idle work or reader reopen.
+
+For contiguous playback pages, count signed chunks touched as well as IPC
+requests. Three consecutive 64 KiB pages from offset zero should touch
+four 48 KiB chunks once each when responses are complete. Keep the partial
+chunk and parser cache together within 1 MiB per input. On an idle loopback
+route, verify successive remote pages reuse a single sync connection while
+the video reader remains live. Count accepted sockets separately from
+the number of signed chunks fetched. Compare wall time
+to the first target frame and four seconds of presented media. Separate
+failed reads and retry delays from successful reads during buffering.
 
 Interrupt the sender for at least a minute during a distant seek and during
 continuous playback until the buffer drains. Allow normal discovery with
