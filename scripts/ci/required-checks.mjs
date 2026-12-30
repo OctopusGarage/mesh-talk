@@ -24,6 +24,7 @@ const backendCoreName = lane => `Backend core (${lane})`;
 const nativeUiName = lane => `native-core / Native UI checks (${lane})`;
 const healthPortable = Object.freeze(Object.values(HEALTH_LANES).map(portableHealthName));
 const health = ["health / Source and supply-chain checks", ...healthPortable];
+export const uiPrerequisites = Object.freeze(["scope", ...health, "Frontend unit coverage"]);
 const backend = Object.freeze(Object.values(BACKEND_LANES).map(backendCoreName));
 const native = Object.values(NATIVE_LANES).map(nativeUiName);
 
@@ -124,13 +125,16 @@ export function requireMergeGroupEvidence({ head, policy, runs, checks }) {
   assert.equal(bound.get("codecov/patch"), 254, "Codecov app required");
   assert.equal(bound.get("CodeQL"), 57789, "CodeQL app required");
   const suites = new Map();
+  const refs = new Set();
   for (const path of new Set(Object.values(owners))) {
     const run = runs.filter(item => item.path === path && item.head_sha === head && item.event === "merge_group")
       .sort((a, b) => b.id - a.id)[0];
     assert.ok(run?.head_branch?.startsWith("gh-readonly-queue/main/") && run.status === "completed" &&
       run.conclusion === "success" && Number.isSafeInteger(run.check_suite_id), "missing successful main queue run for " + path);
     suites.set(path, run.check_suite_id);
+    refs.add(run.head_branch);
   }
+  assert.equal(refs.size, 1, "queue workflow refs disagree");
   const current = checks.filter(check => check.head_sha === head);
   requireProtectionEvidence(policy, current);
   for (const [name, path] of Object.entries(owners)) {
@@ -138,4 +142,5 @@ export function requireMergeGroupEvidence({ head, policy, runs, checks }) {
       .sort((a, b) => b.id - a.id)[0];
     assert.equal(latest.check_suite?.id, suites.get(path), "wrong queue suite for " + name);
   }
+  return [...refs][0];
 }

@@ -4558,8 +4558,12 @@ during authentication. Preserve that proof across
 and [fresh File retries](../crates/mesh-talk-core/src/node/account_group/tests/files.rs).
 The [held History test](../crates/mesh-talk-core/src/node/account_group/tests/optional_custody_latency.rs)
 checks both cached sibling proofs before advertising the offline holder.
-A startup Wake may precede the first signed custody report. Gate only
-the source publisher until that report exists. Require an acknowledgement
+A signed custody report can be ready while both devices are still negotiating
+their mandatory pages. Gate only the source Wake publisher until the report
+exists and each direction has completed a successful terminal Control and
+Directory page. Use the same page evidence as held-peer inventory. A failed
+first Wake can cool the route beyond the entire setup budget.
+Require an acknowledgement
 covering the revision observed at release and identical signed metadata for
 the exact event and sibling, including a signed negative. Imported rows can
 be visible before digest verification. Require the sibling's first committed
@@ -4569,6 +4573,7 @@ invalidates the earlier comparison. Check the outgoing copy and zero
 external holders independently.
 Keep the external holder offline through setup and the original eight-second
 limits for progress under the hold and recovery after release. See
+`held_history_wake_requires_the_report_and_both_mandatory_directions` and
 `held_history_setup_requires_a_current_custody_comparison`.
 
 A successful pull cannot certify an outgoing Wake. Before the explicit role
@@ -4970,8 +4975,13 @@ peers and corpus; invalidate it before an actual topology withdrawal, rather tha
 discarding a completed comparison after reannouncing the same routes.
 For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
 initially offline holder and withdraw its route from both linked observers
-before starting their workers. Keep automatic signed absence propagation and
-the real holder relaunch within their existing deadlines.
+before starting their workers. A local zero count can predate any signed
+report. Let the source publish its first Wake after observing its signed
+report for the exact event and sibling. Require automatic import within the
+original deadline. After the returning holder confirms, join the sibling's
+workers and withdraw its route before the explicit policy and replay checks.
+Concurrent background pulls can consume the same peer sockets or import the
+asserted version on behalf of the explicit requester.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and

@@ -1,0 +1,295 @@
+// Read-only, bounded observations. No acceptance result or recovery authority.
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { attemptExecutions, collectAttempts, percentile, readPages } from "./timing-report.mjs";
+import { stepArea } from "./pr-feedback.mjs";
+import { releaseSourceChecks, uiPrerequisites } from "./required-checks.mjs";
+import { allocationMessage, confirmedRunnerError, unallocated } from "./runner-recovery.mjs";
+
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const time = s => typeof s === "string" && Number.isFinite(Date.parse(s)) ? Date.parse(s) / 1000 : null;
+const delta = (a, b) => a !== null && b !== null && b >= a ? b - a : null;
+const earliest = times => times.filter(Number.isFinite).sort((a, b) => a - b)[0] ?? null;
+const total = times => times.reduce((sum, seconds) => sum + (seconds ?? 0), 0);
+function stats(samples) {
+  const values = samples.filter(Number.isFinite);
+  return { n: values.length, missing: samples.length - values.length,
+    missingFraction: samples.length ? 1 - values.length / samples.length : null,
+    total: total(values), p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: percentile(values, 1) };
+}
+const group = (rows, key, summarize) => Object.fromEntries(
+  [...Map.groupBy(rows, key)].map(([name, items]) => [name, summarize(items)]),
+);
+function peak(rows) {
+  const events = rows.filter(row => row.duration > 0).flatMap(row => [[row.begin, 1], [row.end, -1]]);
+  let current = 0, maximum = 0;
+  for (const [, change] of events.sort(([a, x], [b, y]) => a - b || x - y)) {
+    current += change;
+    maximum = Math.max(current, maximum);
+  }
+  return maximum;
+}
+function platform(labels = []) {
+  const label = labels.join(" ").toLowerCase();
+  return ["macos", "windows", "linux"].find(os => label.includes(os)) ?? (label.includes("ubuntu") ? "linux" : "unknown");
+}
+function phase(name) {
+  if (/upload|publish|save .*cache/i.test(name)) return "upload";
+  if (/download|restore|checkout|setup|install/i.test(name)) return "setup";
+  return stepArea(name);
+}
+function measure(job, run, allocations) {
+  const begin = time(job.started_at), end = time(job.completed_at);
+  const skipped = job.conclusion === "skipped", missing = unallocated(job);
+  const duration = job.status === "completed" && !skipped && positive(job.runner_id) ? delta(begin, end) : null;
+  const steps = job.steps ?? [];
+  const failed = steps.find(step => ["failure", "timed_out"].includes(step.conclusion));
+  const guard = /^Require every actual .* lane before collection$|^Verify every actual shard and complete exact-source union$/.test(failed?.name);
+  return { id: job.id, name: job.name, attempt: run.run_attempt, run: run.id, event: run.event,
+    head: run.head_sha, path: run.path, platform: platform(job.labels ?? []), conclusion: job.conclusion,
+    begin, end, duration, skipped, missing, allocation: missing && allocations.has(job.id),
+    dispatch: skipped ? null : delta(time(job.created_at), missing ? end : begin),
+    failure: !guard && !missing && ["failure", "timed_out"].includes(job.conclusion),
+    failureAt: time(failed?.completed_at) ?? end, area: stepArea(failed?.name ?? ""),
+    steps: duration === null ? [] : steps.filter(step => step.conclusion !== "skipped").map(step =>
+      ({ phase: phase(step.name), seconds: delta(time(step.started_at), time(step.completed_at)) })) };
+}
+function usage(rows) {
+  const knownSeconds = total(rows.map(row => row.duration));
+  const usable = rows.filter(row => !row.skipped && !row.missing);
+  return { count: rows.length, knownSeconds, runnerMinutes: knownSeconds / 60, peak: peak(rows),
+    skipped: rows.filter(row => row.skipped).length, unallocated: rows.filter(row => row.missing).length,
+    confirmedAllocationFailures: rows.filter(row => row.allocation).length,
+    unknown: usable.filter(row => row.duration === null).length,
+    cancelledSeconds: total(rows.filter(row => row.conclusion === "cancelled").map(row => row.duration)),
+    retrySeconds: total(rows.filter(row => row.attempt > 1).map(row => row.duration)),
+    duration: stats(usable.map(row => row.duration)), dispatch: stats(rows.filter(row => !row.skipped).map(row => row.dispatch)) };
+}
+
+// The current strict configuration is a reference for the sample, not a
+// reconstruction of historical branch rules. Ignore similarly named apps.
+function required(policy, checks, head, start, runs) {
+  const empty = { requiredTerminal: null, requiredGreen: null };
+  const bindings = policy?.checks;
+  if (policy?.strict !== true || !bindings?.length || !checks ||
+      new Set(bindings.map(item => item.context)).size !== bindings.length) return empty;
+  const actions = new Set(runs.flatMap(run => run.jobs.map(job => job.id)));
+  const selected = [];
+  for (const { context, app_id } of bindings) {
+    if (!positive(app_id) || !context) return empty;
+    const check = checks.filter(c => c.head_sha === head && c.name === context && c.app?.id === app_id)
+      .sort((a, b) => b.id - a.id)[0];
+    if (!positive(check?.id) || check.status !== "completed" || !check.conclusion ||
+        (app_id === 15368 && !actions.has(check.id)) || delta(start, time(check.completed_at)) === null) return empty;
+    selected.push(check);
+  }
+  const terminal = Math.max(...selected.map(check => time(check.completed_at))) - start;
+  return { requiredTerminal: terminal, requiredGreen: selected.every(check => check.conclusion === "success") ? terminal : null };
+}
+
+function association(run) {
+  const prs = run.pull_requests ?? [];
+  return prs.length === 1 && positive(prs[0].number) ? prs[0].number : null;
+}
+function observedScope(rows) {
+  const active = rows.filter(row => row.duration !== null);
+  if (active.some(row => row.name.endsWith(" (draft)"))) return "draft";
+  if (active.some(row => row.name.startsWith("windows / Windows workspace tests (")) &&
+      active.some(row => row.name.startsWith("ASan core shard ("))) return "cross-platform";
+  return "unknown";
+}
+// Translate one intact Windows lane without changing its execution times or
+// claiming a scheduling improvement. A retry invalidates this simple model.
+function projectWindows(rows, start, quick, green) {
+  if (quick === null || green === null || rows.some(row => row.attempt > 1)) return null;
+  const jobs = releaseSourceChecks.filter(name => name.startsWith("windows / ")).map(name =>
+    rows.filter(row => row.path === ".github/workflows/ci.yml" && row.name === name));
+  if (!jobs.length || jobs.some(matches => matches.length !== 1 || matches[0].duration === null ||
+      matches[0].conclusion !== "success")) return null;
+  const begin = jobs.find(([job]) => job.name === "windows / Windows workspace build")?.[0].begin;
+  const end = Math.max(...jobs.map(([job]) => job.end));
+  if (!Number.isFinite(begin) || begin < start || end > start + green) return null;
+  const delayedStart = Math.max(0, start + quick - begin);
+  return { delayedStart, addedTail: Math.max(0, end + delayedStart - start - green) };
+}
+function summarizeCandidate(runs, rows, policy, checks) {
+  const { event, head_sha: head } = runs[0];
+  const starts = runs.map(run => time(run.created_at));
+  const start = starts.includes(null) ? null : earliest(starts);
+  const first = rows.filter(row => row.attempt === 1);
+  const earliestResult = (predicate, field) => delta(start, earliest(first.filter(predicate).map(row => row[field])));
+  const quick = uiPrerequisites.map(name => first.filter(row =>
+    row.path === ".github/workflows/e2e-ui.yml" && row.name === name));
+  const options = new Set(runs.map(association).filter(positive));
+  const ambiguous = event === "pull_request" && (options.size > 1 || runs.some(run => run.pull_requests?.length > 1));
+  const firstQuickGreen = quick.every(matches => matches.length === 1 && matches[0].conclusion === "success" && matches[0].duration !== null)
+    ? delta(start, Math.max(...quick.map(([row]) => row.end))) : null;
+  const incomplete = runs.some(run => run.status !== "completed" || !run.jobs.length ||
+    run.jobs.some(job => job.status !== "completed")) || rows.some(row => row.duration === null && !row.skipped && !row.missing);
+  const gate = required(ambiguous ? null : policy, checks[head], head, start, runs);
+  return { head, event, scope: observedScope(rows),
+    pr: event === "pull_request" && !ambiguous && options.size === 1 ? [...options][0] : null,
+    runs: runs.map(run => run.id), incomplete, ...usage(rows),
+    firstTestFailure: earliestResult(row => row.failure && ["tests", "scenario"].includes(row.area), "failureAt"),
+    firstFailure: earliestResult(row => row.failure, "failureAt"),
+    firstAllocationFailure: earliestResult(row => row.allocation, "end"),
+    firstQuickGreen, ...gate,
+    windowsAfterQuick: !incomplete && event === "pull_request" ? projectWindows(rows, start, firstQuickGreen, gate.requiredGreen) : null };
+}
+function ranking(rows, amount) {
+  return [...Map.groupBy(rows, row => row.name)].map(([name, items]) => ({ name, value: total(items.map(amount)) }))
+    .filter(item => item.value > 0).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 12);
+}
+function reliability(runs) {
+  const first = runs.map(run => run.previousAttempts?.[0] ?? run);
+  const failed = row => ["failure", "timed_out", "startup_failure", "action_required"].includes(row.conclusion);
+  const retries = runs.filter(run => run.run_attempt > 1);
+  const firstFailures = first.filter(failed).length;
+  const retriedFailures = retries.filter(run => failed(run.previousAttempts[0])).length;
+  const repeated = retries.filter(run => failed(run.previousAttempts[1] ?? run)).length;
+  const complete = first.filter(run => run.status === "completed" && run.conclusion !== "skipped");
+  const passed = complete.filter(run => run.conclusion === "success").length;
+  return { workflows: runs.length, firstFailures, firstPassRate: complete.length ? passed / complete.length : null,
+    firstCancelled: first.filter(run => run.conclusion === "cancelled").length,
+    retries: retries.length, retriedFailureRate: firstFailures ? retriedFailures / firstFailures : null,
+    repeatedFailureRate: retries.length ? repeated / retries.length : null,
+    recovered: retries.filter(run => run.conclusion === "success" && run.previousAttempts[0].conclusion !== "success").length };
+}
+function cacheGroups(jobs, cache) {
+  assert.ok(Array.isArray(cache), "expected cache observations");
+  const states = new Map();
+  const original = new Map(jobs.map(job => [job.id, job]));
+  for (const entry of cache) {
+    const job = original.get(entry.job);
+    assert.ok(job && job.duration !== null && !states.has(job.id) && job.run === entry.run &&
+      job.head === entry.head && job.attempt === entry.attempt && ["cold", "partial", "warm"].includes(entry.state),
+      "unbound or duplicate cache observation");
+    states.set(job.id, entry.state);
+  }
+  return group(jobs, job => states.get(job.id) ?? "unknown", usage);
+}
+export function summarizeWindow({ runs, checks = {}, policy, allocations = new Set(), cache = [] }) {
+  const attempts = runs.flatMap(attemptExecutions);
+  const jobs = attempts.flatMap(run => run.jobs.map(job => measure(job, run, allocations)));
+  const candidates = [...Map.groupBy(runs, run => [run.event, run.head_sha].join("/")).values()].map(items => {
+    const ids = new Set(items.map(item => item.id));
+    return summarizeCandidate(items, jobs.filter(job => ids.has(job.run)), policy, checks);
+  });
+  const keys = ["firstTestFailure", "firstFailure", "firstAllocationFailure", "firstQuickGreen", "requiredTerminal", "requiredGreen"];
+  const observed = candidates.filter(row => row.pr !== null);
+  const finalAttempts = new Map(runs.map(run => [run.id, run.run_attempt]));
+  return { runs: runs.length, attempts: attempts.length, peak: peak(jobs), reliability: reliability(runs),
+    from: runs.map(run => run.created_at).sort()[0] ?? null, policyBindings: policy?.checks?.length ?? null,
+    jobs: { ...usage(jobs), copies: total(attempts.map(run => run.copiedJobs)),
+      ambiguousCopies: total(attempts.map(run => run.unknownJobs)),
+      steps: group(jobs.flatMap(row => row.steps), step => step.phase, items => stats(items.map(item => item.seconds))) },
+    platforms: group(jobs, job => job.platform, usage), cache: cacheGroups(jobs, cache),
+    events: group(runs, run => run.event, items => {
+      const groups = candidates.filter(row => row.event === items[0].event);
+      return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, reliability: reliability(items),
+        feedback: Object.fromEntries(keys.map(key => [key, stats(groups.map(item => item[key]))])) };
+    }),
+    prScopes: group(candidates.filter(row => row.event === "pull_request"), item => item.scope, items => ({
+      candidates: items.length, runnerMinutes: stats(items.map(row => row.incomplete ? null : row.runnerMinutes)),
+      feedback: Object.fromEntries(keys.map(key => [key, stats(items.map(item => item[key]))])),
+    })),
+    executions: group(jobs, row => row.attempt === 1 ? "first" : "retry", usage),
+    rankings: { execution: ranking(jobs, row => row.duration), dispatch: ranking(jobs, row => row.dispatch),
+      retry: ranking(jobs, row => row.attempt > 1 ? row.duration : 0),
+      failuresBeforeRerun: ranking(jobs, row => Number((row.failure || row.allocation) && row.attempt < finalAttempts.get(row.run))),
+      waste: ranking(jobs, row => row.conclusion === "cancelled" || row.attempt > 1 ? row.duration : 0),
+      failures: ranking(jobs, row => Number(row.failure || row.allocation)) },
+    prs: group(observed, item => item.pr, items => {
+      const ids = new Set(items.flatMap(item => item.runs));
+      return { heads: items.length, ...usage(jobs.filter(row => ids.has(row.run))) };
+    }),
+    candidates,
+    limits: "Observed window only. PR totals may be partial. Seconds are independent of billing. Dispatch includes dependencies. Approval timing is unknown. Cache evidence is operator supplied. Failure counts omit known upstream guards and cannot establish causality." };
+}
+
+export async function collectWindow(repo, count, get, cache = []) {
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
+  assert.ok(Number.isInteger(count) && count >= 1 && count <= 100, "Window must contain 1 to 100 workflows");
+  const base = "repos/" + repo;
+  // Serial reads avoid competing with CI. Retry transient reads once, never
+  // retry a consistency error by combining responses from different snapshots.
+  const read = async route => {
+    try { return await get(route); }
+    catch (error) {
+      if (!/\b(429|50[0234])\b|timed? ?out|ECONNRESET/i.test(error.message)) throw error;
+      await delay(1500);
+      return get(route);
+    }
+  };
+  const index = async () => {
+    const { workflow_runs: items } = await read(base + "/actions/runs?per_page=" + count);
+    assert.ok(items.length <= count && new Set(items.map(item => item.id)).size === items.length &&
+      items.every(item => /^[0-9a-f]{40}$/.test(item.head_sha)), "Invalid run window");
+    return items;
+  };
+  const stamp = rows => rows.map(row => [row.id, row.head_sha, row.run_attempt]);
+  const source = await index(), runs = [], checks = {}, allocations = new Set(), gaps = [];
+  const inspect = async (reason, readEvidence) => {
+    try { return await readEvidence(); }
+    catch { gaps.push(reason); return null; }
+  };
+  const policy = await inspect("main policy", () => read(base + "/branches/main/protection/required_status_checks"));
+  const associations = new Map();
+  for (const item of source) {
+    const run = await collectAttempts(read, base, item);
+    runs.push(run);
+    for (const row of attemptExecutions(run)) {
+      for (const job of row.jobs) {
+        assert.ok(positive(job.id) && job.run_id === run.id && job.run_attempt === row.run_attempt &&
+          job.head_sha === row.head_sha, "Unbound job inventory");
+        if (!unallocated(job)) continue;
+        const suffix = base + "/check-runs/" + job.id;
+        if (job.check_run_url !== "https://api.github.com/" + suffix) {
+          gaps.push("unbound check " + job.id);
+          continue;
+        }
+        const notes = await inspect("annotations " + job.id, () => readPages(read, suffix + "/annotations"));
+        if (notes && confirmedRunnerError(notes, allocationMessage, job)) allocations.add(job.id);
+      }
+    }
+    const head = run.head_sha;
+    const path = base + "/commits/" + head;
+    if (run.event === "pull_request" && !run.pull_requests?.length && run.head_repository?.full_name && run.head_branch) {
+      const owner = run.head_repository.full_name;
+      const key = JSON.stringify([head, owner, run.head_branch]);
+      if (!associations.has(key)) {
+        const matches = pr => pr.head?.repo?.full_name === owner && pr.head.ref === run.head_branch;
+        const related = await inspect("PR association " + head, () => readPages(read, path + "/pulls"));
+        let prs = (related ?? []).filter(matches);
+        // GitHub often omits the PR array on fork runs. A branch lookup is
+        // weaker than a commit association, so also require its exact live SHA.
+        if (!prs.length && owner !== repo) {
+          const query = new URLSearchParams({ state: "all", head: owner.split("/")[0] + ":" + run.head_branch });
+          const forks = await inspect("fork PR association " + head, () => readPages(read, base + "/pulls?" + query));
+          prs = (forks ?? []).filter(pr => matches(pr) && pr.head.sha === head);
+        }
+        if (prs.length !== 1) gaps.push("ambiguous PR association " + head);
+        associations.set(key, prs.map(pr => ({ number: pr.number })));
+      }
+      run.pull_requests = associations.get(key);
+    }
+    if (policy && ["pull_request", "merge_group", "push"].includes(run.event) && !(head in checks)) {
+      checks[head] = await inspect("head checks " + head, () => readPages(read, path + "/check-runs?filter=all", "check_runs"));
+    }
+  }
+  // Freeze membership at the first read. A newly submitted PR can displace
+  // old rows without changing them. Recheck those specific runs individually.
+  const current = new Map((await index()).map(row => [row.id, row]));
+  const finalIndex = [];
+  for (const row of source) finalIndex.push(current.get(row.id) ?? await read(base + "/actions/runs/" + row.id));
+  assert.deepEqual(stamp(finalIndex), stamp(source), "Workflow index changed during collection");
+  const stable = runs.filter((run, i) => {
+    const after = finalIndex[i];
+    if (run.status === after.status && run.updated_at === after.updated_at) return true;
+    gaps.push("workflow changed state " + run.id);
+    delete checks[run.head_sha];
+    return false;
+  });
+  return { observedAt: new Date().toISOString(), sampled: runs.length, gaps,
+    ...summarizeWindow({ runs: stable, checks, policy, allocations, cache }) };
+}

@@ -164,4 +164,37 @@ test("queue qualification needs the protected apps and successful queue suites a
     { conclusion: "failure" }, { head_sha: "b".repeat(40) }, { app: { id: 15368 } }])
     assert.throws(() => verify({ checks: [...checks.slice(0, -1), { ...checks.at(-1), ...patch }] }));
   assert.throws(() => verify({ checks: [...checks, { ...checks.at(-2), id: 101, conclusion: "failure" }] }));
+  assert.throws(() => verify({ runs: [{ ...runs[0], head_branch: "gh-readonly-queue/main/pr-4" }, ...runs.slice(1)] }));
+
+  const { verifyLiveGroup } = await import("../ci/verify-merge-group.mjs");
+  const main = "b".repeat(40), next = "c".repeat(40), replacement = "d".repeat(40);
+  const replay = (sha, { branch = "pr-3", tip = sha, base = main, lateBase = base,
+    lateTip = tip, conclusion = "success", gate = true, included = base, latePolicy = policy } = {}) => {
+    const ref = "gh-readonly-queue/main/" + branch;
+    let mainReads = 0, groupReads = 0, policyReads = 0;
+    const group = runs.map(row => ({ ...row, head_branch: ref, head_sha: sha, conclusion }));
+    const statuses = checks.map(row => ({ ...row, head_sha: sha }));
+    if (!gate) statuses.pop();
+    return verifyLiveGroup(sha, endpoint => {
+      if (endpoint === "branches/main/protection/required_status_checks") return ++policyReads === 1 ? policy : latePolicy;
+      if (endpoint === "git/ref/heads/main") return { object: { sha: ++mainReads === 1 ? base : lateBase } };
+      if (endpoint === "git/ref/heads/" + ref) return { object: { sha: ++groupReads === 1 ? tip : lateTip } };
+      if (endpoint === "compare/" + base + "..." + sha + "?per_page=1")
+        return { status: "ahead", merge_base_commit: { sha: included } };
+      if (endpoint.startsWith("actions/runs?event=merge_group&head_sha=" + sha + "&"))
+        return { total_count: group.length, workflow_runs: group };
+      if (endpoint.startsWith("commits/" + sha + "/check-runs?filter=latest&"))
+        return { total_count: statuses.length, check_runs: statuses };
+      throw Error("unexpected read " + endpoint);
+    });
+  };
+  assert.equal(replay(head), 31);
+  assert.equal(replay(next, { branch: "pr-4" }), 31);
+  for (const change of [{ conclusion: "failure" }, { conclusion: "cancelled" }, { gate: false },
+    { tip: replacement }, { lateTip: replacement }, { lateBase: replacement }, { included: next },
+    { latePolicy: { ...policy, strict: false } }]) assert.throws(() => replay(head, change));
+  // A failed front entry invalidates the second speculative revision. Only
+  // the fresh group on the new main can qualify after re-enqueueing.
+  assert.throws(() => replay(next, { branch: "pr-4", tip: replacement }));
+  assert.equal(replay(replacement, { branch: "pr-4", base: next }), 31);
 });

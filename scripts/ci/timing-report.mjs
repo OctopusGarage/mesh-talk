@@ -299,6 +299,12 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
+  if (sha === "--window" && (flags.length === 1 || (flags.length === 3 && flags[1] === "--cache-evidence"))) {
+    const { collectWindow } = await import("./timing-window.mjs");
+    const cache = flags[2] ? JSON.parse(readFileSync(flags[2], "utf8")) : [];
+    console.log(JSON.stringify(await collectWindow(repo, Number(flags[0]), githubGet, cache), null, 2));
+    return;
+  }
   if (sha === "--queue" && flags.length === 1) {
     const queue = JSON.parse(readFileSync(flags[0], "utf8"));
     console.log(JSON.stringify(await coordinate(repo, queue, githubGet, collectReport), null, 2));
