@@ -143,6 +143,12 @@ recent upload can yield one additional window to other groups. Keep the
 delay on the interrupted group. Fresh input can wake it early. A shared
 cooldown would also stall unrelated repairs.
 
+Rotating groups can fill the intervening windows. After 16 full held
+pages across a worker, space only ordinary long middle pages across
+groups. Keep the next admissible time on the worker and the refusal on
+the attempted group. An acknowledged upload immediately releases this
+limit. See the [scheduler](architecture/scheduled-work.md).
+
 An office route update cannot reopen the exhausted control window.
 Merge those updates before preparing group history. Even with credits,
 pace broad repairs for address churn on established offices. Keep the first
@@ -152,6 +158,16 @@ a member move and a deferred office refresh, schedule that member's groups
 independently. Keep uncertainty, lease recovery and direct member changes
 eligible through the
 [control recovery owner](network-design-reference.md).
+
+## Reuse local preparation without transferring mailbox progress
+
+A contact card and its avatar can use another paused publisher’s ready
+selection for the same recipient and source. Keep both mailboxes’ probes,
+receipts and cursors independent. For a single missing wrapper, the
+selected body reader checks the view again after local wrapping. This
+removes one database visit without carrying a permission across network
+I/O. See [publication limits](performance-requirements.md) and the
+[network contract](network-design-reference.md).
 
 ## Qualify a ready file export during exclusive checkout
 

@@ -220,11 +220,12 @@ pub(in crate::node) struct ControlHistoryBudget {
     refusal: std::sync::Arc<std::sync::OnceLock<HistoryRefusal>>,
 }
 
-// Only the refused attempt can yield an additional window. A different
-// group must be able to use the worker's original release time.
+// A held middle page can wait longer than the ordinary selection lane.
+// Keep that deadline on the attempt so first pages can still start.
 struct HistoryRefusal {
     release: tokio::time::Instant,
-    held: std::sync::atomic::AtomicBool,
+    held_until: Option<tokio::time::Instant>,
+    ordinary_retry: std::sync::atomic::AtomicBool,
 }
 
 enum HistoryCheck {
@@ -237,6 +238,7 @@ struct ControlHistoryWindow {
     selected: VecDeque<tokio::time::Instant>,
     probes: VecDeque<tokio::time::Instant>,
     resume_at: Option<tokio::time::Instant>,
+    middle_until: Option<tokio::time::Instant>,
     pace: HistoryPace,
 }
 
@@ -307,6 +309,7 @@ impl ControlHistoryBudget {
     const QUIET_PAGES: usize = 2 * Self::LIMIT / incremental::WRAPPER_PAGE_IDS;
     // Four two-page windows followed by eight single-page windows.
     const HELD_PREFIX: u64 = (4 * Self::LIMIT) as u64;
+    const SUSTAINED_PAGES: usize = Self::HELD_PREFIX as usize / incremental::WRAPPER_PAGE_IDS;
     const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
     pub(in crate::node) const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -333,7 +336,7 @@ impl ControlHistoryBudget {
             && last_upload.is_none_or(|at| at + Self::WINDOW <= now)
         {
             *held = Some(HeldPages {
-                count: (count + 1).min(Self::QUIET_PAGES),
+                count: (count + 1).min(Self::SUSTAINED_PAGES),
                 last: now,
             });
         }
@@ -345,6 +348,7 @@ impl ControlHistoryBudget {
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
         let was_quiet = window.pace.limit(now) < Self::LIMIT;
+        window.middle_until = None;
         if let HistoryPace::Recovery { last_upload, held } = &mut window.pace {
             *last_upload = Some(now);
             *held = None;
@@ -377,10 +381,13 @@ impl ControlHistoryBudget {
 
     pub(in crate::node) fn held_retry_at(&self) -> Option<tokio::time::Instant> {
         let refusal = self.refusal.get()?;
-        refusal
-            .held
+        if refusal
+            .ordinary_retry
             .load(std::sync::atomic::Ordering::Acquire)
-            .then(|| refusal.release + Self::WINDOW)
+        {
+            return None;
+        }
+        refusal.held_until
     }
 
     // Once direct and relay work have both returned, other failures and
@@ -388,8 +395,8 @@ impl ControlHistoryBudget {
     pub(in crate::node) fn keep_ordinary_retry(&self) {
         if let Some(refusal) = self.refusal.get() {
             refusal
-                .held
-                .store(false, std::sync::atomic::Ordering::Release);
+                .ordinary_retry
+                .store(true, std::sync::atomic::Ordering::Release);
         }
     }
 
@@ -397,7 +404,8 @@ impl ControlHistoryBudget {
         if let Some(at) = self.resume_at() {
             let _ = self.refusal.set(HistoryRefusal {
                 release: at,
-                held: false.into(),
+                held_until: None,
+                ordinary_retry: false.into(),
             });
         }
         self.refused_at().is_some()
@@ -482,6 +490,12 @@ impl ControlHistoryBudget {
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
         let limit = window.pace.selection_limit(now, &batch);
+        // Rotating groups can fill every quiet window even while each
+        // individual cursor is yielding. Space only long middle pages.
+        let sustained = matches!(batch, HistoryBatch::DensePage { prior_rows, following }
+                if prior_rows > 0 && following > incremental::WRAPPER_PAGE_IDS)
+            && window.pace.held_pages(now) >= Self::SUSTAINED_PAGES;
+        let middle_until = window.middle_until.filter(|at| sustained && *at > now);
         let admitted = if reselect.is_some() {
             &mut window.probes
         } else {
@@ -494,8 +508,18 @@ impl ControlHistoryBudget {
             admitted.pop_front();
         }
         if admitted.len() + count <= limit {
+            if let Some(at) = middle_until {
+                // No shared refusal. The ordinary lane has capacity and
+                // unrelated work can still use it before this deadline.
+                return self.refuse(window, at, Some(at));
+            }
             if matches!(check, HistoryCheck::Reserve) {
                 admitted.extend(std::iter::repeat_n(now, count));
+                if sustained {
+                    // Only a reservation starts this interval. Another
+                    // preview, refusal or route wake cannot extend it.
+                    window.middle_until = Some(now + 2 * Self::WINDOW);
+                }
             }
             return Ok(());
         }
@@ -543,14 +567,24 @@ impl ControlHistoryBudget {
         // Leave the last two pages, active repairs and sparse work alone.
         let held = matches!(check, HistoryCheck::Preview { wrote: false })
             && matches!(batch, HistoryBatch::DensePage { prior_rows, following }
-                if prior_rows >= Self::HELD_PREFIX
+                if (prior_rows >= Self::HELD_PREFIX || sustained)
                     && following > incremental::WRAPPER_PAGE_IDS)
             && matches!(window.pace, HistoryPace::Recovery { last_upload, .. }
                 if last_upload.is_none_or(|at| at + Self::WINDOW * 2 <= now));
         window.resume_at = Some(release);
+        self.refuse(window, release, held.then_some(release + Self::WINDOW))
+    }
+
+    fn refuse(
+        &self,
+        window: std::sync::MutexGuard<'_, ControlHistoryWindow>,
+        release: tokio::time::Instant,
+        held_until: Option<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
         let _ = self.refusal.set(HistoryRefusal {
             release,
-            held: held.into(),
+            held_until,
+            ordinary_retry: false.into(),
         });
         drop(window);
         use crate::storage::work_summary::{Activity, activity};

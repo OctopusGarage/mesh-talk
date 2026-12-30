@@ -3700,6 +3700,11 @@ count expires after 90 seconds without such a page and clears on an
 acknowledged upload. First pages, sparse pages, priority targets and
 terminal pages retain the ordinary allowance. Keep probe reservations
 independent so a two-part record can complete. The lower rate never certifies a missing rank.
+After 16 full held pages across a worker, space ordinary dense middle
+pages with more than 32 remaining ranks at least 60 seconds apart.
+A reservation consumes this allowance. A new group can still start, and
+an actual upload clears the limit. See the
+[scheduling rules](architecture/scheduled-work.md).
 After 256 contiguous acknowledgements a quiet group may yield one
 additional window on a refused middle page under the
 [background history limits](performance-requirements.md). Keep the
@@ -3739,7 +3744,10 @@ For a known contact, keep the IDs returned while preparing the current
 signed card, its dependent avatar and any publishable status or clear.
 On a modern mailbox with a larger selection and no active history cursor,
 check those IDs against the recipient's ready export. Deliver just the
-authorized records in dependency order. Each required mailbox must finish
+authorized records in dependency order. A contact publication may reuse
+an inactive publisher's ready local export after rechecking the exact
+recipient, source and selection. Keep progress, remote evidence and
+admission separate for each mailbox. Each required mailbox must finish
 its own publication or have a matching completion. Leave ordinary DM ranks
 and whole-history receipts untouched. An older interrupted history cut
 can still finish, but its unrelated results cannot settle a newer profile.
@@ -3767,10 +3775,14 @@ unbuffered streams and final exact custody checks sequential.
 
 For an individual negative reply, check sender permission immediately.
 When the reply requires a fresh body, the selected event reader checks
-the current history view on entry and after reading. Do not yield, send
-or advance the cursor between the reply and that read. Validate again
-before sending each part and after acknowledgement. A missing upload
-view requires a fresh selection.
+the current history view before reading. For one wrapper, include local
+wrapping in the same synchronous step and check the view again at its
+end. Release the log and selection locks before wrapping. Discard the
+result if the export changed. Do not yield, send or advance the cursor
+during this step. Keep sender permission live before sending and recheck
+the view and permission after acknowledgement. Segmented uploads still
+require separate admission for each part. A missing upload view requires
+a fresh selection.
 
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting

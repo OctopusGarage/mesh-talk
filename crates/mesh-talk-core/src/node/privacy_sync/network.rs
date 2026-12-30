@@ -1156,6 +1156,18 @@ impl GuardedSyncStore<'_> {
         id: EventId,
         max_bytes: usize,
     ) -> Result<Option<Event>, LogError> {
+        self.prepare_history_upload_event(upload, id, max_bytes, std::convert::identity)
+    }
+
+    /// Prepare local data only. The callback runs without selection or log
+    /// locks. No result may escape until the same view has been checked again.
+    pub(in crate::node) fn prepare_history_upload_event<T>(
+        &self,
+        upload: &HistoryUpload,
+        id: EventId,
+        max_bytes: usize,
+        prepare: impl FnOnce(Event) -> T,
+    ) -> Result<Option<T>, LogError> {
         self.validate_history_upload(upload)?;
         if !*upload.export_ready.lock().expect("upload export lock") {
             return Err(LogError::StaleCursor);
@@ -1184,8 +1196,9 @@ impl GuardedSyncStore<'_> {
                     max_bytes,
                 )?
         };
+        let prepared = event.map(prepare);
         self.validate_history_upload(upload)?;
-        Ok(event)
+        Ok(prepared)
     }
 
     pub(in crate::node) fn history_upload_contains(

@@ -841,6 +841,19 @@ The final 23 keep the usual pace. This costs 60 seconds of additional
 scheduled delay in that fixture. It does not reduce the total evidence
 needed for completion or impose a process-wide I/O limit.
 
+After a worker acknowledges 16 consecutive full pages without an upload,
+space ordinary middle-page reservations at least 60 seconds apart, even
+when groups alternate. Require a prior prefix and more than 32 remaining
+ranks including the next page. In
+`control_history_budget_spaces_middle_pages_across_rotating_held_groups`,
+30 attempts at 30-second intervals admit 15 pages (240 IDs instead of
+480) in steady state. This can double catch-up time for that portion of
+the backlog. Keep one volatile deadline per worker and no additional
+timer. Preserve first pages, explicit targets, sparse work, short tails
+and the independent probe lane. Clear the deadline on an acknowledged
+upload. Inactivity clears the count as above. Measure actual connections
+and physical reads separately.
+
 At saturation, a denied dense page of 16 on the account
 or control path can combine later releases up to the current allowance. Require
 space in the order and an existing release no later than 500 ms after the
@@ -902,6 +915,11 @@ lookups together, at most seven IDs per mailbox. Only two or three
 profile records may reach wrapper dispatch in this path. Segmented
 wrappers still pay for each part. Retain IDs only with the existing
 per-peer revision. Release temporary views even on cancellation.
+With a matching ready publication paused on another route, check its
+live source and use that export without preparing the conversation again.
+In `contact_profile_reuses_paused_history_without_taking_its_cursor`, the
+two mailboxes together visit six sample rows for a card and avatar over
+71 messages. The original publisher resumes after its own 16 rows.
 The cold authorization and export preparation cost remains separate.
 `profile_publication_targets_only_current_records_in_both_long_mailboxes`
 checks a 71-message DM and subsequent ordinary catch-up.
@@ -4617,7 +4635,7 @@ external boundary. A declined or failed check aborts the transfer.
 checks three consent reads on a cold single wrapper, two on a cached hit,
 four on a cached miss and one on refusal after yielding. Recheck consent
 at the HAVE reply. On a miss the selected body reader checks the history
-view before and after loading. Local wrapping adds no consent read. Check
+view before loading and after local preparation. Wrapping adds no consent read. Check
 both the view and live permission before sending and after acknowledgement.
 A refusal or a stale view at the reply must leave the remote and the
 cursor unchanged. For a two-part dispatch the head admission also
@@ -4633,10 +4651,12 @@ Check terminal custody independently.
 
 In `cached_history_miss_shares_the_body_read_admission`, visit a second
 office with a known wrapper and an empty mailbox. From the first individual
-miss to the next send, require three history view checks for both single
-and segmented repairs. Check before and after the body read and immediately
-before sending. Keep live sender permission at the reply. No permission,
-body or reply is cached across requests. Count a probe window separately.
+miss to the next send, require two history view checks and three database
+read guards for one wrapper. Validate before reading the body and again
+after synchronous wrapping. A cached segmented repair needs three checks
+and four guards through the first send, including separate part admission.
+Keep live sender permission at the reply and the send. No permission, body
+or reply is cached across requests. Count a probe window separately.
 
 For a private manifest, retain at most 64 acknowledged rank ranges in
 the existing file dispatch receipt. Keep the selection page bounded even

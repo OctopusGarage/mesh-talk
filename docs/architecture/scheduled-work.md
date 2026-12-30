@@ -162,6 +162,11 @@ the dense prefix and the upload entry lock has been released. Multiple
 groups share the count. A partial page, a reservation or a preview can
 never increase it. Reset on acknowledged upload and evaluate inactivity
 at admission without scheduling an expiry wake.
+After 16 full held pages, remember the next admissible middle page across
+groups on that worker. Set this deadline only on actual reservation.
+A refusal based solely on this deadline belongs to the attempted group.
+Do not move the shared release or extend the deadline on a retry. The
+ordinary first page, short tail, sparse and priority paths remain eligible.
 When that preview refuses a long quiet continuation, use the existing
 account retry or pending control deadline for the extra window. Leave
 the shared release available to other groups. Clear the extra delay

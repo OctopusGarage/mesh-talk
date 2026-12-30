@@ -2582,8 +2582,14 @@ after work and fresh validation after a yield, as covered by
 `range_preparation_reuses_entry_check_and_revalidates_after_work`.
 On a negative custody reply, exercise the first body read as well as the
 positive path. In `cached_history_miss_shares_the_body_read_admission`,
-count view checks from the actual reply to the next send. Revoke at that
-reply and require a stale result before any new frame.
+count view checks and database guards from the actual reply to the next
+send. Revoke at that reply and require a stale result before any new frame.
+When the final read check also covers local preparation, keep that work
+free of publication and waits. In
+`participant_history_upload_id_pages_are_bodyless_and_exact_fetch_is_budgeted`,
+change the generation during preparation and require the result to be
+discarded. When borrowing a ready selection, also resume the original
+publisher in `contact_profile_reuses_paused_history_without_taking_its_cursor`.
 
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated
@@ -4217,6 +4223,11 @@ work forever if each window holds fewer items than the list. Check repeated
 refusals, a concurrent failure and a new revision on the owning queue. See
 `account_recovery_budget_resumes_a_finite_relay_suffix`
 and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`.
+Test sustained load across independent groups as well as repeated
+attempts on one group. In
+`control_history_budget_spaces_middle_pages_across_rotating_held_groups`,
+count grants over a fixed interval and check fresh work on the same
+worker, the other worker, a competing retry and an acknowledged repair.
 Check priority work independently of ordinary cursor progress. Reconnecting
 can keep spending a shared allowance on the same priority item while the
 cursor advances. Count actual requests across a change of target and require

@@ -5423,6 +5423,90 @@ async fn control_history_budget_paces_only_long_dense_continuations() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_spaces_middle_pages_across_rotating_held_groups() {
+    use tokio::time::{Instant, advance};
+    let worker = ControlHistoryBudget::background();
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let window = ControlHistoryBudget::WINDOW;
+    let middle = || HistoryBatch::DensePage {
+        prior_rows: page as u64,
+        following: 2 * page,
+    };
+    let first = || HistoryBatch::DensePage {
+        prior_rows: 0,
+        following: 2 * page,
+    };
+    // Sixteen independent groups, each with just one acknowledged page.
+    for _ in 0..16 {
+        let turn = worker.new_attempt();
+        turn.admit(first()).unwrap();
+        turn.admit_probes(page, page).unwrap();
+        turn.note_held_page();
+        advance(window).await;
+    }
+    let start = Instant::now();
+    let first_turn = worker.new_attempt();
+    first_turn
+        .check_batch(middle(), HistoryCheck::Preview { wrote: false })
+        .unwrap();
+    first_turn.admit(middle()).unwrap();
+    first_turn.admit_probes(page, page).unwrap();
+    first_turn.note_held_page();
+    assert!(
+        first_turn
+            .check_batch(middle(), HistoryCheck::Preview { wrote: false })
+            .is_err()
+    );
+    assert_eq!(worker.resume_at(), Some(start + window));
+    assert_eq!(first_turn.held_retry_at(), Some(start + 2 * window));
+
+    advance(window).await;
+    let other = worker.new_attempt();
+    assert!(!other.blocked());
+    assert!(other.admit(middle()).is_err());
+    assert_eq!(other.held_retry_at(), Some(start + 2 * window));
+    other.keep_ordinary_retry();
+    assert_eq!(other.held_retry_at(), None);
+    assert_eq!(other.refused_at(), Some(start + 2 * window));
+    assert_eq!(worker.resume_at(), None);
+    // Neither another worker nor an unrelated first page, short tail
+    // or confirmation should inherit a slow middle page's deadline.
+    ControlHistoryBudget::background().admit(middle()).unwrap();
+    let fresh = worker.new_attempt();
+    fresh
+        .admit(HistoryBatch::DensePage {
+            prior_rows: page as u64,
+            following: page,
+        })
+        .unwrap();
+    fresh.admit(first()).unwrap();
+    fresh.admit_probes(2, page).unwrap();
+    advance(window).await;
+    let ready = worker.new_attempt();
+    ready.admit(middle()).unwrap();
+    ready.note_held_page();
+    advance(window).await;
+    assert!(worker.new_attempt().admit(middle()).is_err());
+    // A steady fifteen-minute series alternates grants and refusals.
+    // Try from another group on every ordinary release.
+    let mut grants = 0;
+    for _ in 0..30 {
+        advance(window).await;
+        let attempt = worker.new_attempt();
+        if attempt.admit(middle()).is_ok() {
+            attempt.admit_probes(page, page).unwrap();
+            attempt.note_held_page();
+            grants += 1;
+        } else {
+            assert_eq!(attempt.held_retry_at(), Some(Instant::now() + window));
+        }
+    }
+    assert_eq!(grants, 15);
+    worker.note_upload();
+    worker.new_attempt().admit(middle()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_parks_only_held_background_continuations() {
     use tokio::time::{Instant, advance};
     let window = ControlHistoryBudget::WINDOW;
@@ -5769,6 +5853,7 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
 #[tokio::test]
 async fn cached_history_miss_shares_the_body_read_admission() {
     use crate::node::session::{SessionError, durable_have_response_for_test};
+    use crate::storage::database::observations::READ_GUARDS;
     use std::sync::{Arc, OnceLock};
 
     for size in [128, 62_000] {
@@ -5811,12 +5896,15 @@ async fn cached_history_miss_shares_the_body_read_admission() {
                     let measured = checks.clone();
                     channel.set_test_frame_observer(Arc::new(move |sent, bytes| {
                         let count = || {
-                            source
-                                .sync_store(&recipient)
-                                .lock()
-                                .unwrap()
-                                .qualification_counts()
-                                .1
+                            (
+                                source
+                                    .sync_store(&recipient)
+                                    .lock()
+                                    .unwrap()
+                                    .qualification_counts()
+                                    .1,
+                                READ_GUARDS.get(),
+                            )
                         };
                         if !sent
                             && matches!(durable_have_response_for_test(bytes), Some((_, _, false)))
@@ -5826,7 +5914,10 @@ async fn cached_history_miss_shares_the_body_read_admission() {
                                 source.privacy.generation.fetch_add(1, Ordering::SeqCst);
                             }
                         } else if sent && let Some(&before) = first_miss.get() {
-                            measured.get_or_init(|| count() - before);
+                            measured.get_or_init(|| {
+                                let after = count();
+                                (after.0 - before.0, after.1 - before.1)
+                            });
                         }
                     }));
                 }
@@ -5853,11 +5944,13 @@ async fn cached_history_miss_shares_the_body_read_admission() {
                 }
                 assert!(result.unwrap().iter().any(|(id, _)| *id == inner));
                 if warm {
-                    assert_eq!(
-                        checks.get(),
-                        Some(&3),
-                        "before and after selection, then before send"
-                    );
+                    let (views, guards) = *checks.get().expect("miss followed by upload");
+                    eprintln!("history repair size={size} views={views} guards={guards}");
+                    // One view on entry, one body read, one view after local wrapping.
+                    // A segmented repair retains separate admission for each part.
+                    let expected = if size == 128 { 2 } else { 3 };
+                    assert_eq!(views, expected);
+                    assert_eq!(guards, expected + 1);
                     assert_eq!(probes.len(), if size == 128 { 2 } else { 4 });
                     for &[(scope, id, held), confirmation] in probes.as_chunks::<2>().0 {
                         assert!(!held);
@@ -6337,6 +6430,97 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn contact_profile_reuses_paused_history_without_taking_its_cursor() {
+    use crate::node::channels::ControlReplayTargets;
+    use crate::storage::database::observations::READ_GUARDS;
+    let (_directory, node, remote, conversation, _) = cold_history(71);
+    let peer = node.routing_peer(&remote.public().user_id()).unwrap();
+    node.set_profile_display_name("Publisher").unwrap();
+    let prepared = node.prepare_current_profile(&peer).unwrap().unwrap();
+    let ids = prepared.contact.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let relay = DeviceIdentity::generate();
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let limit = ControlHistoryBudget::default();
+    limit
+        .admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT - page))
+        .unwrap();
+    let recovery = ControlReplayTargets::account_turn(&limit, 0);
+    let mailbox = RelayMailbox::new(&node.identity, &peer.public, &relay.public()).unwrap();
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    let partial = node
+        .opaque_mailbox_round_confirmed_observing(
+            &mut channel,
+            &peer.public,
+            Some(conversation),
+            mailbox,
+            None,
+            MailboxIntent::HistoryPublication,
+            RoundObservation::ControlReplay(&recovery),
+        )
+        .await;
+    drop(channel);
+    let (_, prefix) = task.await.unwrap();
+    assert!(matches!(
+        partial,
+        Err(crate::node::session::SessionError::ResourceUnavailable)
+    ));
+    assert!(recovery.history.refused_at().is_some());
+    assert!(!prefix.is_empty());
+
+    let other = DeviceIdentity::generate();
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &other).await;
+    incremental::HISTORY_METADATA_ROWS.set(0);
+    let before = READ_GUARDS.get();
+    let (selected, observation, proofs) = node
+        .observe_history_publication(
+            &mut channel,
+            &peer.public,
+            conversation,
+            RoundObservation::Publication(&ControlHistoryBudget::default(), Some(&ids)),
+        )
+        .await
+        .unwrap();
+    let rows = incremental::HISTORY_METADATA_ROWS.get();
+    let guards = READ_GUARDS.get() - before;
+    drop(channel);
+    task.await.unwrap();
+    assert_eq!(observation, PublicationObservation::SelectedResults);
+    assert!(proofs.is_empty());
+    assert_eq!(
+        selected.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        ids.ids().collect::<Vec<_>>().repeat(2)
+    );
+    eprintln!("profile publication rows={rows} guards={guards}");
+
+    let (_, resumed, selected) = recorded_scope_exchange(
+        &node,
+        office,
+        &relay,
+        &peer.public,
+        conversation,
+        false,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(selected.len(), 71 + ids.len() - page);
+    assert!(
+        resumed
+            .iter()
+            .all(|(_, id, _)| prefix.iter().all(|(_, seen, _)| seen != id))
+    );
+    assert_eq!(rows, 2 * (ids.len() + 1), "only a sample for each mailbox");
 }
 
 #[tokio::test]

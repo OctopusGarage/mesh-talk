@@ -449,6 +449,17 @@ enum WrapperShape {
     Segmented { tail: EventId },
 }
 
+struct WrappedUpload {
+    inner: EventId,
+    wrapper: Event,
+    history: bool,
+}
+
+enum HistoryBody {
+    Wrapped(WrappedUpload),
+    NeedsSegmentation(Event),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct HistoryWrapper {
     outer: EventId,
@@ -2267,14 +2278,13 @@ impl Node {
         let view = entry.view.as_ref().ok_or(LogError::StaleCursor)?;
         store.validate_history_upload(view)
     }
-    async fn upload_mailbox_event<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+    fn prepare_single_upload<F: Fn() -> bool + Sync>(
         &self,
-        channel: &mut crate::transport::SecureChannel<IO>,
-        p: &mut OpaqueMailboxProgress,
+        p: &OpaqueMailboxProgress,
         event: Event,
         current: &F,
         history: bool,
-    ) -> Result<EventId, session::SessionError> {
+    ) -> Result<WrappedUpload, session::SessionError> {
         // Private history was admitted before selecting the body. Wrapping
         // it is synchronous and local. Controls can cross a HAVE wait with
         // an already prepared body and still need their own admission.
@@ -2282,14 +2292,29 @@ impl Node {
         if !admitted && !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
         }
-        let id = event.id;
         let wrapper = p
             .mailbox
             .wrap(&event)
             .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
-        if history {
-            self.validate_mailbox_history(p)?;
-        }
+        Ok(WrappedUpload {
+            inner: event.id,
+            wrapper,
+            history,
+        })
+    }
+
+    async fn upload_wrapped_event<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        upload: WrappedUpload,
+        current: &F,
+    ) -> Result<EventId, session::SessionError> {
+        let WrappedUpload {
+            inner: id,
+            wrapper,
+            history,
+        } = upload;
         if !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
         }
@@ -4088,9 +4113,11 @@ impl Node {
                     }
                 }
             }
+            // A contact card needs the same authorized DM selection as
+            // recovery. Share the local export only, never a mailbox cursor.
             let mut shared = None;
             if p.intent == MailboxIntent::HistoryPublication
-                && matches!(observe, RoundObservation::ControlReplay(_))
+                && (contact.is_some() || matches!(observe, RoundObservation::ControlReplay(_)))
                 && let Some(current) = stamp.as_ref()
                 && let (true, resume) = {
                     let entry = state(p).lease.0.lock().expect("upload entry");
@@ -4885,23 +4912,45 @@ impl Node {
             .is_some_and(|header| header.encoded_bytes > MAX_INNER_BYTES))
     }
 
-    fn selected_history_event(
+    fn prepare_history_event<T>(
         &self,
         p: &OpaqueMailboxProgress,
         id: EventId,
-    ) -> Result<Option<Event>, LogError> {
-        let owner = self.sync_store(&p.recipient);
-        let store = owner.lock().expect("projection");
-        let e = state(p).lease.0.lock().expect("upload entry");
-        match store.history_upload_event(
-            e.view.as_ref().ok_or(LogError::StaleCursor)?,
+        prepare: impl FnOnce(Event) -> T,
+    ) -> Result<Option<T>, LogError> {
+        // Pin the exact export, without holding the entry across local
+        // preparation or a live sender check. A replacement cannot inherit it.
+        let view = state(p)
+            .lease
+            .0
+            .lock()
+            .expect("upload entry")
+            .view
+            .clone()
+            .ok_or(LogError::StaleCursor)?;
+        let store = self
+            .sync_store(&p.recipient)
+            .into_inner()
+            .expect("projection");
+        let prepared = match store.prepare_history_upload_event(
+            &view,
             id,
             crate::transport::MAX_PLAINTEXT,
+            prepare,
         ) {
-            Ok(None) => Err(LogError::StaleCursor),
-            Err(LogError::PageBudgetTooSmall { .. }) => Ok(None),
-            result => result,
+            Ok(None) => return Err(LogError::StaleCursor),
+            Err(LogError::PageBudgetTooSmall { .. }) => return Ok(None),
+            result => result?,
+        };
+        let entry = state(p).lease.0.lock().expect("upload entry");
+        if !entry
+            .view
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(&view, current))
+        {
+            return Err(LogError::StaleCursor);
         }
+        Ok(prepared)
     }
 
     async fn dispatch_history_segments<
@@ -4943,7 +4992,7 @@ impl Node {
                 // miss and require the exact same tail and head.
                 self.require_history_permission(p, current)?;
                 let event = self
-                    .selected_history_event(p, inner)?
+                    .prepare_history_event(p, inner, std::convert::identity)?
                     .ok_or(LogError::StaleCursor)?;
                 let pair = p
                     .mailbox
@@ -4971,25 +5020,38 @@ impl Node {
         id: EventId,
         current: &F,
     ) -> Result<Option<EventId>, session::SessionError> {
-        let Some(event) = self.selected_history_event(p, id)? else {
-            return Ok(None);
+        // Finish local preparation before suspending on segment I/O.
+        let parts = {
+            let prepared = self.prepare_history_event(p, id, |event| {
+                if crate::eventlog::sync::encoded_event_size(&event) > MAX_INNER_BYTES {
+                    return Ok(HistoryBody::NeedsSegmentation(event));
+                }
+                let upload = self.prepare_single_upload(p, event, current, true)?;
+                // The body reader's final view check now covers local wrapping
+                // too. Live permission and acknowledgement still bracket the I/O.
+                self.observe_mailbox_work(reason::HISTORY_AUTHORITY_CHECK, None);
+                Ok::<_, session::SessionError>(HistoryBody::Wrapped(upload))
+            })?;
+            match prepared.transpose()? {
+                None => return Ok(None),
+                Some(HistoryBody::Wrapped(upload)) => {
+                    return self
+                        .upload_wrapped_event(channel, p, upload, current)
+                        .await
+                        .map(Some);
+                }
+                Some(HistoryBody::NeedsSegmentation(event)) => p
+                    .mailbox
+                    .segment_event(&event)
+                    .map_err(|e| session::SessionError::Serialization(e.to_string()))?,
+            }
         };
-        if crate::eventlog::sync::encoded_event_size(&event) > MAX_INNER_BYTES {
-            let parts = p
-                .mailbox
-                .segment_event(&event)
-                .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
-            let tail = parts[0].id;
-            let head = parts[1].id;
-            self.dispatch_history_segments(channel, p, id, [tail, head], Some(parts), current)
-                .await?;
-            self.remember_wrapper_shape(p.mailbox.id(), id, head, WrapperShape::Segmented { tail });
-            return Ok(Some(head));
-        }
-        let outer = self
-            .upload_mailbox_event(channel, p, event, current, true)
+        let tail = parts[0].id;
+        let head = parts[1].id;
+        self.dispatch_history_segments(channel, p, id, [tail, head], Some(parts), current)
             .await?;
-        Ok(Some(outer))
+        self.remember_wrapper_shape(p.mailbox.id(), id, head, WrapperShape::Segmented { tail });
+        Ok(Some(head))
     }
 }
 

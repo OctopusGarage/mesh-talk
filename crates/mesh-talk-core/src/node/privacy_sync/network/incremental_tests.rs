@@ -590,7 +590,14 @@ fn participant_history_upload_id_pages_are_bodyless_and_exact_fetch_is_budgeted(
         Some(event)
     );
     assert_eq!(counts().0 - before.0, 1);
-    node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+    let prepared = store.prepare_history_upload_event(&upload, page.ids[0], 65536, |selected| {
+        assert!(node.log.try_lock().is_ok());
+        assert!(upload.view.preparation.try_lock().is_ok());
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        selected.id
+    });
+    assert!(matches!(prepared, Err(LogError::StaleCursor)));
+    assert_eq!(counts().0 - before.0, 2);
     let before_stale = counts();
     assert!(matches!(
         store.history_upload_event(&upload, page.ids[0], 65536),

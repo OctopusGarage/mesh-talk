@@ -711,8 +711,9 @@ impl Node {
                 fresh
             };
             observe.phase(DrainPhase::ControlUpload);
+            let upload = self.prepare_single_upload(p, event, current, false)?;
             (
-                self.upload_mailbox_event(channel, p, event, current, false)
+                self.upload_wrapped_event(channel, p, upload, current)
                     .await?,
                 None,
             )
