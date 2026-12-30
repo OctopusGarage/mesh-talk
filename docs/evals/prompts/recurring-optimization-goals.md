@@ -169,6 +169,16 @@ and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
 checks, consent misses and independent visibility and disk traces before
 attributing a spike. A guard may execute several statements.
 
+Use the same client report to [classify historical dials and publication
+receipts](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Count completed historical failures once with `historical_spec_failed` plus
+`historical_standard_failed`. Report skips and backoff separately. Phase,
+schedule and prior-failure counts can overlap. Compare `probe_account` with
+`probe_account_budgeted` before attributing a burst to scheduled recovery.
+Compare `publication_refused` with `publication_reserved` and storage errors.
+One local receipt can contribute to both counters. Check the emitting build
+before treating a zero for a sparse counter as evidence of inactivity.
+
 Start with `ownerWindows.noIpcOrFileProbe`. Divide each `byOwner` count by
 `workMs / 1000` and compare with the other three activity groups. Check
 visibility, inbound work and scheduler activity before describing a window

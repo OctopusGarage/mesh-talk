@@ -496,6 +496,46 @@ test("group failures keep legacy totals distinct from phase and retry evidence",
 const desktop = (time, details) =>
   `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 cpu_ms=300 skipped_windows=0 window_ms=30000 sql=[calls=40 rows=0 pages=0 us=45 max_us=9] overflow=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ipc=0 history_checks=3 db_mailbox=[calls=30 rows=0 pages=0 us=35 max_us=8 wait_us=0 wait_max_us=0] db_other=[calls=10 rows=0 pages=0 us=10 max_us=9 wait_us=0 wait_max_us=0] ${details}`;
 
+test("desktop review preserves the historical dial outcomes emitted by the host", () => {
+  const source = readFileSync(new URL(
+    "../../crates/mesh-talk-core/src/storage/work_summary.rs", import.meta.url,
+  ), "utf8");
+  const labels = [...source.matchAll(/\(Activity::Historical\w+,\s*"([a-z_]+)"\)/g)]
+    .map(([, label]) => `historical_${label}`);
+  assert.ok(labels.includes("historical_connect_failed"));
+  const row = desktop("12:00:30", labels.map((key, i) => `${key}=${i + 1}`).join(" "));
+  const { totals, duplicates } = client([
+    row, row,
+    desktop("12:01:00", "historical_skipped=50 historical_private=72 slow_hold=[historical_success=88]"),
+  ]);
+  assert.equal(duplicates, 1);
+  assert.equal(totals.historical_private, undefined);
+  for (const [i, key] of labels.entries())
+    assert.equal(totals[key], i + 1 + (key === "historical_skipped" ? 50 : 0), key);
+});
+
+test("desktop review separates slow dials, history probes and optional receipt saves", () => {
+  const counts = {
+    slow_connect: 1, slow_cached_connect: 2, slow_handshake: 3,
+    slow_cached_handshake: 4, dial_deadline: 5, slow_retry_expired: 6,
+    drain_restart: 1, drain_watch_consumed: 7, control_history_limited: 2,
+    probes: 40, probe_publication: 32, probe_duplex: 8,
+    probe_account: 21, probe_account_budgeted: 16, probe_replay: 11,
+    publication_missing: 4, publication_rejected: 1, publication_read_error: 2,
+    publication_accepted: 8, publication_refused: 5, publication_reserved: 4,
+    publication_write_error: 1,
+  };
+  const { totals } = client([
+    desktop("12:00:30", Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(" ")),
+    desktop("12:01:00", "probes=2 publication_private=1 slow_address=23"),
+  ]);
+  assert.equal(totals.history_checks, 6);
+  assert.equal(totals.publication_private, undefined);
+  assert.equal(totals.slow_address, undefined);
+  for (const [key, n] of Object.entries(counts))
+    assert.equal(totals[key], n + (key === "probes" ? 2 : 0), key);
+});
+
 test("desktop group continuations retain measured phases without inferring older samples", () => {
   const counts = {
     group_empty: 27,

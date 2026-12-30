@@ -277,7 +277,23 @@ const clearCauses = [
   "file_clear_store", "file_clear_epoch", "file_clear_first_seen",
   "file_clear_upper", "file_clear_revision", "file_clear_reset", "file_clear_cursor",
 ];
+// Historical skips and backoff do not dial. Failure phase, prior failures
+// and scheduling are overlapping dimensions of a completed attempt.
+const historicalDials = [
+  "historical_skipped", "historical_backoff", "historical_spec_failed",
+  "historical_standard_failed", "historical_evicted", "historical_changed",
+  "historical_reset", "historical_network", "historical_second_failed",
+  "historical_mature_failed", "historical_scheduled_failed",
+  "historical_connect_failed", "historical_connect_expired", "historical_success",
+];
 const counters = [
+  ...historicalDials,
+  "slow_connect",
+  "slow_cached_connect",
+  "slow_handshake",
+  "slow_cached_handshake",
+  "dial_deadline",
+  "slow_retry_expired",
   ...drainPhases.flatMap((phase) => [
     `drain_stall_${phase}`,
     `drain_resource_${phase}`,
@@ -306,6 +322,7 @@ const counters = [
   "drain_dirty",
   "drain_watch_changed",
   "drain_watch_abort",
+  "drain_restart",
   "drain_watch_error",
   "drain_delta",
   "drain_watch_paced",
@@ -344,6 +361,7 @@ const counters = [
   "group_probe_retry",
   "group_dial_busy",
   "group_dial_deferred",
+  "control_history_limited",
   "fanout_account_prefix_skipped",
   "budget_cursor_empty",
   "budget_cursor_kept",
@@ -355,7 +373,10 @@ const counters = [
   "budget_account_finished",
   "budget_replay_advanced",
   "budget_replay_finished",
+  "history_checks",
   "probes",
+  "probe_duplex",
+  "probe_publication",
   "probe_account",
   "probe_account_budgeted",
   "probe_replay",
@@ -366,6 +387,15 @@ const counters = [
   "miss_control",
   "miss_delivery",
   "miss_profile",
+  // The reserve can accept a completed receipt refused by the primary
+  // bucket. Neither result reports a remote delivery or a failed send.
+  "publication_missing",
+  "publication_rejected",
+  "publication_read_error",
+  "publication_accepted",
+  "publication_refused",
+  "publication_reserved",
+  "publication_write_error",
   "rejection_paused",
   "rejection_repeated",
   "inbound_have",
