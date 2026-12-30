@@ -272,6 +272,10 @@ test("Windows delta bundling restores canonical outputs when system temp is on a
     let fail = false;
     child.default.execFileSync = (program, args) => {
       if (args.includes("bundle")) {
+        const { bundle: config } = JSON.parse(args[args.indexOf("--config") + 1]);
+        const dir = "../tmp/tsnet/x86_64-pc-windows-msvc/";
+        assert.deepEqual(config.externalBin, [dir + "mesh-talk-net-tailscale"]);
+        assert.equal(config.resources[dir + "Tailscale-NOTICES.txt"], "Tailscale-NOTICES.txt");
         fs.writeFileSync(join(bundle, "nsis/canonical.exe"), "raw installer");
       } else if (fail) {
         throw new Error("native equivalence rejected");

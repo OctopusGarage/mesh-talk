@@ -760,6 +760,13 @@ Awaiting and qualifies only that exact event/device for sparse five-minute
 reconciliation. Its bounded quiet hint must not suppress another already-queued
 event for the peer. New demand and changed route/policy inputs retain prompt
 admission; hint eviction permits extra checking without changing delivery truth.
+
+`awaiting_receipt` records a positive durable Have from the authenticated
+recipient device for the exact pending record. The attempt can end before
+the signed receipt arrives. Keep the message Awaiting, show the observation
+age and exclude it from retry counts. Relay custody alone cannot set this
+observation. The existing attempt token and eviction rules apply.
+
 The worker can additionally attach an optional recovery reason to a completed
 attempt. `post_office_disabled` means no eligible direct peer was known and local
 post-office sending was disabled; `no_known_route` means neither an eligible
@@ -4223,6 +4230,34 @@ Diagnostics add no persistence, payload collection, grant or network exchange;
 normal resource acceptance keeps the observer disabled.
 
 ### Session reuse contract
+
+The experimental [embedded Tailscale adapter](../tools/mesh-talk-net-tailscale/README.md#mesh-talk-core)
+owns its own address space. An explicit stream requires both the selected
+overlay peer and an independently pinned Mesh Talk public identity. Its
+Noise exchange may update verified account proofs. It cannot add a host
+route, change public roster presence or enter the host TCP session pool.
+Each operation consumes a fresh stream and retains the ordinary socket
+permits and privacy generation guard until the channel closes.
+[Managed node bindings](../tools/mesh-talk-net-tailscale/README.md#managed-nodes-and-route-selection)
+add a per-device generation to the delivery retry input. A fresh binding
+can wake pending work without publishing a synthetic address or refreshing
+unrelated peers. Never recycle an embedded stream or attribute its timing
+to a direct endpoint. Only an [opt-in desktop build](../tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery)
+can restore bindings. Revalidate both enrollment and signed identity on each
+restore. Neither the directory nor a saved reference grants access alone.
+For delivery scheduling, a binding remains the only current direct option when
+the roster contains just a historical address or a post-office introduction.
+Apply freshness to each direct endpoint independently. The dialer still checks
+its candidates in the usual order and enforces admission on each attempt.
+An embedded-only first send defers speculative receipt dialing until payload
+progress. Bind [transport retries](../tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies)
+to the original event and binding revision. Classify a failed dial by the
+leg that actually failed, including fallback from an expired address. Keep
+the remaining attempt budget across interface changes. A path probe supplies
+no presence, custody or delivery evidence.
+The helper owns the [embedded TCP packet budget](../tools/mesh-talk-net-tailscale/README.md#embedded-tcp-packet-budget).
+Exercise full segments on both legs of the stream, including the first
+account reply, with a constrained outer path and IPv6 still enabled.
 
 A fresh node dial, including Control-priority account synchronization, has one
 twenty-second deadline across privacy admission, authentication admission, TCP

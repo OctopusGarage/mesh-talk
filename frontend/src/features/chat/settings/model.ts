@@ -99,6 +99,7 @@ export const SETTINGS_CONTROLS: Record<
     "contacts-only-switch": "privacy.contactsOnly",
     "setting-discovery-scope": "settings.discoveryScope",
     "setting-discovery-port": "settings.discoveryPort",
+    "setting-embedded-tailscale": "settings.embeddedTailscale.title",
     "setting-bridge-discovery": "settings.bridgeDiscovery",
     "setting-origin-sharing": "settings.originSharing",
   },

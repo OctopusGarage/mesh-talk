@@ -238,7 +238,11 @@ export async function refreshDeliveryStatuses(
           c.id !== get().myAccountId &&
           row.status === "awaiting" &&
           fact &&
-          (fact.kind === "attempting" || fact.kind === "retry_scheduled") &&
+          (fact.kind === "attempting" ||
+            fact.kind === "retry_scheduled" ||
+            fact.kind === "awaiting_receipt" ||
+            fact.kind === "embedded_retry_scheduled" ||
+            fact.kind === "embedded_retry_paused") &&
           Number.isFinite(fact.age_ms) &&
           fact.age_ms >= 0
         ) {

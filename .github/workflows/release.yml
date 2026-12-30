@@ -204,19 +204,44 @@ jobs:
           npm run build
           npm run check:build-syntax
 
+      - name: Set up Go for embedded Tailscale
+        uses: actions/setup-go@v6
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: tools/mesh-talk-net-tailscale/go.sum
+
+      - name: Stage embedded Tailscale and third-party notices
+        id: tsnet
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          GOTOOLCHAIN: local
+        run: node tools/mesh-talk-net-tailscale/desktop.mjs stage --target ${{ matrix.target }}
+
       - name: Prepare optional signed updater artifacts
-        run: node scripts/release/updater.mjs prepare
+        run: node scripts/release/updater.mjs prepare ${{ matrix.target }}
 
       # 6️⃣ Build Tauri app
       - name: Build Tauri app
         env:
-          # Keep the legacy-compatible Intel DMG within the manual download budget.
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 's' || '3' }}
+          MESH_TALK_TSNET_SHA256: ${{ steps.tsnet.outputs.sha256 }}
+          # Only the desktop DMGs need the smaller code, particularly legacy Intel.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 'z' || matrix.os == 'macos' && 's' || '3' }}
         run: |
           cd src-tauri
           # Local release builds use four codegen units for speed. Ship the
           # smaller single-unit binary on every release target.
-          node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} ${{ matrix.os == 'macos' && '--bundles app' || '' }} --config ../tmp/updater-build.json -- --config profile.release.package.mesh-talk.codegen-units=1
+          node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} ${{ matrix.os == 'macos' && '--bundles app' || '' }} --config ../tmp/updater-build.json -- --locked --config profile.release.package.mesh-talk.codegen-units=1
+
+      - name: Verify embedded Tailscale before installer collection
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+          MESH_TALK_TSNET_SHA256: ${{ steps.tsnet.outputs.sha256 }}
+        run: node tools/mesh-talk-net-tailscale/desktop.mjs verify --target ${{ matrix.target }}
 
       - name: Create macOS DMG source image
         if: matrix.os == 'macos'
@@ -371,7 +396,7 @@ jobs:
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
           sudo apt-get update --error-on=any
-          sudo apt-get install -y libimage-exiftool-perl msitools rpm squashfs-tools
+          sudo apt-get install -y libimage-exiftool-perl msitools rpm rpm2cpio squashfs-tools
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -508,7 +533,7 @@ jobs:
         run: |
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
           sudo apt-get update --error-on=any
-          sudo apt-get install -y libimage-exiftool-perl msitools rpm squashfs-tools
+          sudo apt-get install -y libimage-exiftool-perl msitools rpm rpm2cpio squashfs-tools
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

@@ -1,8 +1,8 @@
 import { createContext, useContext } from "react";
 
+export type DeliveryRecoveryTarget = "settings" | "diagnostics" | "tailscale";
 export const DeliveryRecoveryContext = createContext<
-  | ((target: "settings" | "diagnostics", origin: HTMLElement | null) => void)
-  | null
+  ((target: DeliveryRecoveryTarget, origin: HTMLElement | null) => void) | null
 >(null);
 
 export function useDeliveryRecovery() {

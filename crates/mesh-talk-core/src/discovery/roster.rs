@@ -246,6 +246,12 @@ impl PeerRecord {
         self.routes.iter().any(PeerEndpoint::is_direct)
     }
 
+    /// Scheduling evidence only. An introduction cannot refresh a different endpoint.
+    pub(crate) fn has_current_direct_route(&self, now: Instant) -> bool {
+        self.presence_routes(now)
+            .any(|(route, _, _)| route.is_direct())
+    }
+
     /// A proxy can forward a connection without forwarding other ports on the host.
     pub(crate) fn selected_route_is_direct(&self) -> bool {
         self.routes
@@ -2437,13 +2443,21 @@ mod routed_tests {
         let mut direct = peer.routes[0].clone();
         direct.source = RouteSource::RoutedQuery;
         direct.addr.set_port(47476);
+        let now = Instant::now();
+        peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(30));
+        direct.presence_expires_at = Some(now + Duration::from_secs(5));
         peer.routes.push(direct);
+        assert!(peer.has_current_direct_route(now));
+        let later = now + Duration::from_secs(5);
+        assert!(peer.presence_deadline(later).is_some());
+        assert!(!peer.has_current_direct_route(later));
         assert!(!peer.selected_route_is_direct());
         assert!(
             peer.has_direct_route(),
             "an indirect preferred route must not hide an alternative direct route"
         );
         peer.routes.clear();
+        assert!(!peer.has_current_direct_route(now));
         assert!(
             !peer.has_direct_route(),
             "an address alone is not direct-route evidence"

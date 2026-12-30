@@ -56,7 +56,9 @@ collect_dmg() (
   local source="$1" output="$2" format staging original_size compressed_size
   case "$TARGET" in
     aarch64-apple-darwin) format=ULMO ;;
-    x86_64-apple-darwin) format=ULFO ;;
+    # ULMO cannot be opened by the oldest supported Intel systems.
+    # UDBZ preserves that compatibility within the manual download budget.
+    x86_64-apple-darwin) format=UDBZ ;;
     *) echo "Expected a macOS target" >&2; return 1 ;;
   esac
   staging=$(mktemp -d release/.dmg.XXXXXX)

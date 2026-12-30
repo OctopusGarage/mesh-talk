@@ -1,7 +1,10 @@
 import { useState, type ReactNode, type RefObject } from "react";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
-import { DeliveryRecoveryContext } from "./deliveryRecovery";
+import {
+  DeliveryRecoveryContext,
+  type DeliveryRecoveryTarget,
+} from "./deliveryRecovery";
 import { SettingsDialog } from "./SettingsDialog";
 import { DiagnosticsDialog } from "./chatViews";
 
@@ -27,7 +30,7 @@ export function DeliveryRecoveryProvider({
   const [state, setState] = useState<{
     scope: string;
     request: {
-      target: "settings" | "diagnostics";
+      target: DeliveryRecoveryTarget;
       origin: HTMLElement | null;
     } | null;
   }>({ scope, request: null });
@@ -62,15 +65,22 @@ export function DeliveryRecoveryProvider({
       }
     >
       {children}
-      {request?.target === "settings" && (
+      {(request?.target === "settings" || request?.target === "tailscale") && (
         <SettingsDialog
           open
           onOpenChange={close}
           onCloseAutoFocus={restoreFocus}
-          initialTarget={{
-            category: "delivery",
-            controlId: "setting-post-office",
-          }}
+          initialTarget={
+            request.target === "tailscale"
+              ? {
+                  category: "connection",
+                  controlId: "setting-embedded-tailscale",
+                }
+              : {
+                  category: "delivery",
+                  controlId: "setting-post-office",
+                }
+          }
         />
       )}
       {request?.target === "diagnostics" && (

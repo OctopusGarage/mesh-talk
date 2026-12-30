@@ -1333,7 +1333,7 @@ async fn unchanged_direct_custody_does_not_keep_destination_retry_hot() {
         // counting reads in the settled window.
         while !sender.account_delivery_observations(&recipient.account_id(), &[id])[0]
             .2
-            .is_some_and(|hint| hint.kind == DeliveryObservationKind::RetryScheduled)
+            .is_some_and(|hint| hint.kind == DeliveryObservationKind::AwaitingReceipt)
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -1526,15 +1526,15 @@ async fn failed_changed_route_does_not_revive_an_older_exact_custody_quiet_hint(
             let demand = sender.delivery_demand_generation.load(Ordering::Acquire);
             let policy = sender.privacy.generation.load(Ordering::Acquire);
             tasks.spawn(sender.clone().run_delivery_loop());
-            let finished = || {
+            let finished = |expected| {
                 sender.account_delivery_observations(&account, &[id])[0]
                     .2
-                    .is_some_and(|hint| hint.kind == DeliveryObservationKind::RetryScheduled)
+                    .is_some_and(|hint| hint.kind == expected)
             };
             tokio::time::timeout(Duration::from_secs(5), async {
                 while positive.load(Ordering::SeqCst) == 0
                     || !control_seen.load(Ordering::SeqCst)
-                    || !finished()
+                    || !finished(DeliveryObservationKind::AwaitingReceipt)
                 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -1559,7 +1559,9 @@ async fn failed_changed_route_does_not_revive_an_older_exact_custody_quiet_hint(
             };
             replace(&b_proof, b_address);
             tokio::time::timeout(Duration::from_secs(5), async {
-                while b_accepted.load(Ordering::SeqCst) == 0 || !finished() {
+                while b_accepted.load(Ordering::SeqCst) == 0
+                    || !finished(DeliveryObservationKind::RetryScheduled)
+                {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             })

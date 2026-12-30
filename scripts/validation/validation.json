@@ -2,6 +2,104 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "embedded-tailscale-experiment",
+      "paths": [
+        "tools/mesh-talk-net-tailscale/",
+        "src-tauri/src/embedded_tailscale.rs",
+        "src-tauri/src/embedded_tailscale/",
+        "frontend/src/features/chat/settings/TailscaleSettings.tsx",
+        "frontend/src/features/chat/settings/TailscaleSettings.test.ts",
+        "crates/mesh-talk-core/src/node/privacy_runtime/overlay.rs",
+        "crates/mesh-talk-core/src/node/privacy_runtime/overlay/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["embedded_tailscale::"]
+        },
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::privacy_runtime::overlay::",
+            "overlay_reply_retries_are_paced_bounded_and_revision_scoped",
+            "overlay_recovery_waits_out_blackouts_and_retires_with_the_original",
+            "embedded_recovery_requires_a_transport_interruption",
+            "account_dm_mailbox_retry_",
+            "online_retry_recent_repair_is_device_scoped_newest_first_and_bounded",
+            "claimed_destination_more_returns_exact_event_to_admission",
+            "actual_durable_receive_sends_control_receipt_without_chat_callback",
+            "automatic_first_send_",
+            "automatic_send_collects_receipt_when_recipient_can_only_serve_inbound_connections",
+            "delivery_observation_authenticated_receipt_removes_pending_hint",
+            "unchanged_direct_custody_does_not_keep_destination_retry_hot",
+            "failed_changed_route_does_not_revive_an_older_exact_custody_quiet_hint",
+            "delivery_observation_tracks_exact_worker_retry_and_cancellation",
+            "automatic_receipt_recovery_is_independent_of_stalled_dm_history",
+            "automatic_dm_send_progresses_while_receipt_history_is_stalled",
+            "node::delivery_observation::",
+            "retry_routes_snapshot_preserves_route_generations",
+            "admitted_tcp_peer_stalling_noise_reports_delivery_dial_timeout",
+            "two_nodes_exchange_a_dm_over_loopback_tcp"
+          ]
+        }
+      ],
+      "frontend": [
+        "src/features/chat/settings/TailscaleSettings.test.ts",
+        "src/features/chat/settings/model.test.ts",
+        "src/features/chat/DeliveryDetails.test.ts",
+        "src/features/chat/deliveryFooter.test.ts",
+        "src/store/outgoingIntent.test.ts",
+        "src/features/chat/settings/NetworkSettings.test.ts",
+        "src/components/ui/app-select.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "node": [
+        "tools/mesh-talk-net-tailscale/check.test.mjs",
+        "tools/mesh-talk-net-tailscale/platform.test.mjs"
+      ],
+      "escalation": [
+        "Use Go 1.27.4+ and Rust for the isolated tsnet test. On a desktop development host run MESH_TSNET_DESKTOP_CHECK=1 node --test tools/mesh-talk-net-tailscale/check.test.mjs for crash recovery. Run --verify-embedded-tailscale from each installed target. Real host VPN coexistence, enrollment, relay fallback, resources and package size require separate evidence before distribution."
+      ],
+      "capability": {
+        "summary": "Exchange Mesh Talk events through isolated, account-backed tsnet nodes.",
+        "guide": "tools/mesh-talk-net-tailscale/README.md",
+        "invariants": [
+          {
+            "name": "Bound manual probes to two discovery requests under one deadline. Separate a stalled status read, a missing pong and recipient storage from delivery evidence.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies"
+          },
+          {
+            "name": "Send an eligible embedded reply without a prior history exchange. Repair missing parents on the same stream and require a signed receipt. Restore the original authorized event after TCP loss or an interface change, with two quick and two delayed retries per binding.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies"
+          },
+          {
+            "name": "Carry full TCP segments both ways over a 1280-byte outer path while preserving IPv4, IPv6, Tailscale policy and host network settings.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#embedded-tcp-packet-budget"
+          },
+          {
+            "name": "Desktop releases include the minimized target helper and matching notices. Enrollment stays opt-in. Only supported hosts can start the pinned executable. Check the installed protocol offline and preserve direct UDP, relay and Tailnet Lock support.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#desktop-releases"
+          },
+          {
+            "name": "After restart restore only enabled local bindings with a matching enrollment and signed proof. Disconnect preserves pins and logout disables recovery.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery"
+          },
+          {
+            "name": "Resolve peer IDs within one embedded network without host route fallback or sharing enrollment state.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#isolation-and-limits"
+          },
+          {
+            "name": "Prefer a direct route and keep the original journal entry when a managed node supplies a fallback. Revocation invalidates the affected binding.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#managed-nodes-and-route-selection"
+          },
+          {
+            "name": "Pin both Mesh Talk identities before exchange and keep bridge endpoints out of host routing and session reuse.",
+            "reference": "tools/mesh-talk-net-tailscale/README.md#mesh-talk-core"
+          }
+        ]
+      }
+    },
+    {
       "id": "directory-gateway-provenance",
       "paths": [
         "crates/mesh-talk-core/src/node/bridge_client.rs",
@@ -220,6 +318,7 @@
         "package-lock.json",
         "frontend/package.json",
         "frontend/package-lock.json",
+        "src-tauri/build.rs",
         "src-tauri/tauri.conf.json",
         ".github/release-notes.md",
         "docs/evals/prompts/release-notes.md",
@@ -228,6 +327,8 @@
         "src-tauri/entitlements.plist",
         "src-tauri/Info.plist",
         "src-tauri/macos/default-icons/",
+        "tools/mesh-talk-net-tailscale/desktop.mjs",
+        "tools/mesh-talk-net-tailscale/platform.mjs",
         "scripts/release/",
         "scripts/diagnostics/release-assets.test.mjs",
         "scripts/diagnostics/macos-icon-package.test.mjs",
@@ -341,7 +442,11 @@
             "reference": "docs/updates.md#free-updater-signing-setup"
           },
           {
-            "name": "Manual ZIPs contain only native installers, self-contained SHA256SUMS and optional UPDATER_SHA256SUMS manifests of at most 64 KiB each, never duplicate updater payloads. Both macOS ZIP and DMG sizes must independently stay within the reviewed 24 MiB budget. Optimize the Intel Mac desktop release for size and hide Rust generic and nested exports before signing while preserving speed optimization for other targets and the headless build. Convert Apple Silicon DMGs to ULMO (LZMA) and Intel DMGs to ULFO (LZFSE) before signing, verify the image and retain the smaller valid installer. Linux release AppImages must contain the stripped executable. Windows MSI retains the upstream WiX install semantics with high cabinet compression.",
+            "name": "All six desktop releases stage one target-specific Tailscale helper and its dependency notices before bundling. Verify the architecture and executable pin from native payloads. Preserve identical helper and notice bytes across each platform's installers, signed updater and raw delta target.",
+            "reference": "docs/updates.md#release-binary-size"
+          },
+          {
+            "name": "Manual ZIPs contain only native installers, self-contained SHA256SUMS and optional UPDATER_SHA256SUMS manifests of at most 64 KiB each, never duplicate updater payloads. Both macOS ZIP and DMG sizes must independently stay within the reviewed 24 MiB budget. Optimize the Mac desktop releases for size and hide Rust generic and nested exports before signing. Retain speed optimization on the other targets and the headless build. Convert Apple Silicon DMGs to ULMO (LZMA) and Intel DMGs to UDBZ (bzip2) for older macOS versions before signing, verify the image and retain the smaller valid installer. Linux release AppImages must contain the stripped executable. Windows MSI retains the upstream WiX install semantics with high cabinet compression.",
             "reference": "docs/updates.md#manual-package-size-budgets"
           },
           {

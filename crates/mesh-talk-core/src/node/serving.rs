@@ -101,9 +101,9 @@ impl Drop for ChunkClaim<'_> {
 
 /// Per-connection round ceiling for an inbound serve loop (matches the requester-side
 /// `MAX_SYNC_ROUNDS`); a real reconciliation converges far below this.
-const MAX_SERVE_ROUNDS: usize = 10_000;
+pub(super) const MAX_SERVE_ROUNDS: usize = 10_000;
 /// Drop an inbound connection that sends nothing for this long.
-const SERVE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const SERVE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Leave one shared TCP slot available to outbound progress. Excess inbound
 /// streams wait in the OS queue; the Node's shared pool also counts handshakes.
 pub(super) const MAX_CONCURRENT_CONNS: usize = super::session_pool::INBOUND_CAPACITY;

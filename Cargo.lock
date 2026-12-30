@@ -3904,6 +3904,7 @@ dependencies = [
  "mesh-foundation-storage",
  "mesh-talk-core",
  "mesh-talk-protocol",
+ "mesh-talk-tailscale",
  "pbkdf2 0.12.2",
  "rand_chacha 0.10.0",
  "rand_core 0.6.4",
@@ -3998,6 +3999,15 @@ dependencies = [
  "wasm-bindgen",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "mesh-talk-tailscale"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

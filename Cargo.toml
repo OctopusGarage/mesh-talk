@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["tools/mesh-talk-net-tailscale/host"]
 members = ["crates/mesh-talk-protocol", "crates/mesh-talk-core", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "src-tauri"]
 resolver = "3"
 

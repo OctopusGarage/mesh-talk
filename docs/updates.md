@@ -161,6 +161,22 @@ macOS/Windows delta preparation paths.
 
 ### Release binary size
 
+Every desktop producer builds the [embedded Tailscale helper](../tools/mesh-talk-net-tailscale/README.md#desktop-releases)
+with the pinned Go toolchain and stages the matching dependency notices before
+Tauri packaging. On macOS sign the helper first and copy it into `Contents/MacOS`
+without re-signing it. Pin the exact distributed SHA-256 in the Rust executable.
+Windows and Linux use the target-specific Tauri sidecar. Prepare the updater
+configuration with the matrix target even when updater keys are absent. Keep
+the staged files until the raw Windows NSIS build has completed.
+
+Check the native helper protocol on matching build hosts. The independent
+installer verifier checks the helper architecture, embedded pin and notices
+in the DMG, macOS updater, NSIS, MSI, DEB, RPM and AppImage. Inspect the
+actual DEB and RPM payloads and require executable modes for both binaries.
+Require identical helper and notice hashes across formats for each target.
+Keep the existing signature, provenance, delta equivalence and size checks.
+For cross-built packages also verify the installed app on its own architecture.
+
 macOS release producers discard local Mach-O symbols with the linker's `-x`
 option for both architectures and both desktop and headless binaries. This runs
 before Tauri native signing, installer creation and updater/delta generation;
@@ -244,18 +260,23 @@ with `PIP_NO_INDEX=1` and `PIP_FIND_LINKS`. The background and Finder metadata
 stay outside the signed application and updater.
 
 The macOS collector converts the staged read-only image to ULMO (LZMA) on
-Apple Silicon and ULFO (LZFSE) on Intel before checksumming and signing the ZIP.
-Apple Silicon retains `opt-level = 3` for the application and its dependencies.
-A conversion failure, including a temporary-volume error, stops packaging before
-publication. The collector verifies the
-converted image and keeps it only when smaller. The Intel Mac desktop release uses
-Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
-to keep the compressed image within budget. Before signing, the Intel desktop linker
+Apple Silicon and UDBZ (bzip2) on Intel before checksumming and signing the ZIP.
+The Intel disk image must still mount on macOS 10.13.
+[ULMO requires macOS 10.15](https://keith.github.io/xcode-man-pages/hdiutil.1.html).
+Apple marks UDBZ deprecated in `man hdiutil`. Recheck conversion on runner
+upgrades and preserve the deployment minimum and size gates when replacing it.
+A conversion failure stops packaging. Verify and mount the smaller valid image
+before collection.
+
+Use Cargo's size optimization for the desktop application and dependencies,
+`opt-level = "s"` on Apple Silicon and `"z"` on Intel. Only the Intel Go helper
+limits inlining, with normal compiler settings for Go crypto and WireGuard.
+Preserve Thin LTO and panic recovery. Before signing, the Mac desktop linker
 hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
 their export tables do not inflate the installed binary. It preserves the
 native entry points and C exports. Other desktop targets and the separate
 headless build retain speed optimization. The updater payload is collected separately;
-the release verifier checks that its executable, launcher artwork and complete
+the release verifier checks that its executables, notices, launcher artwork and complete
 signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
 includes the macOS kit before either role is created; native collection rejects
 missing images, declaration/version/architecture mismatches and invalid nested
@@ -332,6 +353,24 @@ DMG still fails its own limit. Future budget changes require a reviewed change t
 rule and its regression tests; do not bypass acceptance or drop signature/provenance checks.
 These limits govern manual packages, not standalone raw targets, whose existing reconstruction
 limits remain unchanged. Binary-size optimization must separately preserve native behavior.
+
+Use the following local ad-hoc Mac builds as a size reference for embedded
+Tailscale. All sizes are bytes. The baseline includes the Rust adapter under
+the previous publication settings and omits the Go executable. The bundled
+build includes the signed helper, notices and the size settings above.
+Installed size sums regular files in the application. The manual ZIP includes
+both checksum manifests. Updater payloads stay outside it.
+
+| Mac target | Baseline DMG | Bundled DMG | Manual ZIP | Baseline installed | Bundled installed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Apple Silicon | 20,872,574 | 20,720,744 | 20,712,694 | 61,477,814 | 67,543,632 |
+| Intel | 22,430,280 | 24,949,691 | 24,906,381 | 53,085,718 | 63,821,552 |
+
+The desktop optimizations offset the compressed helper on Apple Silicon.
+On Intel the net increase is 2,519,411 download bytes. Only 216,133 bytes
+remain below the DMG limit. Recheck both layers with the actual publication
+toolchain and updater configuration before tagging. These local comparisons
+do not establish published download sizes or Windows and Linux installer deltas.
 
 ## Download verification and installation
 

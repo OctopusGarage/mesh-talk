@@ -107,7 +107,11 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     mkdirSync(dir, { recursive: true });
     const app = join(root, "payload/mesh-talk.app");
     mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
-    copyFileSync("/usr/bin/true", join(app, "Contents/MacOS/mesh-talk"));
+    // System executables may contain private CPU subtypes that the installed
+    // SDK cannot reproduce when building the matching Dock tile plug-in.
+    const fixture = join(root, "desktop.c");
+    writeFileSync(fixture, "int main(void) { return 0; }\n");
+    execFileSync("clang", ["-arch", "arm64", "-arch", "x86_64", fixture, "-o", join(app, "Contents/MacOS/mesh-talk")]);
     writeFileSync(join(app, "Contents/Info.plist"), '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.mesh-talk.desktop</string><key>CFBundleExecutable</key><string>mesh-talk</string><key>CFBundleVersion</key><string>0.4.6</string><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>');
     const updater = join(root, "updater.tar.gz");
     const archiveApp = () => execFileSync("tar", ["-czf", updater, "-C", join(root, "payload"), "mesh-talk.app"]);
@@ -165,7 +169,7 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     run("collect", "x86_64-apple-darwin");
     const intelOutput = join(root, "release/mesh-talk_v0.4.6_x64.dmg");
     assert.ok(statSync(intelOutput).size < original.length);
-    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+ULFO/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+UDBZ/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -68,6 +68,11 @@ extend-glob = ["CHANGELOG.md"]
 # Release-please commit-link labels are identifiers, not English words.
 extend-ignore-re = ['\[[0-9a-f]{7,40}\]\(https://github\.com/[^/\s]+/[^/\s]+/commit/[0-9a-f]{40}\)']
 
+[type.go-module]
+extend-glob = ["go.mod"]
+# Go pseudo-versions end in a timestamp and commit hash.
+extend-ignore-re = ['\b[0-9]{14}-[a-f0-9]{12}\b']
+
 [files]
 extend-exclude = [
   "Cargo.lock",

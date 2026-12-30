@@ -512,6 +512,20 @@ offices retains send/receive, discovery and preferred-relay choices. Dependent
 controls are disabled with the reason shown; re-enabling the parent restores the
 saved choices rather than resetting them.
 
+- **Built-in Tailscale** manages a separate account-backed node in
+  [desktop releases](../../tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery).
+  It stays off until enabled and requires macOS 13 or newer on Mac.
+  Sign in through the browser and bind each verified Mesh Talk device to
+  its selected node on both machines. Disconnect preserves those bindings.
+  Sign out clears them locally. This setting is independent of routed discovery.
+  Use **Test path** on an active binding to sample the current path.
+  The panel distinguishes a slow node status lookup from a missing reply
+  and shows when it sent a second probe. The displayed time measures the
+  responding probe. A [probe result](../../tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies)
+  cannot identify the route taken by an earlier message or establish delivery.
+  During a temporary interruption, leave the original message pending.
+  Message details show whether another attempt is scheduled. If retries
+  have paused, check the binding and reconnect once the network returns.
 - **Device discovery scope** offers **Local network only** and **Local and routed
   networks**. Local-only discovery uses recognized physical Ethernet/Wi-Fi
   interfaces and suppresses routed public discovery and post-office directories.

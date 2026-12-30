@@ -37,6 +37,7 @@ impl RelayRouteInput {
 pub(super) struct ControlRouteInput {
     pub(super) endpoints: std::collections::BTreeSet<(String, std::net::SocketAddr)>,
     pub(super) relays: std::collections::BTreeSet<RelayRouteInput>,
+    pub(super) overlay: Option<u64>,
     pub(super) publicly_observed: bool,
     pub(super) policy_generation: u64,
     pub(super) demand_generation: u64,
@@ -46,6 +47,7 @@ pub(super) struct ControlRoutes {
     pub(super) peer: PublicIdentity,
     pub(super) relays: std::collections::BTreeSet<RelayRouteInput>,
     pub(super) endpoints: std::collections::BTreeSet<(String, std::net::SocketAddr)>,
+    pub(super) overlay: Option<u64>,
     pub(super) publicly_observed: bool,
     pub(super) policy_generation: u64,
     pub(super) demand_generation: u64,
@@ -131,6 +133,7 @@ pub(super) struct ControlCompletion {
         Option<DeliveryRecoveryReason>,
     )>,
     pub(super) fresh_hold: bool,
+    pub(super) continuation: TransferContinuation,
 }
 
 impl ControlCompletion {
@@ -141,6 +144,7 @@ impl ControlCompletion {
             progress,
             observation: None,
             fresh_hold: false,
+            continuation: TransferContinuation::None,
         }
     }
 }
@@ -201,13 +205,16 @@ impl ControlRetries {
 
 impl ControlRoutes {
     pub(super) fn same_endpoints(&self, other: &Self) -> bool {
-        self.endpoints == other.endpoints && self.relays == other.relays
+        self.overlay == other.overlay
+            && self.endpoints == other.endpoints
+            && self.relays == other.relays
     }
 
     pub(super) fn retry_routes(&self) -> ControlRouteInput {
         ControlRouteInput {
             endpoints: self.endpoints.clone(),
             relays: self.relays.clone(),
+            overlay: self.overlay,
             publicly_observed: self.publicly_observed,
             policy_generation: self.policy_generation,
             demand_generation: self.demand_generation,
@@ -244,11 +251,13 @@ mod tests {
             peer,
             relays: std::collections::BTreeSet::new(),
             endpoints: std::collections::BTreeSet::new(),
+            overlay: Some(42),
             publicly_observed: true,
             policy_generation: 7,
             demand_generation: 11,
         };
         let input = routes.retry_routes();
+        assert_eq!(input.overlay, Some(42));
         assert!(input.publicly_observed);
         assert_eq!(input.policy_generation, 7);
         assert_eq!(input.demand_generation, 11);

@@ -16,6 +16,7 @@ import {
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { bundleAssets } from "../../tools/mesh-talk-net-tailscale/platform.mjs";
 
 const native = fileURLToPath(new URL("delta_assets.py", import.meta.url));
 const MAX_TARGET = 256 * 1024 * 1024;
@@ -190,6 +191,7 @@ export function rawWindowsTarget({ canonical, destination, target, work }) {
         "--config",
         JSON.stringify({
           bundle: {
+            ...bundleAssets(target),
             createUpdaterArtifacts: false,
             windows: { nsis: { compression: "none" } },
           },

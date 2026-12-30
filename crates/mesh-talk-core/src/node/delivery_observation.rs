@@ -10,12 +10,15 @@ use std::{collections::BTreeMap, time::Instant};
 
 const CAPACITY: usize = 256;
 
-/// A local scheduling fact, never transport success or recipient confirmation.
+/// Attempt or storage evidence. Only a validated receipt changes delivery status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryObservationKind {
     Attempting,
     RetryScheduled,
+    AwaitingReceipt,
+    EmbeddedRetryScheduled,
+    EmbeddedRetryPaused,
 }
 
 /// Locally evidenced recovery context, never a claim about remote presence.
@@ -126,7 +129,13 @@ impl DeliveryObservations {
 
     #[cfg(test)]
     pub(super) fn finished(&mut self, token: AttemptToken, generation: u64, now: Instant) -> bool {
-        self.finished_with_reason(token, generation, now, None)
+        self.finished_with_reason(
+            token,
+            generation,
+            now,
+            DeliveryObservationKind::RetryScheduled,
+            None,
+        )
     }
 
     pub(super) fn finished_with_reason(
@@ -134,6 +143,7 @@ impl DeliveryObservations {
         token: AttemptToken,
         generation: u64,
         now: Instant,
+        kind: DeliveryObservationKind,
         reason: Option<DeliveryRecoveryReason>,
     ) -> bool {
         self.sync_generation(generation);
@@ -147,7 +157,7 @@ impl DeliveryObservations {
                 && token.generation == generation
                 && e.kind == DeliveryObservationKind::Attempting
         }) {
-            entry.kind = DeliveryObservationKind::RetryScheduled;
+            entry.kind = kind;
             entry.reason = reason;
             entry.observed = now;
             entry.touched = next;
@@ -292,12 +302,17 @@ impl Node {
 
     #[cfg(test)]
     pub(super) fn finish_delivery_observation(&self, token: AttemptToken) {
-        self.finish_delivery_observation_with_reason(token, None);
+        self.finish_delivery_observation_with_reason(
+            token,
+            DeliveryObservationKind::RetryScheduled,
+            None,
+        );
     }
 
     pub(super) fn finish_delivery_observation_with_reason(
         &self,
         token: AttemptToken,
+        kind: DeliveryObservationKind,
         reason: Option<DeliveryRecoveryReason>,
     ) {
         let store = self.delivery.lock().expect("delivery lock not poisoned");
@@ -315,9 +330,21 @@ impl Node {
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        if observations.finished_with_reason(token, generation, std::time::Instant::now(), reason) {
+        if observations.finished_with_reason(
+            token,
+            generation,
+            std::time::Instant::now(),
+            kind,
+            reason,
+        ) {
             crate::transport::diagnostics::record_message(|metrics| {
-                metrics.retries_scheduled = metrics.retries_scheduled.saturating_add(1);
+                if matches!(
+                    kind,
+                    DeliveryObservationKind::RetryScheduled
+                        | DeliveryObservationKind::EmbeddedRetryScheduled
+                ) {
+                    metrics.retries_scheduled = metrics.retries_scheduled.saturating_add(1);
+                }
                 if reason == Some(DeliveryRecoveryReason::AttemptTimedOut) {
                     metrics.attempt_timeouts = metrics.attempt_timeouts.saturating_add(1);
                 }
@@ -586,6 +613,7 @@ mod tests {
             first,
             0,
             now,
+            DeliveryObservationKind::RetryScheduled,
             Some(DeliveryRecoveryReason::NoKnownRoute),
         );
         assert_eq!(
@@ -598,6 +626,7 @@ mod tests {
             first,
             0,
             now,
+            DeliveryObservationKind::EmbeddedRetryScheduled,
             Some(DeliveryRecoveryReason::AttemptTimedOut),
         );
         assert_eq!(observations.snapshot(id(1), 0, now).unwrap().reason, None);
@@ -605,6 +634,7 @@ mod tests {
             current,
             1,
             now,
+            DeliveryObservationKind::RetryScheduled,
             Some(DeliveryRecoveryReason::PostOfficeDisabled),
         );
         assert!(observations.snapshot(id(1), 1, now).is_none());

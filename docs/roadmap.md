@@ -357,18 +357,94 @@ delivery unverified.
 
 ## Built-in Tailscale for cross-network connectivity
 
-**Status:** Deferred.
+**The desktop supports experimental Tailscale sign-in. Pairing without a
+Tailscale account is proposed.** Both modes use a Mesh Talk account.
+Keep ordinary LAN chat usable with both off and leave the host VPN, routes
+and DNS alone.
 
-Let users opt in to linking two devices on different networks by QR code or
-pairing link, without installing a VPN or creating a Tailscale account.
-After sign-in, linked devices should reconnect automatically and sync messages.
-Prefer a direct connection and fall back to an encrypted relay when needed.
+| User goal | Starting point | Remaining work |
+| --- | --- | --- |
+| Reach a known contact on an existing tailnet | [Built-in Tailscale](../tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery) runs `mesh-talk-net-tailscale` with its own `tsnet` login. Both sides bind a previously verified Mesh Talk device. | Help users introduce a new contact, identify the right node and recover from changes to the network or account. |
+| Start a conversation across networks without a Tailscale login | Proposed `mesh-talk-net-pair` using [Tailcat](https://github.com/tailscale/tailcat). Neither side needs a system VPN or tailnet membership. | Build the invitation, mutual verification, saved grants, revocation and relay support below. |
 
-Evaluate [Tailcat](https://github.com/tailscale/tailcat) as used by
-[Rex Pairing](https://www.superlogical.com/rex/docs/security/privacy).
-Keep device authorization in Mesh Talk. Verify delivery with a recipient
-receipt even when direct connections are blocked, and confirm that revoked
-devices cannot reconnect.
+### First contact by invitation
+
+Start with two desktop users on different networks who have never met on a
+LAN. Follow the [Rex pairing API](https://www.superlogical.com/rex/docs/reference/api)
+for the invitation lifecycle. Keep Mesh Talk identity checks and permission
+decisions in the native core.
+
+1. Let the owner open a one-use invitation for five minutes. Show a QR code,
+   a link to copy and the remaining time once the listener is ready. Provide
+   a terminal flow for a machine without a desktop. A replacement invalidates
+   the previous invitation and its pending request. Keep invitation secrets
+   out of logs, history, diagnostics and persistent settings.
+2. Let the recipient scan or paste the link. Explain a wrong or expired code
+   and recognize an existing contact. Show both parties the device and a
+   short code to compare. Require matching signed Mesh Talk identities and
+   explicit approval before opening the conversation. Share this introduction
+   step with account mode so it can also work without prior LAN discovery.
+3. Support rejection, cancellation and expiry. Test a forwarded link, two
+   simultaneous claimants, a changed device and a failed save. Only one
+   approved device may consume the invitation. Closing the window leaves
+   existing grants intact.
+4. List saved devices, their connection state and last successful contact.
+   Reconnect automatically after restart and resume pending messages only
+   for the same local account, device and verified remote identity.
+   Removing a device must close its streams, cancel pending attempts on that
+   route and prevent reconnection after restart until both sides pair again.
+
+A contact grant conveys no [linked-device](help/topics/link-devices.md)
+account access, mailbox custody, file access or remote control. Give each
+purpose its own approval and clearly distinguish its QR code.
+
+### Relay choice and recovery
+
+Tailcat starts a WireGuard tunnel through a DERP relay, then tries direct
+UDP through NAT. Keep the relay available when direct UDP fails.
+Compare the rate-limited public Tailcat relays with self-hosted
+DERP before choosing a default. [Rex documents its own relay agreement](https://www.superlogical.com/rex/docs/security/privacy).
+Check availability, capacity, abuse controls, cost and metadata exposure for
+Mesh Talk independently. Explain what a relay sees and when a direct path
+reveals an address. Evaluate an explicit relay-only option against the
+[privacy requirements](requirements/security-requirements.md).
+
+- Verify two-way DMs with no LAN discovery, shared tailnet or post office.
+  Exercise relay startup, upgrade to direct UDP, blocked UDP, a relay outage
+  and a network change during delivery. Preserve the original event and
+  require one recipient receipt and one bubble per side after recovery.
+- Reuse the [delivery owner and retry limits](../tools/mesh-talk-net-tailscale/README.md#path-evidence-and-pending-replies).
+  Test both modes enabled together, sleep and wake, interrupted transfers
+  and repeated outages. A policy denial must end the attempt. A path probe
+  cannot prove which route carried a message.
+- Measure idle traffic, memory, wakeups and package size on macOS, Windows
+  and Linux. Stop the pairing helper and its network activity when the last
+  grant and invitation are gone. Verify native Windows recovery as well as
+  Linux and macOS before broad rollout.
+
+### Other Rex designs to evaluate
+
+- **Independent components and policy.** Follow the [Rex helper split](https://www.superlogical.com/rex/changelog?platform=server)
+  and [device policy](https://www.superlogical.com/rex/docs/server/device-policy).
+  Let administrators disable either mode or both, including active sessions.
+  Limit management to the local owner. If one helper is missing, blocked or
+  fails verification, explain why and keep the other mode and LAN working.
+  Keep both interfaces usable by CLI and future desktop clients outside Tauri.
+- **Node management.** Evaluate [Rex's device preferences](https://www.superlogical.com/rex/docs/reference/ios-settings)
+  for a configurable hostname, renaming without losing identity and opt-in
+  Headscale support. Handle duplicate names and large directories. Require
+  fresh authorization when changing controllers. Explain administrative
+  approval, access restrictions and any network logging requirements before
+  enrollment. Keep diagnostic uploads off by default.
+- **Connection feedback.** Adapt the [Rex network log](https://www.superlogical.com/rex/changelog)
+  to show invitation, authentication, path establishment and receipt progress.
+  Offer a redacted error view and event-driven status changes. Keep a working
+  conversation reachable from the sidebar when LAN presence expires.
+- **Further clients and traffic.** Evaluate phone scanning separately from
+  [PWA account linking](#mobile-pwa-and-paired-communication-nodes).
+  Require separate consent, bandwidth limits and recovery tests before
+  extending either route to group sync, large files, calls or
+  [remote control](#remote-computer-control).
 
 ## Group voice quality, automatic selection and capacity
 

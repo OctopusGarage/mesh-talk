@@ -11,7 +11,7 @@ use mesh_talk_core::node::NodeRuntime;
 use std::path::Path;
 use tauri::Manager;
 
-async fn graceful_after_install<Fut: std::future::Future<Output = ()>>(
+pub(crate) async fn graceful_after_install<Fut: std::future::Future<Output = ()>>(
     mut ready: tokio::sync::watch::Receiver<bool>,
     mut stopping: tokio::sync::oneshot::Receiver<()>,
     operation: impl FnOnce(tokio::sync::oneshot::Receiver<()>) -> Fut,
@@ -194,8 +194,18 @@ pub(super) async fn install<R: tauri::Runtime>(
             ),
         )));
     }
+    let tailscale = crate::embedded_tailscale::attach(
+        &mut runtime,
+        base_dir,
+        authority,
+        integration_state.app_lock(),
+        installation.clone(),
+    );
     if !permit
-        .install_with(runtime, || reception.install(reception_scope.clone()))
+        .install_with(runtime, || {
+            integration_state.tailscale.install(tailscale);
+            reception.install(reception_scope.clone())
+        })
         .await
     {
         return false;

@@ -107,6 +107,34 @@ active delivery cadence without holding a worker, a socket or a materialized
 payload during backoff. Exercise sustained saturation, a competing relay
 wake and the return to ordinary repair after the single retry.
 
+For an embedded-only reply, stall the first authenticated payload stream
+both with an empty route cache and with a retained address after discovery expires.
+Require one interactive dial and at most two quick retries of the original
+event. For silent outages, allow two further turns after 20 and 45 seconds
+of backoff. An interface change may advance an existing turn. Keep one
+volatile deadline per waiting destination, take at most 16 due entries per
+turn and wake the existing delivery worker at the earlier of the mailbox and
+embedded deadlines. Retain no socket or payload while waiting. An exact
+receipt retires the wait. The previous message's signed receipt can still
+use its own stream.
+A fresh binding may inspect the newest 16 pending destinations in that
+device's retry window. An unchanged binding adds no repair work. Check that the
+delivery owner parks after exhaustion and no startup or idle probe runs.
+
+For an interactive DM on an authenticated embedded stream, check that the
+first application frame carries the authorized record. Select at most one
+frame through at most eight bounded preparation steps. Yield between steps.
+Exercise missing-parent repair without another dial, and measure first
+plaintext separately from a signed receipt under the same injected delay.
+Reuse the original send deadline. Large selections use ordinary reconciliation.
+
+Each user-requested path sample has one helper status lookup and a shared
+three-second deadline. Allow a second discovery ping only after the first
+has remained pending for one second. Cancel and join outstanding requests.
+Clear the result on refresh or panel teardown. Exercise a blocked lookup,
+lost first pong, delayed first pong, total loss and cancellation with
+`TestProbeDeadline` in the embedded helper.
+
 Test both direct and relayed group messages with common capacity occupied.
 Hold an authenticated member after its first sync frame. Require exact relay
 custody before releasing that member, and verify the stalled member has no
@@ -1276,6 +1304,19 @@ zero changed rows and no source wake. Measure actual latency and disk I/O
 separately on a populated profile.
 
 ## Design and review rules
+
+For a persistent helper, use exit notifications or closure of its existing
+channel while idle. Bound failed launches independently of pending login
+checks. A short-lived successful launch must not renew the failure budget.
+[Desktop recovery](../tools/mesh-talk-net-tailscale/README.md#desktop-enrollment-and-recovery)
+uses one owner and one retry deadline. Test backoff exhaustion, recovery
+after sustained service and return to zero retries after disconnect.
+
+Keep encapsulation headroom in the transport's existing handshake. Bound
+the header work and require progress on full segments without per-packet
+payload copies, path polling or a wider retry budget. The [embedded TCP
+packet budget](../tools/mesh-talk-net-tailscale/README.md#embedded-tcp-packet-budget)
+limits a handshake copy to 100 bytes and adds no work while idle.
 
 Keep recording time independent of optional visualization. During a visible
 recording allow at most one waveform sampler at 80 ms intervals. Release the

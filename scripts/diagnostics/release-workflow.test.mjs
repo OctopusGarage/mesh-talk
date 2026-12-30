@@ -11,6 +11,28 @@ const packageApp = fileURLToPath(new URL("../release/package-app.sh", import.met
 const packageSource = readFileSync(packageApp, "utf8");
 const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
 
+test("every desktop release stages the helper before signing and checks the pinned build", () => {
+  const producer = workflow.split("  build-release:")[1].split("  verify-release:")[0];
+  const steps = producer.split(/^      - /m);
+  const setup = steps.findIndex(step => step.includes("actions/setup-go@"));
+  const stage = steps.findIndex(step => step.includes("desktop.mjs stage --target ${{ matrix.target }}"));
+  const build = steps.findIndex(step => step.startsWith("name: Build Tauri app\n"));
+  const verify = steps.findIndex(step => step.includes("desktop.mjs verify --target ${{ matrix.target }}"));
+  assert.ok(setup > 0 && stage > setup);
+  assert.match(steps[setup], /go-version: '1\.27\.5'/);
+  assert.match(steps[stage], /GOTOOLCHAIN: local/);
+  for (const i of [setup, stage, verify]) {
+    assert.match(steps[i], /TAURI_SIGNING_PRIVATE_KEY: ''/);
+    assert.match(steps[i], /TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''/);
+  }
+  assert.ok(build > stage && verify > build && verify < steps.findIndex(step => step.includes("package-app.sh checksums")));
+  assert.ok(steps.some(step => step.includes("updater.mjs prepare ${{ matrix.target }}")));
+  for (const i of [build, verify]) {
+    assert.ok(steps[i].includes("MESH_TALK_TSNET_SHA256: ${{ steps.tsnet.outputs.sha256 }}"));
+  }
+  assert.doesNotMatch(steps[stage] + steps[verify], /\bif:|continue-on-error/);
+});
+
 test("release size reports list exact download bytes and omit detached signatures", { skip: process.platform === "win32" }, () => {
   const root = mkdtempSync(join(tmpdir(), "mesh-talk-release-size-"));
   try {
@@ -375,14 +397,14 @@ test("only macOS restricts Tauri to the app bundle before DMG staging", () => {
   assert.ok(image.includes("bash scripts/release/package-app.sh create-dmg"));
 });
 
-test("only the Intel Mac desktop release optimizes for size", (t) => {
+test("only Mac desktop releases optimize for size and hide Rust exports before signing", (t) => {
   const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Build Tauri app\n"));
-  assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 's' || '3' }}"));
+  assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 'z' || matrix.os == 'macos' && 's' || '3' }}"));
   assert.equal(workflow.match(/CARGO_PROFILE_RELEASE_OPT_LEVEL:/g)?.length, 1);
   assert.match(step, /profile\.release\.package\.mesh-talk\.codegen-units=1/);
   assert.doesNotMatch(workflow, /-unexported_symbol/);
   const build = readFileSync(new URL("../../src-tauri/build.rs", import.meta.url), "utf8");
-  assert.match(build, /CARGO_CFG_TARGET_ARCH.*Ok\("x86_64"\)\s*&&.*OPT_LEVEL.*Ok\("s"\)/);
+  assert.match(build, /OPT_LEVEL.*Ok\("s" \| "z"\)/);
   assert.ok(build.includes('for prefix in ["__RI", "__RN"]'));
   assert.ok(build.includes("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*"));
   if (process.platform !== "darwin") return;
