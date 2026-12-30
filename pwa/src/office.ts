@@ -48,6 +48,7 @@ interface Link extends Route {
   samples?: boolean;
   penalty?: number;
   timer?: number;
+  backoff?: { until: number; resume: () => void };
   controller?: AbortController;
   socket?: WebSocket;
   mailboxes: string[];
@@ -161,6 +162,7 @@ export function officeListener(
   const standby = new Map<string, Route>();
   const unsupported = new Map<string, Route>();
   let preferred: string | undefined;
+  let nextNetworkProbe = 0;
   function desktop() {
     let best = selected?.ready ? selected : undefined;
     const score = (link: Link) => link.rtt + (link.penalty ?? 0);
@@ -187,6 +189,7 @@ export function officeListener(
   }
   function stop(link: Link) {
     clearTimeout(link.timer);
+    link.backoff = undefined;
     link.controller?.abort();
     if (link.socket) {
       link.socket.onclose = link.socket.onerror = link.socket.onmessage = null;
@@ -205,6 +208,22 @@ export function officeListener(
     unsupported.clear();
     preferred = undefined;
     selected = undefined;
+    nextNetworkProbe = 0;
+  }
+  // iOS can move from Wi-Fi to cellular without ever going offline. Give
+  // sleeping routes one early turn when the last live path disappears.
+  function networkChanged() {
+    const now = performance.now();
+    if (now < nextNetworkProbe) return;
+    for (const link of [...links.values()]) {
+      const wait = link.backoff;
+      if (!wait || wait.until <= now + 1000 || officeRetryDelay(link.office))
+        continue;
+      nextNetworkProbe = now + 10000;
+      clearTimeout(link.timer);
+      link.backoff = undefined;
+      wait.resume();
+    }
   }
   function connect(link: Link) {
     stop(link);
@@ -239,16 +258,20 @@ export function officeListener(
     }
     function fail() {
       if (!current()) return;
+      const dropped = link.ready;
       stop(link);
+      if (dropped && ![...links.values()].some(other => other.ready))
+        networkChanged();
       // Do not park a scarce socket slot while an approved standby can take it.
       const pause = officeRetryDelay(link.office);
       const waitingForSlot = pause && [...standby.values()].some(r => !officeRetryDelay(r.office));
-      link.timer = setTimeout(
-        () => rotate(true),
-        waitingForSlot ? 0 :
-          (pause || Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++))) +
-            Math.random() * 500,
-      );
+      const delay = waitingForSlot ? 0 :
+        (pause || Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++))) +
+          Math.random() * 500;
+      const resume = () => rotate(true);
+      if (!pause && link.failures > 1)
+        link.backoff = { until: performance.now() + delay, resume };
+      link.timer = setTimeout(resume, delay);
       publish(link);
     }
     function supersede() {
@@ -556,6 +579,7 @@ export function officeListener(
     cost,
     result,
     report,
+    networkChanged,
     retryRead,
     callSession,
   };

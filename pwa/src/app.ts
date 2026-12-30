@@ -4053,23 +4053,10 @@ async function readOther(
     )
       throw new DOMException("Inactive", "AbortError");
   };
-  try {
+  // A long receipt upload must not delay the inbox preview. The final
+  // projection also covers any later rows in this bounded page.
+  function preview(rows: View) {
     guard();
-    await loadRecents();
-    guard();
-    const rows = await replies(
-      peer,
-      true,
-      { ...office, presence: false },
-      false,
-      false,
-      undefined,
-      guard,
-      true,
-      tail,
-    );
-    guard();
-    if (rows.more && !otherMail.get(key)) otherMail.set(key, { office, mailbox, entry });
     const last = rows.at(-1);
     if (!last) return;
     const prior = recents.get(chatKey(peer));
@@ -4089,7 +4076,7 @@ async function readOther(
       },
       peer,
     );
-    if (screen === "choose") {
+    if (screen === "choose" && recents.get(chatKey(peer)) !== prior) {
       for (const row of contactList.querySelectorAll<HTMLElement>(
         ":scope > *",
       )) {
@@ -4102,6 +4089,25 @@ async function readOther(
       orderContacts();
       tools.filter();
     }
+  }
+  try {
+    guard();
+    await loadRecents();
+    guard();
+    const rows = await replies(
+      peer,
+      true,
+      { ...office, presence: false },
+      false,
+      false,
+      preview,
+      guard,
+      true,
+      tail,
+    );
+    guard();
+    if (rows.more && !otherMail.get(key)) otherMail.set(key, { office, mailbox, entry });
+    preview(rows);
   } catch (error) {
     if (!(error instanceof Error && error.name === "AbortError"))
       listener.retryRead(office, mailbox);
@@ -4821,6 +4827,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   void resumeSentHistory(linked).catch(() => {});
   panel.reset();
+  listener.networkChanged();
   listener.report();
   connection();
   resumeChat(true);

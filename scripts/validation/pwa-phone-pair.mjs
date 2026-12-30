@@ -172,7 +172,87 @@ export async function phoneProfiles(browser, origin) {
       await step(low);
       await step(high);
       await step(low, "after recovery");
-      const received = await step(high);
+      // The list can commit the last item and lose connectivity before its
+      // receipt leaves the phone. Reconnect with the very same mailbox head.
+      const receiver = pages[high];
+      const scope = { office, peer: contacts[low] };
+      const tail = await receiver.evaluate(async ({ peer, office }) => {
+        const { replies, hasOfficeWork } = await import("./outbox.js");
+        const send = window.fetch;
+        let head, blocked = 0;
+        window.fetch = async (url, init) => {
+          const path = new URL(url, location.href).pathname;
+          if (path === "/v1/deposit") {
+            blocked++;
+            throw new TypeError("offline");
+          }
+          const response = await send(url, init);
+          if (path === "/v1/read")
+            head = (await response.clone().json()).items.at(-1)?.cursor;
+          return response;
+        };
+        try {
+          await replies(peer, true, office, false, false, undefined, undefined, true);
+        } catch (error) {
+          if (!blocked || !/Cannot verify HTTPS/.test(error.message)) throw error;
+        } finally {
+          window.fetch = send;
+        }
+        if (!head || !blocked || blocked > 2 || !(await hasOfficeWork(peer, office)))
+          throw Error("Missing pending receipt at the committed head");
+        return head;
+      }, scope);
+      await receiver.reload();
+      const recovery = await receiver.evaluate(async ({ peer, office, tail }) => {
+        const { replies, hasOfficeWork } = await import("./outbox.js");
+        const send = window.fetch;
+        const requests = [], receipts = [];
+        let denied = true, attempts = 0;
+        window.fetch = async (url, init) => {
+          const path = new URL(url, location.href).pathname;
+          requests.push(path);
+          if (path === "/v1/deposit" && denied) {
+            attempts++;
+            return new Response("{}", { status: 403 });
+          }
+          const response = await send(url, init);
+          if (path === "/v1/deposit" && response.ok) {
+            receipts.push(JSON.parse(init.body).event);
+            if (receipts.length === 1) throw new TypeError("response lost");
+          }
+          return response;
+        };
+        try {
+          const resume = () =>
+            replies(peer, true, office, false, false, undefined, undefined, true, tail);
+          try {
+            await resume();
+            throw Error("A denial cannot establish custody");
+          } catch (error) {
+            if (error.status !== 403) throw error;
+          }
+          if (attempts !== 1 || !(await hasOfficeWork(peer, office)))
+            throw Error("A denial must retain the receipt without immediate retry");
+          denied = false;
+          const rows = await resume();
+          const count = requests.length;
+          const duplicate = await resume();
+          if (count !== requests.length || duplicate.length)
+            throw Error("Duplicate hint repeated mailbox work");
+          return {
+            pending: await hasOfficeWork(peer, office),
+            reads: requests.filter(path => path === "/v1/read").length,
+            reused: receipts.length === 2 && receipts[0] === receipts[1],
+            rows,
+          };
+        } finally {
+          window.fetch = send;
+        }
+      }, { ...scope, tail });
+      assert.equal(recovery.pending, false, "Same-head reconnect must flush the receipt");
+      assert.equal(recovery.reads, 0);
+      assert.ok(recovery.reused, "Lost custody response must reuse the receipt envelope");
+      const received = recovery.rows;
       assert.equal(
         received.filter((m) => m.text === "after recovery").length,
         1,
@@ -186,6 +266,7 @@ export async function phoneProfiles(browser, origin) {
         received.filter((m) => m.own).every((m) => m.state === "delivered"),
       );
       const sent = await step(low);
+      assert.equal(sent.find(m => m.text === "after recovery")?.state, "delivered");
       // The lower device authored its text before collecting two older
       // messages. Both timelines must agree despite different arrival order.
       const timeline = [

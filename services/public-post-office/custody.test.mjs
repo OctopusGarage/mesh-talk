@@ -4489,6 +4489,59 @@ test("foreground heartbeats require the negotiated protocol and an outstanding p
   assert.deepEqual(changes, ["ready", "ready"]);
 });
 
+test("foreground path loss wakes a sleeping office without waiting for another online event", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sockets = [];
+  t.mock.property(globalThis, "WebSocket", class {
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.host = url.hostname;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  });
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const local = { desktopId: "home", scope: "owner", url: "https://home.local",
+    proof: async () => ({ nonce: [] }) };
+  const remote = { office: { key: "remote" }, scope: "owner", url: "https://remote.test",
+    mailbox: "a", proof: async () => ({ mailbox: "a" }) };
+  const lan = { ...remote, office: { key: "lan" }, url: "https://lan.local" };
+  const attempts = () => sockets.filter(s => s.host === "remote.test");
+  pool.sync([local, lan, remote]);
+  await settle();
+  const [desktop, office] = ["home.local", "lan.local"].map(host =>
+    sockets.find(s => s.host === host));
+  for (const s of [desktop, office]) s.onmessage({ data: "heartbeat-v1" });
+  for (const delay of [1500, 2500, 4500]) {
+    attempts().at(-1).onclose();
+    t.mock.timers.tick(delay);
+    now += delay;
+    await settle();
+  }
+  assert.equal(attempts().length, 4);
+  attempts().at(-1).onclose();
+  desktop.onclose();
+  await settle();
+  assert.equal(attempts().length, 4, "one working path remains");
+  office.onclose();
+  await settle();
+  assert.equal(attempts().length, 5, "retry immediately on the last live path loss");
+  pool.networkChanged();
+  await settle();
+  assert.equal(attempts().length, 5, "do not overlap handshakes");
+  attempts().at(-1).onmessage({ data: "heartbeat-v1" });
+  pool.networkChanged();
+  t.mock.timers.tick(9000);
+  await settle();
+  assert.ok(pool.ready(remote.office));
+  assert.equal(attempts().length, 5, "cancel the old backoff timer");
+});
+
 test("foreground desktops compete by latency without evicting LAN and public mailbox sockets", async (t) => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });

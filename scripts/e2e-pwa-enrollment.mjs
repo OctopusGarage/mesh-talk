@@ -1589,17 +1589,22 @@ try {
       navigator.locks.request = request;
     }
   }, recipientUrl);
-  const proof = page.waitForRequest(
-    (r) => r.url() === recipientUrl && r.method() === "POST",
-  );
+  await page.locator("#reload-contacts:enabled").waitFor();
+  let proof;
   directoryGate = Promise.withResolvers();
   try {
-    const blocked = page.waitForRequest(
-      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
-    );
-    await page.locator("#reload-contacts").click();
-    await blocked;
-    await contact.click();
+    await Promise.all([
+      page.waitForRequest(
+        (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+      ),
+      page.locator("#reload-contacts").click(),
+    ]);
+    // Start the proof deadline at selection and observe failures while the
+    // gate is still owned here, before exercising unrelated chat controls.
+    [proof] = await Promise.all([
+      page.waitForRequest((r) => r.url() === recipientUrl && r.method() === "POST"),
+      contact.click(),
+    ]);
     await page.locator("#compose:visible").waitFor();
     assert.equal(await page.locator("#reload-contacts").getAttribute("aria-busy"), null);
   } finally {
@@ -1684,7 +1689,7 @@ try {
           body,
         })
       ).status,
-    { url: recipientUrl, body: (await proof).postData() },
+    { url: recipientUrl, body: proof.postData() },
   );
   await checkRuntime("MT-PWA-015", "backend_runtime", async () => {
     assert.equal(replay, 403);

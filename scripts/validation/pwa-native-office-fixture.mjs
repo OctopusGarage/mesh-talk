@@ -374,45 +374,49 @@ export async function verifyNativeOffice({
     );
     // Observe the DOM at the exact point the browser starts the receipt
     // upload. A successful final render alone would hide a slow receipt.
-    await page.evaluate((office) => {
-      const original = window.fetch;
-      const send = WebSocket.prototype.send;
-      window.replyProbe = { original, send, read: false, visible: false };
-      function observe(action, body) {
-        if (
-          action === "read" &&
-          Number.isSafeInteger(body.after) &&
-          !Object.hasOwn(body, "batch")
-        )
-          window.replyProbe.read = true;
-        if (
-          action === "deposit" &&
-          document
-            .querySelector("#reply-list")
-            .textContent.includes("Reply through native post office")
-        )
-          window.replyProbe.visible = true;
-      }
-      WebSocket.prototype.send = function (message) {
-        if (
-          this.url === office.replace(/^https:/, "wss:") + "/v1/events" &&
-          this.protocol === "mt-mail-v2" &&
-          typeof message === "string" &&
-          message.startsWith("{")
-        ) {
-          const { action, body } = JSON.parse(message);
-          observe(action, body);
+    const observeReply = (origins, selector, text) =>
+      page.evaluate(({ origins, selector, text, mailbox }) => {
+        const original = window.fetch;
+        const send = WebSocket.prototype.send;
+        window.replyProbe = { original, send, read: false, visible: false };
+        function observe(action, body) {
+          if (
+            action === "read" &&
+            Number.isSafeInteger(body.after) &&
+            !Object.hasOwn(body, "batch")
+          )
+            window.replyProbe.read = true;
+          if (action === "deposit" && body.mailbox === mailbox)
+            window.replyProbe.visible ||= document.querySelector(selector).textContent.includes(text);
         }
-        return send.call(this, message);
-      };
-      window.fetch = (...args) => {
-        for (const action of ["read", "deposit"]) {
-          if (String(args[0]) === office + "/v1/" + action)
-            observe(action, JSON.parse(args[1].body));
-        }
-        return original(...args);
-      };
-    }, office);
+        WebSocket.prototype.send = function (message) {
+          if (
+            origins.some(url => this.url === url.replace(/^https:/, "wss:") + "/v1/events") &&
+            this.protocol === "mt-mail-v2" &&
+            typeof message === "string" &&
+            message.startsWith("{")
+          ) {
+            const { action, body } = JSON.parse(message);
+            observe(action, body);
+          }
+          return send.call(this, message);
+        };
+        window.fetch = (...args) => {
+          for (const action of ["read", "deposit"]) {
+            if (origins.some(url => String(args[0]) === url + "/v1/" + action))
+              observe(action, JSON.parse(args[1].body));
+          }
+          return original(...args);
+        };
+      }, { origins, selector, text, mailbox: grant.mailbox });
+    const finishProbe = () => page.evaluate(() => {
+      const { original, read, visible } = window.replyProbe;
+      window.fetch = original;
+      WebSocket.prototype.send = window.replyProbe.send;
+      delete window.replyProbe;
+      return { read, visible };
+    });
+    await observeReply([office], "#reply-list", "Reply through native post office");
     peer.stdin.write(
       "/account-msg " + account + " Reply through native post office\n",
     );
@@ -424,13 +428,7 @@ export async function verifyNativeOffice({
       exact: true,
     });
     await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
-    const observed = await page.evaluate(() => {
-      const { original, read, visible } = window.replyProbe;
-      window.fetch = original;
-      WebSocket.prototype.send = window.replyProbe.send;
-      delete window.replyProbe;
-      return { read, visible };
-    });
+    const observed = await finishProbe();
     assert.deepEqual(observed, { read: true, visible: true });
     console.log(
       "Passed signed mailbox page and reply visible before receipt upload.",
@@ -621,6 +619,7 @@ export async function verifyNativeOffice({
       await page.locator("#close").click();
       await page.locator("#return").click();
       await page.locator("#recent").waitFor();
+      await observeReply([local, office], "#preview", "Direct native office reply");
     }
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",
@@ -638,6 +637,8 @@ export async function verifyNativeOffice({
         .filter({ hasText: /^Direct native office reply$/ })
         .waitFor({ timeout: 30000 });
       await page.locator("#recent .unread-count").waitFor();
+      await page.waitForFunction(() => window.replyProbe.visible, undefined, { timeout: 5000 });
+      assert.ok((await finishProbe()).visible, "List preview must precede receipt upload");
       await capturePhone(page, "inbox-reply");
       await page.locator("#recent").click();
       await sent.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });

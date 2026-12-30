@@ -1895,6 +1895,12 @@ probe, each with a 650 ms child deadline. A failed child transport cools
 for five seconds. Never refresh a route on an idle timer. Regular inventory
 retains its eight slots. On a foreground phone allow one extra reader for
 a live hint while another conversation is busy. Serialize each chat.
+Limit receipt recovery after a lost transport response to one extra upload
+per foreground read pass. Reuse the envelope, refresh the proof and keep
+normal retry ownership after another failure. An equal mailbox head with
+pending work costs zero page reads. After custody a repeated head costs
+zero network requests. Exercise both cases across a reload in the
+[phone pair fixture](../scripts/validation/pwa-phone-pair.mjs).
 Check `cold_discovery_can_offer_before_first_inventory_and_retry_another_peer_once`,
 `occupied_peer_and_mailbox_do_not_block_a_second_direction`,
 `live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`,

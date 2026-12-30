@@ -1556,6 +1556,10 @@ socket. The public JavaScript hosts advertise `inbox: 1`. The signed events
 packet `{"subscribe":true,"inbox":1}` requests hints across the account.
 After the greeting, resume from at most 256 retained mailbox heads, newest
 first. Compare each hinted cursor with the local checkpoint before fetching.
+The checkpoint also owns any outstanding delivery receipt for this office.
+Even at an unchanged head, submit that receipt and verify its signed custody
+before clearing it. Skip the page read. Show the first committed incoming
+message in the list or open chat before waiting for the upload.
 A committed deposit wakes other eligible devices. Exclude the primary scope
 which already has its own notifications. Recheck the writer role on publish.
 

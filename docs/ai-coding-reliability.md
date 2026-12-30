@@ -3252,6 +3252,12 @@ can wake the computer mailbox writer after commit. Replay only the matching
 checkpoint, without resending to the contact or acquiring the submission
 lock while holding the conversation lock.
 
+Before skipping a previously consumed page, check for outbound work committed
+with its cursor. In the [phone pair fixture](../scripts/validation/pwa-phone-pair.mjs),
+interrupt receipt submission, reload, replay the same head and lose the
+first custody response. Require the same receipt ID, one verified delivery
+at the sender and no further mailbox traffic on a duplicate hint.
+
 When one stream carries independently encrypted event kinds, verify the
 envelope before dispatch. Advance the shared cursor for authenticated controls
 without consuming a chat key or generating a message receipt. Exercise a

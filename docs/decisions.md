@@ -4109,7 +4109,9 @@ renewals from mail and reconcile both directions on reconnect. Only verified
 mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
 reconciliation available. Select alternatives from the conversation's
 consented routes, never the global picker or a suggestion alone. Pin before
-an ambiguous submission and preserve that owner on retry. See
+an ambiguous submission and preserve that owner on retry. An unchanged
+inbox head can suppress another fetch while a locally committed delivery
+receipt still needs submission to the same office. See
 [foreground notifications](network/post-office-federation.md#foreground-phone-notifications).
 
 ## Separate the group roster from group settings

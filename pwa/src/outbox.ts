@@ -1322,12 +1322,14 @@ export async function replies(
               }
             : undefined;
         }
-        if (
+        // A mailbox head only describes incoming mail. Its last transaction
+        // may also have committed a receipt that still needs signed custody.
+        const caughtUp =
           standby &&
           office &&
           hintedTail &&
-          (inbox.cursors?.[office.key] ?? 0) >= hintedTail
-        )
+          (inbox.cursors?.[office.key] ?? 0) >= hintedTail;
+        if (office && caughtUp && !inbox.pendingReceipts?.[office.key])
           return [];
         if (refresh && office) {
           // Attach the guard to this read only. Never persist it on the route.
@@ -1353,7 +1355,6 @@ export async function replies(
               kind,
               inbox.cursors?.[office.key] ?? 0,
             );
-          presence = presenceFor(readOffice, device, binding, peer, box);
           inbox.cursors ??= {};
           inbox.ahead ??= [];
           async function save(
@@ -1393,22 +1394,43 @@ export async function replies(
           }
           // A failed standby upload must not stall another office's inbox.
           const pending = (inbox.pendingReceipts ??= {});
+          let retriedReceipt = false;
           const flushReceipt = async () => {
             const receipt = pending[office.key];
             if (!receipt) return;
-            const wire = unhex(receipt, receipt.length / 2);
-            await mailRequest(
-              { ...readOffice, recipient: peer },
-              device,
-              hex(binding.certificate.account_ed25519_pub),
-              hex(box.id),
-              "deposit",
-              await wrapMail(box, wire),
-            );
+            const envelope = await wrapMail(box, unhex(receipt, receipt.length / 2));
+            const upload = () =>
+              mailRequest(
+                { ...readOffice, recipient: peer },
+                device,
+                hex(binding.certificate.account_ed25519_pub),
+                hex(box.id),
+                "deposit",
+                envelope,
+              );
+            try {
+              await upload();
+            } catch (error) {
+              // A lost response leaves custody unknown. Reuse the exact
+              // envelope with fresh proof once per foreground read pass.
+              if (
+                retriedReceipt ||
+                !(error instanceof ConnectionProblem) ||
+                error.status ||
+                document.hidden ||
+                !navigator.onLine
+              )
+                throw error;
+              guard?.();
+              retriedReceipt = true;
+              await upload();
+            }
             delete pending[office.key];
             await save();
           };
           await flushReceipt();
+          if (caughtUp) return visibleMessages(db, inbox);
+          presence = presenceFor(readOffice, device, binding, peer, box);
           if (inbox.recoveryHead) {
             const head = await result(
               db

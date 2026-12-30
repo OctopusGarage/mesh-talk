@@ -92,6 +92,14 @@ export async function buildPublicSite({
     emitted.push(...outputs);
   }
   const files = await readdir(join(source, "pwa"));
+  // Keep CSS line numbers and token boundaries. A continued string can
+  // contain significant indentation, so leave that stylesheet untouched.
+  for (const name of files.filter(name => name.endsWith(".css"))) {
+    const path = join(pwa, name);
+    const css = await readFile(path, "utf8");
+    if (!/\\[\r\n\f]/.test(css))
+      await writeFile(path, css.replace(/^[ \t]+/gm, ""));
+  }
   // Copy protocol modules directly into the installed scope before hashing.
   // Static files and TypeScript outputs may not shadow the package owner.
   for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "event.js", "envelope.js"]) {

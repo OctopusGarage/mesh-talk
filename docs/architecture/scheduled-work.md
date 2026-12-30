@@ -523,6 +523,12 @@ seconds during active renewal. Reuse that pass for an authorized desktop
 recovery read at most once every 30 seconds on backup, or on explicit refresh.
 On desktop socket recovery reuse the authenticated standby read for return.
 Losing notifications alone cannot disqualify a working HTTP route.
+When the last ready socket drops, or the browser reports network recovery,
+the foreground listener may advance one round of existing reconnect waits
+per ten seconds. Leave the first retry, handshakes, heartbeats, unsupported
+endpoints and office quota pauses alone. Reuse the existing slot rotation.
+Keep failure counts until a valid greeting. Check this with the foreground
+path loss test in `services/public-post-office/custody.test.mjs`.
 Skip automatic return while any submission or receipt needs the office.
 Coalesce nickname changes with directory hints. On foreground return,
 refresh a missed projection through the existing reader once the desktop
