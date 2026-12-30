@@ -807,6 +807,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "queued_wake_revisits_an_earlier_document_after_local_deferral",
+            "node::account_documents::tests::channel_custody_never_counts_sender_sibling_as_other_member",
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "deferred_wake_replacement_precedes_only_its_interrupted_peer_on_the_first_retry",
             "wake_replacement_retires_on_remote_failure_or_identity_loss",

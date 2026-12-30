@@ -2461,6 +2461,13 @@ only that local-admission cooldown through the existing notification/debounce;
 remote exchange or capability failures retain their sixty-second cooldown even
 when another local publication occurs. Neither path adds a sender or TCP slot.
 
+An authenticated Wake can arrive between document pages, including during
+local admission backoff. When a directed pull reaches a queued comparison,
+the receiver keeps the checkpoint and its retry deadline. One pending
+refresh per peer and lane revisits earlier domains after that comparison
+finishes. Repeated requests share the same queue entry. An unrelated
+maintenance notification cannot grant this follow-up to a queued page.
+
 The two existing mandatory account-document workers reserve one slot for
 GroupControl and one for GroupInventory/DeviceHostname. Their independent
 per-peer cursors preserve partial pages and retry deadlines; neither lane can

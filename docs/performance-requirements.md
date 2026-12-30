@@ -45,6 +45,15 @@ header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
 
+For a directed sibling refresh during a queued document comparison, resume
+the saved page no earlier than its existing deadline and coalesce
+demand into at most one follow-up pass. Keep the same worker and queue entry.
+Completion, policy replacement or loss of certification retires the
+pending refresh.
+The [queued Wake regression](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs)
+checks three requests during one deferral, two completed passes and an
+empty queue without periodic repair.
+
 On the Optional cursor, a DM control cooldown still suppresses the custody
 probe for an unproven peer. For a device with authenticated GroupControl
 support, retain the ordinary custody page in that sweep. Keep the existing

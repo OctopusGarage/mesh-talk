@@ -1185,6 +1185,14 @@ the original deadline and unrelated changes with
 `committed_preparation_releases_only_its_own_wait` and
 `local_preparation_wait_is_cleared_before_transport`.
 
+A queued page can be a continuation past the data that changed. When a
+certified sibling publishes a change, preserve one follow-up even if the
+worker has returned the unfinished comparison to the queue. Keep its
+page, digest and retry deadline. In
+[`queued_wake_revisits_an_earlier_document_after_local_deferral`](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs),
+publish an already compared draft, require a real Wake acknowledgement and
+verify the signed row after the queued pass without periodic repair.
+
 Separate participant continuity from current route evidence. Exercise short
 lease gaps with and without an intervening observation, a fresh directory
 masking direct loss, and a first lease that expires before work is consumed.

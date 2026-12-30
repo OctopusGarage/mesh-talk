@@ -4531,8 +4531,8 @@ impl Node {
                             self.sibling_availability_scope(),
                         ),
                     );
-                    let mandatory_only =
-                        !reconcile_all && !changed && !directed.contains(&identity);
+                    let requested = directed.contains(&identity);
+                    let mandatory_only = !reconcile_all && !changed && !requested;
                     if mandatory_only && !selected_sources.contains_key(&identity) {
                         continue;
                     }
@@ -4558,15 +4558,13 @@ impl Node {
                                 )
                             });
                         }
-                        if document_active.contains(&key) {
-                            comparisons.request_refresh(&key, true);
-                        } else if !queue.iter().any(|(queued, _)| queued == &key)
-                            && let Some(peer) = self.routing_peer(&id)
-                            && peer.public == device.public
-                        {
-                            comparisons.request_refresh(&key, false);
-                            queue.push_back((key, peer));
-                        }
+                        comparisons.enqueue_refresh(
+                            key,
+                            &document_active,
+                            queue,
+                            requested,
+                            || self.routing_peer(&id),
+                        );
                     }
                     if mandatory_only {
                         continue;

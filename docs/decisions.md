@@ -130,6 +130,11 @@ supply the result attributed to a manual pull.
 The simulated peer retains its profile across a pause. Its pooled sockets
 belong to the retiring reactor, including any returned during shutdown.
 
+A [document comparison](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+can have passed the changed domain before queuing its next page. Retain
+directed refresh demand through that gap using the same follow-up as an
+active comparison. Restarting a partial sweep could starve later domains.
+
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A
 fixture-only retry would hide lost progress when an unchanged publication
