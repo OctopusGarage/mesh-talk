@@ -1431,3 +1431,63 @@ it("retries failed preferences and drafts, then bounds reply targets and rejects
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps the transcript mounted across route renewals and reacts to identity changes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const alice = {
+    user_id: "a",
+    name: "Alice",
+    account_id: "alice",
+    addr: "lan:1",
+    post_office: false,
+  };
+  const bob = { ...alice, user_id: "b", name: "Bob", account_id: "bob" };
+  const root = createRoot(document.createElement("div"));
+  useChat.setState({
+    active: { kind: "account", id: "alice", name: "Alice" },
+    myAccountId: "self",
+    peers: [alice, bob],
+    accounts: [],
+    ready: true,
+    loading: false,
+    messages: {
+      "account:alice": [
+        {
+          id: "message",
+          fromMe: false,
+          who: "a",
+          text: "hello",
+          wallClock: 1000,
+          replyTo: null,
+        },
+      ],
+    },
+  });
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(observed.keys).toContain("message");
+    const initial = observed.viewport.mock.calls.length;
+    for (let i = 1; i <= 12; i++) {
+      const next = {
+        ...alice,
+        addr: "lan:" + i,
+        directly_reachable: i % 2 === 0,
+        relay_call_available: i % 2 !== 0,
+      };
+      await act(async () =>
+        useChat.setState({ peers: i % 2 ? [bob, next] : [next, bob] }),
+      );
+    }
+    expect(useChat.getState().peers[0]?.addr).toBe("lan:12");
+    expect(observed.viewport.mock.calls.length - initial).toBe(0);
+    await act(async () =>
+      useChat.setState({ peers: [{ ...alice, name: "Alicia" }, bob] }),
+    );
+    expect(observed.viewport.mock.calls.length).toBeGreaterThan(initial);
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before, true);
+    vi.unstubAllGlobals();
+  }
+});

@@ -52,7 +52,7 @@ import {
   selectionSource,
 } from "./favorites/selection";
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
-import { displayIdentity } from "@/lib/displayIdentity";
+import { selectConversationRoster } from "@/lib/displayIdentity";
 import {
   useCallback,
   useEffect,
@@ -104,7 +104,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { rosterProjection } from "@/lib/rosterProjection";
 import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useCalls } from "@/store/calls";
 import { formatDay, formatTime } from "@/lib/format";
@@ -284,9 +283,8 @@ export function ConversationView() {
   const sendSticker = useChat((s) => s.sendSticker);
   const myId = useChat((s) => s.myId);
   const members = useChat((s) => s.members);
-  const peers = useChat((s) => s.peers);
+  const roster = useChat(useMemo(selectConversationRoster, []));
   const accounts = useChat((s) => s.accounts);
-  const roster = rosterProjection(peers);
   // Resolve a channel author's device user_id → display name, so bubbles show names, not raw
   // ids. Channel members win over the general roster (channel-specific naming).
   const memberByDevice = useMemo(() => {
@@ -592,7 +590,7 @@ export function ConversationView() {
   const replyAuthorName = (message: ChatMessage) =>
     message.fromMe
       ? myName
-      : displayIdentity({
+      : roster.identify({
           accountId:
             active?.kind === "channel"
               ? roster.accountForMember(
@@ -605,7 +603,6 @@ export function ConversationView() {
               ? memberByDevice.get(message.who)?.name
               : active?.name,
           accounts,
-          peers,
           favorites,
         }).name;
 
@@ -709,11 +706,10 @@ export function ConversationView() {
       ? active.id
       : capabilities.directPeer;
   const peerName = peer
-    ? displayIdentity({
+    ? roster.identify({
         accountId: peer,
         fallbackName: active.kind === "account" ? active.name : undefined,
         accounts,
-        peers,
         favorites,
       }).name
     : undefined;
@@ -1260,14 +1256,13 @@ export function ConversationView() {
                   !m.fromMe &&
                   mentionsName(m.text, myName, mentionRoster);
                 const authorMember = memberByDevice.get(m.who);
-                const authorIdentity = displayIdentity({
+                const authorIdentity = roster.identify({
                   accountId: roster.accountForMember(
                     authorMember ?? { user_id: m.who },
                   ),
                   deviceId: m.who,
                   fallbackName: authorMember?.name,
                   accounts,
-                  peers,
                   favorites,
                 });
                 const authorName = authorIdentity.name;

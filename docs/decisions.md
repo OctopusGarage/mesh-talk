@@ -3049,6 +3049,14 @@ description. Sidebar subtitles remain dedicated to drafts and previews.
 
 ## Show online contacts first in the sidebar
 
+A roster renewal can change how to reach a device without changing the
+people shown in chat. Keep the current device list for calls and discovery.
+Subscribe the sidebar to distinct contact keys and the transcript to device
+names, account bindings and the first eligible contact for each account.
+Closed search and invitation forms read the current roster when opened.
+[Rendering checks](performance-requirements.md#chat-view-loading) cover
+renewals independently of the host's event cadence.
+
 Keep the [contact subtitle](../frontend/DESIGN.md) for draft or message
 previews. Avatar dots and their descriptions carry presence. If the transcript
 is absent, a visible contact can read one latest item under the current

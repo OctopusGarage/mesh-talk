@@ -348,6 +348,12 @@ requires live status updates without viewport renders, while new messages and
 conversation replacement remain live. A seeded glyph must finish deriving its
 geometry and tints before rendering. The [mounted avatar test](../frontend/src/components/ui/avatar.test.ts)
 checks the same identity across repeated renders and after a seed change.
+Check changed transport fields and reordered arrays as well as identical
+snapshots. Compare what the consumer displays. Two devices on one account
+can exchange positions and change the fallback name. Keep the full roster
+for actions. The [sidebar test](../frontend/src/features/chat/Sidebar.test.ts)
+measures commits and the [name resolver test](../frontend/src/lib/displayIdentity.test.ts)
+checks the first eligible contact, rebinding and removal.
 Apply the same semantic boundary to native effects: the mounted
 [chat shell regression](../frontend/src/features/chat/ChatAppIdle.test.ts) requires
 unchanged notification context through peer freshness and ordering changes,

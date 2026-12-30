@@ -3187,6 +3187,24 @@ retry separately. Headless Chromium does not measure native clipboard latency.
 
 ### Chat view loading
 
+Keep a roster selector local to the mounted view. Reuse its result on an
+unchanged input array. On replacement, compare effective labels and bindings
+in one pass using the roster index. A route-only change must preserve the
+transcript and distinct contact count even when the device order changes.
+Preserve the first eligible account contact when resolving fallback names.
+Use the current raw roster for calls. A group photo needs no device fallback.
+For a montage, signed members keep their bindings and only the first nine
+account tiles affect rendering.
+
+Exercise twelve alternating route changes in `ConversationViewIdle.test.ts`
+and ten route or order changes in `Sidebar.test.ts`. Require zero extra
+viewport renders and sidebar commits with unchanged presentation. Check
+renames, sibling devices, offline folding and signed account changes.
+Search and invitation dialogs must open with current data after a renewal.
+Compare equal numbers of roster requests in a visible unfocused WebView and
+measure process CPU and physical reads separately. A React commit count
+cannot establish the installed application's idle budget.
+
 Keep conversation input, call controls and dialog triggers in the chat shell.
 After a conversation becomes usable, schedule at most three code imports
 (screenshot editor, voice message recorder and forwarding), one at a time.

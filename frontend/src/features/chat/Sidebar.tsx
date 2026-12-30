@@ -63,6 +63,7 @@ import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
   selectContactGroups,
+  selectSidebarAccounts,
   type ConversationListRow,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
@@ -238,7 +239,6 @@ export function Sidebar({
     [rawAccounts, hiddenContacts, policyLoaded],
   );
   const channels = useChat((s) => s.channels);
-  const peers = useChat((s) => s.peers);
   const favorites = useChat((s) => s.favorites);
   const activeThemePack = usePacks((s) => s.selectedTheme);
   const themeCrest =
@@ -252,20 +252,19 @@ export function Sidebar({
   const dialogScope = JSON.stringify([owner, generation, runtime, myAccountId]);
   if (deletingChat && deletingChat.scope !== dialogScope) setDeletingChat(null);
   const ready = useChat((s) => s.ready);
-  // Known online people — distinct OTHER accounts that are presence-ONLINE (the same
-  // signal the conversation-row dots use, so the count always matches the visible green dots).
-  // Excludes post-office relays (infrastructure, not people) and our own other devices, and
-  // ignores roster entries that are merely lingering (seen, but past the online window) so the
-  // number doesn't drift from what's actually online.
+  const selectPeople = useMemo(
+    () => selectSidebarAccounts(myAccountId),
+    [myAccountId],
+  );
+  const people = useChat(selectPeople);
   const { networkPeople, onlinePeople, reconnecting, layoutReconnecting } =
     usePresence(
       useShallow((s) => {
         const reconnecting = hasReconnectingPresence(s.map, myAccountId);
         return {
           ...sidebarPeopleCounts(
-            peers,
+            people,
             s.map,
-            myAccountId,
             hiddenContacts,
             policyLoaded,
             s.contactLayout,

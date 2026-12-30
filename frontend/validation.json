@@ -1365,6 +1365,10 @@
           {
             "name": "Only folded contacts contribute to the unread summary. Opening the section preserves navigation positions across virtualized lists.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          },
+          {
+            "name": "The sidebar subscribes to distinct contact keys. Changing addresses or device order alone causes no extra React commits. Account membership and presence still update the counts.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
           }
         ]
       }
@@ -1735,13 +1739,24 @@
         "frontend/src/features/chat/DeliveryRecoveryProvider.tsx",
         "frontend/src/features/chat/ConversationStates.tsx",
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
-        "frontend/src/features/chat/settings/loadSettingsPage.ts"
+        "frontend/src/features/chat/settings/loadSettingsPage.ts",
+        "frontend/src/lib/displayIdentity.ts",
+        "frontend/src/lib/displayIdentity.test.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/components/GroupAvatar.tsx"
       ],
       "frontend": [
         "src/features/chat/chatViews.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
         "src/features/chat/ConversationViewIdle.test.ts",
-        "src/features/chat/Sidebar.test.ts"
+        "src/features/chat/Sidebar.test.ts",
+        "src/lib/displayIdentity.test.ts",
+        "src/lib/rosterProjection.test.ts",
+        "src/features/chat/CreateChannelDialog.test.ts",
+        "src/features/chat/SearchDialog.test.ts",
+        "src/components/GroupAvatar.test.ts"
       ],
       "capability": {
         "summary": "Prepare optional chat views without starting feature work.",
@@ -1749,6 +1764,10 @@
         "invariants": [
           {
             "name": "Only visible conversations schedule bounded idle imports. Opening shares pending work and retired views cannot mount late.",
+            "reference": "docs/performance-requirements.md#chat-view-loading"
+          },
+          {
+            "name": "Route renewals preserve the transcript and group avatar when labels and account tiles are unchanged. Closed dialogs consume current peers on open. Device rebindings and fallback contact changes remain visible.",
             "reference": "docs/performance-requirements.md#chat-view-loading"
           }
         ]

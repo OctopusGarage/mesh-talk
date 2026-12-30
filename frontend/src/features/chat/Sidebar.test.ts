@@ -42,7 +42,7 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     open: () => {},
     accounts: [{ account_id: "alice", names: ["Alice"], device_count: 1 }],
     channels: [] as import("@/lib/types").ChannelInfo[],
-    peers: [],
+    peers: [] as import("@/lib/types").PeerInfo[],
     favorites: {} as Record<
       string,
       { pinned: boolean; custom_alias: string | null; hidden?: boolean }
@@ -94,10 +94,22 @@ vi.mock("react-virtuoso", () => ({
     ),
 }));
 
+const chatListeners = new Set<() => void>();
+function subscribeChat(listener: () => void) {
+  chatListeners.add(listener);
+  return () => {
+    chatListeners.delete(listener);
+  };
+}
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ current: () => chatState.ownershipCurrent }),
   useChat: Object.assign(
-    (selector: (state: typeof chatState) => unknown) => selector(chatState),
+    (selector: (state: typeof chatState) => unknown) =>
+      useSyncExternalStore(
+        subscribeChat,
+        () => selector(chatState),
+        () => selector(chatState),
+      ),
     { getState: () => chatState },
   ),
   convKey: (conv: { kind: string; id: string }) => `${conv.kind}:${conv.id}`,
@@ -193,6 +205,7 @@ beforeEach(async () => {
     { account_id: "alice", names: ["Alice"], device_count: 1 },
   ];
   chatState.channels = [];
+  chatState.peers = [];
   chatState.messages = {
     "account:alice": [{ text: "See you on the LAN" }],
   };
@@ -1274,6 +1287,66 @@ it.each([true, false])(
     }
   },
 );
+
+it("ignores route and roster order changes while tracking online accounts", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const commit = vi.fn();
+  const alice = {
+    user_id: "alice-phone",
+    account_id: "alice",
+    name: "Alice",
+    addr: "local",
+    post_office: false,
+  };
+  const bob = { ...alice, user_id: "bob", account_id: null, name: "Bob" };
+  const count = () =>
+    host
+      .querySelector('[data-testid="lan-online-count"]')
+      ?.getAttribute("aria-label");
+  const publish = (peers: typeof chatState.peers) =>
+    act(async () => {
+      chatState.peers = peers;
+      chatListeners.forEach((notify) => notify());
+    });
+  presenceState.map.bob = { online: true, last_seen_secs: 0 };
+  chatState.peers = [alice, bob];
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "sidebar", onRender: commit },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+    expect(count()).toMatch(/2$/);
+    commit.mockClear();
+    for (let i = 0; i < 5; i++) {
+      const routed = {
+        ...alice,
+        addr: String(i),
+        directly_reachable: !!(i % 2),
+      };
+      await publish([routed, bob]);
+      await publish([bob, routed]);
+    }
+    expect(commit).not.toHaveBeenCalled();
+    await publish([alice, { ...bob, post_office: true }]);
+    expect(count()).toMatch(/1$/);
+    await publish([alice, { ...bob, account_id: "alice" }]);
+    expect(count()).toMatch(/1$/);
+    await publish([alice, bob]);
+    expect(count()).toMatch(/2$/);
+    // Session replacement can change self before a new roster arrives.
+    chatState.myAccountId = "alice";
+    await publish(chatState.peers);
+    expect(count()).toMatch(/1$/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 it("skips roster renewals but publishes changed labels and offline folds", async () => {
   const host = document.createElement("div");

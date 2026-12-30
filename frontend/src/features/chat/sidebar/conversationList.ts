@@ -213,24 +213,41 @@ export function selectContactGroups(rows: readonly ConversationListRow[]) {
   };
 }
 
-/** Hidden people still prevent a misleading "stranded" prompt; relays never count. */
+/** Count accounts once across devices. A route, name or ordering change
+ * must not invalidate the sidebar when the same accounts remain present. */
+export function selectSidebarAccounts(ownAccount: string) {
+  let observed: readonly PeerInfo[] | undefined;
+  let accounts: ReadonlySet<string> = new Set();
+  return ({ peers }: { peers: readonly PeerInfo[] }) => {
+    if (observed === peers) return accounts;
+    const next = new Set<string>();
+    let added = false;
+    for (const peer of peers) {
+      if (!isContactPeer(peer)) continue;
+      const id = peerAccountKey(peer);
+      if (id === ownAccount) continue;
+      next.add(id);
+      added ||= !accounts.has(id);
+    }
+    observed = peers;
+    if (added || next.size !== accounts.size) accounts = next;
+    return accounts;
+  };
+}
+
+/** Hidden people still prevent a misleading "stranded" prompt. */
 export function sidebarPeopleCounts(
-  peers: readonly PeerInfo[],
+  accounts: ReadonlySet<string>,
   presence: PresenceMap,
-  ownAccount: string | null,
   hidden: Readonly<Record<string, unknown>>,
   policyLoaded: boolean,
   promptPresence = presence,
 ) {
-  const network = new Set<string>();
-  const visible = new Set<string>();
-  for (const peer of peers) {
-    if (!isContactPeer(peer)) continue;
-    const account = peerAccountKey(peer);
-    if (account === ownAccount) continue;
-    if (promptPresence[account]?.online) network.add(account);
-    if (presence[account]?.online && policyLoaded && !hidden[account])
-      visible.add(account);
+  let networkPeople = 0;
+  let onlinePeople = 0;
+  for (const id of accounts) {
+    if (promptPresence[id]?.online) networkPeople++;
+    if (presence[id]?.online && policyLoaded && !hidden[id]) onlinePeople++;
   }
-  return { networkPeople: network.size, onlinePeople: visible.size };
+  return { networkPeople, onlinePeople };
 }
