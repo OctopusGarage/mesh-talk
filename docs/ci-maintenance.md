@@ -593,22 +593,13 @@ including development dependencies. An unfixable advisory may have an exact-ID,
 expiring exception only after checking the available upstream release and the
 affected consumer boundary. Record the exposure, mitigation and removal condition;
 do not allowlist a package name, skip development dependencies or lower severity.
-The frontend maintainer must recheck upstream and remove the exception when a
-fixed compatible release is available, or reassess the risk before expiry.
+The frontend maintainer must recheck upstream before expiry and remove the
+exception when a compatible fix ships or the advisory is withdrawn.
 
-[GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
-affects repeated extglob matching in picomatch through 4.0.7, with no patched
-release currently published. This project uses it only through Vite/Vitest and
-their development tooling; it is absent from the production dependency graph.
-Matcher patterns come from reviewed repository/tool configuration, not received
-messages, user search or file-transfer content. Builds and tests must continue
-using trusted repository configuration; this exception does not authorize passing
-untrusted patterns into these tools. The exact advisory exception expires on
-2026-12-18 UTC. It accepts the remaining build/test denial-of-service risk; it does
-not fix the upstream parser. Requalify with `npm ls picomatch --all`,
-`npm ls picomatch --omit=dev --all`, `npm audit --omit=dev`, and the complete
-`npm run audit:ci` from `frontend/`; the first command identifies all consumers,
-while the production-only audit cannot replace the full gate.
+The allowlist is empty. When reviewing a finding, run `npm ls <package> --all`
+and `npm ls <package> --omit=dev --all` from `frontend/` to identify the affected
+consumers. Check `npm audit` and `npm audit --omit=dev` separately and always run
+the complete `npm run audit:ci` gate.
 
 ## Refactor coverage without losing its meaning
 
