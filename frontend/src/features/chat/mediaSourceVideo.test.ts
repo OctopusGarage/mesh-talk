@@ -69,7 +69,7 @@ class FakeSource extends EventTarget {
   });
 }
 function start(
-  progress: () => Promise<number> = async () => 0,
+  progress: () => Promise<number | null> = async () => 0,
   waitOnStall = false,
 ) {
   vi.stubGlobal("MediaSource", FakeSource);
@@ -218,6 +218,7 @@ it.each([false, true])(
 
 it.each([
   { paused: true, counts: [1], allowed: 0 },
+  { paused: false, counts: [null], allowed: 0 },
   { paused: false, counts: [0, 0, 0], allowed: 2 },
   { paused: false, counts: [0, 0, 4, 4], allowed: 3 },
   {
@@ -237,7 +238,7 @@ it.each([
         return () => {};
       },
     );
-    let done = 0;
+    let done: number | null = 0;
     const input = vi.spyOn(segments, "videoInput");
     const attempts: boolean[] = [];
     vi.spyOn(segments, "videoSegments").mockImplementation(async function* () {
@@ -344,34 +345,32 @@ it("buffers past a paused seek within one frame of a fragment boundary", async (
   }
 });
 
-it.each(["progress", "export", "seek", "pause", "close", "timeout"])(
-  "bounds the macOS WebM wait for renewed data after stalled seek retries (%s)",
+it.each(["progress", "export", "seek", "pause", "close", "drain", "complete"])(
+  "keeps only current macOS playback pending through a long outage (%s)",
   async (event) => {
     serve();
-    let expire: (() => void) | undefined;
-    const cancel = vi.fn();
+    const delays: number[] = [];
     vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
       (ms, fire) => {
-        if (ms === 20000) {
-          expire = fire;
-          return cancel;
-        }
+        delays.push(ms);
         queueMicrotask(fire);
         return () => {};
       },
     );
     const input = vi.spyOn(segments, "videoInput");
     const attempts: boolean[] = [];
+    const progress = vi.fn(async () => (event === "complete" ? Infinity : 42));
     vi.spyOn(segments, "videoSegments").mockImplementation(
       async function* (_, at) {
-        if (at === 83) {
-          const seek = input.mock.calls[0][3]!()!;
-          for (let i = 0; i < 3; i++) attempts.push(await seek.retry());
+        if (at === 83 || event === "drain") {
+          const owner = input.mock.calls[0][3]!();
+          for (let i = 0; i < 3; i++)
+            attempts.push((await owner?.retry()) ?? false);
         }
         yield [new Uint8Array([at])];
       },
     );
-    const { reader, source, failed } = start(async () => 42, true);
+    const { reader, source, failed } = start(progress, true);
     source.addSourceBuffer.mockReturnValue(
       Object.assign(new EventTarget(), {
         buffered: { length: 0 },
@@ -380,10 +379,19 @@ it.each(["progress", "export", "seek", "pause", "close", "timeout"])(
     );
     try {
       reader.advance(
-        { currentTime: 83, paused: false } as HTMLVideoElement,
-        true,
+        {
+          currentTime: event === "drain" ? 1 : 83,
+          paused: false,
+        } as HTMLVideoElement,
+        event !== "drain",
       );
-      await vi.waitFor(() => expect(expire).toBeDefined());
+      await vi.waitFor(() => expect(attempts.length).toBeGreaterThanOrEqual(2));
+      expect(delays).toEqual([500, 1000]);
+      expect(progress).toHaveBeenCalledTimes(3);
+      if (event === "complete") {
+        expect(attempts).toEqual([true, true, false]);
+        return;
+      }
       reader.notifyProgress(42, false);
       await Promise.resolve();
       expect(attempts).toEqual([true, true]);
@@ -393,16 +401,14 @@ it.each(["progress", "export", "seek", "pause", "close", "timeout"])(
           event === "seek",
         );
       if (event === "close") reader.close();
-      if (event === "timeout") expire!();
       reader.notifyProgress(event === "export" ? 0 : 43, event === "export");
       await vi.waitFor(() =>
         expect(attempts).toEqual([
           true,
           true,
-          event === "progress" || event === "export",
+          ["progress", "export", "drain"].includes(event),
         ]),
       );
-      expect(cancel).toHaveBeenCalledOnce();
       expect(failed).not.toHaveBeenCalled();
     } finally {
       reader.close();

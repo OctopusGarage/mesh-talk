@@ -717,18 +717,27 @@ during a source interruption, including a seek four seconds from the end.
 Verify moving frames near the target without a click, then seek again
 and compare the final export to the source.
 
-For one playing MediaSource seek outside the buffer, allow at most twelve additional
-range requests across all parser workers, including up to two without observed
+For a playing MediaSource seek outside the buffer or a macOS MediaSource
+refill during continuous playback, allow at most twelve additional range
+requests across all parser workers, including up to two without observed
 download progress. On each rejection within that allowance, sample only the
 current file through the bounded status read. A card can coalesce multiple
 progress updates. Each other attempt requires a new high-water mark in the
 received chunk count. Back off for 0.5, 1, 2 and then at most 4 seconds on
-the shared refresh scheduler. For a macOS MediaSource seek that exhausts the two
-stalled retries, allow one wait of up to 20 seconds on that scheduler.
-Only an increased chunk count or file completion can resume the range within
-the same twelve-read allowance. Cancel pending waits on pause, replacement,
-release, six seconds of playback or a full six-second lead. Keep the per-request
-deadline. This recovery adds no polling, idle work or reader reopens.
+the shared refresh scheduler. After the two stalled retries
+on macOS, allow one pending wait for an incomplete file within the same
+allowance. Only an increased chunk count or completion can resume the
+range. Keep individual read deadlines and reader authorization unchanged.
+Cancel on pause, replacement, release or a full six-second lead. A seek
+also ends its allowance after six seconds of playback. Waiting for data
+adds no timer, polling, idle work or reader reopen.
+
+Interrupt the sender for at least a minute during a distant seek and during
+continuous playback until the buffer drains. Allow normal discovery with
+matching ports. Without a manual probe or player input, verify moving
+frames on the same element after transfer resumes, then seek again and
+compare the exported bytes. Record simulated outages separately from
+physical network changes.
 
 An open reader for a signed video attachment can share one export handle
 per file across at most 16 tracked files per node. The existing export pass

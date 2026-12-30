@@ -2194,6 +2194,11 @@ well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and
 verify that the same reader serves the latest target in the
 [MediaSource playback tests](../frontend/src/features/chat/mediaSourceVideo.test.ts).
+Distinguish the deadline of a single read from the lifetime of playback.
+Exhaust the retry deadlines both during a seek and while draining buffered
+media. Check that unchanged progress leaves the reader idle and that fresh
+progress cannot wake a paused or replaced target. Exercise normal discovery
+after presence expires without an explicit peer probe.
 
 Scope an explicit preview request and its decoded content to the same session,
 resource and uninterrupted availability. Require a new click after replacement

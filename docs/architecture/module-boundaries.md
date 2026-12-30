@@ -248,12 +248,13 @@ on the reader across seeks.
 For Linux video and macOS WebM or MP4 with a trailing index,
 `mediaSourceVideo.ts` owns MediaSource updates and
 `mediaSourceVideoSegments.ts` adapts encoded packets. A MediaSource reader
-uses its own seek recovery. Never reload its object URL through the direct
-macOS recovery path. For a stalled macOS MediaSource seek, keep the unread
-range pending once for the file card's next progress or completion signal.
+uses its own range recovery. Never reload its object URL through the direct
+macOS recovery path. For a stalled macOS MediaSource seek or refill during
+playback, keep the unread range pending once for the file card's next
+progress or completion signal. Pause or release cancels that wait.
 An unbuffered seek replaces pending packet work. Discard both the data and
 range failures of a superseded read before advancing to the latest target.
-A parser worker captures its seek before reading. Only that seek can spend
+A parser worker captures its playback target before reading. Only that target can spend
 its [bounded recovery allowance](../performance-requirements.md#outgoing-file-preparation)
 on the unread suffix. Download progress is a hint. The same reader must
 authorize every request.

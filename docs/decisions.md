@@ -2964,6 +2964,10 @@ For direct macOS playback, recover a silent stall through the same authorized
 resource. WKWebView can keep advancing the clock after a failed range and
 seeking again can leave the picture frozen. Require renewed file progress
 before reloading an actively playing clip.
+On macOS MediaSource, preserve active playback through a prolonged outage
+by waiting for file progress after bounded retries. The underlying range
+request can expire while the play request remains current. Keep the same
+reader and cancel the wait when the user pauses or replaces the target.
 An active attachment reader can follow a verified export through chunk
 reclamation. Keep a handle to the same file and verify each requested chunk
 against the export stream. A path remembered by the UI conveys no read access.

@@ -248,12 +248,17 @@ export function ProgressiveMedia({
           videoSize,
           fail,
           async () => {
-            // The card coalesces progress notifications. On a failed seek
+            // The card coalesces progress notifications. On a failed read
             // sample this file only, without publishing into the store.
-            if (disposed || !lease.current()) return 0;
+            if (disposed || !lease.current()) return null;
             const [status] = await readWithDeadline(() =>
               chat.fileStatuses([fileConv]),
             );
+            if (disposed || !lease.current() || status?.unavailable)
+              return null;
+            // Export can reclaim all chunks. Neither a complete file nor a
+            // reclaimed one can advance the download high-water mark.
+            if (macOS && (status?.ready || !status?.total)) return Infinity;
             return status?.done ?? 0;
           },
           macOS,

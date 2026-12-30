@@ -6,6 +6,15 @@ import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 const mocks = vi.hoisted(() => ({
   openVideoReader: vi.fn(),
+  fileStatuses: vi.fn(),
+  segmented: vi.fn<typeof import("./mediaSourceVideo").mediaSourceVideo>(
+    () => ({
+      url: "blob:segmented-reader",
+      advance: vi.fn(),
+      notifyProgress: vi.fn(),
+      close: vi.fn(),
+    }),
+  ),
   readVideoRange: vi.fn(),
   activateVideoReader: vi.fn(async () => {}),
   closeVideoReader: vi.fn(async () => {}),
@@ -14,12 +23,7 @@ const mocks = vi.hoisted(() => ({
   epoch: 0,
 }));
 vi.mock("./mediaSourceVideo", () => ({
-  mediaSourceVideo: () => ({
-    url: "blob:segmented-reader",
-    advance: vi.fn(),
-    notifyProgress: vi.fn(),
-    close: vi.fn(),
-  }),
+  mediaSourceVideo: mocks.segmented,
 }));
 vi.mock("@/lib/api", () => ({ chat: mocks }));
 vi.mock("@/store/chat", () => ({
@@ -785,4 +789,26 @@ it("retires a macOS reader while the MP4 header is in flight", async () => {
   await act(async () => finish([...boxHeader("mdat", 19_316_895)]));
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
   expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+});
+
+it("only waits for macOS playback progress while the current file can receive chunks", async () => {
+  macMp4();
+  const { close } = await mount(true, undefined, "video/webm");
+  const progress = mocks.segmented.mock.calls[0][3];
+  try {
+    mocks.fileStatuses
+      .mockResolvedValueOnce([{ done: 3, total: 10 }])
+      .mockResolvedValueOnce([{ ready: true, done: 10, total: 10 }])
+      .mockResolvedValueOnce([{ ready: false, done: 0, total: 0 }])
+      .mockResolvedValueOnce([{ unavailable: true, done: 3, total: 10 }]);
+    expect(await progress()).toBe(3);
+    expect(await progress()).toBe(Infinity);
+    expect(await progress()).toBe(Infinity);
+    expect(await progress()).toBeNull();
+    expect(mocks.fileStatuses).toHaveBeenLastCalledWith(["file"]);
+  } finally {
+    await close();
+  }
+  expect(await progress()).toBeNull();
+  expect(mocks.fileStatuses).toHaveBeenCalledTimes(4);
 });

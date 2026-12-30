@@ -37,11 +37,11 @@ function update(buffer: SourceBuffer, signal: AbortSignal, change: () => void) {
   });
 }
 
-// Share one allowance across the parser reads for this seek. A moving
+// Share one allowance across the parser reads for this playback target. A moving
 // download is a hint to ask again, never evidence that a range is playable.
-function seekRecovery(
-  position: number,
-  progress: () => Promise<number>,
+function playbackRecovery(
+  position: number | undefined,
+  progress: () => Promise<number | null>,
   waitOnStall: boolean,
 ) {
   const controller = new AbortController();
@@ -52,15 +52,14 @@ function seekRecovery(
   let observed = 0;
   let resume: (() => void) | undefined;
 
-  // Keep the failed range pending once per seek. File progress wakes this
-  // same worker without polling or reopening the MediaSource.
+  // An outage can exceed both the range deadline and peer presence.
+  // Park once on this file's progress. No clock or roster event can
+  // establish that more bytes are available.
   function waitForDownload() {
     waitOnStall = false;
     return new Promise<boolean>((resolve) => {
-      const stop = scheduleRefreshDeadline(20_000, cancel);
       function finish(retry: boolean) {
         resume = undefined;
-        stop();
         signal.removeEventListener("abort", cancel);
         resolve(retry);
       }
@@ -78,7 +77,7 @@ function seekRecovery(
     });
   }
   return {
-    until: position + LEAD,
+    until: position === undefined ? Infinity : position + LEAD,
     notifyProgress(chunks: number, available: boolean) {
       observed = available ? Infinity : Math.max(observed, chunks);
       resume?.();
@@ -88,9 +87,10 @@ function seekRecovery(
       if (attempts >= 12) return false;
       const delay = Math.min(500 * 2 ** attempts++, 4000);
       const latest = await progress().catch(() => 0);
-      if (signal.aborted) return false;
+      if (signal.aborted || latest === null) return false;
       if (done === undefined || latest <= done) {
-        if (stalled >= 2) return waitOnStall && waitForDownload();
+        if (stalled >= 2)
+          return waitOnStall && done !== Infinity && waitForDownload();
         stalled++;
       }
       done = Math.max(done ?? 0, latest);
@@ -116,7 +116,7 @@ export function mediaSourceVideo(
   token: string,
   size: number,
   failed: (reason: "manual" | "route") => void,
-  progress: () => Promise<number>,
+  progress: () => Promise<number | null>,
   waitOnStall = false,
 ) {
   const source = new MediaSource();
@@ -127,10 +127,15 @@ export function mediaSourceVideo(
   let buffer: SourceBuffer | undefined;
   let position = 0;
   let playing = false;
-  let recovery: ReturnType<typeof seekRecovery> | undefined;
-  const input = videoInput(token, size, signal, () =>
-    seek === undefined ? recovery : undefined,
-  );
+  let recovery: ReturnType<typeof playbackRecovery> | undefined;
+  const input = videoInput(token, size, signal, () => {
+    if (seek !== undefined) return;
+    // Ordinary playback can run out of buffered packets without a seek.
+    // Bind prefetch and demand reads to the same active playback window.
+    if (playing && waitOnStall && !recovery)
+      recovery = playbackRecovery(undefined, progress, true);
+    return recovery;
+  });
   function endRecovery() {
     recovery?.cancel();
     recovery = undefined;
@@ -223,7 +228,7 @@ export function mediaSourceVideo(
         endRecovery();
         seek = position;
         recovery = playing
-          ? seekRecovery(position, progress, waitOnStall)
+          ? playbackRecovery(position, progress, waitOnStall)
           : undefined;
       }
       wake?.();
