@@ -3365,14 +3365,20 @@ children, drain pending batches through the existing continuation deadline.
 An internal comparison page must not notify local input or restart plaintext,
 metadata, join history and membership work. Count both the final response
 and the start of its queued continuation. Neither may rescan retained
-messages or files solely for comparison progress. The two-batch loopback
-regression requires one local pass across eight empty More replies and
-a second pass on fresh input even after the peer disappears.
+messages or files solely for comparison progress. The loopback regression
+requires one local pass across twelve empty preparation replies and a
+second pass on fresh input even after the peer disappears.
 The initial batch and its first continuation may run immediately. When
 all four replies in a targeted continuation say the remote range is still
 being prepared and there was no reception, defer that group's next narrow
-turn for 500 ms on the existing scheduler. Skip delayed groups before
-selecting the eight ready groups. Fresh input, route repair and ordinary
+turn for 500 ms on the existing scheduler. If the whole batch following
+that delay again reports only remote preparation, require a three-second
+wait before each further unchanged batch. Check both deadlines and the
+local work count in
+`group_recovery_continuation_skips_both_local_scans_until_fresh_input`.
+A preparation reply can advance the remote index. Measure time to
+convergence on large histories separately from callback reductions.
+Skip delayed groups before selecting the eight ready groups. Fresh input, route repair and ordinary
 comparison progress can advance the deadline. A local retry at the same
 time still runs local work. Exercise
 `group_recovery_continuation_paces_only_remote_preparation`.

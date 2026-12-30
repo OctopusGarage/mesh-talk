@@ -599,6 +599,7 @@
         }
       ],
       "escalation": [
+        "Check the first and repeated waits after twelve real preparation replies, one local pass, fresh group and route wakeups, and unchanged forward and reverse pagination.",
         "Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."
       ]
     },

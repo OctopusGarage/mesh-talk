@@ -30,7 +30,7 @@ const CHANNEL_RECOVERY_PEERS_PER_TICK: usize = 3;
 const CHANNEL_RECOVERY_PEER_TIMEOUT: Duration = Duration::from_secs(15);
 // One stalled peer must not delay another peer's clean range continuation.
 // Each child retains the existing whole-attempt deadline, protocol turn limits
-// and 500ms fair cadence; a finite batch hands unfinished work back to its owner.
+// and fair scheduling. A finite batch hands unfinished work back to its owner.
 const CHANNEL_FANOUT_PEER_TURNS: usize = 4;
 const CHANNEL_REMOTE_PREPARATION_DELAY: Duration = Duration::from_millis(500);
 const CHANNEL_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
@@ -3070,7 +3070,7 @@ impl Node {
                                     channel,
                                     cycle,
                                     reconcile,
-                                    scope.members(),
+                                    Some(&scope),
                                 ))
                                 .await,
                         )
@@ -3170,7 +3170,7 @@ impl Node {
                                         channel,
                                         cycle,
                                         true,
-                                        retry.as_ref().and_then(ChannelRetry::members),
+                                        retry.as_ref(),
                                     ))
                                     .await,
                             )
@@ -6266,7 +6266,7 @@ impl Node {
         self: &Arc<Self>,
         channel: ConversationId,
         peer: &PeerRecord,
-        continuing: bool,
+        remote_preparation_delay: Option<Duration>,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
         if !self.sessions.group_repair_ready().await {
             return Err(RecoveryFailure::LocalPressure);
@@ -6457,11 +6457,11 @@ impl Node {
                 let clean = report.complete && report.rejected.is_empty();
                 let pure_more =
                     more && report.applied == 0 && report.rejected.is_empty() && !had_reception;
-                if pure_more && continuing && preparation_replies == CHANNEL_FANOUT_PEER_TURNS {
-                    // Allow the initial batch and its first continuation to run
-                    // promptly. Pace repeated preparation replies only, never
-                    // local comparison, reverse progress or a new group input.
-                    let due = tokio::time::Instant::now() + CHANNEL_REMOTE_PREPARATION_DELAY;
+                if pure_more
+                    && preparation_replies == CHANNEL_FANOUT_PEER_TURNS
+                    && let Some(delay) = remote_preparation_delay
+                {
+                    let due = tokio::time::Instant::now() + delay;
                     self.channel_recovery_pending.lock().unwrap().enqueue_at(
                         channel,
                         Some(peer.public.clone()),
@@ -6490,8 +6490,9 @@ impl Node {
         channel: ConversationId,
         cursor: usize,
         reconcile_controls: bool,
-        retry_members: Option<&[PublicIdentity]>,
+        retry: Option<&ChannelRetry>,
     ) -> Option<ChannelRetry> {
+        let retry_members = retry.and_then(ChannelRetry::members);
         let channel_id = &channel;
         let me = self.user_id();
         let members = {
@@ -6515,6 +6516,14 @@ impl Node {
         // Fresh wakes broaden the queue entry and failed-member sweeps still
         // run local repair even when all peers have gone offline.
         let continuing = !reconcile_controls && retry_members.is_some();
+        // Only an all-preparing continuation enters the pending queue with
+        // a deadline. Let the first wait be short. If a whole batch after
+        // that wait still finds no ready range, use the ordinary interval.
+        // Fresh input and comparison progress remove the deadline on merge.
+        let remote_preparation_delay = continuing.then_some(match retry {
+            Some(ChannelRetry::Members(_, Some(_))) => CHANNEL_RECOVERY_INTERVAL,
+            _ => CHANNEL_REMOTE_PREPARATION_DELAY,
+        });
         let local_failed = if continuing {
             false
         } else {
@@ -6616,7 +6625,7 @@ impl Node {
                     });
                     let result = tokio::time::timeout(
                         CHANNEL_RECOVERY_PEER_TIMEOUT,
-                        node.pull_channel_peer(channel, &peer, continuing),
+                        node.pull_channel_peer(channel, &peer, remote_preparation_delay),
                     )
                     .await;
                     let now = Instant::now();
@@ -13163,7 +13172,7 @@ mod fanout_tests {
         let responder = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut server = remote.privacy_accept(socket).await.unwrap();
-            for _ in 0..2 * CHANNEL_FANOUT_PEER_TURNS {
+            for _ in 0..3 * CHANNEL_FANOUT_PEER_TURNS {
                 server.recv().await.unwrap();
                 server
                     .send(&[b"MRP1".as_slice(), group.as_bytes()].concat())
@@ -13188,7 +13197,7 @@ mod fanout_tests {
             assert_eq!(scope.members(), Some([remote.identity.public()].as_slice()));
             let before = tokio::time::Instant::now().into_std();
             assert!(
-                node.pull_channel_from_members(group, cycle, false, scope.members())
+                node.pull_channel_from_members(group, cycle, false, Some(&scope))
                     .await
                     .is_none()
             );
@@ -13201,7 +13210,36 @@ mod fanout_tests {
                 .unwrap()
                 .next_wake(false, None, before);
             assert!(continuation);
-            assert!(next.unwrap() >= before + CHANNEL_REMOTE_PREPARATION_DELAY);
+            let next = next.unwrap();
+            assert!(next >= before + CHANNEL_REMOTE_PREPARATION_DELAY);
+            assert!(
+                next <= tokio::time::Instant::now().into_std() + CHANNEL_REMOTE_PREPARATION_DELAY
+            );
+            tokio::time::sleep_until(next.into()).await;
+            let (_, cycle, scope, _) = node
+                .channel_recovery_pending
+                .lock()
+                .unwrap()
+                .take(&mut None)
+                .pop()
+                .unwrap();
+            let before = tokio::time::Instant::now().into_std();
+            assert!(
+                node.pull_channel_from_members(group, cycle, false, Some(&scope))
+                    .await
+                    .is_none()
+            );
+            // All four responses after the short wait still say preparing.
+            let (next, continuation) = node
+                .channel_recovery_pending
+                .lock()
+                .unwrap()
+                .next_wake(false, None, before);
+            assert!(continuation);
+            assert!(
+                next.unwrap() >= before + CHANNEL_RECOVERY_INTERVAL,
+                "repeated remote preparation stayed on the fast retry"
+            );
             assert_eq!(scans.load(Ordering::Relaxed), 1);
         };
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -13219,7 +13257,7 @@ mod fanout_tests {
             .pop()
             .unwrap();
         assert!(scope.members().is_none());
-        node.pull_channel_from_members(group, cycle, false, scope.members())
+        node.pull_channel_from_members(group, cycle, false, Some(&scope))
             .await;
         assert_eq!(
             scans.load(Ordering::Relaxed),
@@ -13264,7 +13302,7 @@ mod fanout_tests {
         let (_, retry) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(
                 server,
-                node.pull_channel_from_members(id, cycle, false, scope.members())
+                node.pull_channel_from_members(id, cycle, false, Some(&scope))
             )
         })
         .await
@@ -13288,7 +13326,7 @@ mod fanout_tests {
             .unwrap();
         assert!(scope.members().is_none());
         tokio::select! {
-            _ = node.pull_channel_from_members(group, cycle, false, scope.members()) => panic!("fresh wake skipped healthy member"),
+            _ = node.pull_channel_from_members(group, cycle, false, Some(&scope)) => panic!("fresh wake skipped healthy member"),
             result = quiet.accept() => { result.unwrap(); }
             _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("fresh wake stalled"),
         }

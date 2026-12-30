@@ -2207,7 +2207,9 @@ read failure recovery, replica opt-out, membership removal and source rotation.
 Check repeated work at both ends of a continuation. A quiet scheduler can
 still repeat a local scan in the response handler or when dequeuing the
 next page. Count actual work across a batch boundary and inject new input
-to verify recovery. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
+to verify recovery. When the peer keeps returning a preparation status,
+exercise the batch after the first delay too. Check that scheduling
+distinguishes it from forward and reverse comparison progress. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
 in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
 
 Measure empty receiver callbacks with writes disabled. Unchanged row and

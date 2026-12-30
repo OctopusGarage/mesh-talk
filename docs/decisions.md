@@ -3124,6 +3124,11 @@ A zero-apply continuation can be a productive comparison page. Record
 preparation and unfinished directions separately after a valid response.
 Keep the remote preparation delay specific to repeated preparation replies.
 Using the combined count for backoff would also delay healthy pagination.
+Use the deadline already carried by the narrow continuation to distinguish
+the first short wait from further preparation. This bounds repeated work
+without retaining a peer history or slowing a fresh group or route wake.
+The remote index can advance per request, so keep a finite retry even when
+the local side receives no new records.
 
 The recovery owner retains failed member identities for early retries within a
 group. A quiet member that just completed a clean exchange is eligible again on

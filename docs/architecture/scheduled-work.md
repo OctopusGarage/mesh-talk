@@ -42,10 +42,15 @@ another socket event wins, and release it on disconnect. This preserves
 presence renewal without changing other subscribers to discovery.
 
 Group recovery schedules repeated remote preparation replies through its
-pending member queue. A waiting group keeps its earliest deadline without
-holding a connection slot or marking a failed route. A fresh group or route
-observation releases that delay immediately. Keep this deadline separate
-from local retries so a comparison wake cannot invalidate local state.
+pending member queue. Leave the initial four turns and first continuation
+prompt. An entire continuation of preparation replies with no reception
+earns a 500 ms wait. If the next four replies still say preparing, use
+the ordinary three-second interval for subsequent unchanged batches.
+The queued deadline carries this distinction without extra history.
+A waiting group keeps its earliest deadline without holding a connection
+slot or marking a failed route. A fresh group or route observation releases
+that delay immediately. Keep this deadline separate from local retries so
+a comparison wake cannot invalidate local state.
 
 Ordinary device address changes wake account channel candidate selection.
 An existing post office can hide a cached ordinary route for its device ID.
