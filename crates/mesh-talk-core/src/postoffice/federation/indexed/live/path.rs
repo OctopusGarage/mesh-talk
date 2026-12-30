@@ -12,12 +12,12 @@ type Hop = [u8; 32];
 struct Neighbour {
     addr: SocketAddr,
     verified: Instant,
-    retry: Instant,
+    retry: [Instant; 2],
 }
 #[derive(Default)]
 pub(in crate::postoffice::federation::indexed) struct Routes {
     peers: HashMap<PeerKey, Neighbour>,
-    learned: HashMap<ConversationId, (PeerKey, Instant)>,
+    learned: HashMap<Query, (PeerKey, Instant)>,
 }
 
 impl Routes {
@@ -31,7 +31,7 @@ impl Routes {
             .retain(|_, p| now.saturating_duration_since(p.verified) < WINDOW);
         if let Some(peer) = self.peers.get_mut(&key) {
             if peer.addr != addr {
-                peer.retry = now;
+                peer.retry = [now; 2];
             }
             peer.addr = addr;
             peer.verified = now;
@@ -41,13 +41,13 @@ impl Routes {
                 Neighbour {
                     addr,
                     verified: now,
-                    retry: now,
+                    retry: [now; 2],
                 },
             );
         }
     }
 
-    fn choose(&self, scope: &ConversationId, visited: &[Hop]) -> Vec<(PeerKey, SocketAddr)> {
+    fn choose(&self, scope: &Query, visited: &[Hop]) -> Vec<(PeerKey, SocketAddr)> {
         let now = Instant::now();
         let best = self
             .learned
@@ -59,7 +59,7 @@ impl Routes {
             .iter()
             .filter(|((ed, _), p)| {
                 !visited.contains(ed)
-                    && p.retry <= now
+                    && p.retry[scope.destination as usize] <= now
                     && now.saturating_duration_since(p.verified) < WINDOW
             })
             .collect::<Vec<_>>();
@@ -75,7 +75,7 @@ impl Routes {
 
     fn finish(
         &mut self,
-        scope: ConversationId,
+        scope: Query,
         key: PeerKey,
         addr: SocketAddr,
         success: bool,
@@ -92,10 +92,10 @@ impl Routes {
             if self.learned.len() < 256 || self.learned.contains_key(&scope) {
                 self.learned.insert(scope, (key, now + WINDOW));
             }
-            p.retry = now;
+            p.retry[scope.destination as usize] = now;
         } else {
             if failed {
-                p.retry = now + Duration::from_secs(5);
+                p.retry[scope.destination as usize] = now + Duration::from_secs(5);
             }
             if self.learned.get(&scope).is_some_and(|(k, _)| *k == key) {
                 self.learned.remove(&scope);
@@ -131,7 +131,7 @@ impl IndexedRelayEndpoint {
         identity: &DeviceIdentity,
         addr: SocketAddr,
         peer: &PublicIdentity,
-        scope: &ConversationId,
+        scope: &Query,
         visited: &[Hop],
         credits: u8,
     ) -> Result<Option<Link>, IndexedRelayError> {
@@ -145,11 +145,11 @@ impl IndexedRelayEndpoint {
             return Ok(None);
         }
         let mut channel = connect_outbound(addr, identity, peer, self.network()).await?;
-        channel.send(REQUEST).await?;
+        channel.send(scope.destination.request()).await?;
         if channel.recv().await? != SCOPE {
             return Ok(None);
         }
-        channel.send(scope.as_bytes()).await?;
+        channel.send(scope.mailbox.as_bytes()).await?;
         let mut path = visited.to_vec();
         path.push(peer.ed25519_pub);
         let answer = channel.recv().await?;
@@ -183,7 +183,7 @@ impl IndexedRelayEndpoint {
         &self,
         channel: &mut SecureChannel<IO>,
         identity: &DeviceIdentity,
-        scope: ConversationId,
+        scope: Query,
     ) -> Result<Option<Link>, IndexedRelayError> {
         channel.send(VIA).await?;
         let request = channel.recv().await?;
@@ -239,7 +239,7 @@ impl IndexedRelayEndpoint {
         Ok(None)
     }
 
-    pub(super) fn finish_link(&self, scope: ConversationId, link: &Link, success: bool) {
+    pub(super) fn finish_link(&self, scope: Query, link: &Link, success: bool) {
         self.live_routes
             .lock()
             .expect("live routes")
@@ -268,6 +268,15 @@ mod tests {
     }
     #[tokio::test]
     async fn live_chain_requires_terminal_outlet_deduplicates_and_preserves_age() {
+        check_chain(Destination::Exporter).await;
+    }
+
+    #[tokio::test]
+    async fn upstream_chain_requires_participant_and_rechecks_after_ready() {
+        check_chain(Destination::Participant).await;
+    }
+
+    async fn check_chain(destination: Destination) {
         let (_da, a) = office(DeviceIdentity::generate());
         let (_db, b) = office(DeviceIdentity::generate());
         let (_dc, c) = office(DeviceIdentity::generate());
@@ -287,8 +296,40 @@ mod tests {
         let mut received = c.subscribe_arrivals();
         let mut local = a.subscribe_arrivals();
         let now = unix_now();
-        a.state.record(&event, now - 20, None).unwrap();
+        let register = |office: &IndexedPostOffice| match destination {
+            Destination::Exporter => office.live_outlet(),
+            Destination::Participant => office.participant_watch(),
+        };
+        // The wrong terminal type cannot absorb this direction, even when
+        // it matches the exact same bidirectional mailbox.
+        let wrong = match destination {
+            Destination::Exporter => c.participant_watch(),
+            Destination::Participant => c.live_outlet(),
+        };
+        wrong.replace(std::iter::once(*event.conversation_id.as_bytes()));
+        match destination {
+            Destination::Exporter => {
+                a.state.record(&event, now - 20, None).unwrap();
+            }
+            Destination::Participant => {
+                let upstream = a
+                    .office_ingress([1; 32], [2; 32], *event.conversation_id.as_bytes())
+                    .unwrap();
+                let expires = (now - 20 + MAX_RELAY_AGE.as_secs()) * 1000;
+                assert!(
+                    a.import_office_mail(&upstream, &event, 1, 2, expires)
+                        .is_err()
+                );
+                assert!(local.try_recv().is_err());
+                a.import_office_mail(&upstream, &event, 0, 1, expires)
+                    .unwrap();
+                a.import_office_mail(&upstream, &event, 1, 2, expires)
+                    .unwrap();
+                assert_eq!(upstream.cursor().unwrap(), 2);
+            }
+        }
         let arrival = local.try_recv().unwrap();
+        assert!(local.try_recv().is_err());
         let (lx, ly) = (
             TcpListener::bind("127.0.0.1:0").await.unwrap(),
             TcpListener::bind("127.0.0.1:0").await.unwrap(),
@@ -323,13 +364,13 @@ mod tests {
         };
         assert!(!send().await.unwrap().unwrap());
         assert!(b.live_mail(&arrival).unwrap().is_none());
-        let outlet = c.live_outlet();
+        let outlet = register(&c);
         outlet.replace(std::iter::once(*event.conversation_id.as_bytes()));
         for _ in 0..2 {
             assert!(send().await.unwrap().unwrap());
         }
         let hint = received.try_recv().unwrap();
-        assert!(!hint.local && received.try_recv().is_err());
+        assert!(hint.source == ArrivalSource::Federation && received.try_recv().is_err());
         let item = a.live_mail(&arrival).unwrap().unwrap();
         for store in [&b, &c] {
             let copy = store.live_mail(&arrival).unwrap().unwrap();
@@ -349,7 +390,7 @@ mod tests {
         let lz = TcpListener::bind("127.0.0.1:0").await.unwrap();
         learned.note_call_route(&alternate_public, lz.local_addr().unwrap());
         let s3 = serve(alt, lz, alternate);
-        let other = d.live_outlet();
+        let other = register(&d);
         other.replace(std::iter::once(*event.conversation_id.as_bytes()));
         outlet.clear();
         let mut link = tokio::time::timeout(
@@ -358,7 +399,10 @@ mod tests {
                 &alice,
                 addr,
                 &bridge_public,
-                &arrival.mailbox,
+                &Query {
+                    mailbox: arrival.mailbox,
+                    destination,
+                },
                 &[alice.public().ed25519_pub],
                 7,
             ),

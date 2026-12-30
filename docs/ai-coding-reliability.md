@@ -1130,6 +1130,20 @@ own confirmation. Exercise the actual worker after the first confirmation
 in `account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms`.
 A store-only test misses retirement performed by the worker.
 
+### Wake consumers at the commit that creates their work
+
+A retry that reuses a committed record can skip every first-append action.
+Publish the local wake before awaiting another destination and bind any
+durable notification to its own ticket. Stall an independent copy, fail
+it, then retry the same envelope. Check one record and one wake per
+eligible path in the public custody test
+`a stalled direct copy cannot suppress committed mailbox wakes`.
+For bidirectional forwarding, freeze inventory and exercise each ingress
+through its actual commit owner. Check
+`upstream_return_reaches_participant_during_frozen_inventory` and
+`upstream_chain_requires_participant_and_rechecks_after_ready`.
+Do not let imported replicas initiate another search.
+
 ### Share a writer between live mail and catch-up
 
 A changed mailbox can preempt a backlog only if the next ordinary turn

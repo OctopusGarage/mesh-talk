@@ -515,7 +515,7 @@ Each participant has its own view of a route.
 | Public office | A currently authenticated subscription identifies an eligible receiving session for a mailbox. | A successful socket write establishes neither a durable receipt nor a route back through a particular LAN office. |
 
 The [live handoff](#directed-live-handoff) validates a path to an active
-exporter. A destination device may have several routes and an authorized
+exporter or to a relay with evidence of local participation. A destination device may have several routes and an authorized
 exporter may serve either direction of a conversation. Per-device path
 selection needs separate expiring, withdrawable destination evidence.
 Test a cold route, a failed preferred outlet, a cyclic topology and devices
@@ -540,8 +540,20 @@ existing custody. Signing in alone never advertises that service.
 A regular MTF3 locator is opaque and bidirectional. A new local append
 publishes a volatile locator and event ID after commit. A connected
 account or transit writer advertises its armed scopes locally only after
-inventory and export activation. Disconnection clears this hint. An
-available local outlet takes precedence. Otherwise the scheduler considers
+inventory and export activation. Disconnection clears this hint. A
+local exporter takes precedence for participant deposits. An authenticated
+upstream import starts a separate search for a participating LAN after
+its custody, echo exclusions and import cursor commit together. This
+includes encrypted replies and delivery proofs without inspecting their
+contents. A local exporter cannot terminate the return path.
+
+A participating relay has a current authenticated mailbox watch for that
+locator or a local deposit within 120 seconds. Retain only 256 recent
+locators in memory. Replace watched scopes on the next valid request and
+release them on disconnect. These observations authorize no new read,
+export or federation peer. Trusted peers learn that an office is a candidate
+for the opaque locator. They receive no device identity or address.
+For both directions the scheduler considers
 up to two recently observed or successful neighbours. Prefer a free
 neighbour and the last successful handoff for the exact locator. Recent
 discovery permits a handshake before inventory succeeds. It grants no
@@ -551,8 +563,12 @@ candidate for 30 seconds. An inventory cursor retry does not block this
 operation. A cold cache cannot determine a global shortest path.
 
 On a fresh authenticated Noise channel require the existing mutual
-membership proof or peer pin. Negotiate `MTFL1Q` and `MTFL1S` before
-sending the 32-byte scope. A peer with an active outlet answers `MTFL1R`.
+membership proof or peer pin. Negotiate `MTFL1Q` for an exporter or
+`MTFL1D` for a participant. Wait for `MTFL1S` before sending the 32-byte
+scope. Keep the destination class through every probe, learned route
+and transport cooldown. A legacy peer can decline a return probe before
+scope disclosure. Authorized inventory repair remains available.
+A peer with the requested evidence answers `MTFL1R`.
 A miss returns `MTFL1N`. With no local outlet, a capable office can
 instead send `MTFL2Q` to request a path prefix. A legacy caller closes
 on an unexpected answer. A legacy responder can still terminate a path.
@@ -572,7 +588,7 @@ do not receive a device directory or LAN endpoints.
 Only after the probe succeeds, send the earliest eight-byte big-endian
 origin in seconds and one signed opaque envelope. Verify the scope and
 use ordinary storage admission at each hop. Preserve the earliest known
-origin when forwarding. Recheck the terminal outlet. Return `MTFL1A`
+origin when forwarding. Recheck the requested terminal evidence before accepting the envelope. Return `MTFL1A`
 and the exact ID only after downstream acceptance. A missed reply can
 leave an authorized duplicate. History arrivals wake eligible local
 exporters without starting another live search. Authorized inventory
@@ -993,7 +1009,9 @@ An authorized deposit keeps the sender's original custody record. The office
 can place the same ciphertext in the destination partition under its own
 current permission, revocation, quota and expiry checks. Copies cannot
 delegate account access or recursively forward. Repeated deposits reuse the
-event ID and the earlier deadline. A source receipt alone cannot establish
+event ID and the earlier deadline. Wake local readers and start the committed transit
+notification immediately, even if the destination partition is slow or
+returns a retryable error. A source receipt alone cannot establish
 that the second copy exists. Only a recipient confirmation proves delivery.
 
 ### Connect a signed-in desktop to a public mailbox

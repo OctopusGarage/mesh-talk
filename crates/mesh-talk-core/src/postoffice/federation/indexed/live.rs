@@ -2,9 +2,52 @@
 //! History reconciliation remains independent of the live transfer.
 pub(super) mod path;
 use super::*;
-use crate::postoffice::{live::Arrival, opaque::RelayMailbox};
+use crate::postoffice::{
+    live::{Arrival, ArrivalSource},
+    opaque::RelayMailbox,
+};
 
-pub(super) const REQUEST: &[u8] = b"MTFL1Q";
+// A participant and a public exporter can be on opposite sides of
+// the same bidirectional mailbox. Negotiate the destination before
+// disclosing the scope. Older offices continue to use MTFL1Q and repair.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Destination {
+    Exporter,
+    Participant,
+}
+
+impl Destination {
+    pub(super) fn decode(request: &[u8]) -> Option<Self> {
+        match request {
+            b"MTFL1Q" => Some(Self::Exporter),
+            b"MTFL1D" => Some(Self::Participant),
+            _ => None,
+        }
+    }
+
+    fn request(self) -> &'static [u8] {
+        match self {
+            Self::Exporter => b"MTFL1Q",
+            Self::Participant => b"MTFL1D",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Query {
+    mailbox: ConversationId,
+    destination: Destination,
+}
+
+impl Query {
+    fn available(self, office: &IndexedPostOffice) -> bool {
+        match self.destination {
+            Destination::Exporter => office.has_live_outlet(&self.mailbox),
+            Destination::Participant => office.has_live_participant(&self.mailbox),
+        }
+    }
+}
+
 const SCOPE: &[u8] = b"MTFL1S";
 const READY: &[u8] = b"MTFL1R";
 const MISS: &[u8] = b"MTFL1N";
@@ -24,15 +67,23 @@ impl IndexedRelayEndpoint {
         expected: &PublicIdentity,
         arrival: Arrival,
     ) -> Result<bool, IndexedRelayError> {
-        if !arrival.local || !eligible(&arrival.mailbox) {
+        if !eligible(&arrival.mailbox) {
             return Ok(false);
         }
+        let query = Query {
+            mailbox: arrival.mailbox,
+            destination: match arrival.source {
+                ArrivalSource::Participant => Destination::Exporter,
+                ArrivalSource::Upstream => Destination::Participant,
+                ArrivalSource::Federation => return Ok(false),
+            },
+        };
         let Some(mut link) = self
             .probe(
                 identity,
                 addr,
                 expected,
-                &arrival.mailbox,
+                &query,
                 &[identity.public().ed25519_pub],
                 7,
             )
@@ -53,7 +104,7 @@ impl IndexedRelayEndpoint {
             }),
             Err(err) => Err(err),
         };
-        self.finish_link(arrival.mailbox, &link, matches!(accepted, Ok(true)));
+        self.finish_link(query, &link, matches!(accepted, Ok(true)));
         Ok(accepted?)
     }
 
@@ -61,6 +112,7 @@ impl IndexedRelayEndpoint {
         &self,
         channel: &mut SecureChannel<IO>,
         identity: Option<&DeviceIdentity>,
+        destination: Destination,
     ) -> Result<(), IndexedRelayError> {
         let Ok(_permit) = self.live_permits.try_acquire() else {
             channel.send(MISS).await?;
@@ -79,11 +131,15 @@ impl IndexedRelayEndpoint {
             channel.send(MISS).await?;
             return Ok(());
         }
-        let mut onward = if self.office.has_live_outlet(&scope) {
+        let query = Query {
+            mailbox: scope,
+            destination,
+        };
+        let mut onward = if query.available(&self.office) {
             channel.send(READY).await?;
             None
         } else if let Some(identity) = identity {
-            let Some(link) = self.onward(channel, identity, scope).await? else {
+            let Some(link) = self.onward(channel, identity, query).await? else {
                 return Ok(());
             };
             Some(link)
@@ -102,9 +158,7 @@ impl IndexedRelayEndpoint {
             .reject_trailing_bytes()
             .deserialize(wire)
             .map_err(|_| "invalid live envelope")?;
-        if event.conversation_id != scope
-            || (onward.is_none() && !self.office.has_live_outlet(&scope))
-        {
+        if event.conversation_id != scope || (onward.is_none() && !query.available(&self.office)) {
             return Err("live mailbox no longer eligible".into());
         }
         self.office.state.record(&event, unix_now(), Some(origin))?;
@@ -131,7 +185,7 @@ impl IndexedRelayEndpoint {
                 && link.channel.recv().await.is_ok_and(|ack| {
                     ack.strip_prefix(ACCEPTED) == Some(event.id.as_bytes().as_slice())
                 });
-            self.finish_link(scope, link, accepted);
+            self.finish_link(query, link, accepted);
             if !accepted {
                 channel.send(MISS).await?;
                 return Ok(());
@@ -172,7 +226,7 @@ mod tests {
         a.state.record(&next, now, None).unwrap();
         a.state.record(&next, now, None).unwrap();
         let arrival = incoming.try_recv().unwrap();
-        assert!(arrival.local && incoming.try_recv().is_err());
+        assert!(arrival.source == ArrivalSource::Participant && incoming.try_recv().is_err());
         let item = a.live_mail(&arrival).unwrap().unwrap();
         assert_eq!(item.id, *next.id.as_bytes());
         assert_eq!(item.expires_ms / 1000, now - 60 + MAX_RELAY_AGE.as_secs());
@@ -211,7 +265,7 @@ mod tests {
         assert!(!offer().await.unwrap());
         serve.await.unwrap();
         let handoff = handoffs.try_recv().unwrap();
-        assert!(!handoff.local && handoffs.try_recv().is_err());
+        assert!(handoff.source == ArrivalSource::Federation && handoffs.try_recv().is_err());
         assert!(
             !local
                 .offer_live_mail(addr, &client, &expected, handoff)

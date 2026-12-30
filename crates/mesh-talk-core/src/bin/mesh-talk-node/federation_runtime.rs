@@ -1307,13 +1307,22 @@ mod tests {
 
     #[tokio::test]
     async fn live_mail_overtakes_a_frozen_inventory_on_the_same_peer() {
+        check_live_mail_during_frozen_inventory(false).await;
+    }
+
+    #[tokio::test]
+    async fn upstream_return_reaches_participant_during_frozen_inventory() {
+        check_live_mail_during_frozen_inventory(true).await;
+    }
+
+    async fn check_live_mail_during_frozen_inventory(imported: bool) {
         use mesh_talk_core::eventlog::{ConversationId, Event, EventKind};
         use mesh_talk_core::postoffice::opaque::RelayMailbox;
         use mesh_talk_core::transport::SecureChannel;
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mut origin = local_store(&a);
-        let target = local_store(&b);
+        let mut target = local_store(&b);
         let (_stop, rx) = tokio::sync::watch::channel(false);
         let maintain = target.clone();
         let maintenance = tokio::spawn(async move { maintain.run_maintenance(rx).await });
@@ -1399,16 +1408,58 @@ mod tests {
             ))
             .unwrap();
         let id = message.id;
-        let outlet = target.live_outlet();
+        // Both directions have the same opaque scope. An upstream export
+        // here cannot satisfy the return to a participant on another LAN.
+        let outlet = if imported {
+            origin.live_outlet()
+        } else {
+            target.live_outlet()
+        };
         outlet.replace(std::iter::once(*message.conversation_id.as_bytes()));
-        let mut incoming = target.subscribe_arrivals();
         freeze.send(()).unwrap();
-        origin.ingest(message).unwrap();
+        if imported {
+            let original = mailbox
+                .wrap(&Event::new(
+                    &sender,
+                    ConversationId::new([7; 32]),
+                    2,
+                    vec![],
+                    2,
+                    0,
+                    EventKind::Message,
+                    vec![43],
+                ))
+                .unwrap();
+            target.ingest(original).unwrap();
+        }
+        let mut incoming = target.subscribe_arrivals();
+        if imported {
+            let upstream = origin
+                .office_ingress([1; 32], [2; 32], *message.conversation_id.as_bytes())
+                .unwrap();
+            upstream.enable_export().unwrap();
+            let expiry = (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 86400)
+                * 1000;
+            origin
+                .import_office_mail(&upstream, &message, 0, 1, expiry)
+                .unwrap();
+            assert_eq!(upstream.cursor().unwrap(), 1);
+            assert!(upstream.export_excluded(id.as_bytes()).unwrap());
+        } else {
+            origin.ingest(message).unwrap();
+        }
         let hint = tokio::time::timeout(Duration::from_secs(2), incoming.recv())
             .await
             .expect("live handoff blocked by inventory")
             .unwrap();
-        assert!(!hint.local);
+        assert_eq!(
+            hint.source,
+            mesh_talk_core::postoffice::live::ArrivalSource::Federation
+        );
         assert_eq!(hint.id, id);
         assert_eq!(target.live_mail(&hint).unwrap().unwrap().id, *id.as_bytes());
         worker.await.unwrap();

@@ -693,7 +693,7 @@ impl IndexedRelayEndpoint {
             if !is_inventory_request(&first)
                 && first != REQUEST_V5
                 && first != REQUEST_V6
-                && first != live::REQUEST
+                && live::Destination::decode(&first).is_none()
                 && !relay_call::is_forward(&first)
             {
                 return Err("expected authorized federation inventory request".into());
@@ -753,7 +753,7 @@ impl IndexedRelayEndpoint {
         if is_inventory_request(&first)
             || first == REQUEST_V5
             || first == REQUEST_V6
-            || first == live::REQUEST
+            || live::Destination::decode(&first).is_some()
         {
             if !network_authorized
                 && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()))
@@ -763,10 +763,10 @@ impl IndexedRelayEndpoint {
                 }
                 return Err("federation peer is not authorized".into());
             }
-            if first == live::REQUEST {
+            if let Some(destination) = live::Destination::decode(&first) {
                 return tokio::time::timeout_at(
                     deadline.min(tokio::time::Instant::now() + Duration::from_secs(3)),
-                    self.serve_live_mail(&mut channel, origin_signer),
+                    self.serve_live_mail(&mut channel, origin_signer, destination),
                 )
                 .await
                 .map_err(|_| "live federation deadline exceeded")?;

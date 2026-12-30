@@ -1908,8 +1908,14 @@ retry. This measures scheduling fairness independently of network latency.
 [Directed handoff](network/post-office-federation.md#directed-live-handoff)
 uses one volatile ring of 64 committed IDs, at most eight pending IDs per
 admitted route, 256 learned next hops with a two-minute lifetime and no
-periodic discovery work. Keep at most 64 pending or active local hints
-across two outbound slots. Limit each mailbox and neighbour to one slot.
+periodic discovery work. Share 64 pending or active hints across two
+outbound slots for both directions. Keep at most 256 recent participant
+locators for two minutes. Each of the 64 existing watch sessions can
+replace at most 64 volatile locators. Retire them with the connection.
+No idle scan, extra task, durable route write or timer is needed. Exercise
+`upstream_return_reaches_participant_during_frozen_inventory`,
+`watch_scopes_retire_on_replacement_and_disconnect` and
+`recent_participant_hints_are_bounded_and_expire_even_when_idle`. Limit each mailbox and neighbour to one slot.
 Try at most two neighbours sequentially for 1.2 seconds each. Keep two
 inbound handlers with a three-second handshake budget. Each inbound path probe considers at most
 two of 256 authenticated neighbours seen within 120 seconds. Cap a path

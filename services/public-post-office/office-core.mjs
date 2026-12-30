@@ -1551,17 +1551,7 @@ export function accountClass(Base, checks) {
           }
         }
       }
-      // Only addressed, certified deposits can cross partitions. A retry
-      // reuses both event IDs and the earliest expiry. Do not echo the copy.
-      if (!delivery && wire && b.to && answer[0] < 300) {
-        const target = await directTarget(this.config, b.account, b.to);
-        if (target && allowed() && accountAccess() && !explicit()) {
-          const [status] = await this.config.MAIL.getByName(target).handle(
-            action, b, false, null, null, { account: target, expires: answer[1].expires });
-          if (status >= 500) return [503, {}];
-        }
-      }
-      if (wakeTransit) await this.#flushTransit(singleWake);
+      if (wakeTransit && !wire) await this.#flushTransit(singleWake);
       if (policyRequest && answer[0] === 200 && answer[1].network === network.id) {
         try {
           answer[1].connected = await this.config.MAIL.getByName(network.id).transitConnected(network.id);
@@ -1677,8 +1667,29 @@ export function accountClass(Base, checks) {
             // Do not fail a committed deposit on a disconnected reader.
           }
         }
-        const due = sql.exec("SELECT MIN(due) AS due FROM alerts").one().due;
-        await arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity));
+      }
+      // A local commit must wake its readers even when a direct copy stalls
+      // or returns 503. A duplicate reuses custody and won't notify them again.
+      // Claim the matching transit ticket before yielding to another request.
+      if (wire && answer[0] < 300) {
+        const copy = async () => {
+          if (delivery || !b.to) return;
+          const target = await directTarget(this.config, b.account, b.to);
+          if (target && allowed() && accountAccess() && !explicit()) {
+            const [status] = await this.config.MAIL.getByName(target).handle(
+              action, b, false, null, null, { account: target, expires: answer[1].expires });
+            return status;
+          }
+        };
+        const due = answer[0] === 201
+          ? sql.exec("SELECT MIN(due) AS due FROM alerts").one().due
+          : null;
+        const [status] = await Promise.all([
+          copy(),
+          wakeTransit && this.#flushTransit(singleWake),
+          answer[0] === 201 && arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity)),
+        ]);
+        if (status >= 500) return [503, {}];
       }
       return answer;
     }

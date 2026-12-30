@@ -1,7 +1,7 @@
 //! Internal indexed relay policy and bounded reclamation. Network serving and
 //! scheduler/runtime adoption remain separate owner work.
 use super::*;
-use crate::postoffice::diagnostics::RelayCounters;
+use crate::postoffice::{diagnostics::RelayCounters, live::ArrivalSource};
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId,
@@ -378,36 +378,43 @@ impl IndexedRelayState {
             self.record_on(c, cutoff, event, now, origin)
         });
         self.observe_ingest(&result);
-        if matches!(result, Ok(AppendOutcome::Appended))
-            && self.notify_committed_mail(event, origin.is_none())
-            && origin.is_none()
-        {
-            let id = event.conversation_id;
-            let mut order = self
-                .federation_order
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let generation = order.recent.map_or(1, |(last, _)| last.wrapping_add(1));
-            order.recent = Some((generation, id));
+        if matches!(result, Ok(AppendOutcome::Appended)) {
+            let source = if origin.is_none() {
+                ArrivalSource::Participant
+            } else {
+                ArrivalSource::Federation
+            };
+            self.notify_committed_mail(event, source);
         }
         result
     }
-    // A history import can beat the directed offer to the same durable ID.
-    // Wake an existing outlet but never re-originate a neighbour's message.
-    fn notify_committed_mail(&self, event: &Event, local: bool) -> bool {
+    // An import can race a directed offer or inventory repair. Only the
+    // first durable append publishes the hint. Replicas never start a search.
+    fn notify_committed_mail(&self, event: &Event, source: ArrivalSource) {
         use crate::postoffice::opaque::RelayMailbox;
         let mailbox = event.conversation_id;
         if !RelayMailbox::is_federated_id(&mailbox)
             || RelayMailbox::short_expiry(&mailbox).is_some()
         {
-            return false;
+            return;
+        }
+        if source == ArrivalSource::Participant {
+            self.live
+                .note_participant(mailbox, std::time::Instant::now());
+        }
+        if source != ArrivalSource::Federation {
+            let mut order = self
+                .federation_order
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let generation = order.recent.map_or(1, |(last, _)| last.wrapping_add(1));
+            order.recent = Some((generation, mailbox));
         }
         let _ = self.live.arrivals.send(crate::postoffice::live::Arrival {
             mailbox,
             id: event.id,
-            local,
+            source,
         });
-        true
     }
 
     pub(crate) fn record_upstream(
@@ -441,6 +448,9 @@ impl IndexedRelayState {
             Ok(outcome)
         });
         self.observe_ingest(&result);
+        if matches!(result, Ok(AppendOutcome::Appended)) {
+            self.notify_committed_mail(event, ArrivalSource::Upstream);
+        }
         result.map(|_| ())
     }
 

@@ -807,7 +807,9 @@ impl AccountUpstream {
 }
 
 fn queue_arrival(routes: &mut BTreeMap<Mailbox, Route>, arrival: Arrival) {
-    if let Some(route) = routes.get_mut(arrival.mailbox.as_bytes())
+    // An upstream import already excluded this ID from every local export.
+    if arrival.source != mesh_talk_core::postoffice::live::ArrivalSource::Upstream
+        && let Some(route) = routes.get_mut(arrival.mailbox.as_bytes())
         && route.armed
     {
         if route.live.len() == 8 {

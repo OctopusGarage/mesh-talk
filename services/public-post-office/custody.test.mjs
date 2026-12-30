@@ -5026,9 +5026,9 @@ test("federated custody survives restart and fences prior policy and membership"
     sender.certificate
       ? { account: sender.account ?? account, device: sender.device, certificate: sender.certificate, mailbox: box }
       : { account: scope, device: sender.device, mailbox: box };
-  const request = async (sender, action, value, expected = 200, age = {}) => {
+  const request = async (sender, action, value, expected = 200, age = {}, dispatch = post) => {
     const b = context(sender, action === "presence-bridge" ? control : mailbox);
-    const { nonce } = await post("challenge", b);
+    const { nonce } = await dispatch("challenge", b);
     let payload =
       action === "read"
         ? (age.lifetime ? "page-v2:" : "page-v1:") + (age.after ?? 0)
@@ -5051,7 +5051,7 @@ test("federated custody survives restart and fences prior policy and membership"
         ),
       ),
     );
-    return post(
+    return dispatch(
       action,
       {
         ...b,
@@ -5102,6 +5102,59 @@ test("federated custody survives restart and fences prior policy and membership"
     const address = async (id, device) =>
       hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
     const to = await address(recipient.account, recipient.device);
+    await t.test("a stalled direct copy cannot suppress committed mailbox wakes", async () => {
+      const storage = openOfficeStorage(":memory:");
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const hints = [];
+      const channel = { readyState: 1 };
+      const writer = new Account({
+        storage,
+        getWebSockets: tag => tag === "inventory" || tag === "mail/" + mailbox ? [channel] : [],
+        getTags: () => ["directional", "device/" + relay.device],
+        sendSocket: (_, frame) => hints.push(frame),
+      }, {
+        ...bindings,
+        TRANSIT_NETWORK: [scope, relay.device].join(","),
+        MAIL: { getByName: key => {
+          if (key === scope) return { transitChanged: (_, id) => hints.push("transit/" + id) };
+          assert.equal(key, recipient.account);
+          return { handle: () => { entered.resolve(); return release.promise; } };
+        } },
+      });
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, result] = await writer.handle(action, body);
+        assert.equal(status, expected, action);
+        return result;
+      };
+      try {
+        await dispatch("grant", { account, role: "account" });
+        await request(phone, "directory", { transit: 1, enabled: true, revision: 0,
+          network: scope }, 200, {}, dispatch);
+        hints.length = 0;
+        const event = await envelope();
+        const submit = () => request(phone, "deposit", event, 503, { to }, dispatch);
+        const first = submit();
+        let beforeRelease;
+        try {
+          await Promise.race([entered.promise, first]);
+          beforeRelease = [...hints];
+        } finally {
+          release.resolve([503, {}]);
+          await first;
+        }
+        assert.deepEqual(beforeRelease.sort(), ["changed", "changed/" + mailbox, "transit/" + mailbox]);
+        await submit();
+        assert.equal(hints.length, 3);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n, 1);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM transit_wake").one().n, 0);
+      } finally {
+        storage.close();
+      }
+    });
     const { mailRequest, mailProof } = await import("../../packages/web-protocol/office-request.js");
     const fetch = t.mock.method(globalThis, "fetch", (url, init) => {
       assert.equal(url.origin, "https://office.test");

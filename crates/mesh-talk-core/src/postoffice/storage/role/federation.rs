@@ -26,7 +26,7 @@ impl IndexedRelayState {
         // Count only after final session authority and commit/rollback finish.
         self.observe_ingest(&result);
         if matches!(result, Ok(AppendOutcome::Appended)) {
-            self.notify_committed_mail(event, false);
+            self.notify_committed_mail(event, ArrivalSource::Federation);
         }
         result
     }

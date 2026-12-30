@@ -144,10 +144,12 @@ promptly, and failures retain bounded retry and recovery.
 The [live mailbox handoff](../network/post-office-federation.md#directed-live-handoff)
 uses the relay storage owner's post-commit notifications. A bounded
 broadcast carries exact IDs alongside the existing change watch. The
-federation loop consumes local appends only. Account writers consume
+federation loop directs participant appends towards exporters and committed
+upstream imports towards local participants. Account writers consume
 committed local, live and reconciled arrivals for their own activated
-scopes. An inbound probe may continue along a bounded authenticated
-path within its handler. Storing the event never starts another probe.
+scopes. Imports carry durable echo exclusions and skip urgent export.
+An inbound probe may continue along a bounded authenticated path within
+its handler. A federation replica never starts another search.
 Dropping the owner retires hints and outlet registrations. Lag falls
 back to the existing change watch and inventory repair.
 
