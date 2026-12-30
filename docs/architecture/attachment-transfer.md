@@ -255,8 +255,13 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   after outstanding work finishes. Saved history cannot reopen it by path.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
-- On Linux and for WebM on macOS, the player requests binary ranges using
-  `read_video_range` when MediaSource is available. This command
+- When MediaSource is available, Linux video and macOS WebM use binary
+  ranges. On macOS, probe MP4 files larger than 4 KiB once through the
+  same reader. Walk top-level box headers in the first 4 KiB. Keep
+  direct playback when `moov` comes first. Use MediaSource when `mdat`
+  comes first, when padding obscures the index or when the probe fails.
+  The probe selects a decoder path and grants no access. The
+  `read_video_range` command
   forwards the token and the invoking WebView label to the same range
   handler used by the URI scheme. Honor short responses, including the
   first signed chunk boundary. The lazy MediaSource adapter

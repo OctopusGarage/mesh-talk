@@ -3967,7 +3967,10 @@ MediaSource, separate metadata from first-frame readiness. Check the
 absence of an initial seek with `ProgressiveMedia.test.ts` and repeat with
 a delayed encrypted transfer between two native clients. Require advancing
 frames and a successful distant seek while verified receipt is incomplete,
-then compare the exported bytes with the original.
+then compare the exported bytes with the original. Exercise identical MP4
+tracks with the index at each end. A local front index can conceal repeated
+small remote metadata reads. Include failure of the first header read and
+reader closure while it is outstanding.
 
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The

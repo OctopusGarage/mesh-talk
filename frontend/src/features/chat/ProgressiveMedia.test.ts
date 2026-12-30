@@ -6,6 +6,7 @@ import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 const mocks = vi.hoisted(() => ({
   openVideoReader: vi.fn(),
+  readVideoRange: vi.fn(),
   activateVideoReader: vi.fn(async () => {}),
   closeVideoReader: vi.fn(async () => {}),
   earlyThumbnail: vi.fn(),
@@ -45,6 +46,7 @@ async function mount(
   video: boolean,
   onPlaying?: (playing: boolean) => void,
   videoMime?: string,
+  videoSize = 1000,
 ) {
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -52,7 +54,7 @@ async function mount(
     root.render(
       createElement(
         ProgressiveMedia,
-        { fileConv: "file", video, videoSize: 1000, videoMime, onPlaying },
+        { fileConv: "file", video, videoSize, videoMime, onPlaying },
         "download",
       ),
     ),
@@ -695,3 +697,92 @@ it.each([
     expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
   },
 );
+
+function macMp4() {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", { userAgent: "Macintosh" });
+  vi.stubGlobal("MediaSource", class {});
+  mocks.openVideoReader.mockResolvedValueOnce("token");
+}
+
+function boxHeader(type: string, size: number, extended = false) {
+  const bytes = new Uint8Array(extended ? 16 : 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, extended ? 1 : size);
+  bytes.set(new TextEncoder().encode(type), 4);
+  if (extended) view.setBigUint64(8, BigInt(size));
+  return bytes;
+}
+
+it.each([
+  ["tail index", boxHeader("mdat", 19_316_895), true],
+  ["extended media size", boxHeader("mdat", 19_316_895, true), true],
+  ["front index", boxHeader("moov", 74_271), false],
+  ["truncated header", boxHeader("mdat", 40, true).slice(0, 12), false],
+  ["media extends to EOF", boxHeader("mdat", 0), false],
+  ["invalid box", boxHeader("free", 4), false],
+  ["padding beyond probe", boxHeader("free", 8192), true],
+  ["invalid media size", boxHeader("mdat", 90_000_000), false],
+] as const)(
+  "selects macOS MP4 playback for %s",
+  async (_, header, segmented) => {
+    macMp4();
+    // Top-level boxes only. The padding contains a misleading box name.
+    const prefix = Uint8Array.from([
+      ...boxHeader("ftyp", 16),
+      ...new TextEncoder().encode("isom0000"),
+      ...boxHeader("free", 16),
+      ...boxHeader("moov", 8),
+      ...header,
+    ]);
+    mocks.readVideoRange.mockResolvedValueOnce(prefix.buffer);
+    const { host, close } = await mount(
+      true,
+      undefined,
+      "video/mp4",
+      19_391_206,
+    );
+    try {
+      expect(host.querySelector("video")?.src).toBe(
+        segmented ? "blob:segmented-reader" : "meshvideo://localhost/token",
+      );
+      expect(mocks.readVideoRange).toHaveBeenCalledExactlyOnceWith(
+        "token",
+        0,
+        4096,
+      );
+      expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  },
+);
+
+it("avoids direct macOS metadata probes when the initial MP4 read fails", async () => {
+  macMp4();
+  mocks.readVideoRange.mockRejectedValueOnce(Error("busy"));
+  const { host, close } = await mount(true, undefined, "video/mp4", 19_391_206);
+  try {
+    expect(host.querySelector("video")?.src).toBe("blob:segmented-reader");
+    expect(mocks.readVideoRange).toHaveBeenCalledTimes(1);
+  } finally {
+    await close();
+  }
+});
+
+it("retires a macOS reader while the MP4 header is in flight", async () => {
+  macMp4();
+  let finish!: (data: number[]) => void;
+  mocks.readVideoRange.mockImplementationOnce(
+    () =>
+      new Promise<number[]>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { host, close } = await mount(true, undefined, "video/mp4", 19_391_206);
+  expect(host.querySelector("video")).toBeNull();
+  await close();
+  await act(async () => finish([...boxHeader("mdat", 19_316_895)]));
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
+  expect(mocks.activateVideoReader).not.toHaveBeenCalled();
+});

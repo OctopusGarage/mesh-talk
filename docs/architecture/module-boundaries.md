@@ -243,11 +243,13 @@ another seek and reader release cancel pending recovery. Keep the
 [reload limit](../performance-requirements.md#outgoing-file-preparation)
 on the reader across seeks.
 
-`ProgressiveMedia` owns the reader lifetime. For Linux video and macOS WebM,
+`ProgressiveMedia` owns the reader lifetime and the bounded macOS MP4
+[index check](attachment-transfer.md#preview-an-incomplete-attachment).
+For Linux video and macOS WebM or MP4 with a trailing index,
 `mediaSourceVideo.ts` owns MediaSource updates and
 `mediaSourceVideoSegments.ts` adapts encoded packets. A MediaSource reader
 uses its own seek recovery. Never reload its object URL through the direct
-macOS recovery path. For a stalled macOS WebM seek, keep the unread
+macOS recovery path. For a stalled macOS MediaSource seek, keep the unread
 range pending once for the file card's next progress or completion signal.
 An unbuffered seek replaces pending packet work. Discard both the data and
 range failures of a superseded read before advancing to the latest target.

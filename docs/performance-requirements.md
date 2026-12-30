@@ -723,7 +723,7 @@ download progress. On each rejection within that allowance, sample only the
 current file through the bounded status read. A card can coalesce multiple
 progress updates. Each other attempt requires a new high-water mark in the
 received chunk count. Back off for 0.5, 1, 2 and then at most 4 seconds on
-the shared refresh scheduler. For a macOS WebM seek that exhausts the two
+the shared refresh scheduler. For a macOS MediaSource seek that exhausts the two
 stalled retries, allow one wait of up to 20 seconds on that scheduler.
 Only an increased chunk count or file completion can resume the range within
 the same twelve-read allowance. Cancel pending waits on pause, replacement,
@@ -739,7 +739,13 @@ playback after export with the sender suspended, same-size in-place edits,
 and release with the last reader. A stale saved path must never authorize a
 new read.
 
-Load the adapter on demand for visible Linux video or macOS WebM.
+Load the adapter on demand for visible Linux video and for macOS WebM
+or MP4 with a late or uncertain index. Allow one MP4 layout probe of at
+most 4 KiB per macOS reader within the existing speculative budget. Never
+scan the payload to select a decoder. Compare the same tracks with the
+index at each end under sender throttling. Record the received chunk count
+at the first moving frames and after a distant seek. Verify playback
+before export and compare the saved digest. No idle work is needed.
 For macOS WebM, check the full timeline and actual moving frames before
 completion, a distant seek and playback through the end. Each input has
 a 1 MiB source cache and rejects individual parser reads above 4 MiB.

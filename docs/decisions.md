@@ -2955,7 +2955,10 @@ and provider. Each reader checks its own authority and decrypts independently.
 Linux WebKitGTK feeds MediaSource from the existing window-bound reader over
 binary IPC because the native decoder cannot open the custom URI. Share
 that adapter with macOS WebM because WKWebView can report only the opening
-range as the clip duration. Repackage encoded packets in memory without
+range as the clip duration. Also use it for macOS MP4 with a trailing
+index. WKWebView can issue hundreds of small reads against the same
+remote chunks while loading the index. Keep direct playback for a
+recognized front index. Repackage encoded packets in memory without
 an HTTP listener or a temporary media file.
 For direct macOS playback, recover a silent stall through the same authorized
 resource. WKWebView can keep advancing the clock after a failed range and
