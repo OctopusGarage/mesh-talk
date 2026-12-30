@@ -200,6 +200,10 @@ For budgeted account fanout, compare the corresponding `account_`
 counters, `account_misses_after_ack` and `shared_recovery_probes` with
 page advancement, resets and office restarts. A shared observation can
 span two sampling windows. Do not assume that a miss identifies a retry.
+For budgeted cursor resets compare `budget_reset_plan`, `budget_reset_stale`,
+`budget_reset_shared` and `budget_reset_reopen` with the total. A nonzero
+`budget_cursor_refreshed` belongs to kept progress. Older builds omit these
+details. Match selection row changes to each owner before attributing a burst.
 
 For inbound work, compare the [frame and callback counters](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 by tag over the same complete windows. Report dispatches separately from

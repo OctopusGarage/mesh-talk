@@ -916,6 +916,7 @@
             "node_restart_recovers_prepared_effect_before_terminal_and_later_allocation",
             "account_budget_resumes_without_repeating_the_same_priority_probe",
             "interleaved_control_replays_share_preparation_but_keep_independent_receipts",
+            "control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes",
             "control_history_budget_limits_account_recovery_even_with_a_confirmation_target",
             "control_history_budget_paces_held_rows_but_keeps_upload_capacity",
             "control_history_budget_paces_only_long_dense_continuations",

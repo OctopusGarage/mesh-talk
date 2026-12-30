@@ -4997,6 +4997,126 @@ async fn interleaved_control_replays_share_preparation_but_keep_independent_rece
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes() {
+    use crate::{discovery::Announce, node::channels::ControlReplayTargets};
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let count = 3 * page + 7;
+    let (directory, node, remote, conversation, _) = cold_history(count as u64);
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.signed_announce("Local", 47474),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    let record = |device: &DeviceIdentity, name, port| {
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .proofs
+            .record(&Announce::new_with_account(device, &account, name, port))
+            .unwrap();
+    };
+    record(&other, "Other", 9);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    let (_, _, pairs) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(pairs.len(), count);
+    let relay = DeviceIdentity::generate();
+    let mut rows = Vec::new();
+    let stamp = || {
+        node.sync_store(&peer)
+            .lock()
+            .unwrap()
+            .history_sync_stamp(&conversation)
+            .unwrap()
+            .unwrap()
+    };
+    for turn in 0..5 {
+        if (1..=3).contains(&turn) {
+            // Change a route on either side of parking. A new device on the
+            // third interruption must still force a new authorization pass.
+            let before = stamp();
+            if turn == 2 {
+                record(&other, "Renamed", 10);
+            }
+            node.displace_history_uploads_for_test();
+            match turn {
+                1 => record(&other, "Renamed", 9),
+                3 => record(&DeviceIdentity::generate(), "New", 9),
+                _ => {}
+            }
+            assert_ne!(before, stamp(), "the full certificate must stay exact");
+        }
+        let budget = ControlHistoryBudget::default();
+        budget
+            .admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT - page))
+            .unwrap();
+        let replay = ControlReplayTargets::account_turn(&budget, 0);
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let scope = mailbox.id();
+        incremental::HISTORY_METADATA_ROWS.set(0);
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await;
+        rows.push(incremental::HISTORY_METADATA_ROWS.get());
+        drop(channel);
+        let (_, probes) = task.await.unwrap();
+        let expected: Vec<_> = pairs
+            .iter()
+            .skip(turn * page)
+            .take(page)
+            .map(|&(_, id)| (scope, id, true))
+            .collect();
+        assert_eq!(probes, expected, "turn {turn}, metadata {rows:?}");
+        if turn < 3 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+        } else {
+            result.unwrap();
+        }
+        tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+    }
+    eprintln!("parked history metadata rows {rows:?}");
+    assert!(rows[1] <= 2 * page && rows[2] <= page + 7, "{rows:?}");
+    assert!(rows[3] >= count, "new device must requalify history");
+    assert_eq!(rows[4], 0, "completed retry");
+}
+
+#[tokio::test(start_paused = true)]
 async fn account_budget_resumes_without_repeating_the_same_priority_probe() {
     use crate::node::channels::ControlReplayTargets;
     let page = incremental::WRAPPER_PAGE_IDS;

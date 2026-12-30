@@ -4464,6 +4464,13 @@ and require exclusive ownership for mutation or retirement. Count both
 preparation work and actual requests, as in
 `interleaved_control_replays_share_preparation_but_keep_independent_receipts`.
 
+An in-flight selection can be parked between two calls that validate it.
+Test a routing-only change on both sides of eviction as well as a real
+authority change. Match the exact cut before reusing a cursor. A live
+finite prefix can survive an append even when it no longer covers the
+current source. Count metadata rows as well as probes in
+`control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`.
+
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard
 budgets and plan eviction before mutation when a class may refuse admission. The

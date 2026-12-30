@@ -11,6 +11,7 @@ use crate::node::{
     privacy_sync::{HistorySyncStamp, HistoryUpload},
     session::{self, mailbox},
 };
+use crate::storage::work_summary::BudgetCursor;
 use mesh_talk_protocol::mailbox::rpc::{MailboxCursor, MailboxDeltaPage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -740,6 +741,40 @@ impl UploadEntry {
             pending_dispatch: self.pending_dispatch.take(),
             file_dispatch_remote: self.file_dispatch_remote.clone(),
         })
+    }
+
+    /// A full stamp change can preserve the exact interrupted publication
+    /// after a fresh checkout. Never transfer its priority or a file cursor.
+    fn restore_publication_prefix(
+        &mut self,
+        stamp: Option<&HistorySyncStamp>,
+        intent: MailboxIntent,
+    ) -> BudgetCursor {
+        let (Some(mut prefix), Some(current), Some(view)) =
+            (self.displaced_prefix.take(), stamp, self.view.as_deref())
+        else {
+            return BudgetCursor::MissingPlan;
+        };
+        let outcome = if current == &prefix.stamp
+            && (self.history_publication || intent == MailboxIntent::FileDispatch)
+            && view.ready_selection_id() == Some(prefix.selection)
+        {
+            BudgetCursor::Kept
+        } else if self.history_publication
+            && current != &prefix.stamp
+            && view.reusable_history_selection(current) == Some(prefix.selection)
+        {
+            if let Some(pending) = &mut prefix.pending_dispatch {
+                pending.prioritized = None;
+            }
+            BudgetCursor::Refreshed
+        } else {
+            return BudgetCursor::MissingPlan;
+        };
+        self.rank = prefix.rank;
+        self.last = Some(prefix.last);
+        self.pending_dispatch = prefix.pending_dispatch;
+        outcome
     }
 
     fn has_history_cursor(&self) -> bool {
@@ -3978,6 +4013,7 @@ impl Node {
             }
             let mut e = state(p).lease.0.lock().expect("upload entry");
             let had_cursor = e.has_history_cursor() || e.displaced_prefix.is_some();
+            let mut cursor = BudgetCursor::Kept;
             if e.view.is_none() || e.stamp.is_none() || stamp.is_none() {
                 e.pending_dispatch = None;
             } else if e.stamp != stamp {
@@ -4002,24 +4038,14 @@ impl Node {
                 e.rank = -1;
                 e.last = None;
                 e.complete = false;
-                if let Some(prefix) = e.displaced_prefix.take()
-                    && (e.history_publication || p.intent == MailboxIntent::FileDispatch)
-                    && stamp.as_ref() == Some(&prefix.stamp)
-                    && e.view
-                        .as_deref()
-                        .and_then(HistoryUpload::ready_selection_id)
-                        == Some(prefix.selection)
-                {
-                    e.rank = prefix.rank;
-                    e.last = Some(prefix.last);
-                    e.pending_dispatch = prefix.pending_dispatch;
-                }
+                cursor = e.restore_publication_prefix(stamp.as_ref(), p.intent);
                 e.stamp = stamp;
             } else if !e.complete {
                 match store.validate_history_upload(e.view.as_ref().expect("upload view")) {
                     Ok(()) => {}
                     Err(LogError::StaleCursor) => {
                         self.observe_mailbox_work(reason::VIEW_STALE, None);
+                        cursor = BudgetCursor::Stale;
                         e.view = Some(Arc::new(store.open_history_upload(&conv)?));
                         e.rank = -1;
                         e.last = None;
@@ -4040,8 +4066,17 @@ impl Node {
                 // A sibling still using this finite cut must never observe an
                 // append to its selection. Reopen independently in that case.
                 let reused = match Arc::get_mut(e.view.as_mut().expect("upload view")) {
-                    Some(view) => store.resume_history_upload(view)?,
-                    None => false,
+                    Some(view) => {
+                        let resumed = store.resume_history_upload(view)?;
+                        if !resumed {
+                            cursor = BudgetCursor::Reopened;
+                        }
+                        resumed
+                    }
+                    None => {
+                        cursor = BudgetCursor::Shared;
+                        false
+                    }
                 };
                 self.observe_mailbox_work(
                     if reused {
@@ -4077,15 +4112,16 @@ impl Node {
             if pending.is_none() {
                 e.pending_dispatch = None;
             }
-            let kept_cursor = e.has_history_cursor();
+            if !had_cursor {
+                cursor = BudgetCursor::Empty;
+            }
             drop(e);
             drop(store);
             // Once per qualified budgeted selection, before the first page.
             // This describes the local cursor, never a relay custody claim.
             if !done && p.intent == MailboxIntent::HistoryPublication && p.control_history.is_some()
             {
-                use crate::storage::work_summary::{Activity, activity};
-                activity(Activity::budget_cursor(had_cursor, kept_cursor));
+                cursor.observe();
             }
             // A partial DM stream owns only its cursor. Its acknowledgements
             // may complete the receipt but cannot filter a new selection.

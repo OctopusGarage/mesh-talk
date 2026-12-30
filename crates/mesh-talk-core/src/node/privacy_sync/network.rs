@@ -785,8 +785,8 @@ impl GuardedSyncStore<'_> {
         let compaction_lease = (!purpose.is_history())
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
-        // Ordinary checkout selects by scope. Only an exact-key lookup
-        // needs to observe the current binding before taking the candidate.
+        // A history checkout brackets activation with two independent stamps.
+        // A displaced cursor also names the exact interrupted SQL selection.
         let stamp = if purpose == Purpose::Ordinary {
             None
         } else {
@@ -804,7 +804,9 @@ impl GuardedSyncStore<'_> {
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
-            if let Some(stamp) = &stamp {
+            if let Some(stamp) = &stamp
+                && !matches!(purpose, Purpose::HistoryResume(_))
+            {
                 cache.take(&scope, stamp)
             } else {
                 (cache.take_candidate(&scope), Vec::new())
@@ -839,6 +841,15 @@ impl GuardedSyncStore<'_> {
                 exact: None,
             };
             let stamp = match stamp {
+                Some(stamp) if purpose.is_history() => {
+                    // HistoryResume may have a newer directory revision. Leave
+                    // its original stamp untouched until the owner checks the
+                    // exact binding, live participant and published order.
+                    return Ok(Some(CheckedOutSelection {
+                        retained: value,
+                        exact: Some(stamp),
+                    }));
+                }
                 Some(stamp) => stamp,
                 None if value.view.continues_range() => return Ok(Some(unchecked(value))),
                 None => match self.history_sync_stamp(conversation)? {
@@ -1226,7 +1237,11 @@ impl GuardedSyncStore<'_> {
                 cached = self.take_node_prepared_selection(conversation, requested)?;
             }
         }
-        if let Some(CheckedOutSelection { retained, .. }) = cached {
+        if let Some(CheckedOutSelection {
+            retained,
+            exact: Some(before),
+        }) = cached
+        {
             let RetainedSelection {
                 purpose,
                 denied,
@@ -1238,11 +1253,13 @@ impl GuardedSyncStore<'_> {
                 && denied == self.denied
                 && inbound == self.inbound
                 && pull_only == self.pull_only
-                && self.history_sync_stamp(conversation)?.as_ref() == view.metadata_stamp.as_ref()
+                && view.metadata_stamp.is_some()
+                && self
+                    .history_stamp_at(conversation, Some(&view.repository.history_binding))?
+                    .as_ref()
+                    == Some(&before)
             {
-                // The upload check below validates this view and its logical
-                // order together. Constructing the local owner needs no read.
-                let upload = HistoryUpload {
+                let mut upload = HistoryUpload {
                     binding: view.repository.history_binding.clone(),
                     view,
                     peer: self.peer.clone(),
@@ -1253,10 +1270,18 @@ impl GuardedSyncStore<'_> {
                     export_initialized: Mutex::new(true),
                     export_ready: Mutex::new(true),
                 };
-                self.validate_history_upload(&upload)?;
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
-                return Ok(upload);
+                match self.validate_history_upload(&upload) {
+                    Ok(()) => {
+                        // Only a live view of this exact cut may use the new
+                        // full stamp. A completion still needs a fresh check.
+                        upload.view.metadata_stamp = Some(before);
+                        self.node
+                            .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
+                        return Ok(upload);
+                    }
+                    Err(LogError::StaleCursor) if matches!(purpose, Purpose::HistoryResume(_)) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         let mut view = NetworkSyncStore::open_view(self, conversation)?;
@@ -1324,8 +1349,16 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         }
         self.validate_history_upload(&upload)?;
-        let current = self.history_sync_stamp(&upload.view.conversation)?;
-        if current.is_none() || current.as_ref() != upload.view.metadata_stamp.as_ref() {
+        let Some(current) =
+            self.history_stamp_at(&upload.view.conversation, Some(&upload.binding))?
+        else {
+            return Ok(());
+        };
+        // A live interrupted selection can outlast an unrelated rename.
+        // Ordinary history plans still require the original full stamp.
+        if upload.view.metadata_stamp.is_none()
+            || (resume.is_none() && upload.view.metadata_stamp.as_ref() != Some(&current))
+        {
             return Ok(());
         }
         let purpose = resume.map_or(Purpose::History, Purpose::HistoryResume);
@@ -1566,6 +1599,15 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<Option<HistorySyncStamp>, LogError> {
+        self.history_stamp_at(conversation, None)
+    }
+
+    #[track_caller]
+    fn history_stamp_at(
+        &self,
+        conversation: &ConversationId,
+        expected: Option<&HistorySyncBinding>,
+    ) -> Result<Option<HistorySyncStamp>, LogError> {
         use sha2::{Digest, Sha256};
         #[cfg(test)]
         HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
@@ -1590,6 +1632,7 @@ impl GuardedSyncStore<'_> {
         after.source = 0;
         if observation != after
             || binding != current_binding
+            || expected.is_some_and(|old| old != &binding)
             || !self.policy_unchanged(conversation, &policy)
         {
             return Ok(None);

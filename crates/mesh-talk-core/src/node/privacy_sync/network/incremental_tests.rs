@@ -1818,12 +1818,20 @@ async fn ready_history_retention_revalidates_append_leave_and_physical_erase() {
     for mutation in ["append", "leave", "erase"] {
         let (_directory, node, peer, conversation) = history_retention_fixture().await;
         let owner = node.sync_store(&peer.public());
-        {
+        let parked = {
             let store = owner.lock().unwrap();
             let upload = store.open_history_upload(&conversation).unwrap();
+            let interrupted = store.open_history_upload(&conversation).unwrap();
             prepare_upload(&store, &upload);
+            prepare_upload(&store, &interrupted);
+            let id = interrupted.ready_selection_id().unwrap();
             store.retain_history_upload(upload).unwrap();
-        }
+            store
+                .retain_history_upload_for(interrupted, Some(id))
+                .unwrap();
+            assert_eq!(node.prepared_sync_views.lock().unwrap().len(), 2);
+            id
+        };
         let new_message = match mutation {
             "append" => Some(
                 node.enqueue_channel_message_reply_expiring_if(
@@ -1878,6 +1886,14 @@ async fn ready_history_retention_revalidates_append_leave_and_physical_erase() {
         };
         let store = owner.lock().unwrap();
         let fresh = store.open_history_upload(&conversation).unwrap();
+        let resumed = store
+            .open_history_upload_for(&conversation, Some(parked))
+            .unwrap();
+        assert!(
+            !resumed.preparation_progress().2,
+            "mutation={mutation}: an interrupted view cannot inherit a changed cut"
+        );
+        drop(resumed);
         assert!(
             !fresh.preparation_progress().2,
             "mutation={mutation}: stale plan must not be reused"

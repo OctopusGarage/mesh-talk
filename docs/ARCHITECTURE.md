@@ -3308,6 +3308,17 @@ probe. Older builds lack this breakdown. Each window adds two counters
 and no storage reads, identifiers, timers or additional log records.
 Page progress cannot establish unique messages or recipient delivery.
 
+On builds with reset details, `budget_reset_plan` means the previous
+cursor lacked a matching ready plan on checkout. `budget_reset_stale`
+records rejection of a live unfinished view. `budget_reset_shared` counts
+a completed cut that could not be extended exclusively and
+`budget_reset_reopen` counts the other completed cursors that had to start
+over. These four counters partition `budget_cursor_reset`.
+`budget_cursor_refreshed` is the subset of `budget_cursor_kept` that reused
+a parked selection after a full stamp change. Each outcome is counted
+with its parent in the same collector update. The five optional counters
+add 40 bytes per window, no identifiers and no additional log records.
+
 These history probes exclude mandatory post-upload acknowledgements,
 which share the same wire opcode.
 `fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`

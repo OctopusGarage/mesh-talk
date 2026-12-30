@@ -372,7 +372,11 @@ publication is paused, another control or account replay can read the
 same ready local selection under a fresh source and authority check.
 A completed idle owner can relinquish its selection directly. Only the
 sole owner may extend or park it. Leave dispatch evidence
-with the mailbox that earned it. Retain no
+with the mailbox that earned it. A displaced cursor can resume its
+original SQL selection across an unrelated route refresh after checking
+the current source binding, policy, directory authority and logical order.
+Keep full directory revisions in completion stamps. A new device, role
+change, source append or withdrawal still disqualifies the parked cut. Retain no
 new durable state. See the [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
 ## Repair cached file segments in one pass

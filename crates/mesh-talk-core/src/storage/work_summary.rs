@@ -948,6 +948,26 @@ impl fmt::Display for Summary {
                 w.work[Activity::BudgetReplayFinished as usize],
             ),
             (
+                "budget_reset_plan",
+                w.work[Activity::BudgetResetPlan as usize],
+            ),
+            (
+                "budget_reset_stale",
+                w.work[Activity::BudgetResetStale as usize],
+            ),
+            (
+                "budget_reset_shared",
+                w.work[Activity::BudgetResetShared as usize],
+            ),
+            (
+                "budget_reset_reopen",
+                w.work[Activity::BudgetResetReopen as usize],
+            ),
+            (
+                "budget_cursor_refreshed",
+                w.work[Activity::BudgetCursorRefreshed as usize],
+            ),
+            (
                 "range_source_ids",
                 w.work[Activity::RangeSourceIds as usize],
             ),
@@ -1413,6 +1433,27 @@ pub(crate) enum GroupContinuation {
     Unknown,
 }
 
+/// Describe just the local checkout. Remote custody and delivery have
+/// different owners. Keep each outcome and its subset in a single window.
+#[derive(Clone, Copy)]
+pub(crate) enum BudgetCursor {
+    Empty,
+    Kept,
+    Refreshed,
+    MissingPlan,
+    Stale,
+    Shared,
+    Reopened,
+}
+
+impl BudgetCursor {
+    pub(crate) fn observe(self) {
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| w.record_budget_cursor(self));
+        }
+    }
+}
+
 pub(crate) enum Activity {
     Drain,
     Failed,
@@ -1532,6 +1573,11 @@ pub(crate) enum Activity {
     BudgetAccountFinished,
     BudgetReplayAdvanced,
     BudgetReplayFinished,
+    BudgetResetPlan,
+    BudgetResetStale,
+    BudgetResetShared,
+    BudgetResetReopen,
+    BudgetCursorRefreshed,
     AccountMiss,
     ControlMiss,
     DeliveryMiss,
@@ -1730,6 +1776,21 @@ pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
 }
 
 impl Window {
+    fn record_budget_cursor(&mut self, cursor: BudgetCursor) {
+        use BudgetCursor::*;
+        let kept = matches!(cursor, Kept | Refreshed);
+        self.record_activity(Activity::budget_cursor(!matches!(cursor, Empty), kept), 1);
+        let detail = match cursor {
+            Empty | Kept => return,
+            Refreshed => Activity::BudgetCursorRefreshed,
+            MissingPlan => Activity::BudgetResetPlan,
+            Stale => Activity::BudgetResetStale,
+            Shared => Activity::BudgetResetShared,
+            Reopened => Activity::BudgetResetReopen,
+        };
+        self.record_activity(detail, 1);
+    }
+
     fn record_file_clear(&mut self, reason: Activity, kept: bool) {
         self.record_activity(Activity::FileHistoryCleared, 1);
         self.record_activity(reason, 1);
@@ -2348,6 +2409,34 @@ mod tests {
             format!(" budget_cursor_empty={n} budget_cursor_kept={n} budget_cursor_reset={n}");
         assert!(saturated.contains(&fields));
         assert!(fields.len() <= 128);
+    }
+
+    #[test]
+    fn budget_cursor_reason_is_counted_with_its_owner_and_clears_on_rotation() {
+        use BudgetCursor::*;
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        DbOwner::Account.run(|| {
+            for outcome in [Empty, Kept, Refreshed, MissingPlan, Stale] {
+                w.record_budget_cursor(outcome);
+            }
+        });
+        DbOwner::Control.run(|| {
+            w.record_budget_cursor(Shared);
+            w.record_budget_cursor(Reopened);
+        });
+        let first = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(first.contains("budget_cursor_empty=1 budget_cursor_kept=2 budget_cursor_reset=4"));
+        assert!(
+            first.contains("budget_account_empty=1 budget_account_kept=2 budget_account_reset=2")
+        );
+        for label in ["plan", "stale", "shared", "reopen"] {
+            assert!(first.contains(&format!(" budget_reset_{label}=1 ")));
+        }
+        assert!(first.contains(" budget_cursor_refreshed=1"));
+        w.record_budget_cursor(Kept);
+        let next = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!next.contains(" budget_reset_") && !next.contains(" budget_cursor_refreshed="));
     }
 
     #[test]

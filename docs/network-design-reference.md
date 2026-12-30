@@ -4144,6 +4144,17 @@ reader remains, open a separate selection. Only the last reader may
 park the export in the existing bounded history cache. No new
 persistent state or background work is required.
 
+Only a displaced cursor can reclaim the interrupted SQL selection by
+its runtime ID. Observe the full history stamp before and after activation.
+Require both observations to agree, the captured repository binding to
+match exactly, and the participant policy, authority and logical order to
+remain valid. An unrelated ordinary device rename or nonzero port update
+can then leave the in-memory page usable. A change of full stamp discards
+priority evidence. File dispatch still requires the original full stamp for
+its cursor. Check the remote binding and floors before reusing dispatch
+evidence. Completion still requires its own current full stamp. Never
+apply this exception to an ordinary parked plan or a different selection.
+
 Completed upload qualifications are kept in the existing bounded signed
 checkpoint store independently of those four heavyweight views. Rotating through
 more relay/mailbox scopes therefore does not restart unchanged history traversal

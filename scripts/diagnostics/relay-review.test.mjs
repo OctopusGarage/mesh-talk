@@ -375,11 +375,17 @@ test("client keeps custody misses separate from pager activity and probe admissi
 
 test("client separates account and replay progress from cursor admissions", () => {
   const { totals } = client([
-    "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 budget_cursor_empty=7 budget_cursor_kept=10 budget_cursor_reset=4 budget_account_empty=2 budget_account_kept=8 budget_account_reset=3 budget_account_advanced=9 budget_account_finished=1 budget_replay_advanced=11 budget_replay_finished=2 budget_replay_private=13 budget_account_private=12",
+    "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 budget_cursor_empty=7 budget_cursor_kept=10 budget_cursor_reset=4 budget_reset_plan=1 budget_reset_stale=1 budget_reset_shared=1 budget_reset_reopen=1 budget_cursor_refreshed=2 budget_reset_private=5 budget_account_empty=2 budget_account_kept=8 budget_account_reset=3 budget_account_advanced=9 budget_account_finished=1 budget_replay_advanced=11 budget_replay_finished=2 budget_replay_private=13 budget_account_private=12",
   ]);
   assert.equal(totals.budget_cursor_empty, 7);
   assert.equal(totals.budget_cursor_kept, 10);
   assert.equal(totals.budget_cursor_reset, 4);
+  assert.equal(totals.budget_reset_plan, 1);
+  assert.equal(totals.budget_reset_stale, 1);
+  assert.equal(totals.budget_reset_shared, 1);
+  assert.equal(totals.budget_reset_reopen, 1);
+  assert.equal(totals.budget_cursor_refreshed, 2);
+  assert.equal(totals.budget_reset_private, undefined);
   assert.equal(totals.budget_account_empty, 2);
   assert.equal(totals.budget_account_kept, 8);
   assert.equal(totals.budget_account_reset, 3);

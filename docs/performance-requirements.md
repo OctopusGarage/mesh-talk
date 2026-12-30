@@ -3999,6 +3999,18 @@ Both routes must discover a subsequent append without probing earlier
 wrappers. Shared readers occupy existing slots and add no timer,
 persistent hint or startup scan.
 
+In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
+interrupt a 55-row publication after each of three 16-row pages. Evict all
+four upload owners between attempts. Rename another device after parking
+and change its nonzero port before the next eviction. Allow at most 32 and
+23 metadata visits respectively, including page lookahead, without another
+selection pass. A new device requires fresh preparation. Expect 16, 16, 16,
+7 and zero remote probes. Exercise append, departure and physical erasure
+on both ordinary and interrupted plans in
+`ready_history_retention_revalidates_append_leave_and_physical_erase`.
+Keep the existing scope and byte limits. No new worker, startup scan,
+stored data or additional binding query is needed.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a
