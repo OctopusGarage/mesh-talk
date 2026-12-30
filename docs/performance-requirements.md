@@ -366,7 +366,12 @@ an absent result. Keep the separate checks on actual chunk export.
 For a prepared participant, read at most one offer row for scope presence
 under the same authority guard. A cached revision still requires the live
 probe. Selection takes two reads for the bitmap and four for a chunk body
-including its own final check. No answer survives the request. Exercise
+including its own final check. No answer survives the request. After live
+validation, an unchanged source needs zero further scope queries for
+either a populated or an empty window. Execute the chunk query once per
+window without a sort or recompile. Recheck selection retirement, changed
+outgoing flags and a new destructive epoch even for a missing chunk.
+Exercise
 `participant_network_chunk_export_checks_live_offers_and_fails_closed`,
 `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,
 `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
@@ -4108,6 +4113,15 @@ recompilations and sorts and fewer than 100 VM steps per lookup on
 average for each shape, including misses. Deleting the first alias
 must expose the next one. Check an indexed plan before and after
 collecting statistics. This budget covers the header search only.
+
+Exercise global, conversation and file header pages in
+`file_selector_is_scoped_metadata_and_deleted_ordinals_cascade`.
+Vary the page budget and seek past the final ordinal. Each page must run
+the current query with no recompile, sort, full scan or body read.
+The small alias fixture allows fewer than 150 VM steps per call on average.
+In `metadata_page_misses_seek_past_concentrated_history`, a missing scope
+among 2,048 headers must cost fewer than 100 VM steps before and after
+planner statistics are collected.
 
 Count zero-apply rounds by outcome before tuning recovery. Compare completed
 rounds separately from continuation, limit and rejection counts. Exercise

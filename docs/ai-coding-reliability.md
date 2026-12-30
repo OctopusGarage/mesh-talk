@@ -4087,6 +4087,13 @@ Test global and scoped lookups independently. A unique scoped plan can
 remain stable while the ordered alias search recompiles on every bind.
 Alternate keys and misses on the actual cached statements and delete the
 first alias in `received_lookup_alias_and_conflicts_remain_exact`.
+Also vary the bound limit and cursor independently. A cached range query
+may recompile on a budget change even before planner statistics exist.
+Exercise both a hit and an empty continuation as in
+`file_selector_is_scoped_metadata_and_deleted_ordinals_cascade`.
+After collecting statistics on a single dominant scope, bound the VM
+steps of a miss again. A rowid range walk can still report zero full scans
+as in `metadata_page_misses_seek_past_concentrated_history`.
 When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement

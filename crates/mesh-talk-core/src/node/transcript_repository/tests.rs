@@ -349,6 +349,47 @@ fn metadata_pages_select_keys_before_exact_ordinal_body_fetch() {
 }
 
 #[test]
+fn metadata_page_misses_seek_past_concentrated_history() -> rusqlite::Result<()> {
+    use rusqlite::StatementStatus::{RePrepare, Sort, VmStep};
+    let c = Connection::open_in_memory()?;
+    c.execute_batch(SCHEMA)?;
+    c.execute_batch(
+        "INSERT INTO transcript_sources(kind,locator,stub,raw_size,raw_hash,published)
+         VALUES(3,x'03',zeroblob(54),0,zeroblob(32),1);
+         WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2048)
+         INSERT INTO transcript_rows(kind,conversation,row_key,clock,sequence,sender_bytes,
+             body_bytes,plaintext_sha256,file_conversation,sender,route_present)
+         SELECT 3,zeroblob(32),CAST(printf('%032d',n) AS BLOB),zeroblob(8),zeroblob(8),
+             1,0,zeroblob(32),zeroblob(32),'a',0 FROM ids;",
+    )?;
+    for analyze in [false, true] {
+        if analyze {
+            c.execute_batch("ANALYZE")?;
+        }
+        for (sql, kind, scope) in [
+            (&*pages::ALL_HEADERS_SQL, RECEIVED, None),
+            (&*pages::FILE_HEADERS_SQL, FILES, Some([1_u8; 32])),
+            (&*pages::CONVERSATION_HEADERS_SQL, FILES, Some([2_u8; 32])),
+        ] {
+            let mut query = c.prepare(sql)?;
+            for (after, limit) in [(0, 2), (0, 129), (2047, 129)] {
+                assert!(!query.exists(params![
+                    kind,
+                    scope.as_ref().map(|id| id.as_slice()),
+                    after,
+                    limit
+                ])?);
+                // An ordinal range walk is not counted as a full table scan.
+                assert!(query.reset_status(VmStep) < 100, "{sql}, analyze={analyze}");
+                assert_eq!(query.reset_status(Sort), 0);
+                assert_eq!(query.reset_status(RePrepare), 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
@@ -379,6 +420,13 @@ fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
     files.record_file_alias_durable(&row).unwrap();
     messages.record_durable(&row).unwrap();
     files.record_durable(&received(2)).unwrap();
+    owner
+        .database()
+        .read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
     let page = files
         .file_headers(&conv(9), None, TranscriptPageLimit::new(1, 256).unwrap())
         .unwrap();
@@ -391,6 +439,41 @@ fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
         .unwrap();
     assert_eq!(tail.rows.len(), 1);
     assert_eq!(tail.rows[0].conversation, conv(2));
+    let limit = TranscriptPageLimit::new(1, 256).unwrap();
+    assert!(
+        files
+            .file_headers(&conv(8), None, limit)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    for scope in [None, Some(conv(1))] {
+        let row = files.header_scan_page(scope.as_ref(), None, limit).unwrap();
+        assert_eq!(row.rows[0].ordinal, ordinal);
+        let empty = files
+            .header_scan_page(scope.as_ref(), Some(i64::MAX), limit)
+            .unwrap();
+        assert!(empty.rows.is_empty());
+    }
+    owner
+        .database()
+        .read(|c| {
+            use rusqlite::StatementStatus::{FullscanStep, RePrepare, Run, Sort, VmStep};
+            for (sql, runs) in [
+                (&*pages::FILE_HEADERS_SQL, 3),
+                (&*pages::CONVERSATION_HEADERS_SQL, 2),
+                (&*pages::ALL_HEADERS_SQL, 2),
+            ] {
+                let q = c.prepare_cached(sql)?;
+                assert_eq!(q.get_status(Run), runs, "{sql}");
+                assert_eq!(q.get_status(RePrepare), 0, "{sql}");
+                assert_eq!(q.get_status(Sort), 0, "{sql}");
+                assert_eq!(q.get_status(FullscanStep), 0, "{sql}");
+                assert!(q.get_status(VmStep) < 150 * runs, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(files.body_reads(), 0);
     let manifests = files
         .authored_manifest_page("alice", None, TranscriptPageLimit::default())
@@ -1485,17 +1568,23 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
         owner.database().read(|c| Ok(c.total_changes())).unwrap(),
         before
     );
-    let runs = owner.database().read(|c| {
-        let mut runs = Vec::new();
-        for scoped in [false, true] {
-            let host = if scoped {" AND conversation=?2"} else {" AND ?2 IS NULL"};
-            let scan = format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1{host} AND ?5 IS NULL AND ordinal>?3 ORDER BY ordinal LIMIT ?4");
-            for sql in [scan.as_str(), header_lookup_sql(scoped)] {
-                runs.push(c.prepare_cached(sql)?.get_status(StatementStatus::Run));
+    let runs = owner
+        .database()
+        .read(|c| {
+            let mut runs = Vec::new();
+            for scoped in [false, true] {
+                let scan = if scoped {
+                    &*pages::CONVERSATION_HEADERS_SQL
+                } else {
+                    &*pages::ALL_HEADERS_SQL
+                };
+                for sql in [scan.as_str(), header_lookup_sql(scoped)] {
+                    runs.push(c.prepare_cached(sql)?.get_status(StatementStatus::Run));
+                }
             }
-        }
-        Ok(runs)
-    }).unwrap();
+            Ok(runs)
+        })
+        .unwrap();
     assert_eq!(
         runs,
         [4, 4, 8, 8],

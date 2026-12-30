@@ -38,6 +38,16 @@ const UPLOAD_MEMBERSHIP_SQL: &str = live_selection_sql!(
     "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
      WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB) AND rank<CAST(?5 AS INTEGER) AND outgoing=1)"
 );
+static CHUNK_HEADERS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
+         WHERE domain=CAST(?2 AS BLOB) AND conversation=CAST(?3 AS BLOB)
+           AND author=CAST(?4 AS BLOB) AND seq BETWEEN CAST(?5 AS BLOB) AND CAST(?6 AS BLOB)
+           AND commit_ordinal<CAST(?7 AS INTEGER) AND EXISTS (
+             SELECT 1 FROM participant_work.participant_sync_rows r
+             WHERE r.view=CAST(?1 AS BLOB) AND r.id=e.id AND r.outgoing=1)"
+    )
+});
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS participant_sync_range_ids(view BLOB NOT NULL,lane BLOB NOT NULL,id BLOB NOT NULL CHECK(length(id)=32),PRIMARY KEY(view,lane,id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS participant_sync_range_nodes(view BLOB NOT NULL,lane BLOB NOT NULL,bits INTEGER NOT NULL,key BLOB NOT NULL,count INTEGER NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(view,lane,bits,key)) WITHOUT ROWID;
@@ -558,14 +568,10 @@ impl EventRepository {
         let last = u64::from(start) + u64::from(count);
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
-            let mut statement = c.prepare_cached(&format!(
-                "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
-                 WHERE domain=?2 AND conversation=?3 AND author=?4 AND seq BETWEEN ?5 AND ?6
-                   AND commit_ordinal<?7 AND EXISTS (
-                     SELECT 1 FROM participant_work.participant_sync_rows r
-                     WHERE r.view=?1 AND r.id=e.id AND r.outgoing=1)"
-            ))?;
+            // Only the committed scope can be reused. The selection and
+            // per-event outgoing flags live in independently mutable scratch.
+            self.validate_committed_view_on(c, view, None)?;
+            let mut statement = c.prepare_cached(&CHUNK_HEADERS_SQL)?;
             let mut rows = statement.query(params![
                 selection.id.as_slice(),
                 self.domain.0.as_slice(),
@@ -947,6 +953,20 @@ mod retirement_tests {
                 .unwrap()
                 .is_none()
         );
+        repository
+            .database
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE event_conversations SET destructive_epoch=destructive_epoch+1",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(
+            repository.selected_file_chunk_header(&selection, &view, chunk.author, 1),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[test]
@@ -1004,9 +1024,30 @@ mod retirement_tests {
                 count,
             )
         };
+        // A signed availability request validates its live view before lookup.
+        NetworkSyncStore::validate_view(&repository, &view).unwrap();
+        let checked = repository.scope_query_count();
         let before = READ_GUARDS.get();
         let window = lookup(1, 32).unwrap();
         assert_eq!(READ_GUARDS.get() - before, 1);
+        assert!(lookup(40, 32).unwrap().iter().all(Option::is_none));
+        let statements = repository
+            .database
+            .read(|c| {
+                use rusqlite::StatementStatus::{RePrepare, Run, Sort};
+                let q = c.prepare_cached(&CHUNK_HEADERS_SQL)?;
+                Ok((
+                    q.get_status(Run),
+                    q.get_status(RePrepare),
+                    q.get_status(Sort),
+                ))
+            })
+            .unwrap();
+        assert_eq!(
+            (repository.scope_query_count() - checked, statements),
+            (0, (2, 0, 0)),
+            "live windows need one indexed query each without repeated scope SQL"
+        );
         assert_eq!(window.len(), 32);
         assert_eq!(window[0].as_ref().unwrap().id, chunks[0].id);
         assert!(window[1..31].iter().all(Option::is_none));

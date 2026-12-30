@@ -162,7 +162,10 @@ with the [existing scanner](performance-requirements.md).
 The finite participant view freezes a cutoff. Only the current capability
 read can also supply the metadata for a cold order check under the same
 committed source. Keep file author membership on the read path so a lookup
-does not expire unrelated SQLite plans. See the
+does not expire unrelated SQLite plans. File availability lookups can
+reuse that view's committed scope under the same database lease. Always
+read the live selection and outgoing flags because scratch changes can
+leave the committed source unchanged. See the
 [performance requirements](performance-requirements.md).
 
 ## Separate office membership from account delegation
