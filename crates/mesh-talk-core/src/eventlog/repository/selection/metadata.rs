@@ -173,8 +173,14 @@ impl EventRepository {
 
     /// A pending mailbox retry depends on both revisions at the same snapshot.
     pub(crate) fn mailbox_revisions(&self) -> Result<(i64, i64), LogError> {
-        self.database
-            .read(|c| self.mailbox_revisions_on(c, self.committed_source_on(c)?))
+        self.database.read(|c| self.current_mailbox_revisions_on(c))
+    }
+
+    pub(crate) fn current_mailbox_revisions_on(
+        &self,
+        c: &Connection,
+    ) -> Result<(i64, i64), LogError> {
+        self.mailbox_revisions_on(c, self.committed_source_on(c)?)
     }
 
     // Mailbox repair and network authority both exclude classified profile

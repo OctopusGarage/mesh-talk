@@ -614,6 +614,8 @@ impl Bucket {
     }
 }
 
+type CheckpointLookup = Result<(Option<Vec<u8>>, bool), LogError>;
+
 impl OpaqueReceiveCache {
     fn checkpoint_source(&self) -> Result<&PublishedHistorySource, LogError> {
         if !self.checkpoints_ready {
@@ -633,27 +635,52 @@ impl OpaqueReceiveCache {
     }
     // The origin bit identifies a reserve hit. Older releases could keep
     // partially dispatched ranks there. All lookups share the same guard.
-    pub(in crate::node) fn checkpoint_with_origin(
-        &self,
-        key: &[u8],
-    ) -> Result<(Option<Vec<u8>>, bool), LogError> {
+    pub(in crate::node) fn checkpoint_with_origin(&self, key: &[u8]) -> CheckpointLookup {
         CHECKPOINTS.key(key)?;
+        self.checkpoint_profile()?
+            .database()
+            .read(|c| self.checkpoint_with_origin_on(c, key))
+    }
+
+    pub(in crate::node) fn mailbox_checkpoint(
+        &self,
+        log: &std::sync::Mutex<PersistentEventLog>,
+        key: &[u8],
+    ) -> Result<((i64, i64), CheckpointLookup), LogError> {
+        // Validate the filesystem barrier before taking the log lock. A
+        // missing optional store cannot relax the mandatory revision check.
+        let profile = CHECKPOINTS.key(key).and_then(|_| self.checkpoint_profile());
+        let log = log.lock().expect("log lock");
+        let repo = log.repository()?;
+        let profile = match profile {
+            Ok(profile) => profile,
+            Err(error) => return Ok((repo.mailbox_revisions()?, Err(error))),
+        };
+        let db = profile.database();
+        let lookup = |c: &Connection| self.checkpoint_with_origin_on(c, key);
+        if repo.uses_database(db) {
+            return db.read_with_optional(|c| repo.current_mailbox_revisions_on(c), lookup);
+        }
+        let revisions = repo.mailbox_revisions()?;
+        drop(log);
+        Ok((revisions, db.read(lookup)))
+    }
+
+    fn checkpoint_with_origin_on(&self, c: &Connection, key: &[u8]) -> CheckpointLookup {
         // Both tables belong to this published profile. A primary error
         // must not fall through to potentially stale reserve data.
-        self.checkpoint_profile()?.database().read(|c| {
-            let primary = CHECKPOINTS.get_on(c, key)?;
-            if primary.is_none() && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
-                if self.publication_reserve_ready
-                    && let Some(bytes) = PUBLICATIONS.get_on(c, key)?
-                {
-                    return Ok((Some(bytes), true));
-                }
-                if self.publication_prefixes_ready {
-                    return Ok((PREFIXES.get_on(c, key)?, false));
-                }
+        let primary = CHECKPOINTS.get_on(c, key)?;
+        if primary.is_none() && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            if self.publication_reserve_ready
+                && let Some(bytes) = PUBLICATIONS.get_on(c, key)?
+            {
+                return Ok((Some(bytes), true));
             }
-            Ok((primary, false))
-        })
+            if self.publication_prefixes_ready {
+                return Ok((PREFIXES.get_on(c, key)?, false));
+            }
+        }
+        Ok((primary, false))
     }
     #[track_caller]
     pub(in crate::node) fn put_checkpoint(
@@ -2187,6 +2214,41 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_checkpoint_shares_only_the_exact_database_and_preserves_errors() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_root, profile, _, _, cache) = fixture();
+        let (_other, _foreign, _, _, other) = fixture();
+        let log = std::sync::Mutex::new(PersistentEventLog::open_profile(profile, "pw").unwrap());
+        let expected = log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .mailbox_revisions()
+            .unwrap();
+        let key = publication_key(6);
+        assert!(
+            cache
+                .reserve_completed_publication(&key, b"reserve")
+                .unwrap()
+        );
+        assert!(other.put_checkpoint(&key, b"foreign").unwrap());
+        for (owner, guards, bytes, reserve) in [
+            (&cache, 1, b"reserve".as_slice(), true),
+            (&other, 2, b"foreign".as_slice(), false),
+        ] {
+            let before = READ_GUARDS.get();
+            let (revisions, record) = owner.mailbox_checkpoint(&log, &key).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, guards);
+            assert_eq!(revisions, expected);
+            assert_eq!(record.unwrap(), (Some(bytes.to_vec()), reserve));
+        }
+        let (revisions, record) = cache.mailbox_checkpoint(&log, &[]).unwrap();
+        assert_eq!(revisions, expected);
+        assert!(record.is_err());
+    }
+
+    #[test]
     fn malformed_primary_never_exposes_a_reserve_proof() {
         let (_root, profile, _device, _account, cache) = fixture();
         let key = publication_key(5);
@@ -2202,6 +2264,8 @@ mod tests {
             })
             .unwrap();
         assert!(cache.get_checkpoint(&key).is_err());
+        let log = std::sync::Mutex::new(PersistentEventLog::open_profile(profile, "pw").unwrap());
+        assert!(cache.mailbox_checkpoint(&log, &key).unwrap().1.is_err());
     }
 
     #[test]

@@ -958,6 +958,19 @@ For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.
 
+A cold receipt and its mandatory local revision check take one connection
+guard on a shared profile and two on independent owners. Count checkpoint
+SQL separately. Rotating three relay keys for one federated mailbox takes
+three initial checkpoint queries and zero on the next twelve admissions.
+Retain two active receive owners and up to eight displaced positions
+(at most 4 KiB of entries and key data per node). No new disk records,
+background tasks or timers. Exercise
+`cold_receipt_runtime_normalization_preserves_validation_and_repair_reset`,
+`mailbox_checkpoint_shares_only_the_exact_database_and_preserves_errors`,
+`rotating_receive_cursors_avoid_reopening_idle_checkpoints` and
+`receive_cursor_handoff_is_bounded_and_excludes_unfinished_work`.
+Measure process reads separately under the desktop acceptance procedure.
+
 A first probe with no receive progress must use zero durable slots for
 both never-created and fully retired mailboxes. At 512 occupied slots,
 preserve the oldest receipt and reuse the exact empty cursor in memory.

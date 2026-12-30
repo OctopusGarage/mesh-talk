@@ -277,6 +277,10 @@ an observation boundary clearer without changing an already-released guard.
 
 Count database admissions through the complete decision, including conditional
 defaults. Exercise explicit choices and failed fallback reads separately.
+When a required read and an optional lookup share a connection guard, run
+the required read first. Keep a failed hint distinct from a miss and let the
+database classify both errors before returning nested results. Exercise
+`optional_read_keeps_failure_and_connection_fault_boundaries`.
 For a scalar lookup followed by a routing check on the same connection,
 check both the callback count and the SQL executed inside the guard.
 Keep source retirement and active account checks on every attempt. Only
@@ -3635,6 +3639,11 @@ fact can preserve receive progress without retaining its raw event. Keep account
 and repair fences and legacy exchange progress. When reusing a cursor across
 a restart, reclassify every volatile exception under current authority or
 rescan from the beginning. Never warm a failed read as an empty checkpoint.
+Test a rotation wider than the active owner limit. Count actual lookup
+executions, exercise a full queue and failed admission, and verify that
+the first arrival still reaches the receiver after displacement. See
+`rotating_receive_cursors_avoid_reopening_idle_checkpoints` and
+`receive_cursor_handoff_is_bounded_and_excludes_unfinished_work`.
 Exercise interruption before the first save and recovery after the storage
 barrier returns in `validated_cold_receipt_warms_existing_owner_without_writes`.
 Before persisting an empty result, test which useful entry it can evict.

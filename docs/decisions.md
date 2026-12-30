@@ -820,6 +820,11 @@ connection's committed source stamp. A receipt lookup does not require a
 policy index. Display invalidation keeps its raw destructive revision
 because it must also observe semantic compactions.
 
+When a cold receipt uses that same database, check its publication barrier
+before locking the log and read the required revisions and optional checkpoint
+under one connection guard. Preserve separate failure handling, including
+fatal errors from the optional lookup. Independent owners read separately.
+
 Incoming repair and consent checks also use the repair component of this
 pair. Classification writes still read both raw counters in the transaction.
 
@@ -1142,9 +1147,15 @@ Keep the existing full recovery path when this list cannot prove complete covera
 A temporary read error leaves the original checkpoint eligible for the next attempt.
 
 Keep a first empty probe of a never-created or fully retired receive
-mailbox in the bounded runtime lease. A durable slot would displace real
+mailbox in bounded runtime memory. A durable slot would displace real
 progress without saving any replay work. Keep the full generation for
 remote validation and resume normal admission on arrival or reset.
+
+Three rotating receive scopes evict each other from two active positions.
+Keep a small FIFO of settled cursors when displacing an idle owner. Recheck
+the exact scope, runtime and revisions before the next remote delta. Leave
+partial or pending work with its existing recovery path. The
+[receive limits](performance-requirements.md) keep concurrency unchanged.
 
 Separate checkpoint writes from wrapper updates. A guarded checkpoint
 commit can keep exact wrapper hits and misses warm without weakening

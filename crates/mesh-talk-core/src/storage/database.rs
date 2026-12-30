@@ -636,6 +636,21 @@ impl EncryptedDatabase {
         }
         result
     }
+    /// Read two values under one connection guard. Only a successful first
+    /// read permits the optional lookup. A failed lookup remains distinct from
+    /// a miss and still faults the connection on a fatal database error.
+    #[track_caller]
+    pub(crate) fn read_with_optional<T, U>(
+        &self,
+        required: impl FnOnce(&Connection) -> Result<T, LogError>,
+        optional: impl FnOnce(&Connection) -> Result<U, LogError>,
+    ) -> Result<(T, Result<U, LogError>), LogError> {
+        self.read(|c| {
+            let value = required(c)?;
+            Ok((value, self.checked_operation(optional(c))))
+        })
+    }
+
     /// Runtime-only MAIN file version, including this connection's writes but
     /// excluding unrelated TEMP work. Compare only within this open owner and a
     /// finite hint lifetime. Unsupported backends supply no unchanged evidence.
@@ -2830,6 +2845,38 @@ mod tests {
         assert!(EncryptedDatabase::open(&path, PASSWORD, b"").is_err());
         assert!(!path.exists());
     }
+    #[test]
+    fn optional_read_keeps_failure_and_connection_fault_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = create(&dir.path().join("profile.db"));
+        let required = db.read_with_optional::<(), ()>(
+            |_| Err(LogError::StaleCursor),
+            |_| panic!("lookup without authority"),
+        );
+        assert!(matches!(required, Err(LogError::StaleCursor)));
+        let (_, hint) = db
+            .read_with_optional::<_, ()>(|_| Ok(1), |_| Err(LogError::InvalidPageBudget))
+            .unwrap();
+        assert!(matches!(hint, Err(LogError::InvalidPageBudget)));
+        let (value, hint) = db
+            .read_with_optional::<_, ()>(
+                |_| Ok(2),
+                |_| {
+                    Err(context(
+                        "optional read",
+                        rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                            None,
+                        ),
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(value, 2);
+        assert!(hint.is_err());
+        assert!(db.read(|_| Ok(())).is_err());
+    }
+
     #[test]
     fn fatal_query_corruption_faults_the_connection() {
         let dir = tempfile::tempdir().unwrap();

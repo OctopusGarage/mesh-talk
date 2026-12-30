@@ -3913,6 +3913,15 @@ receive-only owners, with at most 16 selected outgoing history IDs and 64 recent
 result hints per exchange. Receive-only owners never acquire a history view;
 large outgoing history cannot consume their admission capacity. Each lane
 enforces its own bound and preserves busy ownership through cancellation.
+On successful receive admission, reclaim the incoming key before displacing
+the oldest idle owner. Keep at most eight displaced, settled cursors in
+FIFO order per node, each with an exact relay, recipient and mailbox key
+of up to 256 bytes. Exclude partial windows, pending IDs, repair work,
+session exceptions and upload state. Discard on a privacy generation
+mismatch, explicit invalidation, overflow or restart. The ordinary hot
+receipt checks and fresh remote delta still apply. These positions carry
+no lease, payload, authorization or delivery evidence.
+
 Outgoing message, group-control and group-file custody use an explicit
 history-publication intent on indexed relays.
 It probes fresh remote incarnation/destructive metadata and publishes authorized

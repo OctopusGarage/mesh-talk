@@ -287,6 +287,9 @@ const MAX_VIEWS: usize = 4;
 const MAX_PUBLICATION_PREFIXES: usize = 64;
 const MAX_COMPLETED_PUBLICATIONS: usize = 128;
 const MAX_RECEIVE_OWNERS: usize = 2;
+// A participant can alternate between local and federated scopes on several
+// relays. Keep a small FIFO of settled positions without extending admission.
+const MAX_DISPLACED_RECEIVE_CURSORS: usize = 8;
 const UNFINISHED_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_PENDING: usize = 256;
 pub(in crate::node) const RETAINED_PREFIX_LIMIT: usize = 16;
@@ -337,6 +340,7 @@ pub(in crate::node) struct UploadCache {
     verified_receipts: Vec<Option<[u8; 32]>>,
     entries: BTreeMap<Vec<u8>, UploadEntryOwner>,
     receive_entries: BTreeMap<Vec<u8>, UploadEntryOwner>,
+    receive_cursors: VecDeque<(Vec<u8>, ReceiveCursor)>,
     // Optional selected-membership absence only; no custody/permission state.
     unselected: VecDeque<UnselectedTarget>,
     quiet_consents: controls::QuietConsentCache,
@@ -889,6 +893,7 @@ impl UploadCache {
         self.verified_receipts.clear();
         self.entries.clear();
         self.receive_entries.clear();
+        self.receive_cursors.clear();
         self.unselected.clear();
         self.publication_prefixes.clear();
         self.completed_publications.clear();
@@ -898,6 +903,7 @@ impl UploadCache {
     }
 
     pub(in crate::node) fn clear_receive_repair_leases(&mut self) {
+        self.receive_cursors.clear();
         self.rejected.clear();
         self.settled_repairs.clear();
         for entry in self.entries.values().chain(self.receive_entries.values()) {
@@ -1048,12 +1054,21 @@ impl UploadCache {
             // Only after admission succeeds, claim the requested scope before
             // retiring the victim. At capacity the incoming hint may itself be
             // the FIFO head, especially when callers rotate between scopes.
-            let receipt = self
-                .completed_publications
-                .iter()
-                .position(|(scope, _)| scope.as_slice() == key)
-                .and_then(|at| self.completed_publications.remove(at))
-                .map(|(_, receipt)| receipt);
+            let receipt = match scope {
+                UploadScope::ReceiveOnly => self
+                    .receive_cursors
+                    .iter()
+                    .position(|(scope, _)| scope.as_slice() == key)
+                    .and_then(|at| self.receive_cursors.remove(at))
+                    .filter(|(_, cursor)| cursor.generation == generation)
+                    .map(|(_, cursor)| cursor.into_receipt()),
+                UploadScope::History => self
+                    .completed_publications
+                    .iter()
+                    .position(|(scope, _)| scope.as_slice() == key)
+                    .and_then(|at| self.completed_publications.remove(at))
+                    .map(|(_, receipt)| receipt),
+            };
             let displaced_prefix = self
                 .publication_prefixes
                 .iter()
@@ -1065,7 +1080,16 @@ impl UploadCache {
                 if let Some(owner) = &retired
                     && let Ok(mut entry) = owner.try_lock()
                 {
-                    if let Some(prefix) = entry.take_publication_prefix() {
+                    if matches!(scope, UploadScope::ReceiveOnly) {
+                        if oldest.len() <= MAX_UNSELECTED_SCOPE_BYTES
+                            && let Some(cursor) = ReceiveCursor::settled(&entry, generation)
+                        {
+                            if self.receive_cursors.len() == MAX_DISPLACED_RECEIVE_CURSORS {
+                                self.receive_cursors.pop_front();
+                            }
+                            self.receive_cursors.push_back((oldest, cursor));
+                        }
+                    } else if let Some(prefix) = entry.take_publication_prefix() {
                         if self.publication_prefixes.len() == MAX_PUBLICATION_PREFIXES {
                             self.publication_prefixes.pop_front();
                         }
@@ -1463,7 +1487,78 @@ enum SessionRechecks {
     RestartPending(Vec<EventId>),
 }
 
+// A cursor is only a starting position for a fresh delta. It must go through
+// the same local revision, conversation and runtime checks as a resident hit.
+struct ReceiveCursor {
+    cursor: MailboxCursor,
+    epoch: i64,
+    source_floor: i64,
+    runtime: [u8; 16],
+    generation: u64,
+}
+
+impl ReceiveCursor {
+    fn settled(entry: &UploadEntry, generation: u64) -> Option<Self> {
+        let receipt = entry.receipt.as_ref()?;
+        let cursor = receipt.cursor.as_ref()?;
+        if entry.progress_generation != generation
+            || entry.repair_lease.is_some()
+            || cursor.window.is_some()
+            || !receipt.has_only_cursor_fields()
+        {
+            return None;
+        }
+        Some(Self {
+            cursor: cursor.clone(),
+            epoch: receipt.epoch,
+            source_floor: receipt.source_floor,
+            runtime: receipt.runtime,
+            generation,
+        })
+    }
+
+    fn into_receipt(self) -> Receipt {
+        Receipt::from_cursor(
+            Some(self.cursor),
+            self.epoch,
+            self.source_floor,
+            self.runtime,
+        )
+    }
+}
+
 impl Receipt {
+    fn from_cursor(
+        cursor: Option<MailboxCursor>,
+        epoch: i64,
+        source_floor: i64,
+        runtime: [u8; 16],
+    ) -> Self {
+        Self {
+            cursor,
+            pending: Vec::new(),
+            epoch,
+            source_floor,
+            runtime,
+            session_only: false,
+            session_rechecks: SessionRechecks::None,
+            completed: None,
+            sparse: None,
+            dispatched: None,
+            repair: None,
+        }
+    }
+
+    fn has_only_cursor_fields(&self) -> bool {
+        self.pending.is_empty()
+            && self.repair.is_none()
+            && !self.session_only
+            && matches!(self.session_rechecks, SessionRechecks::None)
+            && self.completed.is_none()
+            && self.dispatched.is_none()
+            && self.sparse.is_none()
+    }
+
     fn note_session_only(&mut self, id: EventId) {
         if !self.session_only {
             self.session_rechecks = SessionRechecks::Exact(vec![id]);
@@ -4704,6 +4799,76 @@ impl Node {
 #[cfg(test)]
 mod upload_admission_tests {
     use super::*;
+
+    #[test]
+    fn receive_cursor_handoff_is_bounded_and_excludes_unfinished_work() {
+        let bytes = std::mem::size_of::<(Vec<u8>, ReceiveCursor)>() + MAX_UNSELECTED_SCOPE_BYTES;
+        assert!(MAX_DISPLACED_RECEIVE_CURSORS * bytes <= 4096);
+        let mut cache = UploadCache::default();
+        let now = std::time::Instant::now();
+        let receipt = |index| {
+            Receipt::from_cursor(
+                Some(MailboxCursor {
+                    store_uuid: [index; 16],
+                    conversation: ConversationId::new([index; 32]),
+                    epoch: 3,
+                    first_seen: Some(4),
+                    revision: 6,
+                    after: 5,
+                    window: None,
+                }),
+                1,
+                2,
+                [3; 16],
+            )
+        };
+        let acquire = |cache: &mut UploadCache, index: u8, tick: u64| {
+            cache
+                .acquire(
+                    &[index],
+                    UploadScope::ReceiveOnly,
+                    1,
+                    now + std::time::Duration::from_millis(tick),
+                )
+                .map(|(lease, _)| lease)
+        };
+        let limit = (MAX_DISPLACED_RECEIVE_CURSORS + MAX_RECEIVE_OWNERS) as u8;
+        for index in 0..=limit {
+            let lease = acquire(&mut cache, index, index.into()).unwrap();
+            lease.0.lock().unwrap().receipt = Some(receipt(index));
+        }
+        assert_eq!(cache.receive_entries.len(), MAX_RECEIVE_OWNERS);
+        assert_eq!(cache.receive_cursors.len(), MAX_DISPLACED_RECEIVE_CURSORS);
+        assert_eq!(cache.receive_cursors.front().unwrap().0, [1]);
+        let held = acquire(&mut cache, limit, 20).unwrap();
+        let busy = acquire(&mut cache, limit - 1, 21).unwrap();
+        assert!(acquire(&mut cache, 1, 22).is_err());
+        drop(busy);
+        let resumed = acquire(&mut cache, 1, 23).unwrap();
+        assert!(resumed.0.lock().unwrap().receipt.as_ref() == Some(&receipt(1)));
+        assert_eq!(cache.receive_cursors.front().unwrap().0, [2]);
+        assert_eq!(cache.receive_cursors.len(), MAX_DISPLACED_RECEIVE_CURSORS);
+        let mut entry = resumed.0.lock().unwrap();
+        for change in 0..4 {
+            let mut candidate = receipt(1);
+            match change {
+                0 => candidate.pending.push(EventId::new([7; 32])),
+                1 => candidate.session_only = true,
+                2 => {
+                    candidate.session_rechecks =
+                        SessionRechecks::RestartPending(vec![EventId::new([7; 32])])
+                }
+                _ => candidate.cursor.as_mut().unwrap().window = Some((7, 8)),
+            }
+            entry.receipt = Some(candidate);
+            assert!(ReceiveCursor::settled(&entry, 1).is_none());
+        }
+        drop(entry);
+        drop(resumed);
+        drop(held);
+        cache.clear_receive_repair_leases();
+        assert!(cache.receive_cursors.is_empty());
+    }
 
     #[test]
     fn full_publication_queues_reclaim_the_requested_scope_before_retirement() {

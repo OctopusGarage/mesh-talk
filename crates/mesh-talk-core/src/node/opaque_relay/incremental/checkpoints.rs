@@ -713,26 +713,25 @@ impl Node {
         hot: Option<Receipt>,
     ) -> Result<LoadedReceipt, LogError> {
         let mut prior_dispatch = None;
-        let (epoch, source) = self.mailbox_local_binding()?;
-        let runtime = self
-            .opaque_receive_cache
-            .lock()
-            .expect("opaque cache")
-            .session_epoch();
-        if let Some(receipt) = hot
-            && receipt.runtime == runtime
-            && validate_receipt(&receipt, conv, epoch, source, runtime).is_ok()
-        {
-            self.observe_mailbox_work(reason::RECEIPT_HOT, None);
-            return Ok(loaded_receipt(receipt));
-        }
         // Release the receive/storage owner before consulting lightweight work
         // evidence in the upload cache; the two cache locks are never nested.
-        let bytes = self
-            .opaque_receive_cache
-            .lock()
-            .expect("opaque cache")
-            .checkpoint_with_origin(key);
+        let ((epoch, source), runtime, bytes) = if let Some(receipt) = hot {
+            let (epoch, source) = self.mailbox_local_binding()?;
+            let cache = self.opaque_receive_cache.lock().expect("opaque cache");
+            let runtime = cache.session_epoch();
+            if receipt.runtime == runtime
+                && validate_receipt(&receipt, conv, epoch, source, runtime).is_ok()
+            {
+                drop(cache);
+                self.observe_mailbox_work(reason::RECEIPT_HOT, None);
+                return Ok(loaded_receipt(receipt));
+            }
+            ((epoch, source), runtime, cache.checkpoint_with_origin(key))
+        } else {
+            let cache = self.opaque_receive_cache.lock().expect("opaque cache");
+            let (binding, bytes) = cache.mailbox_checkpoint(&self.log, key)?;
+            (binding, cache.session_epoch(), bytes)
+        };
         let warm = bytes.is_ok();
         let origin;
         if let Ok((Some(bytes), from_reserve)) = bytes {
@@ -868,19 +867,7 @@ impl LoadedReceipt {
         warm: bool,
     ) -> Self {
         Self {
-            receipt: Receipt {
-                cursor: None,
-                pending: Vec::new(),
-                epoch,
-                source_floor: source,
-                runtime,
-                session_only: false,
-                session_rechecks: SessionRechecks::None,
-                completed: None,
-                sparse: None,
-                dispatched: None,
-                repair: None,
-            },
+            receipt: Receipt::from_cursor(None, epoch, source, runtime),
             warm: warm && prior_dispatch.is_none(),
             legacy_prefix: None,
             prior_dispatch,
@@ -966,7 +953,7 @@ impl Node {
         let receipt = &active.receipt;
         // A retired mailbox retains its generation counters after the last
         // event is gone. A first empty probe has no progress to resume in
-        // either case. Preserve the exact cursor in the live lease only.
+        // either case. Preserve the exact cursor in memory only.
         // Resets, failed loads and the first real delta still go to disk.
         let vacant = p.intent == MailboxIntent::Duplex
             && p.conversation.is_none()
@@ -984,13 +971,7 @@ impl Node {
             )
             && active.repair_generation.is_none()
             && receipt.cursor.is_none()
-            && receipt.pending.is_empty()
-            && receipt.repair.is_none()
-            && !receipt.session_only
-            && matches!(receipt.session_rechecks, SessionRechecks::None)
-            && receipt.completed.is_none()
-            && receipt.dispatched.is_none()
-            && receipt.sparse.is_none();
+            && receipt.has_only_cursor_fields();
         let active = state_mut(p);
         active.remote_done = page.complete;
         active.receipt.cursor = Some(page.cursor);
@@ -2846,6 +2827,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotating_receive_cursors_avoid_reopening_idle_checkpoints() {
+        use rusqlite::StatementStatus;
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, _, _, _, _) = publication_fixture(root.path(), relay_root.path());
+        let generation = node.privacy.generation.load(Ordering::Acquire);
+        let scopes: [_; 3] = std::array::from_fn(|index| {
+            let relay = DeviceIdentity::generate().public();
+            let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+            let cursor = MailboxCursor {
+                store_uuid: [index as u8; 16],
+                conversation: mailbox.id(),
+                epoch: 0,
+                first_seen: None,
+                revision: 0,
+                after: 0,
+                window: None,
+            };
+            let progress = OpaqueMailboxProgress::new(&relay, &peer, None, mailbox);
+            (cache_key(&progress).unwrap(), cursor)
+        });
+        let take_runs = || {
+            node.storage
+                .database()
+                .read(|c| {
+                    Ok(
+                        c.prepare_cached("SELECT value FROM opaque_checkpoints WHERE key=?1")?
+                            .reset_status(StatementStatus::Run),
+                    )
+                })
+                .unwrap()
+        };
+        let mut tick = std::time::Instant::now();
+        let mut round = |generation| {
+            let mut resumed = 0;
+            for (key, cursor) in &scopes {
+                tick += std::time::Duration::from_millis(1);
+                let (lease, retired) = node
+                    .opaque_upload_cache
+                    .lock()
+                    .unwrap()
+                    .acquire(key, UploadScope::ReceiveOnly, generation, tick)
+                    .unwrap();
+                node.retire_mailbox_upload_entry(retired);
+                let hot = lease.0.lock().unwrap().receipt.clone();
+                let mut receipt = node
+                    .load_mailbox_receipt_with_runtime(
+                        key,
+                        cursor.conversation,
+                        MailboxIntent::Duplex,
+                        hot,
+                    )
+                    .unwrap()
+                    .receipt;
+                if let Some(prior) = receipt.cursor.as_ref() {
+                    assert_eq!(prior, cursor, "relay-local progress crossed scopes");
+                    resumed += 1;
+                }
+                // Same in-memory progress as an empty completed delta.
+                receipt.cursor = Some(cursor.clone());
+                lease.0.lock().unwrap().receipt = Some(receipt);
+            }
+            resumed
+        };
+        take_runs();
+        assert_eq!(round(generation), 0);
+        assert_eq!(take_runs(), 3);
+        let resumed: usize = (0..4).map(|_| round(generation)).sum();
+        assert_eq!(take_runs(), 0, "repeat checkpoint queries");
+        assert_eq!(resumed, 12);
+        assert_eq!(
+            node.opaque_upload_cache
+                .lock()
+                .unwrap()
+                .receive_entries
+                .len(),
+            2
+        );
+        assert_eq!(round(generation.wrapping_add(1)), 0);
+        assert_eq!(take_runs(), 3);
+        node.opaque_upload_cache.lock().unwrap().clear();
+        assert_eq!(round(generation), 0);
+        assert_eq!(take_runs(), 3);
+    }
+
+    #[tokio::test]
     async fn incremental_receive_vacant_mailbox_preserves_durable_progress() {
         check_vacant_mailbox(false).await;
     }
@@ -2940,6 +3007,32 @@ mod tests {
                 .get_checkpoint(&key)
                 .unwrap()
                 .is_none()
+        );
+        // Displace both heavy owners. Only the exact volatile cursor can
+        // resume this scope because it never occupied a durable slot.
+        let generation = node.privacy.generation.load(Ordering::Acquire);
+        for slot in 0..MAX_RECEIVE_OWNERS {
+            let (lease, retired) = node
+                .opaque_upload_cache
+                .lock()
+                .unwrap()
+                .acquire(
+                    &[slot as u8],
+                    UploadScope::ReceiveOnly,
+                    generation,
+                    std::time::Instant::now(),
+                )
+                .unwrap();
+            node.retire_mailbox_upload_entry(retired);
+            drop(lease);
+        }
+        assert!(
+            !node
+                .opaque_upload_cache
+                .lock()
+                .unwrap()
+                .receive_entries
+                .contains_key(&key)
         );
         let (_, warm) = poll(&node, vacant(&node), Some(&empty)).await;
         assert_eq!(warm, empty);
@@ -3769,6 +3862,7 @@ mod tests {
 
     #[tokio::test]
     async fn cold_receipt_runtime_normalization_preserves_validation_and_repair_reset() {
+        use crate::storage::database::observations::READ_GUARDS;
         let root = tempfile::tempdir().unwrap();
         let remote = DeviceIdentity::generate();
         let proof = crate::discovery::Announce::new_with_account(
@@ -3842,10 +3936,18 @@ mod tests {
                 .unwrap()
                 .put_checkpoint(&key, &sealed)
                 .unwrap();
+            let before = READ_GUARDS.get();
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, conversation, MailboxIntent::Duplex, None)
                 .unwrap()
                 .receipt;
+            if variant == 0 {
+                assert_eq!(
+                    READ_GUARDS.get() - before,
+                    1,
+                    "cold receipt and local revisions"
+                );
+            }
             assert_eq!(loaded.runtime, runtime);
             if matches!(variant, 1..=3) {
                 assert!(
