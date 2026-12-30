@@ -57,6 +57,14 @@ pub(in crate::node) struct HistorySyncStamp {
     pub(super) fingerprint: [u8; 32],
 }
 
+/// A fresh V3 observation. The route comparison is for scheduling only.
+/// Neither the previous directory revision nor a comparison can certify a send.
+pub(in crate::node) struct HistoryObservation {
+    pub(in crate::node) stamp: HistorySyncStamp,
+    pub(in crate::node) directory_revision: Option<u64>,
+    pub(in crate::node) unrelated_refresh: bool,
+}
+
 /// One bounded runtime cache entry. Its existing SQL selection and profile
 /// lease stay owned until this entry is evicted; no guard crosses an await.
 pub(in crate::node) struct HistoryUpload {
@@ -1622,6 +1630,27 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
         expected: Option<&HistorySyncBinding>,
     ) -> Result<Option<HistorySyncStamp>, LogError> {
+        Ok(self
+            .observe_history_at(conversation, expected, None)?
+            .map(|o| o.stamp))
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn publication_observation(
+        &self,
+        conversation: &ConversationId,
+        previous: Option<(&HistorySyncStamp, u64, &PublicIdentity)>,
+    ) -> Result<Option<HistoryObservation>, LogError> {
+        self.observe_history_at(conversation, None, previous)
+    }
+
+    #[track_caller]
+    fn observe_history_at(
+        &self,
+        conversation: &ConversationId,
+        expected: Option<&HistorySyncBinding>,
+        previous: Option<(&HistorySyncStamp, u64, &PublicIdentity)>,
+    ) -> Result<Option<HistoryObservation>, LogError> {
         use sha2::{Digest, Sha256};
         #[cfg(test)]
         HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
@@ -1651,26 +1680,69 @@ impl GuardedSyncStore<'_> {
         {
             return Ok(None);
         }
-        let bytes = bincode::serialize(&(
-            binding,
-            &self.peer,
-            self.node.identity.public(),
-            self.node.account_id(),
-            policy,
-            observation,
-            self.pull_only,
-            self.inbound,
-        ))
-        .map_err(|error| LogError::Serialization(error.to_string()))?;
-        // Counter meaning is part of a persisted completion certificate. An
-        // unversioned old full-counter hash must never alias a later value of
-        // the classified authority counter after a real destructive change.
-        let mut hash = Sha256::new();
-        // Older publication certificates could skip records above a single envelope.
-        hash.update(b"MeshTalkHistorySyncAuthorityV3\0");
-        hash.update(bytes);
-        Ok(Some(HistorySyncStamp {
-            fingerprint: hash.finalize().into(),
+        let own = self.node.identity.public();
+        let account = self.node.account_id();
+        let fingerprint = |observation: &Observation| -> Result<HistorySyncStamp, LogError> {
+            let bytes = bincode::serialize(&(
+                &binding,
+                &self.peer,
+                &own,
+                &account,
+                &policy,
+                observation,
+                self.pull_only,
+                self.inbound,
+            ))
+            .map_err(|error| LogError::Serialization(error.to_string()))?;
+            // Counter meaning is part of a persisted completion certificate. An
+            // unversioned old full-counter hash must never alias a later value of
+            // the classified authority counter after a real destructive change.
+            let mut hash = Sha256::new();
+            // Older publication certificates could skip records above a single envelope.
+            hash.update(b"MeshTalkHistorySyncAuthorityV3\0");
+            hash.update(bytes);
+            Ok(HistorySyncStamp {
+                fingerprint: hash.finalize().into(),
+            })
+        };
+
+        let stamp = fingerprint(&observation)?;
+        let directory_revision = observation.proofs;
+        let unrelated_refresh = if let Some((old, before, relay)) = previous
+            && old != &stamp
+            && let Some(now) = directory_revision
+            && before < now
+            && self
+                .node
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock")
+                .as_ref()
+                .is_some_and(|state| {
+                    // The owner records at most 32 devices. A gap, a role change
+                    // (even if reversed) or a refresh of either endpoint fails closed.
+                    state.proofs.revision() == now
+                        && state.proofs.selection_revision() <= before
+                        && state
+                            .proofs
+                            .changes()
+                            .since(before)
+                            .is_some_and(|mut changes| {
+                                changes.all(|id| id != &self.peer && id != &own && id != relay)
+                            })
+                }) {
+            // Prove equality of every other input using the original V3
+            // encoding. Only the true current stamp can leave this method.
+            observation.proofs = Some(before);
+            fingerprint(&observation)? == *old
+        } else {
+            false
+        };
+        Ok(Some(HistoryObservation {
+            stamp,
+            directory_revision,
+            unrelated_refresh,
         }))
     }
 

@@ -5053,7 +5053,26 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
             .unwrap()
             .unwrap()
     };
-    for turn in 0..5 {
+    use crate::storage::database::observations::READ_GUARDS;
+    let mut work = Vec::new();
+    let changes = || {
+        node.storage
+            .database()
+            .read(|c| Ok(c.total_changes()))
+            .unwrap()
+    };
+    for turn in 0..8 {
+        if turn == 5 {
+            let before = stamp();
+            record(&other, "Renamed", 11);
+            assert_ne!(stamp(), before, "persisted V3 must still observe the port");
+        }
+        if turn == 6 {
+            node.displace_history_uploads_for_test();
+        }
+        if turn == 7 {
+            node.opaque_upload_cache.lock().unwrap().clear();
+        }
         if (1..=3).contains(&turn) {
             // Change a route on either side of parking. A new device on the
             // third interruption must still force a new authorization pass.
@@ -5078,6 +5097,9 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
         let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
         let scope = mailbox.id();
         incremental::HISTORY_METADATA_ROWS.set(0);
+        incremental::COMPLETION_STAMP_READS.set(0);
+        let writes = changes();
+        let guards = READ_GUARDS.get();
         let result = node
             .opaque_mailbox_round_confirmed_observing(
                 &mut channel,
@@ -5089,6 +5111,11 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
                 RoundObservation::ControlReplay(&replay),
             )
             .await;
+        work.push((
+            incremental::COMPLETION_STAMP_READS.get(),
+            READ_GUARDS.get() - guards,
+            changes() - writes,
+        ));
         rows.push(incremental::HISTORY_METADATA_ROWS.get());
         drop(channel);
         let (_, probes) = task.await.unwrap();
@@ -5109,10 +5136,135 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
         }
         tokio::time::advance(ControlHistoryBudget::WINDOW).await;
     }
-    eprintln!("parked history metadata rows {rows:?}");
+    eprintln!(
+        "parked history metadata rows {rows:?}, replacement checks, read guards, SQL changes {work:?}"
+    );
     assert_eq!(&rows[..3], &[page; 3], "each eligible page exactly once");
     assert!(rows[3] >= count, "new device must requalify history");
     assert_eq!(rows[4], 0, "completed retry");
+    assert_eq!(work[5].0, 0, "no replacement check on a route refresh");
+    assert_eq!(work[5].2, 0, "leave the receipt untouched");
+    assert!(
+        work[5].1 <= work[4].1,
+        "no extra database guards on a route refresh: {work:?}"
+    );
+    assert_eq!(rows[5], 0, "unrelated port must not restart a warm replay");
+    assert_eq!(rows[6], 0, "a displaced warm receipt needs no metadata");
+    assert_eq!(work[6], work[4], "a displaced retry stays settled");
+    assert!(
+        rows[7] >= count,
+        "cold V3 must still require an exact match"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_replay_keeps_confirmation_and_authority_checks_after_a_route_change() {
+    use crate::{discovery::Announce, node::channels::ControlReplayTargets};
+    let (directory, node, remote, conversation, target) = cold_history(9);
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.signed_announce("Local", 47474),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    let record = |device: &DeviceIdentity, port| {
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .proofs
+            .record(&Announce::new_with_account(device, &account, "Other", port))
+            .unwrap();
+    };
+    record(&other, 9);
+    let peer = remote.public();
+    let root = tempfile::tempdir().unwrap();
+    let relay = DeviceIdentity::generate();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    let mut replacements = Vec::new();
+    let mut appended = None;
+    for turn in 0..7 {
+        let confirm = (turn == 2).then_some(target.unwrap());
+        match turn {
+            1 => record(&other, 10),
+            3 => record(&DeviceIdentity::generate(), 9),
+            4 => {
+                // The change journal cannot certify an arbitrarily long gap.
+                for port in 11..=43 {
+                    record(&other, port);
+                }
+            }
+            5 => {
+                record(&other, 44);
+                let next = Event::new(
+                    &node.identity,
+                    conversation,
+                    10,
+                    vec![target.unwrap()],
+                    10,
+                    0,
+                    EventKind::Message,
+                    vec![7; 32],
+                );
+                appended = Some(next.id);
+                node.log.lock().unwrap().append_durable(next).unwrap();
+            }
+            _ => {}
+        }
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+        let budget = ControlHistoryBudget::default();
+        let replay = ControlReplayTargets::account_turn(&budget, 0);
+        incremental::HISTORY_METADATA_ROWS.set(0);
+        incremental::COMPLETION_STAMP_READS.set(0);
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                confirm,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await
+            .unwrap();
+        replacements.push(incremental::COMPLETION_STAMP_READS.get());
+        rows.push(incremental::HISTORY_METADATA_ROWS.get());
+        drop(channel);
+        let (_, probes) = task.await.unwrap();
+        assert!(!result.quiet && result.proofs.is_empty());
+        if turn == 1 {
+            assert!(result.selected.is_empty() && probes.is_empty());
+        } else if turn == 2 {
+            assert!(result.confirmed);
+            assert!(probes.iter().any(|(_, _, present)| *present));
+        } else if turn == 5 {
+            assert!(result.selected.iter().any(|(id, _)| Some(*id) == appended));
+        }
+        tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+    }
+    assert!(rows[0] >= 9);
+    assert_eq!(rows[1], 0, "background route refresh");
+    assert_eq!(replacements[1], 0, "no background replacement");
+    assert!(
+        replacements[2..=4].iter().all(|n| *n > 0),
+        "checks {replacements:?}, metadata {rows:?}"
+    );
+    assert!(rows[5] > 0, "an append still requires work");
+    assert_eq!(rows[6], 0, "settled after upload");
 }
 
 #[tokio::test(start_paused = true)]

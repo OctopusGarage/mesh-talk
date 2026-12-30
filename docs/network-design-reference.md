@@ -4304,6 +4304,21 @@ and linked devices retain invalidation. The peer's exact roster digest,
 current policy, routing revision and the persisted history stamp remain
 independent checks. The selection revision exists only in memory.
 
+For a target-free control replay, a completed publication can carry the
+directory revision captured at its final exact check in the warm receipt.
+After a route change, validate the current V3 inputs twice as usual. Require
+the same remote binding and nonregressing floors, a settled exclusive
+lease, drained control and receive queues, no pending final probe and an
+unbroken journal covering every change since that revision.
+Reject any selection change, reset, gap or update to the local device, peer
+or relay. Substituting the earlier revision into the current observation
+must reproduce the original V3 fingerprint byte for byte. This permits
+leaving the completed selection and its receipt untouched on this turn. Process controls and
+deltas normally. Do not replace the stored receipt or certify a quiet
+publication. Profile publication, file dispatch, explicit targets and
+duplex exchanges use their existing exact checks. The extra revision is
+never serialized or reconstructed from a cold checkpoint.
+
 Optional checkpoints and inner-to-wrapper mappings live on the existing
 encrypted profile connection. Checkpoints are locally signed and bind the full
 relay, recipient and mailbox identities, the local incoming repair revision and

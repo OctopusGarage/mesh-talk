@@ -1847,6 +1847,7 @@ mod tests {
     fn fixture_certificate() -> CompletedUpload {
         CompletedUpload {
             local: bincode::deserialize(&[7_u8; 32]).unwrap(),
+            directory_revision: None,
             remote: RemoteBinding {
                 store_uuid: [3; 16],
                 conversation: ConversationId::new([5; 32]),
@@ -2006,6 +2007,18 @@ mod tests {
         let original = bincode::serialize(&receipt).unwrap();
         assert_eq!(receipt_bytes(&receipt).unwrap(), original);
         assert!(receipt_body(&original).unwrap().dispatched.is_none());
+        receipt.completed.as_mut().unwrap().directory_revision = Some(17);
+        let warm = receipt_bytes(&receipt).unwrap();
+        assert_eq!(warm, original);
+        assert!(
+            receipt_body(&warm)
+                .unwrap()
+                .completed
+                .unwrap()
+                .directory_revision
+                .is_none()
+        );
+        receipt.completed.as_mut().unwrap().directory_revision = None;
         receipt.dispatched = Some(DispatchedRanks {
             job: [4; 16],
             last: 1024,

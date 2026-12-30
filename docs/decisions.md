@@ -116,6 +116,12 @@ The peer directory tracks the last change relevant to selection under its
 existing writer lock. Exact roster checks and persisted completion stamps
 keep their full evidence. See the [network contract](network-design-reference.md).
 
+A completed background control replay may keep the original receipt when
+the full change journal proves that only unrelated ordinary routes refreshed.
+Recheck the original history inputs and remote floors. Never carry this
+scheduling decision into explicit confirmation, profile credit or a new
+completion. A cold receipt uses the full directory revision.
+
 ## Pace historical checks by acknowledged uploads
 
 Account and channel recovery use separate bounded sliding windows. Start

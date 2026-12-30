@@ -869,6 +869,20 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
+The existing hot publication receipt can retain one optional directory
+revision. Its lifetime and eviction follow the same bounded receipt cache.
+No startup read, new task, database visit or timer is required. A mismatch
+can cost one additional in-memory fingerprint and at most 32 journal entries.
+In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
+require no additional database read guards compared with an unchanged
+retry, no replacement checks or SQL changes and no metadata or HAVE
+probes on a completed warm retry after an unrelated port change. In the
+55-message fixture this removes 12 guards, one replacement check and two
+SQL changes. These counts do not measure physical I/O. A cold retry must still
+requalify the selection. Exercise a new device, an overflowed journal, an
+append and an explicit ordinary mailbox target in
+`control_history_replay_keeps_confirmation_and_authority_checks_after_a_route_change`.
+
 For a warm explicit publication target, share the freshly captured source
 only with an exact positive receipt lookup in the same synchronous turn.
 Keep four history stamps per unchanged mailbox in

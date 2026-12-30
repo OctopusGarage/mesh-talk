@@ -3605,6 +3605,13 @@ its reversal must invalidate earlier views. The peer directory regression
 `participant_network_proof_rehome_invalidates_without_source_mutation`
 also checks that a live selection can survive a rename while the persisted
 history stamp still observes the complete directory revision.
+Keep any narrower replay decision separate from the flag that credits
+a profile or certifies a quiet round. Determine whether an explicit target
+was requested before choosing a transport priority. An ordinary mailbox
+can carry a confirmation without setting a priority target. Cover the warm
+and cold paths and explicit HAVE in
+`control_history_replay_keeps_confirmation_and_authority_checks_after_a_route_change`
+and the parked-page test in the [performance guide](performance-requirements.md).
 
 When maintenance invalidates a global cursor, check whether independently
 verified facts would be downloaded and written again. Scope reuse to the exact

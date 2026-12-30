@@ -1305,6 +1305,56 @@ struct DensePage {
 }
 
 impl State {
+    fn receive_and_controls_done(&self) -> bool {
+        self.remote_done
+            && self.retry.as_ref().is_some_and(VecDeque::is_empty)
+            && self
+                .controls
+                .as_ref()
+                .is_some_and(controls::ControlQueue::is_empty)
+    }
+
+    // Only the same warm, finished mailbox may suppress a background
+    // replay. A paused selection or repair always gets its normal turn.
+    fn replay_directory(&self) -> Option<(&HistorySyncStamp, u64)> {
+        let completed = self.receipt.completed.as_ref()?;
+        let before = completed.directory_revision?;
+        // A write still needs a final remote probe. Keep the exact path
+        // whenever another delta can reset the binding in this exchange.
+        if self.wrote
+            || !self.receive_and_controls_done()
+            || !completed.accepts(self.remote.as_ref()?, self.remote_floor?)
+            || self.receipt.repair.is_some()
+            || self.receipt.session_only
+            || !self.receipt.pending.is_empty()
+            || self.priority_target.is_some()
+            || self.prior_dispatch.is_some()
+            || self.legacy_prefix.is_some()
+        {
+            return None;
+        }
+        Some((&completed.local, before))
+    }
+
+    fn replay_is_settled(&self) -> bool {
+        let entry = self.lease.0.lock().expect("upload entry");
+        if entry.active_leases != 1 || entry.displaced_prefix.is_some() {
+            return false;
+        }
+        if entry.complete {
+            // Even finished views retain acknowledged ranks for a future
+            // append. Only the exact view behind this receipt may keep them.
+            return self
+                .receipt
+                .completed
+                .as_ref()
+                .is_some_and(|proof| entry.stamp.as_ref() == Some(&proof.local));
+        }
+        // Eviction can leave the warm receipt without a view. Exclude any
+        // interrupted selection or progress awaiting its next turn.
+        entry.view.is_none() && !entry.has_history_cursor() && entry.pending_dispatch.is_none()
+    }
+
     // Predict only the next page of this stream's contiguous, acknowledged
     // cut. A sparse selection, target or new stream needs the actual scan.
     fn next_control_batch(&self) -> Option<HistoryBatch> {
@@ -1414,6 +1464,10 @@ impl From<&MailboxCursor> for RemoteBinding {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CompletedUpload {
     local: HistorySyncStamp,
+    // Issued with the final exact observation. Never recover this from
+    // a signed checkpoint, even if loaded by the same process.
+    #[serde(skip)]
+    directory_revision: Option<u64>,
     remote: RemoteBinding,
     upper: i64,
     revision: i64,
@@ -3554,6 +3608,9 @@ impl Node {
             let reset = !own_creation
                 && (page.reset || state(p).remote.as_ref().is_some_and(|old| *old != remote));
             let mut invalidate = stale_completion || reset;
+            if invalidate && p.history_replay == HistoryReplay::Background {
+                p.history_replay = HistoryReplay::Exact;
+            }
             let mut keep_prefix = false;
             if p.intent == MailboxIntent::FileDispatch {
                 let mut entry = state(p).lease.0.lock().expect("upload entry");
@@ -3794,13 +3851,7 @@ impl Node {
             }
             return Err(error);
         }
-        let done = state(p).remote_done
-            && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
-            && state(p).history_done
-            && state(p)
-                .controls
-                .as_ref()
-                .is_some_and(controls::ControlQueue::is_empty);
+        let done = state(p).history_done && state(p).receive_and_controls_done();
         let final_probe = done && state(p).wrote && !state(p).final_probe;
         if !done || final_probe {
             observe.check_preparation(local_deadline)?;
@@ -3815,7 +3866,8 @@ impl Node {
             observe.phase(DrainPhase::Receipt);
             // Receive-only drains have no conversation to certify. Keep the
             // receipt save below, but skip the upload lease and stamp copies.
-            if let Some(conv) = p.conversation
+            if p.history_replay != HistoryReplay::KeptCompletion
+                && let Some(conv) = p.conversation
                 && let Some((upper, revision)) = state(p).remote_floor
                 && let Some(remote) = state(p).remote.as_ref()
                 && let Some(local) = {
@@ -3832,15 +3884,15 @@ impl Node {
                     })
                 // Only a replacement needs a fresh authority check. Keeping
                 // the existing receipt never certifies a new source or target.
-                && {
+                && let Some(observed) = {
                     #[cfg(test)]
                     COMPLETION_STAMP_READS.with(|reads| reads.set(reads.get() + 1));
                     self.sync_store(&p.recipient)
                         .lock()
                         .expect("projection")
-                        .history_sync_stamp(&conv)?
-                        .as_ref() == Some(&local)
+                        .publication_observation(&conv, None)?
                 }
+                && observed.stamp == local
             {
                 let remote = remote.clone();
                 // One DM has many file targets. Replacing its entire target list
@@ -3857,11 +3909,17 @@ impl Node {
                 } else {
                     p.uploaded.clone()
                 };
+                let directory_revision = if p.intent == MailboxIntent::HistoryPublication {
+                    observed.directory_revision
+                } else {
+                    None
+                };
                 let active = state_mut(p);
                 active.receipt.dispatched = active.dispatched;
                 active.receipt.sparse = active.sparse.take().filter(|s| !s.runs.is_empty());
                 active.receipt.completed = Some(CompletedUpload {
                     local,
+                    directory_revision,
                     remote,
                     upper,
                     revision,
@@ -3958,7 +4016,16 @@ impl Node {
         if !state(p).history_checked {
             let owner = self.sync_store(&p.recipient);
             let store = owner.lock().expect("projection");
-            let stamp = store.history_sync_stamp(&conv)?;
+            let prior = if p.history_replay == HistoryReplay::Background {
+                state(p)
+                    .replay_directory()
+                    .map(|(stamp, revision)| (stamp, revision, &p.relay))
+            } else {
+                None
+            };
+            let checked = store.publication_observation(&conv, prior)?;
+            let unrelated_refresh = checked.as_ref().is_some_and(|o| o.unrelated_refresh);
+            let stamp = checked.map(|o| o.stamp);
             // Exactly one reason per evaluated completion miss. This only
             // observes existing predicates; unknown evidence still fails closed.
             let completion_miss = match (state(p).receipt.completed.as_ref(), stamp.as_ref()) {
@@ -3980,13 +4047,25 @@ impl Node {
                 }
                 (Some(_), Some(_)) => None,
             };
-            if let Some(reason) = completion_miss {
+            let keep = completion_miss == Some(reason::COMPLETION_LOCAL_CHANGED)
+                && unrelated_refresh
+                && state(p).replay_is_settled();
+            if let Some(reason) = completion_miss
+                && !keep
+            {
                 self.observe_completion_work(p, reason);
             } else {
-                state_mut(p).history_skipped = p.intent == MailboxIntent::HistoryPublication;
+                if keep {
+                    // Scheduling only. No profile or quiet-round credit,
+                    // target evidence or replacement V3.
+                    p.history_replay = HistoryReplay::KeptCompletion;
+                } else {
+                    state_mut(p).history_skipped = p.intent == MailboxIntent::HistoryPublication;
+                }
                 self.observe_completion_work(p, reason::VIEW_SKIP);
-                state_mut(p).history_checked = true;
-                state_mut(p).history_done = true;
+                let active = state_mut(p);
+                active.history_checked = true;
+                active.history_done = true;
                 return Ok(());
             }
             // A local deletion discards the completion and all target evidence.
@@ -5018,6 +5097,7 @@ mod upload_admission_tests {
         let mut receipt = node.load_mailbox_receipt(b"victim", conversation).unwrap();
         receipt.completed = Some(CompletedUpload {
             local: stamp.clone(),
+            directory_revision: None,
             remote: RemoteBinding {
                 store_uuid: [1; 16],
                 conversation,

@@ -607,6 +607,15 @@ enum ProcessedWrapper {
     SessionOnly,
 }
 
+/// Only a background control replay without an exact target may leave
+/// an old completion untouched across a proven unrelated route change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryReplay {
+    Exact,
+    Background,
+    KeptCompletion,
+}
+
 /// One mailbox projection retained only between complete protocol exchanges.
 /// Cancellation requires discarding this state together with its channel.
 /// Retains principal-bound IDs and a two-MiB wrapper cache. Outgoing pages are
@@ -616,6 +625,7 @@ enum ProcessedWrapper {
 pub(in crate::node) struct OpaqueMailboxProgress {
     intent: MailboxIntent,
     control_history: Option<ControlHistoryBudget>,
+    history_replay: HistoryReplay,
     mailbox: RelayMailbox,
     recipient: PublicIdentity,
     relay: PublicIdentity,
@@ -657,6 +667,7 @@ impl OpaqueMailboxProgress {
         Self {
             intent: MailboxIntent::Duplex,
             control_history: None,
+            history_replay: HistoryReplay::Exact,
             mailbox,
             recipient: recipient.clone(),
             relay: relay.clone(),
@@ -1273,6 +1284,11 @@ impl Node {
             ),
         };
         if intent == MailboxIntent::HistoryPublication {
+            // Ordinary relay confirmations do not set priority_target.
+            // Only this boundary knows whether a confirmation was requested.
+            if confirm.is_none() && matches!(observe, RoundObservation::ControlReplay(_)) {
+                progress.history_replay = HistoryReplay::Background;
+            }
             progress.control_history = match observe {
                 RoundObservation::ControlReplay(targets) => Some(targets.history.clone()),
                 RoundObservation::Publication(history, _) => Some(history.clone()),
