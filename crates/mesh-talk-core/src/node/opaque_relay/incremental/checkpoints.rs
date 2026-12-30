@@ -964,10 +964,10 @@ impl Node {
         let page = state_mut(p).page.take().expect("active page");
         let active = state(p);
         let receipt = &active.receipt;
-        // An uncreated receive-only mailbox has no history to resume. Keep
-        // its first zero cursor in the existing lease so a probe cannot evict
-        // another mailbox's durable progress. Resets and failed loads still
-        // take the normal save path, as does the first real delta.
+        // A retired mailbox retains its generation counters after the last
+        // event is gone. A first empty probe has no progress to resume in
+        // either case. Preserve the exact cursor in the live lease only.
+        // Resets, failed loads and the first real delta still go to disk.
         let vacant = p.intent == MailboxIntent::Duplex
             && p.conversation.is_none()
             && page.complete
@@ -975,8 +975,8 @@ impl Node {
             && page.ids.is_empty()
             && page.cursor.first_seen.is_none()
             && page.cursor.after == 0
-            && page.cursor.epoch == 0
-            && page.cursor.revision == 0
+            && ((page.cursor.epoch == 0 && page.cursor.revision == 0)
+                || (page.cursor.epoch > 0 && page.cursor.revision >= page.cursor.epoch))
             && page.cursor.window.is_none()
             && matches!(
                 active.retained_origin,
@@ -2784,6 +2784,15 @@ mod tests {
 
     #[tokio::test]
     async fn incremental_receive_vacant_mailbox_preserves_durable_progress() {
+        check_vacant_mailbox(false).await;
+    }
+
+    #[tokio::test]
+    async fn incremental_receive_retired_mailbox_preserves_durable_progress() {
+        check_vacant_mailbox(true).await;
+    }
+
+    async fn check_vacant_mailbox(retired: bool) {
         use crate::eventlog::sync::network::NetworkSyncStore;
 
         let root = tempfile::tempdir().unwrap();
@@ -2835,8 +2844,32 @@ mod tests {
             .unwrap();
 
         let vacant = |node: &Node| RelayMailbox::federated(&node.identity, &peer).unwrap();
+        if retired {
+            let now = crate::postoffice::network::unix_now();
+            let expired = vacant(&node).wrap(&event).unwrap();
+            office
+                .state
+                .record(
+                    &expired,
+                    now - crate::postoffice::MAX_RELAY_AGE.as_secs(),
+                    None,
+                )
+                .unwrap();
+            for _ in 0..128 {
+                if !office.state.next_work_at(now).unwrap().has_work() {
+                    break;
+                }
+                office
+                    .state
+                    .maintenance_step_at(now, Default::default())
+                    .unwrap();
+            }
+            assert!(!office.state.next_work_at(now).unwrap().has_work());
+        }
         let (key, empty) = poll(&node, vacant(&node), None).await;
         assert_eq!((empty.first_seen, empty.after), (None, 0));
+        assert_eq!(empty.epoch > 0, retired);
+        assert_eq!(empty.revision > 0, retired);
         assert!(
             node.opaque_receive_cache
                 .lock()
@@ -2847,6 +2880,9 @@ mod tests {
         );
         let (_, warm) = poll(&node, vacant(&node), Some(&empty)).await;
         assert_eq!(warm, empty);
+        node.opaque_upload_cache.lock().unwrap().clear();
+        let (_, cold) = poll(&node, vacant(&node), None).await;
+        assert_eq!(cold, empty);
         assert_eq!(
             node.mailbox_receive_cursor_for_test(&old_key, old.conversation),
             Some(old.after)

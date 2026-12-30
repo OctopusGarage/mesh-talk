@@ -49,7 +49,8 @@ impl ProtectedUsage {
 }
 
 // Runtime-only sealed hints, scoped to one profile connection. No authority
-// or decoded payload is cached. Both hits and misses expire on MAIN writes.
+// or decoded payload is cached. A guarded checkpoint-only commit can
+// preserve both hits and misses. Unclassified MAIN writes invalidate both.
 // Keep the last full batch while filling the next, so one more key cannot
 // discard an entire recently read page at the capacity boundary.
 const WRAPPER_READ_LIMIT: usize = 512;
@@ -456,6 +457,22 @@ impl Bucket {
         })
     }
 
+    #[track_caller]
+    fn transaction<T>(
+        &self,
+        cache: &OpaqueReceiveCache,
+        profile: &ProfileStorage,
+        operation: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        if self.table == WRAPPERS.table {
+            return profile.database().transport_hint_transaction(operation);
+        }
+        profile.database().mailbox_checkpoint_transaction(
+            &mut cache.wrapper_reads.borrow_mut().revision,
+            operation,
+        )
+    }
+
     // Keep the read-only probe at its own site. Attribute mutations to the
     // receipt, publication reserve or wrapper producer in host work summaries.
     #[track_caller]
@@ -478,7 +495,7 @@ impl Bucket {
         // transaction still checks the exact value again; this preflight does
         // not own concurrent mutation.
         cache.checkpoint_source()?.check_write()?;
-        profile.database().transport_hint_transaction(|c| {
+        self.transaction(cache, profile, |c| {
             let existing: Option<(i64,bool)> = c.query_row(&format!("SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",self.table), params![key,value], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
             // A warmed poll is read-only, including FIFO metadata.
             if matches!(existing,Some((_,true))) && !matches!(admission, Admission::MoveLegacyPrefix(_)) { return Ok(true); }
@@ -684,7 +701,7 @@ impl OpaqueReceiveCache {
             return Ok(());
         }
         self.checkpoint_source()?.check_write()?;
-        profile.database().transport_hint_transaction(|c| {
+        CHECKPOINTS.transaction(self, profile, |c| {
             for bucket in buckets.into_iter().flatten() {
                 bucket.remove_on(c, key)?;
             }
@@ -1183,6 +1200,43 @@ mod tests {
             Some(b"new".to_vec())
         );
         assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+    }
+
+    #[test]
+    fn wrapper_reads_reuse_hits_and_misses_across_receipt_updates() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let keys = [b"a".to_vec(), b"missing".to_vec()];
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        let expected = vec![Some(b"first".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        for i in 0_u8..8 {
+            assert!(cache.put_checkpoint(b"receive", &[i]).unwrap());
+            assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        }
+        cache.remove_checkpoint(b"receive").unwrap();
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1);
+
+        // A later receipt must never conceal a prior ordinary write, even if
+        // the wrapper has not been read since that write.
+        profile
+            .database()
+            .transaction(|tx| {
+                tx.execute(
+                    "UPDATE opaque_wrapper_ids SET value=x'02' WHERE key=x'61'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        cache.put_checkpoint(b"receive", b"next").unwrap();
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), Some(vec![2]));
+        cache.put_wrapper_hint(b"missing", b"new").unwrap();
+        cache.remove_checkpoint(b"receive").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint(b"missing").unwrap(),
+            Some(b"new".to_vec())
+        );
     }
 
     #[test]

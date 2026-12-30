@@ -1768,6 +1768,12 @@ requires unchanged evidence after reads, TEMP work, zero-row MAIN updates, inval
 fence. The real control exchange above injects TEMP work and a no-op MAIN update
 between unchanged rounds.
 
+To preserve cached results across an unrelated commit, prove the write
+scope under the connection guard and compare the old stamp before the
+commit. Copying the latest stamp alone can hide an earlier write. Test
+cached hits and misses around an intervening change, a forbidden trigger
+and a rollback with the [checkpoint writer](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 When coalescing notifications, measure connection callbacks separately
 from statement steps. An unchanged statement count can hide callbacks
 that still contend for the writer. Limit any source-only hint to the
@@ -3598,9 +3604,11 @@ rescan from the beginning. Never warm a failed read as an empty checkpoint.
 Exercise interruption before the first save and recovery after the storage
 barrier returns in `validated_cold_receipt_warms_existing_owner_without_writes`.
 Before persisting an empty result, test which useful entry it can evict.
-Distinguish a never-created mailbox from a reset or an empty page after
-real progress. Fill the budget, probe twice, deliver and reopen in
-`incremental_receive_vacant_mailbox_preserves_durable_progress`.
+A generation counter can survive retirement even after the final event
+is gone. Distinguish a first empty probe from a reset or an empty page
+after real progress. Fill the budget, probe twice, deliver and reopen in
+`incremental_receive_vacant_mailbox_preserves_durable_progress` and
+`incremental_receive_retired_mailbox_preserves_durable_progress`.
 Only fresh proof can release a deferred retry. Keep the same recipient
 scope from admission through replay. Test two signers with different
 decisions for one manifest so a unique-row assumption cannot silently

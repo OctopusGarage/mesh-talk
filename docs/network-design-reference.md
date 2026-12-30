@@ -4045,7 +4045,12 @@ policy and mailbox recovery checkpoints are unchanged. Optional transport-hint w
 `opaque_checkpoints`, `opaque_publication_reserve`, `opaque_publication_prefixes`,
 `opaque_wrapper_ids` and
 `opaque_checkpoint_usage`, plus insert-only retained hints and their usage
-columns. Only the session progress purpose may write the TEMP
+columns. The checkpoint writer is restricted to direct MAIN writes
+to the three checkpoint buckets and their usage table. It can carry
+a sealed wrapper cache across that commit only when the previous stamp
+still matches under the writer guard. A general transport-hint transaction
+can change mappings and cannot supply this evidence. Only the session
+progress purpose may write the TEMP
 `opaque_runtime_session_hints` and `opaque_runtime_session_usage` tables
 among derived writers. It cannot write MAIN or other scratch tables. Its
 commit generation and the source epoch qualify duplicate-write suppression
@@ -4281,8 +4286,11 @@ same numeric value. Checkpoint decoding, receive cursors and pending retries kee
 their existing representation; old outgoing completion proofs requalify through
 normal synchronization. The primary bucket holds at most 512 checkpoints in 8 MiB; each
 blob is limited to 16 KiB. A first complete, non-reset probe with no IDs,
-no mailbox creation time and zero epoch, revision and position saves only
-the runtime cursor for a receive scope without a conversation. This requires
+no mailbox creation time, no continuation and position zero saves only
+the runtime cursor for a receive scope without a conversation. Its generation
+counters are both zero for a new mailbox. A fully retired mailbox keeps a
+positive destructive epoch and a revision at least as large. Keep both
+counters intact for the next remote check in that lease. This requires
 a successful lookup with no prior cursor, pending work, repair or upload
 proof. Eviction or restart can repeat the empty probe. New arrivals, resets
 and empty pages after progress still use normal checkpoint rules.

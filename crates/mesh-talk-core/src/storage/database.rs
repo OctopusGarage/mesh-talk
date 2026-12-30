@@ -769,6 +769,23 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::TransportHint), operation)
     }
+    /// Preserve a warm wrapper revision only across a proven checkpoint-only
+    /// commit. Both stamps are sampled under the same exclusive guard. A write
+    /// before this transaction must not disappear behind the receipt update.
+    #[track_caller]
+    pub(crate) fn mailbox_checkpoint_transaction<T>(
+        &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let (value, before, after) =
+            self.commit_with_stamps(Some(selection_work::Purpose::MailboxCheckpoint), operation)?;
+        *wrapper_revision = match (*wrapper_revision, before) {
+            (Some(old), Some(prior)) if old.unchanged_since(&prior) => after,
+            _ => None,
+        };
+        Ok(value)
+    }
     /// Checkpoint only the next discovery position. Signed decisions and
     /// file bindings still advance the ordinary work and source clocks.
     #[track_caller]
@@ -832,6 +849,16 @@ impl EncryptedDatabase {
         purpose: Option<selection_work::Purpose>,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
+        self.commit_with_stamps(purpose, operation)
+            .map(|(value, _, _)| value)
+    }
+
+    #[track_caller]
+    fn commit_with_stamps<T>(
+        &self,
+        purpose: Option<selection_work::Purpose>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<(T, Option<MainWriteStamp>, Option<MainWriteStamp>), LogError> {
         let waiting = super::work_summary::Measurement::begin();
         let mut connection = self
             .connection
@@ -850,9 +877,10 @@ impl EncryptedDatabase {
             .and_then(|_| Self::pager_writes(&connection).ok().flatten());
         // Observe prior default writes before acknowledging this derived slice.
         // Both observations and the transaction share this exclusive guard.
+        let mut before = None;
         if purpose.is_some() {
-            let stamp = self.checked_operation(Self::main_write_stamp_on(&connection))?;
-            connection.observe_work(stamp);
+            before = self.checked_operation(Self::main_write_stamp_on(&connection))?;
+            connection.observe_work(before);
         }
         let work_guard = purpose
             .map(|purpose| selection_work::Guard::install(&connection, purpose))
@@ -880,9 +908,11 @@ impl EncryptedDatabase {
                     }
                     // A failed post-commit observation disables reuse. Deliver
                     // any required source notification before reporting it.
+                    let mut after = None;
                     let observation_error = if purpose.is_some() {
                         let stamp = self.checked_operation(Self::main_write_stamp_on(&connection));
                         let observed = stamp.as_ref().ok().copied().flatten();
+                        after = observed;
                         if matches!(purpose, Some(selection_work::Purpose::ProfilePublication)) {
                             if work_guard
                                 .as_ref()
@@ -964,7 +994,7 @@ impl EncryptedDatabase {
                             );
                         }
                     }
-                    Ok(value)
+                    Ok((value, before, after))
                 }
                 Err(error) => {
                     self.faulted.store(true, Ordering::Release);
@@ -1249,6 +1279,93 @@ mod tests {
         db.faulted.store(true, Ordering::Release);
         assert!(db.work_hint_stamp().is_err());
     }
+    #[test]
+    fn mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT);
+                CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO opaque_wrapper_ids VALUES ('id','first');",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        const REPLACE: &str = "UPDATE opaque_wrapper_ids SET value=?1";
+        db.read(|c| {
+            c.prepare_cached(REPLACE)?.execute(["first"])?;
+            Ok(())
+        })
+        .unwrap();
+        let mut revision = db.main_write_stamp().unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('mailbox','cursor')",
+                    [],
+                )?;
+                tx.prepare_cached(REPLACE)?.execute(["wrong"])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM opaque_checkpoints", [], |r| r
+                    .get::<_, i64>(0))?,
+                0
+            );
+            c.execute_batch(
+                "CREATE TEMP TRIGGER remove_receipt AFTER INSERT ON opaque_checkpoints
+                BEGIN DELETE FROM opaque_checkpoints; END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('mailbox','retry')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            assert_eq!(
+                c.query_row("SELECT value FROM opaque_wrapper_ids", [], |r| r
+                    .get::<_, String>(0))?,
+                "first"
+            );
+            c.execute_batch(
+                "DROP TRIGGER remove_receipt;
+                CREATE TEMP TABLE opaque_checkpoints(key TEXT, value TEXT)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('shadow','invalid')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+            tx.execute(
+                "INSERT INTO main.opaque_checkpoints VALUES ('mailbox','retry')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn transport_hint_work_has_a_closed_table_boundary_and_preserves_authority_fences() {
         let directory = tempfile::tempdir().unwrap();

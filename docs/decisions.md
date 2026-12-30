@@ -1129,9 +1129,15 @@ can identify up to 64 such wrappers for fresh classification before new arrivals
 Keep the existing full recovery path when this list cannot prove complete coverage.
 A temporary read error leaves the original checkpoint eligible for the next attempt.
 
-Keep a first probe of an uncreated receive mailbox in the bounded runtime
-lease. A durable slot would displace real progress without saving any replay
-work. Normal admission resumes as soon as the mailbox has history.
+Keep a first empty probe of a never-created or fully retired receive
+mailbox in the bounded runtime lease. A durable slot would displace real
+progress without saving any replay work. Keep the full generation for
+remote validation and resume normal admission on arrival or reset.
+
+Separate checkpoint writes from wrapper updates. A guarded checkpoint
+commit can keep exact wrapper hits and misses warm without weakening
+the MAIN change check for any intervening writer. See the
+[mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
 ## Keep mailbox request preparation expiry local
 

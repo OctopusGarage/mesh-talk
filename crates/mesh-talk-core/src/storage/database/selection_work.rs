@@ -9,6 +9,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 pub(super) enum Purpose {
     Selection,
     TransportHint,
+    MailboxCheckpoint,
     OfferScan,
     MediaLocator,
     SessionProgress,
@@ -45,11 +46,10 @@ impl Purpose {
                 b"reaction_decoded",
             ],
             Self::ChannelScheduling => &[b"channel_runtime_work"],
-            Self::TransportHint => &[
+            Self::TransportHint | Self::MailboxCheckpoint => &[
                 b"opaque_checkpoints",
                 b"opaque_publication_reserve",
                 b"opaque_publication_prefixes",
-                b"opaque_wrapper_ids",
                 b"opaque_checkpoint_usage",
             ],
         }
@@ -174,7 +174,22 @@ unsafe extern "C" fn authorize(
                     ffi::SQLITE_DENY
                 };
             }
+            // Receipt-only commits can preserve cached wrapper lookups. Keep
+            // the narrower scope closed even to triggers and TEMP shadows.
+            if matches!(purpose, Purpose::MailboxCheckpoint) {
+                return if database == b"main"
+                    && origin.is_null()
+                    && purpose.tables().contains(&table)
+                {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
+            }
             if database == b"main" && matches!(purpose, Purpose::TransportHint) {
+                if table == b"opaque_wrapper_ids" {
+                    return ffi::SQLITE_OK;
+                }
                 if table == b"opaque_retained_hints" {
                     return if action == ffi::SQLITE_INSERT {
                         ffi::SQLITE_OK
@@ -361,6 +376,7 @@ impl Guard {
         }
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static MAILBOX_CHECKPOINT: Purpose = Purpose::MailboxCheckpoint;
         static MEDIA_LOCATOR: Purpose = Purpose::MediaLocator;
         static OFFER_SCAN: Purpose = Purpose::OfferScan;
         static SESSION_PROGRESS: Purpose = Purpose::SessionProgress;
@@ -370,6 +386,7 @@ impl Guard {
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::MailboxCheckpoint => &MAILBOX_CHECKPOINT,
             Purpose::MediaLocator => &MEDIA_LOCATOR,
             Purpose::OfferScan => &OFFER_SCAN,
             Purpose::SessionProgress => &SESSION_PROGRESS,

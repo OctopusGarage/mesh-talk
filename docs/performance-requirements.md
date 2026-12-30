@@ -953,10 +953,12 @@ For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.
 
-A first probe of an uncreated receive mailbox must use zero durable slots.
-At 512 occupied slots, preserve the oldest receipt and reuse the zero cursor
-in memory. Require one GET on first arrival and none after reopening in
-`incremental_receive_vacant_mailbox_preserves_durable_progress`.
+A first probe with no receive progress must use zero durable slots for
+both never-created and fully retired mailboxes. At 512 occupied slots,
+preserve the oldest receipt and reuse the exact empty cursor in memory.
+Require one GET on first arrival and none after reopening in
+`incremental_receive_vacant_mailbox_preserves_durable_progress` and
+`incremental_receive_retired_mailbox_preserves_durable_progress`.
 Skip identity authorization work for file dispatches without an identity
 control. Check history and any actual upload under current authority.
 
@@ -2347,8 +2349,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Verify physical reads separately on the packaged desktop.
    For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page
    write stamp. TEMP session progress and zero-row updates must keep warm
-   hits and misses. Clear both batches on a real MAIN change and bypass
-   reuse inside transactions or without a supported stamp. Rotate two
+   hits and misses. Eight receipt updates and a removal must add zero
+   mapping statements after warming one hit and one miss. Reuse only the
+   existing pre-commit and post-commit samples of a checkpoint-only writer.
+   Any intervening or unclassified MAIN change invalidates both batches.
+   Exercise `wrapper_reads_reuse_hits_and_misses_across_receipt_updates`
+   and `mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback`.
+   Bypass reuse inside transactions or without a supported stamp. Rotate two
    256-key batches. A mixed page may hit the batch being discarded.
    Restore those positions from the validated page so an immediate repeat
    uses zero statements, even for duplicates and negative results. Verify
