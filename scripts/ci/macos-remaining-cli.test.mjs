@@ -600,3 +600,57 @@ test(
     );
   },
 );
+
+test("PR native execution uses the real Nextest filter and rejects native failures", { timeout: 90000 }, t => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "mesh-native-pr-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (name, data) => writeFileSync(path.join(root, name), data);
+  write("Cargo.toml", '[workspace]\nmembers=["mesh-talk","mesh-talk-core","mesh-talk-protocol"]\nresolver="2"\n');
+  for (const name of ["mesh-talk", "mesh-talk-core", "mesh-talk-protocol"]) {
+    mkdirSync(path.join(root, name, "src"), { recursive: true });
+    write(name + "/Cargo.toml", `[package]\nname="${name}"\nversion="0.1.0"\nedition="2024"\n`);
+  }
+  write("mesh-talk/src/lib.rs", 'compile_error!("Host is already covered");');
+  write("mesh-talk-protocol/src/lib.rs", '#[test] fn portable() { panic!("belongs to Linux"); }');
+  write("mesh-talk-core/src/lib.rs", `
+    mod node { mod account_documents {
+      #[test] fn portable() { panic!("belongs to Linux"); }
+      #[test] fn unix_permissions() { assert!(std::env::var_os("FAIL_NATIVE").is_none()); }
+      #[test] #[ignore] fn manual() { panic!("ignored"); }
+    }}
+    mod discovery { mod interface_events { mod tests {
+      #[test] fn interface_events_open_the_native_routing_socket() {}
+    }}}
+  `);
+  const env = {
+    ...process.env, CARGO_NET_OFFLINE: "true", CARGO_INCREMENTAL: "0", CARGO_BUILD_JOBS: "2",
+    CARGO_PROFILE_DEV_DEBUG: "line-tables-only", CARGO_PROFILE_TEST_DEBUG: "line-tables-only",
+    GITHUB_EVENT_NAME: "pull_request", GITHUB_BASE_REF: "main", GITHUB_SHA: "a".repeat(40),
+    GITHUB_RUN_ID: "13", LINUX_PRODUCER_ATTEMPT: "1", GITHUB_STEP_SUMMARY: path.join(root, "summary"),
+  };
+  for (const key of ["CARGO_TARGET_DIR", "RUSTC", "RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+    "LLVM_PROFILE_FILE", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET"]) delete env[key];
+  const run = (bin, args, extra) => spawnSync(bin, args, {
+    cwd: root, env: { ...env, ...extra }, encoding: "utf8", timeout: 40000, maxBuffer: 1024 * 1024,
+  });
+  assert.equal(run("cargo", ["generate-lockfile", "--offline"]).status, 0);
+  const linux = JSON.stringify(["mesh-talk-protocol", "mesh-talk-core"].map(name => {
+    const testName = name === "mesh-talk-core" ? "node::account_documents::portable" : "portable";
+    return { id: name + "::" + testName, eventName: name + "::" + name.replaceAll("-", "_") + "$" + testName,
+      selected: true, ignored: false };
+  }));
+  write("inventory-0.json", linux);
+  const manifest = JSON.stringify({ schema: 2, identity: { platform: "linux", archiveProfile: "linux-workspace",
+    runAttempt: "1", runId: env.GITHUB_RUN_ID, sourceSha: env.GITHUB_SHA }, inventoryFiles: { "inventory-0.json": hash(linux) } });
+  write("manifest.json", manifest);
+  const driver = fileURLToPath(new URL("./native-workspace.mjs", import.meta.url));
+  const execute = (dest, extra) => run(process.execPath, [driver, "macos", root, dest], { LINUX_MANIFEST_SHA: hash(manifest), ...extra });
+  const ok = execute("success");
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  const plan = JSON.parse(readFileSync(path.join(root, "success/native-plan.json")));
+  assert.equal(plan.selected, 2);
+  assert.equal(plan.transferred, 2);
+  const failure = execute("failure", { FAIL_NATIVE: "1" });
+  assert.notEqual(failure.status, 0);
+  assert.match(failure.stdout + failure.stderr, /unix_permissions/);
+});

@@ -4198,8 +4198,11 @@ were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
 When the [stage test](../scripts/diagnostics/validation-stage.test.mjs)
 calls a stage directly, isolate version probes in the process that performs
-them and restore the original spawn function after the test. Recovery must
-reclaim the same lease, execute the real child and retire the lease.
+them and restore the original spawn function after the test. Pass the
+fixture environment to any nested stage CLI that repeats those probes.
+Keep a real toolchain control and the cold-start deadline test independent.
+Recovery must reclaim the same lease, execute the real child and retire the
+lease.
 
 For a restart test that reopens persistent state, keep one executable for
 the lifetime of that profile. A concurrent Cargo build can replace a shared

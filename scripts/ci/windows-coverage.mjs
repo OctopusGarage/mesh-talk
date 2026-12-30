@@ -1168,6 +1168,7 @@ export async function consume(
     archiveSha256,
     fixtureRuntime,
     signal,
+    selectNative,
   } = {},
 ) {
   const profile = archiveProfile(profileName);
@@ -1177,6 +1178,10 @@ export async function consume(
   );
   const prepared = await prepareArchive(directory, output, { profile: profileName, manifestSha256, archiveSha256, fixtureRuntime, signal });
   const { manifest, observed, reuse, evidence, expected } = prepared;
+  // Include the validated default inventory with the immutable coverage
+  // artifact so a main push can use it without fetching executable archives.
+  if (profile.name === "linux-workspace" && shard === 1)
+    writeJson(path.join(output, "inventory-0.json"), observed[0]);
   writeJson(path.join(output, "expected-inventory.json"), expected[shard]);
   writeJson(path.join(output, "input-identity.json"), {
     sourceSha: manifest.identity.sourceSha,
@@ -1185,7 +1190,11 @@ export async function consume(
     shard,
     archiveSha256: manifest.archiveSha256,
   });
-  writeJson(path.join(output, "selected-inventory.json"), observed[shard]);
+  if (selectNative) assert.equal(profile.name, "windows", "only Windows partitions can delegate to Linux");
+  const { rows, args } = selectNative
+    ? selectNative(observed[0], observed[shard])
+    : { rows: observed[shard], args: [] };
+  writeJson(path.join(output, "selected-inventory.json"), rows);
   const started = performance.now();
   const events = await command(
     [
@@ -1194,6 +1203,7 @@ export async function consume(
       ...nextestArgs,
       ...reuse,
       ...partitionArgs(profile, shard),
+      ...args,
       "--test-threads",
       String(profile.testThreads),
       "--retries",
@@ -1220,7 +1230,7 @@ export async function consume(
       liveStdout: true,
     },
   );
-  verifyExecution(events, observed[shard]);
+  verifyExecution(events, rows);
   let coverageEvidence = {};
   if (profile.instrumented) {
     const coverageFile = path.join(output, "coverage.lcov");
@@ -1268,7 +1278,8 @@ export async function consume(
       : {}),
     executionSha256: await fileHash(path.join(output, "execution.jsonl")),
     seconds: (performance.now() - started) / 1000,
-    executedTests: observed[shard].filter((row) => row.selected).length,
+    ...(selectNative ? { scope: "native" } : {}),
+    executedTests: rows.filter((row) => row.selected).length,
     totalTests: observed[0].length,
   });
   console.log(

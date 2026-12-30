@@ -44,13 +44,14 @@ the existing platform rules. The step links carry the same advisory operation
 labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
 These use existing step metadata without reading logs or artifacts.
 They never authorize retries. For an unallocated macOS native Host require
-successful scope, archive and all four shards, with only the macOS collector
-failing at its upstream guard. For an unallocated macOS archive require
+successful scope and only the macOS collector failing at the applicable guard.
+Require either successful archive and all four shards, or a successful frontend
+and Linux producer with both archive jobs skipped and no runner or steps. For an unallocated macOS archive require
 successful scope and native Host, one skipped unexpanded matrix with no runner
 or steps, and only the macOS collector failing at that guard. The failed first
 attempt must include GitHub's exact allocation error on `.github`. A capacity
 notice alone is insufficient. Retry the archive and its dependents together.
-The collector still requires all four executed partitions.
+The diagnostic archive collector still requires all four executed partitions.
 
 Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
@@ -144,16 +145,6 @@ watchdogs independent; successful assertions can still leave an unsuccessful job
 when post-actions exceed its envelope. Inspect the timed-out phase and its
 measurements before changing a deadline.
 
-For portable macOS Health checks, keep the required check name on
-`macos-26-intel` and run that cohort on the matching Intel label. Recent ARM
-Health pins (`macos-26`, then `macos-latest`) queued with no runner for ~30
-minutes, abandoned, and cascaded into required UI aggregators even while Intel
-WebKit shards were available. Prefer Intel for this portable Health job; keep
-ARM capacity for native Host/archive work. If Homebrew on Intel starts building
-`librsvg` from source and exhausts the Health budget, record that evidence and
-switch only when an ARM runner is actually obtainable. Do not widen the timeout
-or omit the packaging regression to hide toolchain compilation.
-
 Answer four questions in the change when they are material:
 
 - What requirement needs new evidence, and why is existing evidence insufficient?
@@ -172,6 +163,36 @@ Do not make a full local suite the default for every edit. Use affected feedback
 while developing, then complete the applicable boundary and candidate gates.
 New tests still need independent assertions; matching the implementation or
 increasing a test count does not establish useful coverage.
+
+### Choose the runner for each check
+
+**Use Ubuntu by default.** Run each portable check once for a given source,
+configuration and set of assertions. Extend an existing job or reuse its
+verified output before adding a new job or matrix entry. This applies to
+Health checks, test fixtures, build steps and report validation as well as
+product tests. Keep the packaging regression and its timeout.
+
+Use Windows or macOS only when the check needs behavior or a toolchain that
+Ubuntu cannot verify. In the PR, name the failure the target OS can reveal
+and explain why existing coverage misses it. Limit the job to the affected
+platforms and the smallest set of steps that proves that behavior.
+
+- Build portable frontend assets once on Ubuntu. Verify their source and
+  digest before using them to build and test each native executable.
+- Test parsing and policy on Ubuntu. Keep Windows named pipes and ACLs,
+  macOS notifications and routing sockets, and platform-specific signing,
+  installation and update checks on the corresponding OS.
+- Keep separate runs when the platform, architecture or instrumentation
+  changes what the test can detect. A matching test name, a mocked API or
+  a runner label alone cannot establish equivalent coverage.
+
+Before moving an existing check, compare the actual code paths, inputs,
+assertions and execution records on the same revision. Confirm the receiving
+job catches the relevant failures. Preserve security, coverage, release and
+required-check obligations. If equivalence is unclear, keep native execution
+until verified. Follow [native workspace selection](#native-workspace-selection)
+for Rust and [the review checklist](#review-the-change-and-prevent-renewed-drift)
+to record evidence and cost.
 
 ## Keep workflow policy thin and reject cheap failures locally
 
@@ -283,10 +304,14 @@ before native compilation. Do not copy node_modules or Rust outputs. Keep the
 independent macOS remaining archive free of this dependency. Match each
 coverage proof to the step in the job actually performing the check.
 
-The two Ubuntu native sessions share a release build within one workflow run.
-Each checks the producer artifact ID, manifest digest, clean source, platform,
-paths and bytes before running its own multicast and desktop checks. Windows
-builds independently. Never reuse a Linux session as macOS evidence.
+In Backend E2E, one Ubuntu job installs the frontend dependencies, runs the
+evidence validator tests and builds the native UI distribution. Both native
+builds require the same run's artifact ID and verify its tree digest before
+and after Cargo compilation against clean source at the requested SHA. Only
+frontend assets cross platforms. The two Ubuntu sessions share a Linux release
+build, checking its manifest, paths and bytes before their own multicast and
+desktop tests. Windows builds its production binaries and driver on Windows.
+The historical `native-c` lane runs on Ubuntu and cannot prove macOS behavior.
 
 Windows CI allows three Cargo jobs in the native build step only. The cold
 production build reached the 30-minute command limit with both two and three
@@ -402,9 +427,9 @@ cannot replace the actual work owner's acknowledgment. See
 Stop an already failed candidate before starting another expensive compilation
 partition. Linux and standalone macOS coverage commands finish all selected Host
 cases, then admit the remaining complete workspace only if Host passed. Both
-partitions still have to pass before their combined report. Hosted macOS uses
-independent Host-only and archived remaining-workspace lanes instead; its required
-collector accepts only when every lane succeeds. Per-partition terminal result
+partitions still have to pass before their combined report. The hosted macOS
+collector requires every selected lane, including the [native execution](#native-workspace-selection)
+when it runs on the Host runner. Per-partition terminal result
 collection, independent matrix jobs, default targets and zero retries remain
 unchanged. The existing actual-tool coverage regression checks Host rejection,
 remaining-partition rejection, successful coverage accumulation, timing pipelines
@@ -420,16 +445,16 @@ subset together with its final superset. Standalone and macOS reporting remain
 immediate; actual-tool controls verify accumulation and both failure paths.
 
 Keep complete tests distinct from duplicate instrumentation. macOS instruments
-Host for its native desktop/updater branches and runs every remaining default
-workspace target with pinned Nextest without coverage instrumentation. Hosted
-lanes run independently; the standalone command retains Host-first sequencing. Linux and
-Windows retain full instrumented workspace coverage. This removes the separate
+Host for its native desktop/updater branches and runs remaining targets with
+pinned Nextest without coverage instrumentation. Linux and Windows retain
+instrumentation for each selected case. Only complete runs can supply full
+workspace coverage on main. This removes the separate
 instrumented Core test build on Apple Silicon; it does not claim full macOS Core
 line coverage. The actual-tool regressions execute both coverage modes and real archive consumers, require
 all default targets and the Core execution marker, proves a clean macOS report
 retains Host hits without a Core test cohort, and keeps both partition failures,
-report failures, timing pipelines and process termination controls. All platform
-assertions, doctests, zero retries and direct required checks remain unchanged.
+report failures, timing pipelines and process termination controls. Keep
+doctests, zero retries and the direct required checks.
 
 A progressing serial test partition can exhaust its job watchdog without a hung
 case. Windows reuses one sealed instrumented workspace archive across eight
@@ -658,14 +683,53 @@ Inspect actual returned names and app IDs before narrowing protected work.
 Preserve complete main-commit verification required by release consumers even
 when a PR has a separately validated docs-only path.
 
-The UI HTML collector follows the mandatory full-shard producers, independently
-of the optional extended-browser jobs. Each OS uses its own producer conclusion:
-skipped producers omit only their own reports; missing or unknown conclusions
-fail. Failed or cancelled admitted producers still render available diagnostics
-before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (eight macOS, five Linux, four Windows); fixing the upstream
-failure and rerunning the selected producers supplies that evidence, rather than
-omitting those OSes.
+The UI HTML collector follows the mandatory five Linux Chromium shards and
+runs independently of the extended browser jobs. Render available diagnostics
+on failure and reject incomplete current-attempt evidence.
+
+## Native workspace selection
+
+Ubuntu owns the complete default and ignored Rust suites. For PRs, merge
+groups, pushes, scheduled runs and ordinary dispatches, the
+[native selector](../scripts/ci/native-workspace.mjs) delegates only reviewed
+families whose binary IDs, test names and event names all match runnable
+entries in that Linux inventory. A mismatch keeps the entire family native.
+Unknown binaries and owners stay native. Keep the platform exceptions current
+when a test acquires OS-specific behavior, even if its name stays the same.
+
+The Linux producer binds its inventory to the source SHA, run, producer
+attempt and manifest digest. On a verified main push the existing coverage
+importer may instead recover the inventory from the first default shard's
+sealed artifact for the same tree. Without a verified import, run Linux afresh.
+Missing or altered inputs at execution fail the job. Linux acceptance remains
+independently required. Both native platforms compare actual Nextest starts
+and passes with the selected IDs, reject empty selections and disable retries.
+
+- When required, one Apple Silicon runner checks compilation, executes the
+  instrumented native Host subset and runs any remaining selected targets
+  without additional Core instrumentation. Preserve the real notification,
+  icon, routing socket and updater controls. The Ubuntu collector requires the
+  Host result, any required inline step and skipped archive jobs. This saves
+  five Mac allocations for workspace changes. Losing the runner can repeat
+  Host compilation. The explicit `diagnostic_timing` dispatch still measures
+  the complete workspace on each OS with an independent Mac archive and four
+  consumers. Standalone full-workspace commands stay available.
+- Windows keeps an instrumented producer and eight required serial hash
+  partitions. Each partition validates the complete archive before selecting
+  native cases. Publish only the coverage actually measured. Never substitute
+  a scoped report for complete Windows evidence on main.
+- For a ready same-repository PR into main limited to regular TypeScript or
+  CSS additions and edits under `frontend/src`, each Windows workspace check
+  can independently validate the merge on Ubuntu. Exclude default icons,
+  mode changes, renames, deletions and mixed inputs. Native UI and backend
+  workflows retain independent selection.
+
+Measure Linux producer time, native setup, compilation and queue delay as
+well as case execution. Matching names alone cannot prove OS equivalence.
+An unrecognized platform dependency in a delegated family may escape routine
+CI. Keep known storage, IPC, native API and scheduling controls on the target
+OS and review the selector when these boundaries change. Security checks,
+release acceptance and independent review remain required.
 
 ## Development patch PR scope
 
@@ -872,7 +936,7 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses five Linux partitions, eight macOS and four Windows.
+Full Chromium uses five Linux partitions.
 Linux admits up to five concurrent single-worker jobs. The additional runner repeats
 installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
@@ -946,14 +1010,12 @@ more of it. Leave queueing margin in the execution budget and report full-suite
 and documentation-only observations separately. A shorter watchdog is not a
 performance improvement.
 
-macOS browser coverage uses `macos-26-intel` for WebKit and Chromium, including
-extended scenarios. Its contract is the macOS/browser behavior; the ARM workspace
-and real native app/CLI checks retain `macos-latest`. Keep artifact labels and
-per-OS collectors aligned with the actual selected image. Avoid coupling browser
-admission to scarce ARM capacity needed by native builds. A job that never obtains
-a runner has no test result; preserve its infrastructure failure separately.
-UI coverage and reports require one complete attempt, so recover that workflow
-as a whole when an unallocated producer prevents its current-attempt evidence.
+Hosted portable WebKit, Chromium and Firefox checks run on Ubuntu. Do not
+interpret a legacy artifact name as native Mac browser evidence. Keep real
+macOS Host validation on Apple Silicon. Record runner allocation failures
+separately from test results. UI coverage and reports require one complete
+attempt, so recover the UI workflow together when a missing producer prevents
+current-attempt evidence.
 
 ASan owns one reviewed dated nightly in the sanitizer workflow environment.
 The producer installs that exact toolchain with `rust-src` once, verifies its
@@ -1100,7 +1162,7 @@ Compare compilation and scenario times separately on cold and warm runs.
 Resource measurement and release builds keep their own profiles. The ASan
 producer independently seals its instrumented build arguments.
 
-The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
+The manual timing run’s `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
 with four hash partitions, four test workers, two compiler jobs, default ignored
@@ -1117,7 +1179,7 @@ the original manifest order. The producer records CPU, wall time and maximum
 child RSS alongside the dSYM generation and hashing interval. Main also
 retains Cargo’s HTML timings. Compare with Nextest archive/extraction timings
 and the runner start timestamp when investigating the critical path.
-When fresh tests are selected, hosted CI admits the remaining-workspace producer immediately after full scope,
+When the full archive is required, CI admits its producer immediately after scope,
 in parallel with the native Host lane. Four archive consumers depend only on scope
 and that producer. They can start before Host, Health or WebKit finish.
 The native lane restores the shared frontend, runs the native tool fixtures,
@@ -1126,8 +1188,8 @@ own all-target Clippy and workspace doctests.
 The standalone `workspace-coverage.sh macos` command still runs Host first and
 admits the remaining partition only after Host succeeds; hosted parallelism does
 not weaken either partition's failure semantics. The existing required
-`checks (macos-latest)` identity collects on Ubuntu only after actual native,
-producer and aggregate consumer success. Documentation scope independently
+`checks (macos-latest)` identity collects full archive results on Ubuntu only
+after native, producer and aggregate consumer success. Documentation scope independently
 revalidates its cheap required check without manufacturing execution receipts.
 The Linux ignored-test consumer also runs the browser enrollment and two-way
 post-office scenario against the archived, instrumented CLI. That consumer

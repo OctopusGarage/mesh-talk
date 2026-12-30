@@ -2,7 +2,7 @@ import { archiveProfile } from "./windows-coverage.mjs";
 
 export const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const macArchive = "macOS remaining archive";
-const macMatrix = "macOS remaining tests (${{ matrix.shard }}/" + archiveProfile("macos-remaining").partitions.length + ")";
+export const macMatrix = "macOS remaining tests (${{ matrix.shard }}/" + archiveProfile("macos-remaining").partitions.length + ")";
 
 export function unallocated(job) {
   return ["failure", "cancelled"].includes(job.conclusion) &&

@@ -7,7 +7,10 @@
 <!-- Identify the requirement/issue, existing decision owner and authoritative rule.
 State observable acceptance criteria, affected consumers and browser/native risks.
 List validation.json updates, or explain why its existing selections remain sufficient.
-For a CI miss or flaky fixture, identify the owning correction and focused regression. -->
+For a CI miss or flaky fixture, identify the owning correction and focused regression.
+For CI changes, explain which failures require Windows or macOS and how you
+verified equivalent coverage for any work moved to Ubuntu. See
+docs/ci-maintenance.md#choose-the-runner-for-each-check. -->
 
 ## Checklist
 

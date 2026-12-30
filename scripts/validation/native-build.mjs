@@ -78,7 +78,7 @@ async function requireCargoExecutables(output, required, paths, root, ciDriver) 
   return { reused, compiled };
 }
 
-export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false } = {}) {
+export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false, ciFrontend = false } = {}) {
   root = path.resolve(root);
   const manifestFile = nativeBuildManifest(root);
   // Failed attempts supersede earlier proof, even when source stayed at the same SHA.
@@ -86,8 +86,13 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
   const sourceSha = requireSource(root);
   if (env.EVAL_SOURCE_SHA && env.EVAL_SOURCE_SHA !== sourceSha) throw Error("Requested native build source SHA differs from HEAD");
   const paths = artifactPaths(root);
+  if (ciFrontend && (env.GITHUB_ACTIONS !== "true" || env.GITHUB_SHA !== sourceSha ||
+      !/^[a-f0-9]{64}$/u.test(env.NATIVE_FRONTEND_SHA256) ||
+      !(await lstat(paths.frontend)).isDirectory() || !(await lstat(path.join(paths.frontend, "index.html"))).isFile() ||
+      await nativeArtifactDigest(paths.frontend) !== env.NATIVE_FRONTEND_SHA256))
+    throw Error("Missing or mismatched native frontend proof");
   const commands = [
-    { program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") },
+    ...(ciFrontend ? [] : [{ program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") }]),
     { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--bin", "mesh-talk", "-p", "mesh-talk-core", "--bin", "mesh-talk-node"], cwd: root, executables: { productionApp: "bin", node: "bin" } },
     // Only the example may use dev features. Keep the production invocation
     // separate. The driver rebuilds both local crates with test features.
@@ -124,6 +129,8 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
     requireSource(root, sourceSha);
   }
   const artifacts = await artifactsAt(paths);
+  if (ciFrontend && artifacts.frontend.sha256 !== env.NATIVE_FRONTEND_SHA256)
+    throw Error("Native frontend changed during compilation");
   requireSource(root, sourceSha);
   const manifest = { schema: 1, sourceSha, platform: process.platform, architecture: process.arch, builtAt: new Date().toISOString(), artifacts };
   await mkdir(path.dirname(manifestFile), { recursive: true });
@@ -189,7 +196,10 @@ export async function restoreNativeBuild({ root = process.cwd(), stage, sourceSh
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length === 2) await buildNative();
   else if (process.argv.length === 3 && process.argv[2] === "--ci-driver") await buildNative({ ciDriver: true });
-  else if (process.argv.length === 4 && process.argv[2] === "--restore") {
+  else if (process.argv[2] === "--ci-frontend" && (process.argv.length === 3 ||
+      (process.argv.length === 4 && process.argv[3] === "--ci-driver"))) {
+    await buildNative({ ciFrontend: true, ciDriver: process.argv[3] === "--ci-driver" });
+  } else if (process.argv.length === 4 && process.argv[2] === "--restore") {
     await restoreNativeBuild({ stage: process.argv[3], sourceSha: process.env.EVAL_SOURCE_SHA, expectedManifestDigest: process.env.NATIVE_MANIFEST_SHA256 });
-  } else throw Error("Usage: node scripts/validation/native-build.mjs [--ci-driver | --restore DIR]");
+  } else throw Error("Usage: node scripts/validation/native-build.mjs [[--ci-frontend] [--ci-driver] | --restore DIR]");
 }

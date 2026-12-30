@@ -1943,17 +1943,19 @@ and its existing command/test watchdog; remove competing compiler work rather
 than extending deadlines when a contract waits for a sibling fixture's lock.
 Portable diagnostics and independent CI jobs retain their existing scheduling.
 
-Linux/macOS runs both the desktop Host and remaining complete workspace
-partitions with pinned Nextest, four concurrent case processes and no retries.
-Finish all selected cases within a partition, then return a failed Host's original
-status before admitting another expensive compilation. A passing Host still
-requires the complete remaining workspace; either failure prevents reporting.
-The timing-log path preserves the same nonzero result through its pipeline.
-Linux instruments both partitions and Windows instruments its full archive
-union. macOS instruments Host for desktop-specific branches, then executes all
-remaining default targets normally. Its report retains Host coverage without a
-second instrumented Core cohort; this does not claim full macOS Core line
-coverage. All platform test assertions remain required.
+Hosted Ubuntu runs the complete default and ignored workspace suites.
+Follow the [native selection and inventory rules](ci-maintenance.md#native-workspace-selection)
+for ordinary hosted macOS and Windows execution. Verify the inline Mac runner
+with `node --test scripts/ci/macos-remaining-cli.test.mjs` on Darwin. Linux
+and Windows instrument all selected cases. macOS instruments the Host and
+runs the remaining selected cases normally. Never count scoped reports as
+full coverage on main.
+
+Standalone full Linux and macOS coverage commands use pinned Nextest with
+four concurrent case processes and no retries. Finish the Host partition
+before starting the remaining workspace. Both must pass before reporting,
+including through the timing-log pipeline. An explicit hosted timing dispatch
+retains the complete archive and all native partitions.
 Both use the same repository default process-hang profile. Ordinary cases have
 a fifteen-minute termination limit, sized above measured multi-minute Windows
 stress cases; the registered metadata IPC and reconnect cases retain their

@@ -1611,6 +1611,18 @@ failure, require a successful Host, an unexpanded skipped test matrix and
 only the collector rejecting the missing archive. Keep main and completed
 test failures outside this recovery path.
 
+## Run portable workspace assertions on Ubuntu
+
+Repeated platform allocations can block a merge long after Ubuntu has run
+the same assertions. [Choose the runner for each check](ci-maintenance.md#choose-the-runner-for-each-check)
+and justify each native step by the failure it can detect. Use the
+[native workspace selection](ci-maintenance.md#native-workspace-selection)
+for routine Rust CI, including main. Bind reviewed families to the complete Linux
+inventory and require actual platform behavior on the target OS. Consolidate
+Mac execution on the Host runner and retain the eight protected Windows
+partitions. Share source-verified frontend assets, keeping native executables
+local to their OS. Reserve complete cross-platform timing for explicit dispatch.
+
 ## Separate macOS dependency caches by compilation profile
 
 A native Host cache hit still rebuilt the archive producer’s uninstrumented

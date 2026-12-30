@@ -80,7 +80,7 @@ for (const [phase, cancelled] of [["write", true], ["write", false], ["final", t
   }
 });
 
-async function fixture(t) {
+async function fixture(t, { hostTools = false } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "mesh-stage-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const git = args => { const r = spawnSync("git", args, { cwd: root, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
@@ -89,17 +89,25 @@ async function fixture(t) {
   await writeFile(path.join(root, "source"), "one");
   git(["add", "."]); git(["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture"]);
   const command = [process.execPath, "-e", "const fs=require('node:fs'); const n=fs.existsSync('count')?Number(fs.readFileSync('count')):0; fs.writeFileSync('count',String(n+1)); fs.writeFileSync('artifact','measured');"];
+  // Keep real Git, Cargo commands, workers and leases. Only the unrelated
+  // version probes run against a fixed toolchain in lifecycle tests.
+  const versions = toolVersionFixture(root, { ...process.env, CI: "", MESH_VALIDATION_PROCESS_GROUP_OWNER: undefined });
+  if (!hostTools) await versions.installForTest(t);
+  const assertProbes = async () => {
+    const observed = (await readFile(versions.probes, "utf8")).trim().split("\n");
+    assert.deepEqual([...new Set(observed)].sort(), ["cargo", "npm", "rustc"]);
+  };
   const { runStage } = await import("../validation/stage.mjs");
   const run = options => runStage({ root, cwd: root, name: "fixture", command, log: () => {}, ...options,
     // Each fixture owns its own group even when this test suite itself runs
     // inside an affected-validation supervisor.
     env: { ...process.env, CI: "", ...options?.env, MESH_VALIDATION_PROCESS_GROUP_OWNER: undefined } });
   const count = async () => Number(await readFile(path.join(root, "count"), "utf8"));
-  return { root, git, run, count, command };
+  return { root, git, run, count, command, cliEnv: versions.env, assertProbes };
 }
 
 test("an identical successful command executes once and retains timing evidence", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { hostTools: true });
   const first = await f.run(); const second = await f.run();
   assert.equal(first.code, 0); assert.equal(first.reused, false); assert.equal(second.reused, true);
   assert.equal(await f.count(), 1);
@@ -434,7 +442,7 @@ for (const ignoredStdio of [false, true]) test(
     const command = ignoredStdio
       ? [process.execPath, "-e", leader, signalReadyWorker, pidfile]
       : [process.execPath, "-e", signalReadyWorker, pidfile];
-    const pending = f.run({ name: "nested-owner", resource: "heavy", signal: controller.signal,
+    const pending = f.run({ name: "nested-owner", resource: "heavy", signal: controller.signal, env: f.cliEnv,
       command: [process.execPath, fileURLToPath(new URL("../validation/stage.mjs", import.meta.url)),
         "nested-child", "--resource", "focused-static", "--", ...command] });
     try {
@@ -477,7 +485,7 @@ test("stage distinguishes an unavailable executable from an executed failing com
 test("stage CLI publishes structured launch and reused results outside receipt identity", async t => {
   const f = await fixture(t);
   const cli = fileURLToPath(new URL("../validation/stage.mjs", import.meta.url));
-  const { env, probes } = toolVersionFixture(f.root, { ...process.env, CI: "", MESH_VALIDATION_PROCESS_GROUP_OWNER: undefined });
+  const env = f.cliEnv;
   const output = path.join(f.root, "target/result.json");
   for (const count of [1, 2]) {
     const result = spawnSync(process.execPath, [cli, "result-cli", "--result", output, "--", process.execPath, "-e", "process.exit(0)"], { cwd: f.root, env, encoding: "utf8", timeout: 10000 });
@@ -488,13 +496,13 @@ test("stage CLI publishes structured launch and reused results outside receipt i
   assert.notEqual(result.status, 0);
   assert.equal(result.error, undefined, result.stdout + result.stderr);
   assert.equal(JSON.parse(await readFile(output, "utf8")).failureKind, "unavailable");
-  assert.deepEqual([...new Set((await readFile(probes, "utf8")).trim().split("\n"))].sort(), ["cargo", "npm", "rustc"]);
+  await f.assertProbes();
 });
 
 test("stage CLI rejects local result publication failure after a successful child", async t => {
   const f = await fixture(t);
   const cli = fileURLToPath(new URL("../validation/stage.mjs", import.meta.url));
-  const { env } = toolVersionFixture(f.root, { ...process.env, CI: "", MESH_VALIDATION_PROCESS_GROUP_OWNER: undefined });
+  const env = f.cliEnv;
   // The child creates artifact as a file, so it cannot become a result directory.
   // This is deterministic on every platform, unlike chmod-based permissions.
   const result = spawnSync(process.execPath, [cli, "result-write-failure", "--result", path.join(f.root, "artifact/result.json"), "--", ...f.command], {
@@ -658,7 +666,7 @@ test("a hard-killed outer supervisor cannot expose a live owned group to another
   const ready = path.join(f.root, "target/ready-quote\"-apostrophe'-中文-\n");
   const admitted = path.join(f.root, "target/second-admitted-quote\"-apostrophe'-中文-\n");
   const cli = fileURLToPath(new URL("../validation/stage.mjs", import.meta.url));
-  const env = { ...process.env, CI: "1", MESH_VALIDATION_PROCESS_GROUP_OWNER: "" };
+  const env = { ...f.cliEnv, CI: "1", MESH_VALIDATION_PROCESS_GROUP_OWNER: "" };
   let leaf, group, first, second;
   t.after(() => { first?.kill("SIGKILL"); second?.kill("SIGKILL"); if (group > 1) try { process.kill(-group, "SIGKILL"); } catch {} });
   first = spawn(process.execPath, [cli, "first-hardkill", "--resource", "heavy-hardkill", "--", process.execPath, "-e", signalReadyWorker, ready], { cwd: f.root, env, stdio: "ignore" });
@@ -688,6 +696,7 @@ test("a hard-killed outer supervisor cannot expose a live owned group to another
   process.kill(-group, "SIGKILL");
   assert.equal(await completed, 0, "a provably retired known group must permit recovery");
   assert.equal(await readFile(admitted, "utf8"), "entered");
+  await f.assertProbes();
 });
 
 
@@ -709,6 +718,7 @@ test("a dead owner with unknown admitted group cannot be automatically reaped", 
   assert.equal(queued, true, "real waiter must observe the retained lease");
   assert.deepEqual(JSON.parse(await readFile(path.join(directory, "owner.json"), "utf8")), owner);
   assert.equal(await f.count(), 1, "unknown ownership must not admit another command");
+  await f.assertProbes();
 });
 
 test("leader exit retires descendants retaining inherited output pipes", { skip: process.platform === "win32", timeout: 15000 }, async t => {
@@ -847,8 +857,6 @@ test("verification-only finalization rejects source drift after successful recei
 
 test("verification-only leases declare no admitted work and dead readers do not quarantine producers", async t => {
   const f = await fixture(t);
-  const versions = toolVersionFixture(f.root, process.env);
-  await versions.installForTest(t);
   const { verifyStageEvidence } = await import("../validation/stage.mjs");
   const { readFileSync } = await import("node:fs");
   const first = await f.run();
@@ -880,15 +888,14 @@ test("verification-only leases declare no admitted work and dead readers do not 
     assert.equal(recovered.key, first.key);
     await assert.rejects(readFile(path.join(lease, "owner.json")), { code: "ENOENT" });
     assert.equal(await f.count(), 2);
-    const probes = (await readFile(versions.probes, "utf8")).trim().split("\n");
-    assert.deepEqual([...new Set(probes)].sort(), ["cargo", "npm", "rustc"]);
+    await f.assertProbes();
   } finally { clearTimeout(deadline); }
 });
 
 test("stage CLI rejects invalid budgets and persists cancellation at an absolute deadline", { timeout: 30000 }, async t => {
   const f = await fixture(t);
   const cli = fileURLToPath(new URL("../validation/stage.mjs", import.meta.url));
-  const env = { ...process.env, CI: "1" }; delete env.MESH_VALIDATION_PROCESS_GROUP_OWNER;
+  const env = { ...f.cliEnv, CI: "1" }; delete env.MESH_VALIDATION_PROCESS_GROUP_OWNER;
   for (const deadline of ["invalid", String(Date.now() - 1), String(Date.now() + 1e12)]) {
     const launch = path.join(f.root, "target/failed-launch.json");
     const result = spawnSync(process.execPath, [cli, "deadline-invalid", "--deadline", deadline, "--result", launch, "--", ...f.command], { cwd: f.root, env, encoding: "utf8", timeout: 10000 });
@@ -1107,7 +1114,6 @@ test("escaped pipe failure records diagnostics and quarantines stage leases with
   const f = await fixture(t);
   const resource = "escaped-pipe-fixture";
   const readyFile = path.join(f.root, "target/escaped-ready");
-  const versions = toolVersionFixture(f.root, { ...process.env });
   let escaped;
   let completion;
   let timer;
@@ -1117,7 +1123,7 @@ test("escaped pipe failure records diagnostics and quarantines stage leases with
     return !!state && !state.startsWith("Z");
   };
   try {
-    completion = f.run({ name: "escaped-pipe", resource, env: versions.env, command: [process.execPath, "-e", escapedPipeLeader, escapedPipeLeaf, readyFile] });
+    completion = f.run({ name: "escaped-pipe", resource, env: f.cliEnv, command: [process.execPath, "-e", escapedPipeLeader, escapedPipeLeaf, readyFile] });
     const result = await Promise.race([completion, new Promise((_, reject) => { timer = setTimeout(() => reject(Error("stage did not finalize escaped-pipe failure")), 9000); })]);
     escaped = await publishedEscapedPid(readyFile);
     assert.ok(Number.isSafeInteger(escaped) && escaped > 1);
