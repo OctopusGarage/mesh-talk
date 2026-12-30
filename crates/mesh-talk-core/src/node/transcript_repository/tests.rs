@@ -1676,11 +1676,13 @@ fn phone_history_bounds_negative_keys_across_sparse_pages() {
         })
         .collect();
     let _ = runs();
-    for batch in keys.chunks_exact(128) {
+    let (batches, remainder) = keys.as_chunks::<128>();
+    assert!(remainder.is_empty());
+    for batch in batches {
         assert!(history.read(batch).unwrap().is_empty());
     }
     assert_eq!(runs(), 65);
-    for batch in keys.chunks_exact(128) {
+    for batch in batches {
         assert!(history.read(batch).unwrap().is_empty());
     }
     assert_eq!(runs(), 1, "the 65th batch exceeds the bounded memo");
