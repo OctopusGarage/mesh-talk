@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { EncodedPacketSink } from "mediabunny";
 import * as deadlines from "@/lib/recoveryRefresh";
 import { mediaSourceVideo } from "./mediaSourceVideo";
 import * as segments from "./mediaSourceVideoSegments";
@@ -11,15 +12,13 @@ import {
 
 const { readVideoRange } = vi.hoisted(() => ({ readVideoRange: vi.fn() }));
 vi.mock("@/lib/api", () => ({ chat: { readVideoRange } }));
-const clip = Buffer.from(
-  JSON.parse(
-    readFileSync(
-      new URL("../../../e2e/fixtures/video-metadata.json", import.meta.url),
-      "utf8",
-    ),
-  ).clips[0].base64,
-  "base64",
+const fixtures = JSON.parse(
+  readFileSync(
+    new URL("../../../e2e/fixtures/video-metadata.json", import.meta.url),
+    "utf8",
+  ),
 );
+const clip = Buffer.from(fixtures.clips[0].base64, "base64");
 
 afterEach(() => {
   readVideoRange.mockReset();
@@ -27,11 +26,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function serve() {
+function serve(file = clip) {
   readVideoRange.mockImplementation(async (token, start, length) => {
     expect(token).toBe("reader");
     expect(length).toBeLessThanOrEqual(256 * 1024);
-    return Uint8Array.from(clip.subarray(start, start + Math.min(512, length)))
+    return Uint8Array.from(file.subarray(start, start + Math.min(512, length)))
       .buffer;
   });
 }
@@ -58,7 +57,67 @@ it("assembles short IPC responses and starts WebM fragments at a keyframe", asyn
   }
 });
 
+it("rejects oversized media samples before requesting any attachment bytes", async () => {
+  const read = segments.videoRangeReader(
+    "reader",
+    8 * 1024 * 1024,
+    new AbortController().signal,
+  );
+  await expect(read(0, 4 * 1024 * 1024 + 1)).rejects.toThrow(
+    "Oversized media sample",
+  );
+  expect(readVideoRange).not.toHaveBeenCalled();
+});
+
+it("rejects incomplete metadata, unusable codecs and missing starting frames", async () => {
+  serve();
+  const input = videoInput("reader", clip.length, new AbortController().signal);
+  try {
+    const info = await describeVideo(input);
+    vi.spyOn(input, "getPrimaryVideoTrack").mockResolvedValueOnce(null);
+    await expect(describeVideo(input)).rejects.toThrow(
+      "Missing video metadata",
+    );
+    const duration = vi.spyOn(input, "getDurationFromMetadata");
+    for (const value of [0, Infinity, -1]) {
+      duration.mockResolvedValueOnce(value);
+      await expect(describeVideo(input)).rejects.toThrow(
+        "Missing video metadata",
+      );
+    }
+    vi.spyOn(info.video, "getCodec").mockResolvedValueOnce(null);
+    const first = () => videoSegments(info, 0, () => true).next();
+    await expect(first()).rejects.toThrow("Unsupported tracks");
+    vi.spyOn(
+      EncodedPacketSink.prototype,
+      "getFirstPacket",
+    ).mockResolvedValueOnce(null);
+    await expect(first()).rejects.toThrow("Missing key frame");
+  } finally {
+    input.dispose();
+  }
+});
+
+it("discards pending audio and video when a new seek supersedes the fragment", async () => {
+  const file = Buffer.from(fixtures.avcAac.base64, "base64");
+  serve(file);
+  const input = videoInput("reader", file.length, new AbortController().signal);
+  try {
+    const info = await describeVideo(input);
+    if (!info.audio) throw Error("Expected audio track");
+    vi.spyOn(info.audio, "getCodec").mockResolvedValueOnce(null);
+    await expect(videoSegments(info, 0, () => true).next()).rejects.toThrow(
+      "Unsupported tracks",
+    );
+    const cancelled = videoSegments(info, 0, () => false);
+    expect(await cancelled.next()).toEqual({ done: true, value: undefined });
+  } finally {
+    input.dispose();
+  }
+});
+
 class FakeSource extends EventTarget {
+  endOfStream = vi.fn();
   static current: FakeSource;
   constructor() {
     super();
@@ -71,6 +130,7 @@ class FakeSource extends EventTarget {
 function start(
   progress: () => Promise<number | null> = async () => 0,
   waitOnStall = false,
+  size = clip.length,
 ) {
   vi.stubGlobal("MediaSource", FakeSource);
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reader");
@@ -78,7 +138,7 @@ function start(
   const failed = vi.fn();
   const reader = mediaSourceVideo(
     "reader",
-    clip.length,
+    size,
     failed,
     progress,
     waitOnStall,
@@ -87,6 +147,91 @@ function start(
   source.dispatchEvent(new Event("sourceopen"));
   return { reader, failed, source };
 }
+
+it("remuxes both MP4 tracks after a seek and finishes after the final append", async () => {
+  const file = Buffer.from(fixtures.avcAac.base64, "base64");
+  serve(file);
+  const { reader, source, failed } = start(async () => 1, true, file.length);
+  const parts: Uint8Array[] = [];
+  const target = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: (part: Uint8Array) => {
+      parts.push(part);
+      queueMicrotask(() => target.dispatchEvent(new Event("updateend")));
+    },
+  });
+  source.addSourceBuffer.mockReturnValue(target);
+  try {
+    reader.advance(
+      { currentTime: 0.6, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(source.endOfStream).toHaveBeenCalledOnce());
+    expect(source.addSourceBuffer).toHaveBeenCalledWith(
+      expect.stringMatching(/^video\/mp4;.*avc1.*mp4a/),
+    );
+    const output = Buffer.concat(parts);
+    for (const box of ["ftyp", "moov", "vide", "soun", "moof", "mdat"])
+      expect(output.includes(box)).toBe(true);
+    expect(output.indexOf("moov")).toBeLessThan(output.indexOf("moof"));
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
+
+it("evicts old packets on refill and clears the buffer before a distant seek", async () => {
+  serve();
+  let end = 0;
+  const writes: number[] = [];
+  const starts: number[] = [];
+  vi.spyOn(segments, "videoSegments").mockImplementation(
+    async function* (_, at) {
+      starts.push(at);
+      yield [new Uint8Array([at + 21])];
+      yield [new Uint8Array([at + 29])];
+    },
+  );
+  const { reader, source, failed } = start(async () => 1, true);
+  const finish = () =>
+    queueMicrotask(() => target.dispatchEvent(new Event("updateend")));
+  const target = Object.assign(new EventTarget(), {
+    buffered: {
+      get length() {
+        return end ? 1 : 0;
+      },
+      start: () => 0,
+      end: () => end,
+    },
+    appendBuffer: ([until]: Uint8Array) => {
+      end = until;
+      writes.push(end);
+      finish();
+    },
+    remove: vi.fn((from: number, to: number) => {
+      if (from === 0 && to === Infinity) end = 0;
+      finish();
+    }),
+  });
+  source.addSourceBuffer.mockReturnValue(target);
+  try {
+    reader.advance({ currentTime: 0, paused: false } as HTMLVideoElement);
+    await vi.waitFor(() => expect(writes).toEqual([21]));
+    reader.advance({ currentTime: 18, paused: false } as HTMLVideoElement);
+    await vi.waitFor(() => expect(writes).toEqual([21, 29]));
+    expect(target.remove).toHaveBeenNthCalledWith(1, 0, 10);
+    reader.advance(
+      { currentTime: 83, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(writes).toEqual([21, 29, 104]));
+    expect(target.remove).toHaveBeenNthCalledWith(2, 0, Infinity);
+    expect(starts).toEqual([0, 83]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
 
 it.each([null, new ArrayBuffer(0)])(
   "stops on rejected or empty IPC without spinning (%s)",
