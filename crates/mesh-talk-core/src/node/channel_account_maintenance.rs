@@ -132,6 +132,17 @@ struct Capability {
     binding_turn: bool,
 }
 
+impl Capability {
+    fn has_ready_continuation(&self, now: Instant) -> bool {
+        // A failed Groups page retains its cursor. The existing poll deadline
+        // wakes it, while already received channels and bindings may advance.
+        self.supported
+            && (!self.pending.is_empty()
+                || (self.after.is_some() && now >= self.poll_at)
+                || self.binding.has_more())
+    }
+}
+
 // A position in the visible ID order, never a grant. Only the current
 // group's continuation may carry a device cursor across turns.
 enum BindingRotation {
@@ -316,7 +327,7 @@ impl ChannelAccountMaintenance {
                 if value.account_hint.as_deref() == Some(own_account) {
                     deadline = deadline.min(value.poll_at);
                 }
-                if !value.pending.is_empty() || value.after.is_some() || value.binding.has_more() {
+                if value.has_ready_continuation(now) {
                     deadline = deadline.min(now + Duration::from_secs(3));
                 }
             }
@@ -729,12 +740,10 @@ impl Node {
                 if cycle_complete
                     && selected_input.is_some()
                     && work.input(self).await.ok() == selected_input
-                    && !work.peers.values().any(|peer| {
-                        peer.supported
-                            && (!peer.pending.is_empty()
-                                || peer.after.is_some()
-                                || peer.binding.has_more())
-                    })
+                    && !work
+                        .peers
+                        .values()
+                        .any(|peer| peer.has_ready_continuation(Instant::now()))
                 {
                     work.input = selected_input;
                     work.next_deadline(&self.account_id())
@@ -3181,6 +3190,70 @@ mod tests {
         assert!(
             work.deadline().saturating_duration_since(Instant::now()) >= Duration::from_secs(50)
         );
+    }
+
+    #[tokio::test]
+    async fn failed_sibling_page_parks_its_cursor_until_the_retry_is_due() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let channel = node
+            .create_channel("paged inventory", vec![])
+            .await
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+        let peer = node.routing_peer(&group.nodes[2].user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let value = work.capability(&peer, node.privacy.generation.load(Ordering::Acquire));
+        let (_, proof) = node
+            .query_account_groups_verified(&peer, AccountGroupRequest::Capability)
+            .await
+            .unwrap();
+        value.proof = Some(proof);
+        // Keep the independent binding lane on its own later deadline
+        // even if the first local channel publication changes the input.
+        value.binding_failed = true;
+        value.supported = true;
+        value.probe_at = Instant::now() + REFRESH;
+        value.binding_poll_at = value.probe_at;
+        // The previous page was consumed. Its continuation failed, so the
+        // cursor must survive but no sibling exchange is due yet.
+        value.after = Some(channel);
+        value.poll_failed = true;
+        let retry = Instant::now() + RETRY;
+        value.poll_at = retry;
+        // Allow local publication to converge independently of the page.
+        for _ in 0..3 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        let before = work.eligibility_reads;
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let start = reads();
+        for _ in 0..4 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        let scans = work.eligibility_reads - before;
+        let states = reads() - start;
+        assert_eq!((scans, states), (0, 0), "a failed page cannot run yet");
+        assert_eq!(work.deadline(), retry);
+        let value = work.peers.get_mut(&peer.public.user_id()).unwrap();
+        assert_eq!(value.after, Some(channel));
+        assert!(value.poll_failed && value.pending.is_empty());
+        let now = Instant::now();
+        assert!(!value.has_ready_continuation(now));
+        assert!(value.has_ready_continuation(retry));
+        value.pending.push_back(channel);
+        assert!(value.has_ready_continuation(now));
+        value.pending.clear();
+        value.binding = BindingRotation::Resume(channel, Some("next".to_owned()));
+        assert!(value.has_ready_continuation(now));
+        value.binding = BindingRotation::First;
+        // Make both deadlines due together without a wall-clock sleep.
+        value.poll_at = Instant::now();
+        work.run_at = Some(value.poll_at);
+        node.maintain_account_channels(&mut work).await;
+        assert!(work.eligibility_reads > before);
+        let value = &work.peers[&peer.public.user_id()];
+        assert!(!value.poll_failed && value.after.is_none());
     }
 
     #[tokio::test]

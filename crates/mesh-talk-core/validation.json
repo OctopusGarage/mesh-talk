@@ -1242,6 +1242,7 @@
             "node::channel_account_maintenance::tests::unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions",
             "node::channel_account_maintenance::tests::account_maintenance_unrelated_route_preserves_successful_inventory_deadlines",
             "node::channel_account_maintenance::tests::account_maintenance_ignores_only_relay_address_changes",
+            "node::channel_account_maintenance::tests::failed_sibling_page_parks_its_cursor_until_the_retry_is_due",
             "node::channels::fanout_tests::channel_custody_startup_continues_beyond_one_bounded_page_before_parking",
             "node::channels::fanout_tests::channel_custody_input_change_requires_complete_sweep_from_retained_cursor",
             "node::channels::fanout_tests::settled_channel_custody_waits_for_semantic_change_instead_of_three_second_scan",

@@ -3203,6 +3203,9 @@ settled and deferred work after an unrelated address change. Observing a
 candidate never acknowledges a deferred group. Use the visible ID list
 for maintenance and sibling selection. Check current grants and revocations
 independently of the names and member counts used for display.
+Keep a failed sibling inventory cursor for the next eligible poll. A
+retained position alone cannot force a three-second maintenance turn.
+Pending channels and ready binding pages keep their own opportunities.
 See [account channel invalidations](performance-requirements.md#account-channel-invalidations).
 
 ## Check network deadlines before resuming a suspended turn

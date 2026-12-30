@@ -4625,6 +4625,14 @@ Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_dea
 and `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`.
 The same endpoint change on a sibling must invalidate its capability.
 
+After a failed sibling inventory continuation, use the existing 60-second
+poll deadline. With local work settled and other lanes idle, require zero
+extra eligibility scans and zero group state decodes on four early turns.
+Hold only the existing cursor. A ready binding continuation or a channel
+already in the queue can still advance. No startup work or new timer is
+needed. Check the due loopback poll in
+`failed_sibling_page_parks_its_cursor_until_the_retry_is_due`.
+
 For an unfinished rotation, six unrelated address updates before the
 retry previously caused six inventory body reads. Require zero and leave
 the deadline and cursor unchanged. Qualify changed routes and keep the

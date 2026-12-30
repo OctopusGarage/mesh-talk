@@ -1771,7 +1771,11 @@ rebuilds; failed persistence and rejected input cannot advance content identity.
 items: require matching settled evidence for the whole selected cycle. The
 [channel maintenance regressions](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs)
 exercise multi-channel deferral, failed capability cooldown and a new peer behind
-a quiet cursor. Sparse integrity repair rotates one bounded page; only new demand
+a quiet cursor. Check both the completion gate and the next deadline when
+a failed page retains a continuation. Preserve the cursor while waiting,
+exercise independent ready work and verify that the next due poll resumes
+in `failed_sibling_page_parks_its_cursor_until_the_retry_is_due`.
+Sparse integrity repair rotates one bounded page. Only new demand
 may drain the available backlog, as checked by
 [local maintenance](../crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs).
 
