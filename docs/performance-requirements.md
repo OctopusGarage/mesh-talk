@@ -1738,6 +1738,13 @@ automatic publication of a confirmed directory revision for five minutes
 Recheck after expiry on the next ordinary trigger. These process-local
 deadlines add no timers or durable state.
 
+After returning to the list with account grants and a matching idle
+`participantStream` socket, expect zero HTTPS identity, challenge and
+presence requests for ordinary participant renewal. Count socket frames,
+directory replication, legacy office traffic and desktop roster refreshes
+separately. Exercise the negotiated viewer and socket lifetime test in
+`services/public-post-office/custody.test.mjs`.
+
 Start a single check on opening or resuming the active chat. Back off quiet
 desktop reads from five to thirty seconds. Fetch at most 32 eligible text
 rows. An approved office conversation renews its 15-second introduction on

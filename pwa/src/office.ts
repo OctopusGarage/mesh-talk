@@ -121,6 +121,12 @@ export class OnlineObservations {
   }
 }
 
+// A remembered chat is not the viewer of the directory. Never substitute
+// an account mailbox for a conversation-only grant.
+export function leasePeer<T>(peer: T, source: T | undefined, chat: boolean, nodes: readonly Office[]) {
+  return !chat && source && nodes.length && nodes.every(o => o.participantOnly) ? source : peer;
+}
+
 // Network time counts toward the foreground interval. Never overlap turns
 // or burst to catch up after a stall.
 export function leaseDelay(elapsedMs: number) {

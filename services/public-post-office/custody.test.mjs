@@ -5583,6 +5583,7 @@ test("federated custody survives restart and fences prior policy and membership"
 
 test("participant pushes are bound to one negotiated viewer and socket lifetime", async () => {
   const {attachOfficeSession,observeOffice} = await import("../../packages/web-protocol/office-request.js");
+  const {leasePeer} = await import("../../pwa/src/office.ts");
   const route = {url:"https://test.example",key:"11".repeat(32)};
   const proof = {account:"22".repeat(32),device:"33".repeat(32),mailbox:"44".repeat(32)};
   const values = [];
@@ -5597,8 +5598,14 @@ test("participant pushes are bound to one negotiated viewer and socket lifetime"
   open(undefined);
   assert.equal(listen("a"),undefined);
   const first = open(1);
-  assert.equal(listen("a","55".repeat(32)),undefined);
-  const a = listen("a");
+  const recent = "55".repeat(32);
+  const nodes = [{...route,participantOnly:true}];
+  assert.equal(listen("a",recent),undefined);
+  assert.equal(leasePeer(recent,proof.mailbox,true,nodes),recent);
+  assert.equal(leasePeer(recent,undefined,false,nodes),recent);
+  assert.equal(leasePeer(recent,proof.mailbox,false,[...nodes,route]),recent);
+  const a = listen("a",leasePeer(recent,proof.mailbox,false,nodes));
+  assert.ok(a?.current());
   assert.equal(a,listen("a"));
   first(1);
   const b = listen("b");

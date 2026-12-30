@@ -44,6 +44,7 @@ import {
   mailProof,
   officeRetryDelay,
   leaseDelay,
+  leasePeer,
   OnlineObservations,
   presencePermissions,
   inboxQueue,
@@ -1858,19 +1859,21 @@ function scheduleLease() {
   const tick = async () => {
     if (!ready()) return;
     const started = performance.now();
-    const nodes = directoryNodes().filter(o => !officeRetryDelay(o));
+    const nodes = directoryNodes().filter(o => !officeRetryDelay(o)).map(o => ({
+      ...o,
+      participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
+    }));
     if (nodes.length) {
       const grants = permissions;
+      const target = leasePeer(peer, accountEndpoint, screen === "chat", nodes);
       await renewPhone(
-        nodes.map(o => ({
-          ...o,
-          participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
-        })),
-        peer,
+        nodes,
+        target,
         () => {
           if (grants !== permissions || !ready()) throw new DOMException("Inactive", "AbortError");
         },
         (until) => {
+          if (target !== peer) return;
           observe(peer.account, until);
           showOnline();
           if (active() && officeRoute) connection(until);

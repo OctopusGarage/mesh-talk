@@ -2882,6 +2882,8 @@ Keep a negotiated [foreground inbox](network/post-office-federation.md#foregroun
 with the certified device and office across chat changes. Separate the watch
 set, explicit mailbox permissions and next reconnect proof. Opening existing
 local history from a verified roster must work while recipient lookup stalls.
+An account-authorized contact list uses the certified source for foreground
+presence, independently of the most recently opened chat.
 See [phone directory replicas](network/post-office-federation.md#phone-directory-replicas).
 
 Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).
