@@ -478,6 +478,13 @@ export async function verifyNativeOffice({
     }
     console.log("Passed native contact presence through the public office.");
     await openChatConnections(page);
+    // Check the failed desktop on the network that produced the failure.
+    // The later synthetic online event clears observations for a fresh probe.
+    await page
+      .locator("#nodes li")
+      .filter({ hasText: "Same-account PC" })
+      .locator('[data-state="failed"], [data-state="error"]')
+      .waitFor();
     // Exercise HTTPS during a WebSocket outage using the current office.
     localSocketUnavailable = true;
     for (const socket of localSockets) socket.destroy();
@@ -740,11 +747,6 @@ export async function verifyNativeOffice({
       .getByText("Post office · Loopback")
       .waitFor();
 
-    await page
-      .locator("#nodes li")
-      .filter({ hasText: "Same-account PC" })
-      .locator('[data-state="failed"], [data-state="error"]')
-      .waitFor();
     await phones.exchange({ url: local, key: identity.publicKey });
     await crossing.crossed({ url: local, key: identity.publicKey });
     if (live)
