@@ -670,8 +670,10 @@ when only a blocked destination could benefit. Preserve independent
 member routes, policy changes and uncertainty about the change history.
 An empty replay can spend no credits. Also limit its preparation before
 the credit check, with no periodic wake when inputs settle. Exercise both
-available and exhausted credit, a fixed deadline and an independent member
-change in `office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
+available and exhausted credit and a fixed deadline. Test changes from
+both sources in one observation as well as on separate wakes. A single
+watch notification can cover work with different scopes. See
+`office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
 and `direct_control_routes_scope_persisted_proofs_and_endpoint_changes`.
 
 Sharing a read must not join unrelated latency dependencies. The roster owner
@@ -3907,10 +3909,14 @@ conversation index owns the sticky historical fact; automatic contact expiry in
 counts or decrypted previews. `ever_history_metadata_survives_clear_for_sent_received_and_files`
 qualifies the sent, received and file-card boundaries. When reusing a batch
 statement, bind unused positions to NULL and probe the live index each time
-for expiry. A phone directory can skip a previously absent key only after
-checking the same open database's committed source under the read guard.
-Use both the writer epoch and MAIN version. Schema changes may affect no
-row counts. Never infer permission from a miss or reuse it for expiry.
+for expiry. A phone directory must check previously absent keys against
+the same open database's committed source under a read guard before
+publishing results. Use both the writer epoch and MAIN version. Schema
+changes may affect no row counts. A shared check requires a side-effect-free
+pass, one source and expiry, and a bounded fallback on invalidation. Count
+guards even when no statement ran, as in
+`signed_contacts_verify_warm_offline_misses_once_per_page`.
+Never infer permission from a miss or reuse it for expiry.
 `phone_history_rechecks_misses_after_commit_and_schema_failure` checks
 statement execution, the first write, missing metadata and recovery.
 `ever_history_batches_reuse_plans_without_reusing_keys_or_answers` alternates
@@ -4486,6 +4492,11 @@ authority change. Match the exact cut before reusing a cursor. A live
 finite prefix can survive an append even when it no longer covers the
 current source. Count metadata rows as well as probes in
 `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`.
+Include work done before refusal. A scheduling hint may predict that a
+page cannot fit only from a committed, gap-free export of the same order.
+Invalidate on reset and test rollback and filtered ranks in
+`export_reuses_statements_and_resumes_at_each_parent`. Always admit again
+against the actual page before dispatch.
 
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard

@@ -16,6 +16,11 @@ impl EventRepository {
     ) -> Result<PreparationStep, LogError> {
         budget.validate()?;
         let limit = budget.rows_for(32)?;
+        // A reset can change every outgoing flag. Even a failed reset may
+        // discard this hint. Only a fresh committed pass rebuilds it.
+        selection
+            .outgoing_prefix
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.database.selection_work_transaction(|c| {
             self.require_selection_on(c,selection)?;self.validate_network_on(c,view)?;
             let deleted=c.execute("DELETE FROM participant_work.participant_sync_have WHERE view=?1 AND id IN (SELECT id FROM participant_work.participant_sync_have WHERE view=?1 LIMIT ?2)",params![selection.id.as_slice(),limit as i64])?;
@@ -80,9 +85,10 @@ impl EventRepository {
         }
         // Another owner may change state after the preflight; the write path
         // independently revalidates and rereads progress before publishing it.
-        self.database.selection_work_transaction(|c| {
+        let (step, prefix) = self.database.selection_work_transaction(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
+            let mut prefix = selection.outgoing_prefix();
             let key = selection.id.as_slice();
             let (mut after, mut edge_after, mut sibling_closed, mut own_closed):
                 (i64, Option<[u8; 32]>, bool, bool) = c.query_row(
@@ -154,6 +160,9 @@ impl EventRepository {
                 let sibling = candidate && (!sibling_closure || selected && sibling_closed);
                 let outgoing = sibling && (!own_closure || own && own_closed);
                 update.execute(params![key, id, sibling, outgoing])?;
+                if outgoing && u64::try_from(rank) == Ok(prefix) {
+                    prefix += 1;
+                }
                 after = rank;
                 edge_after = None;
                 sibling_closed = true;
@@ -177,8 +186,12 @@ impl EventRepository {
                     stmt.map(|s| (s.get_status(Run), s.get_status(RePrepare)))
                 }));
             }
-            Ok(step)
-        })
+            Ok((step, prefix))
+        })?;
+        selection
+            .outgoing_prefix
+            .store(prefix, std::sync::atomic::Ordering::Relaxed);
+        Ok(step)
     }
 }
 
@@ -467,7 +480,9 @@ mod tests {
             .unwrap()
         };
         corrupt(true);
+        let before = selection.outgoing_prefix();
         assert!(matches!(run(budget), Err(LogError::Database(_))));
+        assert_eq!(selection.outgoing_prefix(), before);
         assert!(!outgoing(14));
         corrupt(false);
         let one = PreparationBudget { edges: 1, ..budget };
@@ -480,8 +495,15 @@ mod tests {
         assert_eq!((end.rows, end.edges), (1, 0));
         assert!(outgoing(14));
         assert!(!outgoing(15));
+        // The signed parent with the smaller ID is unselected. No later
+        // outgoing row can close the resulting gap.
+        assert_eq!(
+            selection.outgoing_prefix(),
+            u64::from(events[0].id != parents[0])
+        );
 
         reset();
+        assert_eq!(selection.outgoing_prefix(), 0);
         assert!(
             repo.selected_export_step(&selection, &view, false, false, budget)
                 .unwrap()
@@ -489,5 +511,8 @@ mod tests {
         );
         assert_eq!(EXPORT_RUNS.get(), [Some((17, 0)), None, Some((16, 0))]);
         assert!(outgoing(15));
+        assert_eq!(selection.outgoing_prefix(), 16);
+        reset();
+        assert_eq!(selection.outgoing_prefix(), 0);
     }
 }

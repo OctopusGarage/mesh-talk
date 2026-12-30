@@ -375,6 +375,17 @@ impl BrowserAccess {
         &self,
         devices: &[DirectoryDevice],
     ) -> Result<Vec<Announce>, super::NodeError> {
+        self.directory_history
+            .checked_page(|page| self.select_directory_proofs(devices, page))
+    }
+
+    // Keep the pass local and side-effect free. A changed transcript source
+    // may require a second pass before we can expose any part of this page.
+    fn select_directory_proofs(
+        &self,
+        devices: &[DirectoryDevice],
+        history_page: &super::transcript_repository::PhoneHistoryPage<'_>,
+    ) -> Result<Vec<Announce>, super::NodeError> {
         let mut groups = devices.chunk_by(|a, b| a.account == b.account);
         let resolve = |group: &[DirectoryDevice], roster: bool| {
             group
@@ -396,7 +407,7 @@ impl BrowserAccess {
                 .collect::<std::collections::HashSet<_>>()
         });
         let mut history = self.node.contact_history_lookup();
-        history.phone = Some(&self.directory_history);
+        history.phone = Some(history_page);
         let mut page = Vec::new();
         let target = CONTACT_PAGE_SIZE + 1;
         let mut width = target;

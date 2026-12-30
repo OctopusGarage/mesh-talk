@@ -3256,8 +3256,9 @@ Count started sweeps separately. `replay_scoped` selects changed groups,
 `replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
 after settling and `replay_full` covers startup and broad invalidations.
 Continuation pages do not start a sweep. The sparse `replay_paced`
-counts office-only changes deferred by the history limit or endpoint
-cooldown. A broader invalidation can consume the pending wake. The
+counts office changes deferred by the history limit or endpoint
+cooldown. A member route in the same observation can still trigger a
+scoped sweep. A broader invalidation can consume the pending wake. The
 counter carries no routes or identities. Older builds omit it.
 
 `probe_replay` is the subset of

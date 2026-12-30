@@ -921,6 +921,7 @@
             "control_history_budget_paces_held_rows_but_keeps_upload_capacity",
             "control_history_budget_paces_only_long_dense_continuations",
             "control_history_budget_visits_a_long_held_prefix_once",
+            "export_reuses_statements_and_resumes_at_each_parent",
             "control_history_budget_repair_expires_without_resetting_either_lane",
             "control_history_budget_keeps_a_usable_release_before_the_repair_deadline",
             "control_history_budget_coalesces_only_whole_nearby_pages_at_saturation",
@@ -4553,6 +4554,7 @@
           "filters": [
             "node::search::tests::account_ever_history_",
             "node::transcript_repository::tests::phone_history_",
+            "signed_contacts_verify_warm_offline_misses_once_per_page",
             "node::transcript_repository::tests::ever_history_",
             "file_receive_runtime_rotation_falls_back_above_its_bound",
             "file_receive_discovery_preserves_account_epochs_and_undiscovered_work",

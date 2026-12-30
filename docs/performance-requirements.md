@@ -766,7 +766,11 @@ the entire batch. No additional timer, cache, database read or startup
 work is needed. A successful upload still opens the 64-row repair window.
 In `control_history_budget_visits_a_long_held_prefix_once`, require 183
 distinct confirmations over 32, 32, 32, 32, 16, 16 and 23 probes, followed
-by zero. The final seven fit alongside a full page. This costs one extra
+by zero. Count all metadata visits, including refused pages. On a ready,
+unchanged, fully outgoing selection require 183 visits in total. Reading
+the next page before checking capacity took 279 visits and 476 database
+read guards. Preflight reduced this fixture to 458 guards without changing
+the confirmations. The final seven fit alongside a full page. This costs one extra
 30-second wait compared with six windows at the initial rate. Exercise
 staggered release, full probe pairs and accelerated repair in
 `control_history_budget_paces_only_long_dense_continuations`.
@@ -1529,13 +1533,21 @@ An authenticated phone directory may retain up to 8,192 absent conversation
 IDs per listener for up to 30 seconds of reuse from the first observation.
 Allocate on demand and discard on the next lookup after expiry or source
 change, or when the listener drops. No startup scan, timer or durable state.
-Each batch checks the leased connection's committed source under its normal
-database guard. If unavailable or the memo is busy, run the index query.
+A synchronous signed page can defer fully cached negative batches from
+one observation. Verify the writer epoch, MAIN version and original expiry
+once under the leased connection guard before returning the page. A known
+writer change takes the ordinary path immediately. On a racing change or
+expiry discard the page and retry once with per-batch verification. Keep
+uncached, mixed and positive lookups on the ordinary bounded path. If
+source evidence is unavailable or the memo is busy, run the index query.
 Propagate storage errors. Keep checking live call history, account bindings,
 exclusions and grants. Never reuse positive matches or contact decisions.
 `phone_history_bounds_negative_keys_across_sparse_pages` requires 65 index
 statements for 65 cold batches of 128 absent keys and one for an immediate
-repeat. Count SQL executions separately from guards and physical reads.
+repeat. In `signed_contacts_verify_warm_offline_misses_once_per_page`,
+4,096 distinct absent accounts take 33 read guards on a cold page and one
+on an unchanged repeat, down from 33 on both passes. Count SQL executions
+separately from guards and physical reads.
 
 A phone directory page classifies only distinct accounts that can still
 supply an offline row. Skip the signed cursor prefix, host exclusions and
@@ -3925,8 +3937,9 @@ observes each route change. A signed role change must reopen repair. Exercise
 coalesced writes, identical observations and recovery after a gap.
 During a blocked control history window, eight new cached addresses for
 one office must require zero immediate group preparations and one full
-repair at the original release. A direct member change in between still
-selects its group. Retain one pending deadline and one eligibility time
+repair at the original release. Include a ninth cached address in the
+same maintenance notification as a direct member move. Select only the
+member's group before release. Retain one pending deadline and one eligibility time
 on the existing subscriber. Reuse its timer and clear pending work on
 full invalidation, release or owner drop.
 
@@ -3934,7 +3947,9 @@ Exercise `office_endpoint_bursts_coalesce_without_postponing_members_or_role_cha
 with credits available. Start with an existing office. After the first
 prompt address change, eight more live address or signed port changes
 must trigger zero immediate full sweeps and a single follow-up at 30 s
-(within 1 ms of timer resolution). A member still selects its group.
+(within 1 ms of timer resolution). A member move and one more address
+change in the same roster notification still select only that member's
+group immediately and leave the original office deadline unchanged.
 A second office or role change must bypass this delay. After settling,
 61 seconds without another input must produce no additional wake.
 Use the existing control roster map, at most 1,024 entries including
@@ -4025,10 +4040,10 @@ while the first publication is still waiting for capacity. In
 `interleaved_control_replays_share_preparation_but_keep_independent_receipts`,
 start with a ready 39-row selection. Each route must check 16, 16, 7
 and then zero wrappers. Count all metadata work, including candidate
-pages examined before budget refusal. Allow at most 32, 23, 7 and zero
-row visits per route. Rebuilding the selection on the second route
-previously took 110 visits on its first attempt. In the loopback fixture
-that attempt now takes 32 visits and 47 read guards, down from 68 guards.
+pages examined before budget refusal. Allow at most 16, 16, 7 and zero
+row visits per route. In the loopback fixture the second route's first
+attempt takes 16 visits and 44 read guards. With a shared selection but
+speculative lookahead it took 32 visits and 47 guards.
 Both routes must discover a subsequent append without probing earlier
 wrappers. Shared readers occupy existing slots and add no timer,
 persistent hint or startup scan.
@@ -4036,8 +4051,8 @@ persistent hint or startup scan.
 In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
 interrupt a 55-row publication after each of three 16-row pages. Evict all
 four upload owners between attempts. Rename another device after parking
-and change its nonzero port before the next eviction. Allow at most 32 and
-23 metadata visits respectively, including page lookahead, without another
+and change its nonzero port before the next eviction. Require exactly 16
+metadata visits on each of the first three attempts without another
 selection pass. A new device requires fresh preparation. Expect 16, 16, 16,
 7 and zero remote probes. Exercise append, departure and physical erasure
 on both ordinary and interrupted plans in

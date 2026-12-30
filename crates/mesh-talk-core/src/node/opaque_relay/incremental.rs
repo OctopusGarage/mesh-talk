@@ -1305,6 +1305,32 @@ struct DensePage {
 }
 
 impl State {
+    // Predict only the next page of this stream's contiguous, acknowledged
+    // cut. A sparse selection, target or new stream needs the actual scan.
+    fn next_control_batch(&self) -> Option<HistoryBatch> {
+        let prefix = self.dispatched?;
+        if self.history_after != prefix.last
+            || self.sparse.is_some()
+            || self.priority_target.is_some()
+        {
+            return None;
+        }
+        let prior_rows = u64::try_from(prefix.last).ok()? + 1;
+        let entry = self.lease.0.lock().expect("upload entry");
+        let count = entry.view.as_ref()?.dense_history_count(prefix.job)?;
+        let remaining = count.checked_sub(prior_rows)?;
+        let size = WRAPPER_PAGE_IDS as u64;
+        match remaining {
+            0 => None,
+            n if n <= size => Some(HistoryBatch::Selected(n as usize)),
+            n => Some(HistoryBatch::DensePage {
+                prior_rows,
+                following: (n - size).min((ControlHistoryBudget::LIMIT - WRAPPER_PAGE_IDS) as u64)
+                    as usize,
+            }),
+        }
+    }
+
     // Only the final receive cursor of this completed pass can close a
     // watch gap. A pending retry may still need the original notification.
     fn covered_delta(&self) -> Option<&MailboxCursor> {
@@ -4149,6 +4175,13 @@ impl Node {
             return Ok(());
         }
         if state(p).history_ids.is_empty() {
+            if p.intent == MailboxIntent::HistoryPublication
+                && matches!(observe, RoundObservation::ControlReplay(_))
+                && let Some(budget) = &p.control_history
+                && let Some(batch) = state(p).next_control_batch()
+            {
+                budget.check_batch(batch, false)?;
+            }
             let (mut page, dense_page, generation, profile) = {
                 let owner = self.sync_store(&p.recipient);
                 let store = owner.lock().expect("projection");

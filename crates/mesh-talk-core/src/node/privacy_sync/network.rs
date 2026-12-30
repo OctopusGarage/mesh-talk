@@ -111,6 +111,20 @@ impl HistoryUpload {
             .history_generation()
     }
 
+    /// Only for declining a page before doing work. Every admitted attempt
+    /// still reads the live selection, cursor, policy and exact ordered IDs.
+    pub(in crate::node) fn dense_history_count(&self, job: [u8; 16]) -> Option<u64> {
+        if !*self.export_ready.try_lock().ok()? {
+            return None;
+        }
+        let preparation = self.view.preparation.try_lock().ok()?;
+        let order = preparation.history_generation()?;
+        (order.job == job
+            && preparation.ready()
+            && preparation.selection().ok()?.outgoing_prefix() == order.count)
+            .then_some(order.count)
+    }
+
     pub(in crate::node) fn recipient(&self) -> &PublicIdentity {
         &self.peer
     }

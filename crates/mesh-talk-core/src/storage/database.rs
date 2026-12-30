@@ -564,6 +564,13 @@ impl EncryptedDatabase {
         self.source_epoch.load(Ordering::Acquire)
     }
 
+    /// Cheap rejection of stale evidence on this owner. A matching writer
+    /// epoch cannot validate MAIN or exclude an in-flight commit. Callers
+    /// must still compare committed_source_on under the connection guard.
+    pub(crate) fn source_advanced_since(&self, observed: CommittedSource) -> bool {
+        self.source_epoch() != observed.epoch
+    }
+
     /// Only for coalescing an early notification on this leased owner.
     /// Check the writer fence without waiting or calling SQLite. A regular
     /// turn still observes MAIN, including changes outside the source tables.
@@ -1990,6 +1997,7 @@ mod tests {
         .unwrap();
         assert!(!changes.has_changed().unwrap());
         assert_eq!(db.with_source_epoch(before, || "current"), Some("current"));
+        assert!(!db.source_advanced_since(committed));
         assert!(db.unchanged_source_for_wake(committed));
         db.transaction(|tx| {
             tx.execute("INSERT INTO messages VALUES ('committed')", [])?;
@@ -1998,6 +2006,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        assert!(db.source_advanced_since(committed));
         assert!(!db.unchanged_source_for_wake(committed));
         assert_eq!(db.with_source_epoch(before, || "stale"), None);
         assert_eq!(

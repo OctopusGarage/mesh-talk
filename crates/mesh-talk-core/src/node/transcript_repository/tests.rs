@@ -1684,36 +1684,58 @@ fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
     let mut store =
         SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
     let keys: Vec<_> = (1..=128).map(conv).collect();
-    let runs = || {
+    let runs = |width| {
         owner
             .database()
             .read(|c| {
-                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                Ok(c.prepare_cached(metadata::history_lookup_sql(width))?
                     .reset_status(rusqlite::StatementStatus::Run))
             })
             .unwrap()
     };
     let history = PhoneHistory::new(owner.clone());
     let read = |keys: &[ConversationId]| history.read(keys);
-    let _ = runs();
+    let _ = runs(128);
     assert!(read(&keys).unwrap().is_empty());
-    assert_eq!(runs(), 1);
+    assert_eq!(runs(128), 1);
     for _ in 0..7 {
         assert!(read(&keys).unwrap().is_empty());
     }
     assert_eq!(
-        runs(),
+        runs(128),
         0,
         "an unchanged phone refresh must not repeat the index query"
     );
-    store.record_durable(&sent(1)).unwrap();
+    let passes = std::cell::Cell::new(0);
+    let current = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes.set(passes.get() + 1);
+            let result = page.read(&keys)?;
+            if passes.get() == 1 {
+                assert!(result.is_empty());
+                store.record_durable(&sent(1)).unwrap();
+            }
+            Ok(result)
+        })
+        .unwrap();
+    assert_eq!(
+        passes.get(),
+        2,
+        "discard the provisional negative page once"
+    );
+    assert_eq!(current, std::collections::HashSet::from([conv(1)]));
+    assert_eq!(runs(128), 1);
+    // The replay learned 127 misses. Only the positive key needs a new probe.
+    let _ = runs(1);
     assert_eq!(
         read(&keys).unwrap(),
         std::collections::HashSet::from([conv(1)])
     );
-    assert_eq!(runs(), 1);
+    assert_eq!(runs(1), 1);
+    assert_eq!(runs(128), 0);
     assert!(read(&keys[1..]).unwrap().is_empty());
-    assert_eq!(runs(), 0);
+    assert_eq!(runs(1), 0);
+    assert_eq!(runs(128), 0);
     owner
         .database()
         .transaction(|c| {
@@ -1723,6 +1745,7 @@ fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
             Ok(())
         })
         .unwrap();
+    assert!(history.checked_page(|page| page.read(&keys[1..])).is_err());
     assert!(read(&keys[1..]).is_err());
     owner
         .database()
@@ -1733,8 +1756,36 @@ fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
             Ok(())
         })
         .unwrap();
-    assert!(read(&keys[1..]).unwrap().is_empty());
+    assert!(
+        history
+            .checked_page(|page| page.read(&keys[1..]))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        history
+            .checked_page(|page| page.read(&[conv(2); 129]))
+            .is_err()
+    );
     assert!(read(&[conv(2); 129]).is_err());
+
+    // A commit already visible before selection must not cause a second
+    // traversal of the directory. Only a racing change needs a retry.
+    store
+        .record_durable(&SentEntry {
+            conversation: conv(2),
+            ..sent(2)
+        })
+        .unwrap();
+    passes.set(0);
+    let current = history
+        .checked_page(|page| {
+            passes.set(passes.get() + 1);
+            page.read(&keys[1..])
+        })
+        .unwrap();
+    assert_eq!(passes.get(), 1);
+    assert_eq!(current, std::collections::HashSet::from([conv(2)]));
 }
 
 #[test]

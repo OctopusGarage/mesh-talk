@@ -526,6 +526,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_contacts_verify_warm_offline_misses_once_per_page() {
+        use crate::node::{browser_access::DirectoryDevice, queries::take_contact_history_keys};
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = node(&dir.path().join("desktop"), &Account::generate());
+        let access = BrowserAccess::open(desktop, "https://desktop.local").unwrap();
+        // No roster proofs or legacy bindings. Each absent group contributes
+        // one distinct canonical key and cannot enter the signed response.
+        let unknown = DeviceIdentity::generate().public();
+        let devices = (0..4096)
+            .map(|index| DirectoryDevice {
+                account: format!("{index:032x}"),
+                public: unknown.clone(),
+                seen: None,
+            })
+            .collect::<Vec<_>>();
+        let refresh = || {
+            take_contact_history_keys();
+            let before = READ_GUARDS.get();
+            assert!(access.directory_proofs(&devices).unwrap().is_empty());
+            assert_eq!(take_contact_history_keys(), devices.len());
+            READ_GUARDS.get() - before
+        };
+        let cold = refresh();
+        let warm = refresh();
+        eprintln!("sparse signed directory guards cold={cold} warm={warm}");
+        assert_eq!(cold, 33);
+        assert_eq!(warm, 1);
+    }
+
+    #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
         use crate::node::{
             MessageBody, browser_access::DirectoryDevice, conversation::dm_conversation_id,

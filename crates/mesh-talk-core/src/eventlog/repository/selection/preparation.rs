@@ -162,6 +162,7 @@ impl EventRepository {
             admission: Some(admission),
             admission_counter: self.selection_admission.clone(),
             admission_limit: max_views,
+            outgoing_prefix: Default::default(),
         };
         self.database.selection_work_transaction(|c| {
             self.validate_network_on(c, view)?;

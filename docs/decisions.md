@@ -130,8 +130,10 @@ An office route update cannot reopen the exhausted control window.
 Merge those updates before preparing group history. Even with credits,
 pace broad repairs for address churn on established offices. Keep the first
 eligible change prompt and retain one follow-up in the same 30-second
-window. A fixed deadline prevents starvation. Keep uncertainty, lease
-recovery and direct member changes eligible through the
+window. A fixed deadline prevents starvation. If one observation includes
+a member move and a deferred office refresh, schedule that member's groups
+independently. Keep uncertainty, lease recovery and direct member changes
+eligible through the
 [control recovery owner](network-design-reference.md).
 
 ## Qualify a ready file export during exclusive checkout
@@ -381,6 +383,10 @@ sole owner may extend or park it. Leave dispatch evidence
 with the mailbox that earned it. A displaced cursor can resume its
 original SQL selection across an unrelated route refresh after checking
 the current source binding, policy, directory authority and logical order.
+A committed export can record a contiguous outgoing prefix for scheduling.
+When it covers the whole order, a stream with an acknowledged prefix may
+decline work before rereading the next page. Admission, eligibility and
+progress still require their ordinary checks.
 Keep full directory revisions in completion stamps. A new device, role
 change, source append or withdrawal still disqualifies the parked cut. Retain no
 new durable state. See the [mailbox contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
@@ -1018,6 +1024,9 @@ Reuse verified legacy device bindings only within this signed page request.
 Roster heartbeats can repeat the same sparse directory. The listener may
 remember only absent transcript keys, subject to the [bounded source
 check](performance-requirements.md#local-storage-under-mixed-load).
+For a synchronous page, verify negative batches from one observation
+together before returning any rows. Discard a stale page and repeat once
+with normal per-batch checks. Keep the selection free of external effects.
 Keep call results, positive transcript matches and contact decisions local
 to each batch. Desktop eligibility and phone presence grants retain fresh
 index probes.

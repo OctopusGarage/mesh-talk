@@ -4949,11 +4949,10 @@ async fn interleaved_control_replays_share_preparation_but_keep_independent_rece
         }
         tokio::time::advance(ControlHistoryBudget::WINDOW).await;
     }
-    // This counter includes both selection work and the ID pages read before
-    // budget admission. Allow one page and its lookahead on either route.
+    // Full dense pages need no speculative lookahead on either route.
     eprintln!("metadata rows {metadata_rows:?}, loopback read guards {reads:?}");
     for (turn, pair) in metadata_rows.as_chunks::<2>().0.iter().enumerate() {
-        let limit = count.saturating_sub(turn * page).min(2 * page);
+        let limit = count.saturating_sub(turn * page).min(page);
         assert!(
             pair.iter().all(|&rows| rows <= limit),
             "turn {turn}, rows {pair:?}"
@@ -5111,7 +5110,7 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
         tokio::time::advance(ControlHistoryBudget::WINDOW).await;
     }
     eprintln!("parked history metadata rows {rows:?}");
-    assert!(rows[1] <= 2 * page && rows[2] <= page + 7, "{rows:?}");
+    assert_eq!(&rows[..3], &[page; 3], "each eligible page exactly once");
     assert!(rows[3] >= count, "new device must requalify history");
     assert_eq!(rows[4], 0, "completed retry");
 }
@@ -5213,7 +5212,19 @@ async fn control_history_budget_paces_only_long_dense_continuations() {
     };
     let budget = ControlHistoryBudget::background();
     let start = Instant::now();
+    let waiting = budget.new_attempt();
+    waiting.check_batch(long_page(), false).unwrap();
+    // The other worker can still take the entire page. Its actual
+    // admission makes both a fresh preflight and the original grant fail.
     budget.admit(long_page()).unwrap();
+    let preflight = budget.new_attempt();
+    assert!(preflight.check_batch(long_page(), false).is_err());
+    assert_eq!(
+        preflight.refused_at(),
+        Some(start + ControlHistoryBudget::WINDOW)
+    );
+    assert!(waiting.admit(long_page()).is_err());
+    assert_eq!(waiting.refused_at(), preflight.refused_at());
     budget.admit_probes(page, page).unwrap();
     let refused = budget.new_attempt();
     assert!(refused.admit(long_page()).is_err());
@@ -5359,6 +5370,8 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     };
     let account = ControlHistoryBudget::default();
     let mut checked = HashSet::new();
+    let mut metadata_rows = Vec::new();
+    let mut read_guards = Vec::new();
     let turns: &[usize] = match retry {
         HistoryRetry::Background => &[32, 32, 7, 0],
         HistoryRetry::LongBackground => &[32, 32, 32, 32, 16, 16, 23, 0],
@@ -5381,6 +5394,9 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
             RoundObservation::ControlReplay(&replay)
         };
         let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        use crate::storage::database::observations::READ_GUARDS;
+        incremental::HISTORY_METADATA_ROWS.set(0);
+        let before = READ_GUARDS.get();
         let result = node
             .opaque_mailbox_round_confirmed_observing(
                 &mut channel,
@@ -5392,6 +5408,8 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
                 mode,
             )
             .await;
+        metadata_rows.push(incremental::HISTORY_METADATA_ROWS.get());
+        read_guards.push(READ_GUARDS.get() - before);
         drop(channel);
         let (_, observed) = task.await.unwrap();
         assert_eq!(observed.len(), expected);
@@ -5469,6 +5487,14 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         }
     }
     assert_eq!(checked.len(), total);
+    if matches!(retry, HistoryRetry::LongBackground) {
+        eprintln!("long held history metadata {metadata_rows:?}, read guards {read_guards:?}");
+        assert_eq!(
+            metadata_rows.iter().sum::<usize>(),
+            total,
+            "a rejected page was selected twice on an unchanged history"
+        );
+    }
 }
 
 #[tokio::test]

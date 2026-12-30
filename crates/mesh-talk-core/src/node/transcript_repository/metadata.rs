@@ -358,6 +358,36 @@ struct MissingConversations {
     ids: std::collections::HashSet<ConversationId>,
 }
 
+type MissingStamp = (
+    crate::storage::database::CommittedSource,
+    std::time::Instant,
+);
+
+/// A synchronous signed page may provisionally skip wholly absent batches
+/// at a single source. Only checked_page can release the result to its caller.
+pub(in crate::node) struct PhoneHistoryPage<'a> {
+    owner: &'a PhoneHistory,
+    deferred: Option<std::cell::Cell<Option<MissingStamp>>>,
+}
+
+impl PhoneHistoryPage<'_> {
+    #[track_caller]
+    pub(in crate::node) fn read(
+        &self,
+        keys: &[ConversationId],
+    ) -> Result<std::collections::HashSet<ConversationId>, LogError> {
+        if let Some(deferred) = &self.deferred
+            && (1..=128).contains(&keys.len())
+            && let Some(stamp) = self.owner.absent_batch(keys)
+            && deferred.get().is_none_or(|old| old == stamp)
+        {
+            deferred.set(Some(stamp));
+            return Ok(Default::default());
+        }
+        self.owner.read(keys)
+    }
+}
+
 impl PhoneHistory {
     const LIMIT: usize = 8192;
     const LIFETIME: std::time::Duration = std::time::Duration::from_secs(30);
@@ -367,6 +397,44 @@ impl PhoneHistory {
             profile,
             misses: Default::default(),
         }
+    }
+
+    fn absent_batch(&self, keys: &[ConversationId]) -> Option<MissingStamp> {
+        let slot = self.misses.try_lock().ok()?;
+        let known = slot.as_ref()?;
+        (known.observed.elapsed() < Self::LIFETIME
+            && !self.profile.database().source_advanced_since(known.source)
+            && keys.iter().all(|key| known.ids.contains(key)))
+        .then_some((known.source, known.observed))
+    }
+
+    /// Check deferred negative answers together, after releasing every memo
+    /// and roster guard. A concurrent commit, DDL, expiry or missing evidence
+    /// discards the whole provisional result. Retry once with normal batch
+    /// checks, which never depend on a quiet database. Propagate read errors.
+    #[track_caller]
+    pub(in crate::node) fn checked_page<T, E: From<LogError>>(
+        &self,
+        mut select: impl FnMut(&PhoneHistoryPage<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut page = PhoneHistoryPage {
+            owner: self,
+            deferred: Some(Default::default()),
+        };
+        let candidate = select(&page)?;
+        let Some((source, observed)) = page.deferred.take().and_then(std::cell::Cell::into_inner)
+        else {
+            return Ok(candidate);
+        };
+        let database = self.profile.database();
+        if database.read(|c| {
+            Ok(database.committed_source_on(c)? == Some(source)
+                && observed.elapsed() < Self::LIFETIME)
+        })? {
+            return Ok(candidate);
+        }
+        drop(candidate);
+        select(&page)
     }
 
     #[track_caller]

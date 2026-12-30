@@ -26,7 +26,7 @@ pub(super) fn take_contact_history_keys() -> usize {
 pub(super) struct ContactHistoryLookup<'a> {
     node: &'a Node,
     legacy: Option<LegacyContactBindings>,
-    pub(super) phone: Option<&'a super::transcript_repository::PhoneHistory>,
+    pub(super) phone: Option<&'a super::transcript_repository::PhoneHistoryPage<'a>>,
 }
 
 struct LegacyContactBindings {
@@ -231,7 +231,7 @@ impl Node {
     #[track_caller]
     fn indexed_history_accounts(
         &self,
-        phone: Option<&super::transcript_repository::PhoneHistory>,
+        phone: Option<&super::transcript_repository::PhoneHistoryPage<'_>>,
         associations: impl IntoIterator<Item = (String, ConversationId)>,
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let mut associations = associations.into_iter();

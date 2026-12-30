@@ -370,6 +370,16 @@ impl ControlHistoryBudget {
     // Reserve the whole batch before sending its first frame. Never leave
     // unread answers on the stream or promote a partially visited page.
     fn admit(&self, batch: HistoryBatch) -> Result<(), super::session::SessionError> {
+        self.check_batch(batch, true)
+    }
+
+    // The prefix can only predict a refusal. Success reserves nothing, so
+    // another worker can still spend the capacity before real admission.
+    fn check_batch(
+        &self,
+        batch: HistoryBatch,
+        reserve: bool,
+    ) -> Result<(), super::session::SessionError> {
         let (count, reselect) = match batch {
             HistoryBatch::Selected(count) => (count, None),
             HistoryBatch::DensePage { .. } => (incremental::WRAPPER_PAGE_IDS, None),
@@ -393,7 +403,9 @@ impl ControlHistoryBudget {
             admitted.pop_front();
         }
         if admitted.len() + count <= limit {
-            admitted.extend(std::iter::repeat_n(now, count));
+            if reserve {
+                admitted.extend(std::iter::repeat_n(now, count));
+            }
             return Ok(());
         }
         // A rejected probe ends the stream. Only its retry must reserve

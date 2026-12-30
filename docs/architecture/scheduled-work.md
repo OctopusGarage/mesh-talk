@@ -149,6 +149,13 @@ pages. Count zero rows for confirmation after page completion.
 The deadline is shared within the worker, so smaller retries can wait for
 the interrupted batch. Recheck admission on retry because the selected
 set or available capacity can change. Keep already admitted work running.
+After a contiguous acknowledgement on the same stream, a ready export
+with every rank outgoing can predict the next control page size. Use
+the same rolling limit to refuse it before reading metadata. A successful
+preflight consumes no capacity and authorizes no work. Select and admit
+the actual page as usual. Skip prediction for different orders, gaps,
+priority targets and unavailable evidence. Keep one counter per selection
+and clear it on export reset. No speculative page or timer is retained.
 A full dense page rejected at a saturated selection window can wait for
 additional whole pages releasing within 500 ms of its first eligible time.
 Use only the remaining rank bound and existing admission times. Keep the
@@ -235,7 +242,10 @@ history window. Reuse the existing deadline, preserving the later of
 the two initial constraints when history is also blocked. Later inputs
 cannot slide a pending deadline. An eligibility time alone never arms
 a timer. Full invalidation consumes the pending wake. Keep member changes
-and metadata independent.
+and metadata independent. Split a coalesced observation before dispatch.
+A deferred refresh on an established office retains the original deadline
+while ordinary member changes use their own group scope and cooldown.
+A missing or oversized scope still requires the full recovery path.
 
 The control snapshot distinguishes office identity, account and online
 state from interchangeable endpoints. A signed refresh for a known office

@@ -1183,7 +1183,7 @@ impl ChannelControlInputs {
         } = node.channel_route_input(&mut self.deadlines, Some(&mut self.direct));
         let shared_cache_changed = cache_change != ControlCacheChange::Scoped;
         let authority_changed = std::mem::replace(&mut self.authority, authority) != authority;
-        let global = renewed || shared_cache_changed || input != self.input;
+        let mut global = renewed || shared_cache_changed || input != self.input;
         let route_changed = global || !direct_changes.is_empty();
         let changed = force || route_changed;
         if changed {
@@ -1199,6 +1199,7 @@ impl ChannelControlInputs {
         // Limit broad preparation itself. Repeated changes to an existing
         // office can otherwise spend no history credits and wake all groups
         // on every notification. An authority change or recovery stays urgent.
+        let refresh = !renewed && !offices_changed;
         if global
             && matches!(
                 counter,
@@ -1206,18 +1207,22 @@ impl ChannelControlInputs {
             )
             && cache_change != ControlCacheChange::Shared
             && !authority_changed
-            && direct_changes.is_empty()
+            && (refresh || direct_changes.is_empty())
         {
             use crate::storage::work_summary::{Activity, activity};
             let now = tokio::time::Instant::now();
-            let refresh = !renewed && !offices_changed;
             let cooling = self.next_office_refresh.filter(|at| refresh && *at > now);
             if let Some(at) = self.history.resume_at().max(cooling) {
                 self.office_at = Some(self.office_at.map_or(at, |old| old.min(at)));
                 activity(Activity::ReplayPaced);
-                return Some(false);
-            }
-            if refresh {
+                if direct_changes.is_empty() {
+                    return Some(false);
+                }
+                // One watch edge can include an office refresh and a member
+                // move. Retain the broad work above and scope the member now.
+                // Unknown group membership still falls back to a full sweep.
+                global = false;
+            } else if refresh {
                 self.next_office_refresh =
                     Some(now + super::opaque_relay::ControlHistoryBudget::WINDOW);
             }
@@ -9463,6 +9468,9 @@ mod fanout_tests {
             );
             assert_eq!(inputs.office_at, Some(due));
         }
+        // The roster watch coalesces both writes into a single observation.
+        // Keep the office deadline and deliver the member scope immediately.
+        live(&office(9), 21);
         live(&Announce::new(&member, "member", 9), 11);
         assert_eq!(inputs.changed(&node, false).await, Some(false));
         assert_eq!(
@@ -9671,7 +9679,17 @@ mod fanout_tests {
             assert!(inputs.changed_groups.is_empty());
             tokio::time::advance(Duration::from_secs(1)).await;
         }
+        // The maintenance watch observes both committed routes at once.
         // A member's new direct endpoint must still reach its own group.
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .routes
+            .record(&office.public(), "127.0.0.21".parse().unwrap())
+            .unwrap();
         node.privacy
             .state
             .write()

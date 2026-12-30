@@ -134,11 +134,19 @@ pub(crate) struct Selection {
     admission: Option<SelectionAdmission>,
     admission_counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     admission_limit: usize,
+    // A scheduling hint from the committed export, never a membership decision.
+    // The preparation owner serializes reset and export. Readers need no row data.
+    outgoing_prefix: std::sync::atomic::AtomicU64,
 }
 impl Selection {
     fn admitted_id(&self) -> Result<&[u8], LogError> {
         self.admission.as_ref().ok_or(LogError::StaleCursor)?;
         Ok(self.id.as_slice())
+    }
+
+    pub(crate) fn outgoing_prefix(&self) -> u64 {
+        self.outgoing_prefix
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn runtime_id(&self) -> [u8; 16] {
