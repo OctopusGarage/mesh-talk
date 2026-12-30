@@ -3333,6 +3333,11 @@ selecting the eight ready groups. Fresh input, route repair and ordinary
 comparison progress can advance the deadline. A local retry at the same
 time still runs local work. Exercise
 `group_recovery_continuation_paces_only_remote_preparation`.
+Measure zero-apply continuations by preparation side and pending direction
+using the [group counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Use one existing collector update per turn, with no extra wake, storage read
+or protocol round trip. Check `group_continuation_separates_forward_reverse_and_both_after_the_reply`
+and `group_more_phases_are_sparse_and_reconcile_in_the_same_window`.
 A fresh notification still
 advances local work while a remote exchange is held. Recheck membership,
 sharing, live presence and current routes before dialing. Preserve independent

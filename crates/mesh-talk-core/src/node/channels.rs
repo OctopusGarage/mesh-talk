@@ -6346,11 +6346,25 @@ impl Node {
                         super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
                     }
                     Ok(report) => {
-                        use crate::storage::work_summary::{Activity, activity};
+                        use super::session::range_sync::RequestPhase;
+                        use crate::storage::work_summary::{Activity, GroupContinuation, activity};
+                        let pending = match phase {
+                            RequestPhase::RemotePreparation => GroupContinuation::RemotePrepare,
+                            RequestPhase::LocalPreparation => GroupContinuation::LocalPrepare,
+                            RequestPhase::Forward | RequestPhase::Finish => {
+                                GroupContinuation::Forward
+                            }
+                            RequestPhase::Reverse => GroupContinuation::Reverse,
+                            RequestPhase::BothPending => GroupContinuation::Both,
+                            RequestPhase::Legacy | RequestPhase::Probe => {
+                                GroupContinuation::Unknown
+                            }
+                        };
                         activity(Activity::group_zero(
                             report.complete,
                             report.limited,
                             !report.rejected.is_empty(),
+                            pending,
                         ));
                         super::work_observation::reason::CHANNEL_SYNC_OK_ZERO
                     }

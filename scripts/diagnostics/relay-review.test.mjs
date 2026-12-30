@@ -408,6 +408,31 @@ test("group failures keep legacy totals distinct from phase and retry evidence",
 const desktop = (time, details) =>
   `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 cpu_ms=300 skipped_windows=0 window_ms=30000 sql=[calls=40 rows=0 pages=0 us=45 max_us=9] overflow=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ipc=0 history_checks=3 db_mailbox=[calls=30 rows=0 pages=0 us=35 max_us=8 wait_us=0 wait_max_us=0] db_other=[calls=10 rows=0 pages=0 us=10 max_us=9 wait_us=0 wait_max_us=0] ${details}`;
 
+test("desktop group continuations retain measured phases without inferring older samples", () => {
+  const counts = {
+    group_empty: 27,
+    group_applied: 4,
+    group_complete_zero: 2,
+    group_limited_zero: 3,
+    group_rejected_zero: 1,
+    group_more_zero: 21,
+    group_more_remote_prepare: 6,
+    group_more_local_prepare: 5,
+    group_more_forward: 4,
+    group_more_reverse: 3,
+    group_more_both: 2,
+    group_more_unknown: 1,
+  };
+  const fields = Object.entries(counts).map(([key, n]) => key + "=" + n).join(" ");
+  const row = desktop("12:01:00", fields + " group_more_peer=123");
+  const { totals } = client([row, row]);
+  for (const [key, n] of Object.entries(counts)) assert.equal(totals[key], n);
+  assert.equal(totals.group_more_peer, undefined);
+  const old = client([desktop("12:00:30", "group_empty=8 group_more_zero=8")]);
+  assert.equal(old.totals.group_more_zero, 8);
+  assert.equal(old.totals.group_more_unknown, 0);
+});
+
 test("desktop watch and probe totals retain sparse outcomes once per window", () => {
   const counts = {
     drain_watch_consumed: 8,

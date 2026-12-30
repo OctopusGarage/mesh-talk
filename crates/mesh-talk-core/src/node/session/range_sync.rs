@@ -497,6 +497,9 @@ pub(in crate::node) enum RequestPhase {
     Forward,
     Finish,
     Reverse,
+    // These success-only labels never replace an in-flight failure phase.
+    LocalPreparation,
+    BothPending,
     Legacy,
 }
 
@@ -658,6 +661,9 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
             if channel.recv().await? != [b"MRA1".as_slice(), conversation.as_bytes()].concat() {
                 return Err(SessionError::UnexpectedMessage);
             }
+            if matches!(ready, RangeProgress::More) {
+                *phase = RequestPhase::LocalPreparation;
+            }
             return Ok(match (ready, forward) {
                 (RangeProgress::Unsupported, Turn::Complete(report) | Turn::More(report)) => {
                     Turn::Limited(report)
@@ -711,17 +717,30 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
     }
     .await;
     service.retire(store);
-    let reverse = reverse?;
-    let result = match (forward, reverse) {
+    Ok(finish_reverse(forward, reverse?, phase))
+}
+
+// Only classify a validated reverse completion. An interrupted wait must
+// retain Reverse so its failure is never treated as an opening probe.
+fn finish_reverse(forward: Turn, reverse: u8, phase: &mut RequestPhase) -> Turn {
+    match (forward, reverse) {
         (Turn::Limited(report), _) | (Turn::Complete(report) | Turn::More(report), 2) => {
             Turn::Limited(report)
         }
         (Turn::Complete(report), 1) => Turn::Complete(report),
-        (Turn::Complete(report) | Turn::More(report), _) => Turn::More(report),
+        (Turn::Complete(report), _) => Turn::More(report),
+        (Turn::More(report), status) => {
+            *phase = if status == 1 {
+                RequestPhase::Forward
+            } else {
+                RequestPhase::BothPending
+            };
+            Turn::More(report)
+        }
         (Turn::Unsupported, _) => Turn::Unsupported,
-    };
-    Ok(result)
+    }
 }
+
 async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     store: &Mutex<S>,
@@ -1085,6 +1104,44 @@ fn validate_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_continuation_separates_forward_reverse_and_both_after_the_reply() {
+        use RequestPhase::*;
+        for (done, status, expected) in [
+            (true, 0, Reverse),
+            (false, 1, Forward),
+            (false, 0, BothPending),
+        ] {
+            let mut phase = Reverse;
+            let report = ApplyReport::default();
+            let forward = if done {
+                Turn::Complete(report)
+            } else {
+                Turn::More(report)
+            };
+            assert!(matches!(
+                finish_reverse(forward, status, &mut phase),
+                Turn::More(_)
+            ));
+            assert_eq!(phase, expected);
+        }
+        let mut phase = Reverse;
+        assert!(matches!(
+            finish_reverse(Turn::Complete(ApplyReport::default()), 1, &mut phase),
+            Turn::Complete(_)
+        ));
+        assert!(matches!(
+            finish_reverse(Turn::More(ApplyReport::default()), 2, &mut phase),
+            Turn::Limited(_)
+        ));
+        assert!(matches!(
+            finish_reverse(Turn::Limited(ApplyReport::default()), 0, &mut phase),
+            Turn::Limited(_)
+        ));
+        assert_eq!(phase, Reverse);
+    }
+
     fn event(seq: u64) -> crate::eventlog::Event {
         crate::eventlog::Event::new(
             &crate::identity::device::DeviceIdentity::generate(),

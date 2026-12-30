@@ -3628,6 +3628,17 @@ takes precedence (`group_rejected_zero`), followed by clean completion
 and other continuations (`group_more_zero`). An unfinished comparison may
 advance without applying events. The total and breakdown derive from the
 same counters so a window boundary cannot split them.
+
+Each `group_more_zero` adds one sparse phase count. A peer still preparing
+its range contributes to `group_more_remote_prepare`. Local preparation for
+the reverse direction contributes to `group_more_local_prepare` after the
+finish acknowledgement, even if the forward comparison also needs a page.
+Otherwise `group_more_forward`, `group_more_reverse` and `group_more_both`
+identify which comparisons remain unfinished. `group_more_unknown` covers
+unclassified turns. Older windows can have a total without phase counts.
+These counts describe the protocol state. They cannot establish whether a
+page advanced, how much storage it read or how many messages are missing.
+
 `group_probe_retry` counts closed probes selected for fresh retry within
 transport failures. None of these counts identifies individual messages.
 

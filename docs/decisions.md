@@ -3102,6 +3102,11 @@ admission; oversized old-peer responses are rejected before apply. Interrupted
 legacy exchanges retire their channel and do not establish convergence. No
 seven-day retention or control/key-event filter is introduced.
 
+A zero-apply continuation can be a productive comparison page. Record
+preparation and unfinished directions separately after a valid response.
+Keep the remote preparation delay specific to repeated preparation replies.
+Using the combined count for backoff would also delay healthy pagination.
+
 The recovery owner retains failed member identities for early retries within a
 group. A quiet member that just completed a clean exchange is eligible again on
 a fresh group wake, route change or periodic full repair. The

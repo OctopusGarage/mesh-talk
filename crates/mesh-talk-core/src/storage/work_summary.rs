@@ -569,7 +569,7 @@ impl fmt::Display for Summary {
             other_misses,
             retries,
             rejected,
-            more_zero,
+            more_unknown,
             applied,
             exchange_failed,
             ipc,
@@ -578,6 +578,12 @@ impl fmt::Display for Summary {
             timeout,
             ..,
         ] = w.work;
+        let more_zero = more_unknown
+            .saturating_add(w.work[Activity::GroupMoreRemotePrepare as usize])
+            .saturating_add(w.work[Activity::GroupMoreLocalPrepare as usize])
+            .saturating_add(w.work[Activity::GroupMoreForward as usize])
+            .saturating_add(w.work[Activity::GroupMoreReverse as usize])
+            .saturating_add(w.work[Activity::GroupMoreBoth as usize]);
         let empty = more_zero
             .saturating_add(w.work[Activity::GroupCompleteZero as usize])
             .saturating_add(w.work[Activity::GroupLimitedZero as usize])
@@ -773,6 +779,27 @@ impl fmt::Display for Summary {
             (
                 "group_rejected_zero",
                 w.work[Activity::GroupRejectedZero as usize],
+            ),
+            (
+                "group_more_remote_prepare",
+                w.work[Activity::GroupMoreRemotePrepare as usize],
+            ),
+            (
+                "group_more_local_prepare",
+                w.work[Activity::GroupMoreLocalPrepare as usize],
+            ),
+            (
+                "group_more_forward",
+                w.work[Activity::GroupMoreForward as usize],
+            ),
+            (
+                "group_more_reverse",
+                w.work[Activity::GroupMoreReverse as usize],
+            ),
+            ("group_more_both", w.work[Activity::GroupMoreBoth as usize]),
+            (
+                "group_more_unknown",
+                w.work[Activity::GroupMoreUnknown as usize],
             ),
             (
                 "group_probe_retry",
@@ -1374,6 +1401,18 @@ pub(crate) enum WatchChange {
     Store,
 }
 
+// One successful zero-apply continuation has one terminal cause. Keep
+// the aggregate and its partition on a single collector update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupContinuation {
+    RemotePrepare,
+    LocalPrepare,
+    Forward,
+    Reverse,
+    Both,
+    Unknown,
+}
+
 pub(crate) enum Activity {
     Drain,
     Failed,
@@ -1383,7 +1422,7 @@ pub(crate) enum Activity {
     Miss,
     Retry,
     Rejected,
-    GroupMoreZero,
+    GroupMoreUnknown,
     Applied,
     GroupExchangeFailed,
     Ipc,
@@ -1452,6 +1491,11 @@ pub(crate) enum Activity {
     GroupCompleteZero,
     GroupLimitedZero,
     GroupRejectedZero,
+    GroupMoreRemotePrepare,
+    GroupMoreLocalPrepare,
+    GroupMoreForward,
+    GroupMoreReverse,
+    GroupMoreBoth,
     GroupDialDeferred,
     HistoryMissing,
     HistoryUnknown,
@@ -1653,7 +1697,12 @@ impl Activity {
         }
     }
 
-    pub(crate) fn group_zero(complete: bool, limited: bool, rejected: bool) -> Self {
+    pub(crate) fn group_zero(
+        complete: bool,
+        limited: bool,
+        rejected: bool,
+        pending: GroupContinuation,
+    ) -> Self {
         if rejected {
             Self::GroupRejectedZero
         } else if complete {
@@ -1661,7 +1710,14 @@ impl Activity {
         } else if limited {
             Self::GroupLimitedZero
         } else {
-            Self::GroupMoreZero
+            match pending {
+                GroupContinuation::RemotePrepare => Self::GroupMoreRemotePrepare,
+                GroupContinuation::LocalPrepare => Self::GroupMoreLocalPrepare,
+                GroupContinuation::Forward => Self::GroupMoreForward,
+                GroupContinuation::Reverse => Self::GroupMoreReverse,
+                GroupContinuation::Both => Self::GroupMoreBoth,
+                GroupContinuation::Unknown => Self::GroupMoreUnknown,
+            }
         }
     }
 }
@@ -1904,7 +1960,12 @@ mod tests {
         for complete in [false, true] {
             for limited in [false, true] {
                 for rejected in [false, true] {
-                    w.work[Activity::group_zero(complete, limited, rejected) as usize] += 1;
+                    w.work[Activity::group_zero(
+                        complete,
+                        limited,
+                        rejected,
+                        GroupContinuation::Unknown,
+                    ) as usize] += 1;
                 }
             }
         }
@@ -1913,6 +1974,37 @@ mod tests {
         assert!(text.contains(
             "group_complete_zero=2 group_more_zero=1 group_limited_zero=1 group_rejected_zero=4"
         ));
+    }
+
+    #[test]
+    fn group_more_phases_are_sparse_and_reconcile_in_the_same_window() {
+        use GroupContinuation::*;
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for (index, cause) in [RemotePrepare, LocalPrepare, Forward, Reverse, Both, Unknown]
+            .into_iter()
+            .enumerate()
+        {
+            w.record_activity(
+                Activity::group_zero(false, false, false, cause),
+                index as u64 + 1,
+            );
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("group_empty=21 group_applied=0"));
+        assert!(text.contains("group_more_zero=21"));
+        assert!(text.contains("group_more_remote_prepare=1"));
+        assert!(text.contains("group_more_local_prepare=2"));
+        assert!(text.contains("group_more_forward=3"));
+        assert!(text.contains("group_more_reverse=4"));
+        assert!(text.contains("group_more_both=5"));
+        assert!(text.contains("group_more_unknown=6"));
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("group_more_"));
+        w.record_activity(Activity::GroupMoreForward, u64::MAX);
+        w.record_activity(Activity::GroupMoreBoth, 1);
+        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert!(saturated.contains(&format!("group_more_zero={}", u64::MAX)));
     }
 
     #[test]

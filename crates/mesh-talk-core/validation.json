@@ -582,6 +582,8 @@
             "group_recovery_route_scope_coalesces_and_keeps_fresh_group_work",
             "group_recovery_unrelated_routes_leave_quiet_groups_parked",
             "group_recovery_continuation",
+            "group_continuation_separates_forward_reverse_and_both_after_the_reply",
+            "group_more_phases_are_sparse_and_reconcile_in_the_same_window",
             "group_recovery_waits_for_live_members_before_arming_retries",
             "group_recovery_reconnect_resets_idle_backoff_immediately",
             "group_recovery_reused_close_",
