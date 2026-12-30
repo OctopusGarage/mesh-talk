@@ -131,6 +131,24 @@ eight power-of-two widths through 128 keys, rebind every slot and discard
 answers after use. Verify padding, duplicates, scope and live changes in
 `event_mark_pages_rebind_keys_and_recheck_each_owner`.
 
+On an unchanged ordinary group operation head, spend at most two additional
+indexed locator lookups around a due verified body read to qualify one regular
+file. Release the index guard before checking the file. Retain its locator
+revision, size, modification time and Unix file identity where available in
+the existing 128-entry process-local publication map. Startup, eviction and
+missing evidence use the original read path. No extra timer or persisted
+state is needed. At each five-minute check one matching observation can skip
+the payload. An ambiguous, missing or changed file requires a real read.
+A metadata match cannot postpone the full check due thirty minutes after
+verification. Silent damage preserving all observed metadata may wait until
+that check on the next publication turn. Direct reads always verify bytes.
+Legacy heads keep their five-minute body check. Exercise
+`settled_operation_file_checks_skip_bodies_but_expiry_and_loss_force_repair`
+for five forced stable checks after qualification (five body reads down to
+zero), direct access, expiry and loss. Exercise
+`operation_file_check_reopens_same_length_damage_and_retries_failed_writes`
+for replacement and retry after a failed repair.
+
 For each legacy group departure projection, visit the existing child links
 once and look up only entries whose parent names that group. No links means
 zero entry lookups. The journal guard covers link and child checks and

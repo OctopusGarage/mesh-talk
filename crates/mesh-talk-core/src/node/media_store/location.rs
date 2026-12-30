@@ -47,14 +47,14 @@ fn read_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 #[derive(PartialEq, Eq)]
-struct Stamp {
+pub(super) struct Stamp {
     bytes: u64,
     modified: std::time::SystemTime,
     #[cfg(unix)]
     identity: (u64, u64),
 }
 
-fn stamp(path: &Path) -> io::Result<Stamp> {
+pub(super) fn stamp(path: &Path) -> io::Result<Stamp> {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path)?;

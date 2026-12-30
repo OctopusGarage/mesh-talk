@@ -31,6 +31,13 @@ mod dedup;
 mod indexed;
 mod location;
 
+/// Scheduling evidence only. No pathname or body survives the observation.
+#[derive(PartialEq, Eq)]
+pub(super) struct MediaStamp {
+    revision: i64,
+    file: location::Stamp,
+}
+
 #[cfg(test)]
 pub(in crate::node) mod prune_observations {
     std::thread_local! { pub static ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -370,6 +377,22 @@ impl MediaStore {
     #[track_caller]
     pub fn contains(&self, file_conv: ConversationId) -> bool {
         self.path(file_conv).is_some()
+    }
+
+    /// Only one ordinary indexed file can qualify for a metadata check.
+    /// Drop the index guard before inspecting the current regular file.
+    pub(super) fn publication_stamp(&self, file: ConversationId) -> Option<MediaStamp> {
+        let page = self.index.as_ref()?.exact(file, None).ok()?;
+        let [entry] = page.as_slice() else {
+            return None;
+        };
+        if entry.partial || entry.legacy {
+            return None;
+        }
+        Some(MediaStamp {
+            revision: entry.revision,
+            file: location::stamp(&self.checked_root().ok()?.join(&entry.name)).ok()?,
+        })
     }
 
     /// Scheduling hint only. Release the profile connection before filesystem IO.

@@ -1044,6 +1044,10 @@
             "reference": "docs/architecture/scheduled-work.md"
           },
           {
+            "name": "Only a verified ordinary own head with an unchanged projection and a stable, unique file observation may skip a scheduled body read. Five-minute file checks cannot extend the thirty-minute full check. Missing, changed or ambiguous evidence requires live verification. Direct reads still verify the bytes.",
+            "reference": "docs/performance-requirements.md"
+          },
+          {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Each deletion and recall page uses one statement with independent indexed predicates. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
           },
@@ -1828,6 +1832,8 @@
             "terminal_operation_page_commits_before_a_held_legacy_header_then_replays_all_rows",
             "unchanged_processed_operation_heads_skip_repeated_signature_decodes",
             "unchanged_local_operation_publication_does_not_repeat_signature_verification",
+            "settled_operation_file_checks_skip_bodies_but_expiry_and_loss_force_repair",
+            "operation_file_check_reopens_same_length_damage_and_retries_failed_writes",
             "modern_leave_terminal_wake_recovers_a_real_noise_timeout_within_operation_budget",
             "modern_leave_wake_during_real_noise_timeout_recovers_within_operation_budget",
             "noise_fault_requires_a_fresh_control_socket_and_retires_unclassified_waits",

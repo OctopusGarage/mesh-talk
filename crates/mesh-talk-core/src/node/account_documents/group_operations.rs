@@ -274,6 +274,8 @@ impl Node {
                     }
                     continue;
                 }
+                let file_before =
+                    store.operation_file_before_read(previous.as_ref(), fingerprint, verified);
                 let old = store.get(&key).ok().flatten().and_then(|document| {
                     // The input owner already verified these exact bytes. Reuse
                     // that fact only for this device's own publication; changed,
@@ -294,8 +296,7 @@ impl Node {
                     .is_some_and(|old| old.projection.fingerprint() == fingerprint)
                 {
                     if let Some(meta) = previous {
-                        store.remember_operation_publication(meta.clone(), fingerprint);
-                        store.qualify_operation_publication(&meta, input);
+                        store.remember_checked_operation(&meta, fingerprint, input, file_before);
                     }
                     continue;
                 }
@@ -831,6 +832,129 @@ mod input_tests {
             assert!(frame.projection.results[0].message_event.is_none());
             assert!(frame.projection.results[0].file_descriptor.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn settled_operation_file_checks_skip_bodies_but_expiry_and_loss_force_repair() {
+        let fixture = settled_file_publication(None).await;
+        let source = &fixture.source;
+        let key = AccountDocumentKey::GroupOperation {
+            channel: hex::encode(fixture.group.as_bytes()),
+            source_device: source.user_id(),
+        };
+        let before = source.account_documents.lock().unwrap().meta(&key).unwrap();
+        let reads = || source.account_documents.lock().unwrap().body_read_count();
+        let publish = || source.publish_account_group_operations_for(fixture.group);
+        let check = || {
+            source
+                .account_documents
+                .lock()
+                .unwrap()
+                .due_operation_file_checks_for_test();
+            publish();
+        };
+        // Establish a stable file observation around a real payload read.
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .expire_operation_publications_for_test();
+        let initial = reads();
+        publish();
+        assert_eq!(reads() - initial, 1);
+        let deadline = || {
+            source
+                .account_documents
+                .lock()
+                .unwrap()
+                .operation_body_deadline_for_test(&key)
+                .unwrap()
+        };
+        let original = deadline();
+        let stable = reads();
+        for _ in 0..5 {
+            check();
+            assert_eq!(
+                deadline(),
+                original,
+                "quick checks cannot postpone the full read"
+            );
+        }
+        eprintln!(
+            "five unchanged operation probes used {} body reads",
+            reads() - stable
+        );
+        assert_eq!(reads() - stable, 0);
+        assert_eq!(source.account_document(&key).unwrap().unwrap().meta, before);
+        assert_eq!(reads() - stable, 1, "a consumer must always read the body");
+
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .expire_operation_publications_for_test();
+        publish();
+        assert_eq!(
+            reads() - stable,
+            2,
+            "the full integrity check must still run"
+        );
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(before.content_hash);
+        check();
+        assert!(reads() - stable >= 3, "a missing file cannot qualify a hit");
+        let repaired = source.account_document(&key).unwrap().unwrap();
+        assert!(repaired.meta.revision > before.revision);
+    }
+
+    #[tokio::test]
+    async fn operation_file_check_reopens_same_length_damage_and_retries_failed_writes() {
+        let fixture = settled_file_publication(None).await;
+        let source = &fixture.source;
+        let key = AccountDocumentKey::GroupOperation {
+            channel: hex::encode(fixture.group.as_bytes()),
+            source_device: source.user_id(),
+        };
+        let publish = || source.publish_account_group_operations_for(fixture.group);
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .expire_operation_publications_for_test();
+        publish();
+        let (before, path) = {
+            let mut store = source.account_documents.lock().unwrap();
+            let meta = store.meta(&key).unwrap();
+            assert!(store.operation_body_deadline_for_test(&key).is_some());
+            store.due_operation_file_checks_for_test();
+            store.fail_index_for_test(true);
+            let path = store.operation_file_for_test(meta.content_hash);
+            (meta, path)
+        };
+        let mut body = std::fs::read(&path).unwrap();
+        *body.last_mut().unwrap() ^= 0x80;
+        std::fs::write(&path, &body).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+            .unwrap();
+        assert!(source.account_document(&key).is_err());
+        publish();
+        {
+            let mut store = source.account_documents.lock().unwrap();
+            assert_eq!(store.meta(&key).unwrap(), before);
+            assert!(store.operation_body_deadline_for_test(&key).is_none());
+            store.fail_index_for_test(false);
+        }
+        publish();
+        let repaired = source.account_document(&key).unwrap().unwrap();
+        assert!(repaired.meta.revision > before.revision);
+        assert!(OperationFrame::decode(repaired.payload(), &fixture.account_public).is_some());
     }
 
     #[tokio::test]

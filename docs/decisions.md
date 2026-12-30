@@ -1162,6 +1162,16 @@ Preserve each event position even when its header is missing.
 The caller still compares inputs across materialization and verifies the
 published head. See [performance requirements](performance-requirements.md).
 
+## Separate file checks from full group operation verification
+
+Reading a large unchanged group operation document at every idle repair
+scales with history size. Keep the five-minute file check for a verified
+ordinary own head. After a stable verified read, reuse only its file
+observation until a change or the fixed thirty-minute integrity deadline.
+This trades later background detection of damage with identical file
+metadata for fewer idle reads. Direct consumers still verify the bytes.
+See [performance requirements](performance-requirements.md).
+
 ## Select pending group operations from the installed journal
 
 Keep an ordered set of unfinished operation IDs beside the journal entries.

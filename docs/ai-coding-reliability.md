@@ -4706,14 +4706,18 @@ regression in [delivery runtime tests](../crates/mesh-talk-core/src/node/deliver
 observes actual retry completion, then requires unchanged repository body-read
 counters while custody is parked; new demand and real recipient receipts remain
 prompt. Ordinary/legacy operation publishers qualify at most 128 runtime
-metadata/projection pairs under the exact verified own-head hash, with a
-nonrenewable five-minute repair deadline. Settled ordinary Text/Sticker/File
+metadata/projection pairs under the exact verified own-head hash. Retain the
+five-minute repair check. Only an ordinary head observed on one stable indexed
+file across a successful integrity check may use matching file metadata at
+that interval. Fix the next full check at thirty minutes from verification.
+No observation may extend it. Direct reads always verify the payload.
+Settled ordinary Text/Sticker/File
 results can qualify before body materialization only with complete current journal,
 source/destructive and File row/suppression/recall metadata, observed unchanged
 before and after materialization. Pending/query/forwarding decisions and unsupported
 Recall or expiring File inputs retain live projection. Both absolute and first-seen
-expiry require live evaluation. Changed heads, missing verification and sparse
-repair still re-read. The [operation publication regressions](../crates/mesh-talk-core/src/node/account_documents/group_operations.rs)
+expiry require live evaluation. Changed heads, missing verification, missing or
+changed files and due full checks still re-read. The [operation publication regressions](../crates/mesh-talk-core/src/node/account_documents/group_operations.rs)
 count actual EventRepository body fetches/decodes for real committed Text and File
 results as well as document reads and signatures; a Rename-only fixture or a
 document-store counter cannot detect repeated event preparation. They also cover

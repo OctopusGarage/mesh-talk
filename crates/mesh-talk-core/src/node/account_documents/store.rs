@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     eventlog::{EventId, LogError, event::ConversationId},
     identity::device::PublicIdentity,
-    node::media_store::{LocatorPage, MediaStore, PRESENCE_BATCH},
+    node::media_store::{LocatorPage, MediaStamp, MediaStore, PRESENCE_BATCH},
     storage::record_log::EncryptedRecordLog,
 };
 use std::{
@@ -192,13 +192,22 @@ thread_local! {
 }
 
 // Caller scheduling qualification only: no payload, permission or custody.
-// Direct get() always reads and verifies durable bytes. Hits never renew expiry.
+// Direct get() always reads and verifies durable bytes. A matching file
+// observation cannot renew the deadline for a complete integrity check.
 struct OperationPublication {
     meta: AccountDocumentMeta,
     projection: [u8; 32],
     input: Option<[u8; 32]>,
     repair_at: std::time::Instant,
+    checked_file: Option<CheckedOperationFile>,
 }
+
+struct CheckedOperationFile {
+    stamp: MediaStamp,
+    verify_at: std::time::Instant,
+}
+
+const OPERATION_BODY_CHECK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const MAX_OPERATION_PUBLICATIONS: usize = 128;
 const OPERATION_PUBLICATION_REPAIR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -555,6 +564,10 @@ impl AccountDocumentStore {
             .map_err(LogError::Io)
     }
     #[cfg(test)]
+    pub(super) fn operation_file_for_test(&self, hash: [u8; 32]) -> std::path::PathBuf {
+        self.media.path(ConversationId::new(hash)).unwrap()
+    }
+    #[cfg(test)]
     pub(super) fn remove_blob_for_test(&self, hash: [u8; 32]) {
         self.media.remove(ConversationId::new(hash)).unwrap();
     }
@@ -583,14 +596,55 @@ impl AccountDocumentStore {
             self.operation_publications.remove(&meta.key);
             return false;
         }
-        self.operation_publications
-            .get(&meta.key)
-            .is_some_and(|entry| {
-                entry.meta == *meta
-                    && entry.projection == projection
-                    && std::time::Instant::now() < entry.repair_at
-            })
+        let Some(entry) = self.operation_publications.get_mut(&meta.key) else {
+            return false;
+        };
+        if entry.meta != *meta || entry.projection != projection {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if now < entry.repair_at {
+            return true;
+        }
+        if let Some(file) = &entry.checked_file
+            && now < file.verify_at
+            && self
+                .media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+                .as_ref()
+                == Some(&file.stamp)
+        {
+            entry.repair_at = (now + OPERATION_PUBLICATION_REPAIR).min(file.verify_at);
+            return true;
+        }
+        // A failed read or repair cannot revive the previous observation.
+        entry.checked_file = None;
+        false
     }
+
+    /// A first publication, replacement or unverified head must take the
+    /// ordinary five-minute repair before it can earn a longer body interval.
+    pub(super) fn operation_file_before_read(
+        &self,
+        meta: Option<&AccountDocumentMeta>,
+        projection: [u8; 32],
+        verified: Option<[u8; 32]>,
+    ) -> Option<MediaStamp> {
+        let meta = meta?;
+        let entry = self.operation_publications.get(&meta.key)?;
+        if !matches!(meta.key, AccountDocumentKey::GroupOperation { .. })
+            || verified != Some(meta.content_hash)
+            || meta.tombstone
+            || entry.meta != *meta
+            || entry.projection != projection
+            || std::time::Instant::now() < entry.repair_at
+        {
+            return None;
+        }
+        self.media
+            .publication_stamp(ConversationId::new(meta.content_hash))
+    }
+
     pub(super) fn operation_publication_input_unchanged(
         &mut self,
         meta: Option<&AccountDocumentMeta>,
@@ -647,13 +701,64 @@ impl AccountDocumentStore {
                 projection,
                 input: None,
                 repair_at: std::time::Instant::now() + OPERATION_PUBLICATION_REPAIR,
+                checked_file: None,
             },
         );
     }
+
+    /// Only a successful read of an unchanged own frame gets here. Require
+    /// the same locator and regular file on both sides of that verified read.
+    pub(super) fn remember_checked_operation(
+        &mut self,
+        meta: &AccountDocumentMeta,
+        projection: [u8; 32],
+        input: Option<[u8; 32]>,
+        before: Option<MediaStamp>,
+    ) {
+        self.remember_operation_publication(meta.clone(), projection);
+        self.qualify_operation_publication(meta, input);
+        if let Some(stamp) = before
+            && self
+                .media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+                .as_ref()
+                == Some(&stamp)
+            && let Some(entry) = self.operation_publications.get_mut(&meta.key)
+        {
+            entry.checked_file = Some(CheckedOperationFile {
+                stamp,
+                verify_at: std::time::Instant::now() + OPERATION_BODY_CHECK,
+            });
+        }
+    }
+
     #[cfg(test)]
-    pub(super) fn expire_operation_publications_for_test(&mut self) {
+    pub(super) fn operation_body_deadline_for_test(
+        &self,
+        key: &AccountDocumentKey,
+    ) -> Option<std::time::Instant> {
+        Some(
+            self.operation_publications
+                .get(key)?
+                .checked_file
+                .as_ref()?
+                .verify_at,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn due_operation_file_checks_for_test(&mut self) {
         for entry in self.operation_publications.values_mut() {
             entry.repair_at = std::time::Instant::now();
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn expire_operation_publications_for_test(&mut self) {
+        self.due_operation_file_checks_for_test();
+        for entry in self.operation_publications.values_mut() {
+            if let Some(file) = entry.checked_file.as_mut() {
+                file.verify_at = entry.repair_at;
+            }
         }
     }
     pub(super) fn note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
