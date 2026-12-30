@@ -354,6 +354,10 @@ can exchange positions and change the fallback name. Keep the full roster
 for actions. The [sidebar test](../frontend/src/features/chat/Sidebar.test.ts)
 measures commits and the [name resolver test](../frontend/src/lib/displayIdentity.test.ts)
 checks the first eligible contact, rebinding and removal.
+When a dialog releases data used to filter private content, retire the
+dependent rows in the same render. An exit animation can keep the portal
+mounted until after effects run. The [search test](../frontend/src/features/chat/SearchDialog.test.ts)
+checks every closing commit for a hidden account identified by device.
 Apply the same semantic boundary to native effects: the mounted
 [chat shell regression](../frontend/src/features/chat/ChatAppIdle.test.ts) requires
 unchanged notification context through peer freshness and ordering changes,

@@ -103,6 +103,8 @@ export function SearchDialog() {
     () => dialogOpen,
   );
   const liveResults = useMemo(() => {
+    // Exit can still render the portal after the roster subscription ends.
+    if (!dialogOpen) return [];
     const visible = new Set(channels?.map((c) => c.channel_id));
     return results.filter(
       (hit, i) =>
@@ -111,7 +113,7 @@ export function SearchDialog() {
           !isTemporaryId(hit.reference.target) ||
           visible.has(hit.reference.target)),
     );
-  }, [results, deadlines, clock, channels]);
+  }, [dialogOpen, results, deadlines, clock, channels]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
   const isConcealed = useConcealmentLookup();

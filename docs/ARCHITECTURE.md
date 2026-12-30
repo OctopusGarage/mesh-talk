@@ -1655,7 +1655,9 @@ with a `SearchReference` and an explicit `per_conversation_limit` of 2,000.
 Eligibility reuses the existing search owner: available human device proofs,
 durable account conversations, and locally available channels; relay-only
 accounts and current relay devices remain excluded. The desktop hidden-contact
-preference remains a separate presentation filter.
+preference remains a separate presentation filter. The closing dialog
+must remove results as soon as it releases the device-to-account mapping.
+An exiting portal cannot reevaluate legacy hits against an empty roster.
 
 Each reference names its conversation kind and canonical message ID. Account
 references use the envelope's logical ID and account-history deduplication;

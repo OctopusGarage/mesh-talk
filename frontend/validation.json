@@ -1266,7 +1266,7 @@
         "guide": "docs/ARCHITECTURE.md#recent-search-references",
         "invariants": [
           {
-            "name": "One admitted native search owns its full lifetime. Only the latest debounced query can wait, and closing or retiring the dialog discards the pending query and rejects stale results.",
+            "name": "One admitted native search owns its full lifetime. Only the latest debounced query can wait, and closing or retiring the dialog discards the pending query and rejects stale results. Closing must hide results in the same render that releases the roster used for contact visibility.",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },
           {
