@@ -775,12 +775,24 @@ async fn mail_frame(
     let Request { action, id, body } = serde_json::from_str(&message).ok()?;
     let scope = request_scope(&body).ok()?;
     let inventory = permitted.is_empty() && public_wake::control(primary);
+    let phone = live.is_some() && !office.bridge_allowed(&scope) && office.phone_allowed(&scope);
+    let client = if action == "challenge" && phone {
+        let client = field(&body, "client").ok()?;
+        decode::<32>(client).ok()?;
+        if body.get("apply").is_some() {
+            return None;
+        }
+        Some(client.to_owned())
+    } else {
+        None
+    };
     let allowed = if inventory && public_wake::control(&scope) {
         action == "presence-bridge" && body["packet"] == r#"{"discover":true}"#
     } else {
         (matches!(action.as_str(), "read" | "deposit")
-            || (live.is_some()
-                && office.public_custody.is_some()
+            || client.is_some()
+            || (phone
+                && (action != "live" || office.public_custody.is_some())
                 && mesh_talk_protocol::mailbox::browser::phone_socket_action(&action)))
             && (inventory || permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?)))
     };
@@ -792,10 +804,23 @@ async fn mail_frame(
         return None;
     }
     let (status, value) = match handle(office.clone(), action, body, live, None).await {
-        Ok(Json(value)) => (200, value),
+        Ok(Json(mut value)) => {
+            if let Some(client) = client {
+                value["signature"] = json!(identity_signature(office, &client));
+            }
+            (200, value)
+        }
         Err(status) => (status.as_u16(), json!({})),
     };
     Some(json!({"id":id,"status":status,"value":value}).to_string())
+}
+
+fn identity_signature(office: &Office, client: &str) -> String {
+    hex::encode(
+        office
+            .identity
+            .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes()),
+    )
 }
 
 async fn handler(
@@ -835,11 +860,8 @@ async fn handle(
     if action == "identity" {
         let client = field(&body, "client")?;
         decode::<32>(client)?;
-        let sig = office
-            .identity
-            .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes());
         return Ok(Json(
-            json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
+            json!({"signature":identity_signature(&office,client), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
         ));
     }
     if action == "deny" {
@@ -922,7 +944,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"participant":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"participant":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":u8::from(phone),"socketProof":u8::from(phone),"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -2572,10 +2594,11 @@ mod tests {
             Err(StatusCode::FORBIDDEN)
         ));
         body["certificate"] = json!(hex::encode(cert.signature));
-        let nonce = request("challenge", body.clone()).await.unwrap().0["nonce"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let capabilities = request("challenge", body.clone()).await.unwrap().0;
+        assert_eq!(capabilities["phoneSocket"], 1);
+        assert_eq!(capabilities["socketProof"], 1);
+        assert_eq!(capabilities["live"], 0);
+        let nonce = capabilities["nonce"].as_str().unwrap().to_owned();
         let challenge = "42".repeat(32);
         let packet = json!({"gateways":challenge}).to_string();
         let digest = hex::encode(Sha256::digest(packet.as_bytes()));
@@ -2592,9 +2615,66 @@ mod tests {
             &decode::<64>(response["signature"].as_str().unwrap()).unwrap()
         ));
         assert!(matches!(
-            request("directory", body).await,
+            request("directory", body.clone()).await,
             Err(StatusCode::FORBIDDEN)
         ));
+
+        // A watched ID is not a signed RPC scope. A bridge and a phone
+        // with a mismatched device or mailbox cannot borrow this socket.
+        let scope = request_scope(&body).unwrap();
+        let allowed = [ConversationId::new(decode(&mailbox).unwrap())];
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let exchange = |action: &str, data: &Value, phone: bool| {
+            let request = json!({"id":1,"action":action,"body":data});
+            mail_frame(
+                &office,
+                &scope,
+                &allowed,
+                phone.then(|| tx.clone()),
+                request.to_string(),
+            )
+        };
+        let mut probe = json!({"account":account,"device":device,"mailbox":mailbox,
+            "certificate":body["certificate"],"client":challenge});
+        for (key, invalid) in [
+            ("device", "33".repeat(32)),
+            ("account", "22".repeat(32)),
+            ("mailbox", format!("4d544633{}", "02".repeat(28))),
+            ("client", "00".into()),
+        ] {
+            let mut other = probe.clone();
+            other[key] = json!(invalid);
+            assert!(exchange("challenge", &other, true).await.is_none());
+        }
+        assert!(exchange("challenge", &probe, false).await.is_none());
+        assert!(exchange("live", &body, true).await.is_none());
+        probe["apply"] = json!(true);
+        assert!(exchange("challenge", &probe, true).await.is_none());
+        probe.as_object_mut().unwrap().remove("apply");
+        let result: Value =
+            serde_json::from_str(&exchange("challenge", &probe, true).await.unwrap()).unwrap();
+        assert_eq!(result["status"], 200);
+        let value = &result["value"];
+        assert!(DeviceIdentity::verify(
+            &pin,
+            format!("mesh-talk-public-office-identity-v1\n{challenge}").as_bytes(),
+            &decode::<64>(value["signature"].as_str().unwrap()).unwrap()
+        ));
+        let proof = office_request_text(
+            "directory",
+            &account,
+            &device,
+            &mailbox,
+            value["nonce"].as_str().unwrap(),
+            &digest,
+        );
+        body["signature"] = json!(hex::encode(phone.sign(proof.as_bytes())));
+        body["nonce"] = value["nonce"].clone();
+        for expected in [200, 403] {
+            let reply: Value =
+                serde_json::from_str(&exchange("directory", &body, true).await.unwrap()).unwrap();
+            assert_eq!(reply["status"], expected);
+        }
     }
 
     #[test]

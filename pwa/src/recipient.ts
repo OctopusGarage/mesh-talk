@@ -372,7 +372,7 @@ export async function legacyOfficeHints(owner: Binding, guard: () => void) {
 export async function listContacts(
   previous: Contact[] = [],
   online = new Set<string>(),
-  discovered?: (desktops: Gateway[], offices: unknown[]) => void,
+  discovered?: (desktops: Gateway[], offices: unknown[], source: string) => void,
   read?: DirectoryRead,
 ) {
   const known = new Map(previous.map((p) => [p.account, p]));
@@ -455,7 +455,7 @@ export async function listContacts(
       peers.push(peer);
     }
     if (!next) {
-      discovered?.(desktops, offices);
+      discovered?.(desktops, offices, source);
       break;
     }
     if (

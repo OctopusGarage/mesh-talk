@@ -4624,6 +4624,73 @@ test("foreground path loss wakes a sleeping office without waiting for another o
   assert.equal(attempts().length, 5, "cancel the old backoff timer");
 });
 
+test("desktop freshness is bound to the subscription and expires across directory changes", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const desktopId = Buffer.from(await crypto.subtle.exportKey("raw", signing.publicKey)).toString("hex");
+  const nonce = crypto.getRandomValues(new Uint8Array(32));
+  const frame = async (seconds, value = nonce) => {
+    const body = "mesh-talk-phone-fresh-v1\n" + Buffer.from(value).toString("hex") + "\n" + seconds;
+    const signature = await crypto.subtle.sign("Ed25519", signing.privateKey, Buffer.from(body));
+    return "fresh/" + seconds + "/" + Buffer.from(signature).toString("hex");
+  };
+  let socket;
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      socket = this;
+      this.protocol = protocol;
+      assert.equal(url.search, "?fresh=1");
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const events = [], renewals = [];
+  const applied = Promise.withResolvers();
+  const pool = officeListener((_, event) => events.push(event), () => {}, (token, until) => {
+    renewals.push([token, until]);
+    applied.resolve();
+  });
+  t.after(() => pool.reset());
+  pool.sync([{ desktopId, scope: "account", url: "https://mac.local", proof: async () => ({ nonce: [...nonce] }) }]);
+  await new Promise(resolve => setImmediate(resolve));
+  const receive = data => socket.onmessage({ data });
+  receive("heartbeat-v1");
+  const original = pool.projection();
+  assert.ok(original);
+  const expires = Math.floor(Date.now() / 1000) + 9;
+  const live = await frame(expires);
+  receive(live);
+  await applied.promise;
+  assert.deepEqual(renewals, [[original, expires * 1000]]);
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  let gate = Promise.withResolvers();
+  t.mock.method(crypto.subtle, "verify", async (...args) => {
+    const valid = await verify(...args);
+    gate.resolve();
+    return valid;
+  });
+  receive(await frame(expires - 20));
+  await gate.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals.length, 1, "an expired pulse cannot renew the projection");
+  gate = Promise.withResolvers();
+  // A real directory event wins while the verification is outstanding.
+  receive(live);
+  receive("directory");
+  assert.notEqual(pool.projection(), original);
+  await gate.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals.length, 1);
+  assert.deepEqual(events, ["ready", "directory"]);
+  receive(await frame(expires, new Uint8Array(32)));
+  for (let n = 0; !socket.closed && n < 100; n++)
+    await new Promise(resolve => setTimeout(resolve, 2));
+  assert.ok(socket.closed);
+  assert.equal(renewals.length, 1);
+  assert.equal(pool.projection(), undefined);
+});
+
 test("foreground desktops compete by latency without evicting LAN and public mailbox sockets", async (t) => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });

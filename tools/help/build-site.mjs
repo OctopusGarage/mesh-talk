@@ -126,7 +126,13 @@ export async function buildPublicSite({
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
   const launch = await startupPage(root, pwa, localized, developmentPwa);
   const channel = developmentPwa ? "dev" : "stable";
-  await writeFile(entry, launch.html.replace("</head>",
+  // Retain line breaks (including inline word boundaries) and raw text.
+  // Compact only indentation before markup, before computing integrity.
+  const shell = launch.html.replace(
+    /<(pre|textarea|script|style)\b[^>]*>[\s\S]*?<\/\1>|^[ \t]+(?=<)/gim,
+    (part, raw) => raw ? part : "",
+  );
+  await writeFile(entry, shell.replace("</head>",
     `<meta name="mesh-talk-build" content="${channel}/${escapeHtml(data.version)}" />\n  </head>`));
   files.push(...launch.icons);
   // Self-host the decoder and its license. No runtime CDN or frame uploads.

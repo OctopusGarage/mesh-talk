@@ -477,6 +477,7 @@ impl PhoneRosterHints {
 }
 
 async fn desktop_events(
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     State(access): State<Arc<BrowserAccess>>,
     origin: Option<Extension<HeaderValue>>,
     lifetime: Option<Extension<SocketLifetime>>,
@@ -492,6 +493,9 @@ async fn desktop_events(
         .await
         .map_err(|_| StatusCode::FORBIDDEN)?;
     let mut roster = PhoneRosterHints::new(roster);
+    // Legacy subscribers consume only invalidations. An opted-in socket
+    // renews the unchanged online subset without rereading host storage.
+    let mut stamp = (query.as_deref() == Some("fresh=1")).then(|| access.phone_directory_stamp());
     let permit = SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
@@ -528,20 +532,33 @@ async fn desktop_events(
                                 None => std::future::pending().await,
                             }
                         } => { if r.is_err() { break } "directory" },
-                        open = roster.changed() => { if !open { break } "directory" },
+                        open = roster.changed() => { if !open { break } "roster" },
                         _ = tokio::time::sleep(Duration::from_secs(30)) => ""
                     };
                     let Some(access) = weak.upgrade() else { break };
                     if access.phone_authorized(&proof.device).await.is_err() {
                         break;
                     }
+                    let event = if event == "roster" {
+                        let same = stamp.as_mut().is_some_and(|last| {
+                            let next = access.phone_directory_stamp();
+                            std::mem::replace(last, next) == next
+                        });
+                        if same {
+                            access.phone_freshness(&proof.nonce)
+                        } else {
+                            "directory".to_owned()
+                        }
+                    } else {
+                        event.to_owned()
+                    };
                     if !event.is_empty() && tx.send(event).await.is_err() {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             };
-            tokio::select! {_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+            tokio::select! {_=publish=>{},_=serve_session(socket,lifetime,rx,|_| std::future::ready(None))=>{}}
         }))
 }
 

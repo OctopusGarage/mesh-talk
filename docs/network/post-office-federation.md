@@ -1680,6 +1680,16 @@ changes invalidate history and directory views. Authorization is rechecked
 before publication. LAN offices compare scoped indexed mailbox watch tokens
 after coalescing commits for 150 ms. Unrelated writes never wake the phone.
 
+A desktop subscription can opt in with `/v1/events?fresh=1`. On unchanged
+roster observations the gateway may send `fresh/<expiry>/<signature>`.
+Sign the UTF-8 lines `mesh-talk-phone-fresh-v1`, lowercase subscription
+nonce hex and Unix expiry in seconds, joined by LF without a trailing LF.
+Only the selected authenticated desktop can renew its previously verified
+online subset. Cap each observation at ten seconds. A directory change,
+subscription replacement or suspension invalidates the projection, including
+any verification still in flight. A pulse carries no contact data and grants
+no access. Older peers continue to exchange `directory` invalidations.
+
 The device owns a foreground session for each approved office identity and
 HTTPS origin. Selecting a contact with local history from a verified roster
 can open the editor and transcript without resolving that contact again.
@@ -1693,7 +1703,12 @@ signed participant observations to update contacts. A source device's
 lease cannot make the last contact appear online. Keep the private target
 for a chat using an office, a peer outside the roster, mixed grants or a
 missing certified source. The existing socket still has to cover the exact
-request mailbox.
+request mailbox. Keep one renewal deadline across list and chat transitions
+that keep the same binding, target and eligible offices. A short return to a
+verified desktop list reuses that subscription's directory. A warm chat
+paints stored history immediately and allows 500 ms before a speculative
+read. New hints, explicit refreshes and unfinished sends retain their own
+admission and retry rules.
 
 Keep the signed handshake scopes separate from the desired recent chats.
 Reuse a public account inbox across chats and a native inbox for mailboxes
@@ -1835,7 +1850,7 @@ A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
-With `phoneSocket: 1` in the challenge, a public office also accepts signed
+With `phoneSocket: 1` in the challenge, a LAN or public office accepts signed
 `directory` and `presence` operations on an idle phone socket for that exact
 account, device and subscribed mailbox. A bridge has no such access. Use
 HTTPS when the socket is unavailable, busy or outside scope. On a negotiated

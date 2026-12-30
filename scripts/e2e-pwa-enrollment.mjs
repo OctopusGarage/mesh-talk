@@ -1735,8 +1735,44 @@ try {
   await page.locator("#chats-tab").click();
   await page.locator("#recent").waitFor();
   await page.locator("#people-tab").click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("#nodes li")].some(row =>
+      row.querySelector("strong")?.textContent.includes("Same-account PC") &&
+      row.querySelector("small")?.textContent.startsWith("Connected")));
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
+  // A return to an unchanged live directory must not flash the loading
+  // state. Inspect the first paint before a fast loopback reply can hide it.
+  await page.locator("#chats-tab").click();
+  const beforeSwitch = desktopEvents;
+  for (let visit = 0; visit < 3; visit++) {
+    await page.locator("#recent").click();
+    await page.locator("#compose:visible").waitFor();
+    await page.evaluate(async () => {
+      const hint = document.querySelector("#contact-hint");
+      const list = document.querySelector("#choose");
+      const returned = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          reject(Error("Conversation did not return to the directory"));
+        }, 10000);
+        const observer = new MutationObserver(() => {
+          if (list.hidden) return;
+          clearTimeout(timeout);
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(list, { attributes: true, attributeFilter: ["hidden"] });
+      });
+      document.querySelector("#return").click();
+      await returned;
+      if (hint.dataset.cached !== "false" || hint.dataset.state !== "ready" ||
+          document.querySelector("#reload-contacts").disabled)
+        throw Error("Returning to the same verified desktop started another directory read");
+    });
+  }
+  assert.equal(desktopEvents, beforeSwitch, "navigation must keep the desktop subscription");
+  console.log("Passed warm returns without a directory read, loading flash or reconnect.");
   assert.ok(
     requests.length > 0 &&
       requests.every(

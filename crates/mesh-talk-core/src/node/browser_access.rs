@@ -251,6 +251,30 @@ impl BrowserAccess {
         ))
     }
 
+    pub(crate) fn phone_directory_stamp(&self) -> u64 {
+        self.node
+            .roster
+            .lock()
+            .expect("roster")
+            .phone_directory_stamp(Instant::now())
+    }
+
+    /// A freshness hint can only renew an already verified projection from
+    /// this exact subscription. No contact identifiers leave the gateway.
+    pub(crate) fn phone_freshness(&self, nonce: &[u8; 32]) -> String {
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            + 10;
+        let proof = format!(
+            "mesh-talk-phone-fresh-v1\n{}\n{expires}",
+            hex::encode(nonce)
+        );
+        let signature = self.node.identity.sign(proof.as_bytes());
+        format!("fresh/{expires}/{}", hex::encode(signature))
+    }
+
     pub(crate) async fn phone_authorized(
         &self,
         device: &PublicIdentity,

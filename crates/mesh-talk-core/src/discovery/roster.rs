@@ -360,6 +360,23 @@ impl Roster {
         self.metadata_epoch
     }
 
+    /// In-process invalidation hint for a connected phone. Include changes
+    /// in reachable endpoints and public freshness, never heartbeat times.
+    /// No key, proof, or hash is published or used to authorize a lookup.
+    pub(crate) fn phone_directory_stamp(&self, now: Instant) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = DefaultHasher::new();
+        self.metadata_epoch().hash(&mut stamp);
+        for peer in self.peer_records() {
+            peer.public.ed25519_pub.hash(&mut stamp);
+            peer.addr.hash(&mut stamp);
+            peer.post_office.hash(&mut stamp);
+            peer.account_id.hash(&mut stamp);
+            peer.presence_deadline(now).is_some().hash(&mut stamp);
+        }
+        stamp.finish()
+    }
+
     fn invalidate_metadata(&mut self) {
         self.metadata_epoch = self.metadata_epoch.wrapping_add(1);
         self.last_history_digest = None;
@@ -2880,6 +2897,35 @@ mod tests {
         assert!(roster.get(&alice.public().user_id()).is_some());
         roster.evict_stale(Duration::ZERO);
         assert!(roster.get(&alice.public().user_id()).is_none());
+    }
+
+    #[test]
+    fn phone_directory_ignores_heartbeats_but_observes_rename_expiry_and_return() {
+        let alice = DeviceIdentity::generate();
+        let mut roster = Roster::default();
+        let stamp = |roster: &Roster| roster.phone_directory_stamp(Instant::now());
+        let empty = stamp(&roster);
+        let announce = Announce::new(&alice, "Alice", 4000);
+        roster.update(&announce, ip(), "self");
+        let first = stamp(&roster);
+        assert_ne!(first, empty);
+        roster.update(&announce, ip(), "self");
+        assert_eq!(first, stamp(&roster));
+        let renamed = Announce::new(&alice, "A", 4000);
+        roster.update(&renamed, ip(), "self");
+        let current = stamp(&roster);
+        assert_ne!(first, current);
+        let deadline = roster
+            .peer_records()
+            .next()
+            .unwrap()
+            .presence_deadline(Instant::now())
+            .unwrap();
+        assert_ne!(current, roster.phone_directory_stamp(deadline));
+        roster.update(&renamed, ip(), "self");
+        assert_eq!(current, stamp(&roster));
+        roster.update(&Announce::new(&alice, "A", 4001), ip(), "self");
+        assert_ne!(current, stamp(&roster));
     }
 
     #[test]

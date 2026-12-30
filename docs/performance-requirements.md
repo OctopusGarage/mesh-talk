@@ -1707,8 +1707,17 @@ one pending change across competing events. This leaves room for the phone's
 1.2-second directory coalescing delay within a ten-second presence lease.
 No roster changes means no timer or directory request from this path.
 Message and private remark changes keep independent admission. Always
-recheck phone authorization before publishing. Exercise
-`phone_roster_hints_keep_the_last_change_across_other_events`.
+recheck phone authorization before publishing. With freshness negotiated,
+compare a process-local stamp of the metadata epoch, devices, addresses,
+roles, membership and current public evidence. Scan only the live roster
+once per admitted hint. No history scan, storage access or contact lookup
+is needed for an unchanged observation with an active projection. Retain
+one stamp per subscription, one verified projection per foreground phone
+and at most one pending verification per socket. Exercise
+`phone_roster_hints_keep_the_last_change_across_other_events` and
+`phone_directory_ignores_heartbeats_but_observes_rename_expiry_and_return`.
+Measure phone HTTP requests separately from WebSocket operations and verify
+that navigation returns to the same renewal cadence after use.
 
 After an offline transition or offline startup, coalesce desktop readiness
 through the existing directory timer. In chat, refresh the signed roster

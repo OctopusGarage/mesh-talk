@@ -963,6 +963,11 @@ clock independently before a delayed timer and check rollback at admission.
 For a renewable heartbeat, test silence **before** a message refreshes the
 deadline. Recheck queued actions at dispatch. Accept each pong only once
 for an outstanding ping. Keep socket liveness separate from request health.
+Bind renewable projections to the subscription and verified snapshot that
+produced them. Invalidate before accepting a replacement and recheck after
+asynchronous proof verification. The [desktop freshness test](../services/public-post-office/custody.test.mjs)
+races a signed renewal against a directory change and rejects a different
+subscription nonce.
 The [phone diagnostics check](../scripts/validation/pwa-shell.mjs) interleaves
 a service error, a heartbeat and a successful request. Only the last can
 clear the failed request. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)

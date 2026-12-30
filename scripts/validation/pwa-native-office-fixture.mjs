@@ -686,15 +686,47 @@ export async function verifyNativeOffice({
       .locator("#history-sync")
       .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
       .waitFor();
-    const renewed = page.waitForResponse(
-      (r) =>
-        r.url() === local + "/v1/presence" &&
-        r.request().method() === "POST" &&
-        r.status() === 200,
-      { timeout: 18000 },
-    );
-    await online.waitFor({ state: "detached", timeout: 19000 });
-    await renewed;
+    // Require an acknowledged renewal on the native session. The
+    // long-poll cohort deliberately rejects every upgrade and keeps HTTPS.
+    const renewed = process.env.PWA_TEST_WATCH
+      ? page.waitForResponse(
+          (r) =>
+            r.url() === local + "/v1/presence" &&
+            r.request().method() === "POST" &&
+            r.status() === 200,
+          { timeout: 18000 },
+        )
+      : page.evaluate(async ({ local, device }) => {
+          const url = local.replace(/^https:/, "wss:") + "/v1/events";
+          const send = WebSocket.prototype.send;
+          const controller = new AbortController();
+          let timeout;
+          try {
+            await new Promise((resolve, reject) => {
+              timeout = setTimeout(() => reject(Error("Missing native signed presence renewal")), 18000);
+              WebSocket.prototype.send = function (message) {
+                if (this.url === url && this.protocol === "mt-mail-v2" &&
+                    typeof message === "string" && message.startsWith("{")) {
+                  const { action, id, body } = JSON.parse(message);
+                  if (action === "presence" && body.device === device) {
+                    this.addEventListener("message", ({ data }) => {
+                      if (typeof data !== "string" || !data.startsWith("{")) return;
+                      const answer = JSON.parse(data);
+                      if (answer.id === id && answer.status === 200 && answer.value?.expires > 0)
+                        resolve();
+                    }, { signal: controller.signal });
+                  }
+                }
+                return send.call(this, message);
+              };
+            });
+          } finally {
+            clearTimeout(timeout);
+            controller.abort();
+            WebSocket.prototype.send = send;
+          }
+        }, { local, device: grant.device });
+    await Promise.all([online.waitFor({ state: "detached", timeout: 19000 }), renewed]);
     const replicas = await page.evaluate(
       async (offices) => {
         const { localPreference, directoryExchange } =

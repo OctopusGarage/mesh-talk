@@ -4247,8 +4247,12 @@ in the existing signed basename so list rendering never needs to open audio.
 
 ## Keep foreground wakeups separate from message delivery
 
-Reuse mailbox proofs, cursor reads and the existing bridge writer. A public
-WebSocket or LAN long poll signals work. Account bridges separate presence
+Reuse mailbox proofs, cursor reads and the existing bridge writer. LAN and
+public offices accept the same negotiated phone renewal frames. Retain
+HTTPS and long polls for older or unavailable sockets. A desktop can renew
+an unchanged, verified online projection with a signed hint bound to the
+current subscription. Selecting a chat does not restart an unchanged
+account renewal deadline. Account bridges separate presence
 renewals from mail and reconcile both directions on reconnect. Only verified
 mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
 reconciliation available. Select alternatives from the conversation's

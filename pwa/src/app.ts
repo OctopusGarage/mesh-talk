@@ -1033,6 +1033,7 @@ async function bind(binding: Binding, fresh = false) {
   directoryDue = !navigator.onLine;
   welcomePending = fresh;
   $("network-welcome").hidden = true;
+  desktopView = undefined;
   onlineUntil.clear();
   setPermissions([]);
   linked = binding;
@@ -1458,10 +1459,19 @@ window.addEventListener("popstate", () => {
   if (history.state?.view === "chat" && screen === "choose" && recipient)
     $("recent").click();
   else if (screen === "chat" && history.state?.view !== "chat") {
-    show("choose");
-    loadContacts();
+    returnToList();
   }
 });
+function returnToList() {
+  show("choose");
+  const snapshot = desktopView;
+  if (snapshot && snapshot.projection === listener.projection() && !directoryDue &&
+      !directoryRead && !document.hidden && !$("privacy-gate").open) {
+    renderDirectory(snapshot.contacts, false, false, false);
+    tools.filter();
+    restoreContactFocus();
+  } else void loadContacts();
+}
 $("relink").onclick = () => {
   dialog.close();
   message.textContent = "";
@@ -1472,8 +1482,7 @@ $("return").onclick = () => {
   if (screen === "link" && recipient) return show("chat");
   if (screen === "chat" && history.state?.view === "chat")
     return history.back();
-  show("choose");
-  loadContacts();
+  returnToList();
 };
 let unopenedRecent: Contact | undefined;
 $("recent").onclick = async () => {
@@ -1835,77 +1844,84 @@ function directoryNodes() {
   const pinned = officeRoute?.presence ? nodes.splice(0, 1) : [];
   return [...pinned, ...listener.rank(nodes)].slice(0, 8);
 }
-let leaseTimer: number | undefined,
-  leaseGeneration = 0;
+let linkGeneration = 0;
+let lease: { owner: Binding; target: Contact; routes: string; timer?: number } | undefined;
+function stopLease() {
+  clearTimeout(lease?.timer);
+  lease = undefined;
+}
 function scheduleLease() {
-  clearTimeout(leaseTimer);
-  const generation = ++leaseGeneration;
+  const generation = ++linkGeneration;
   const peer = recipient ?? accountEndpoint;
-  const ready = () =>
-    generation === leaseGeneration &&
-    peer === (recipient ?? accountEndpoint) &&
-    !!linked &&
-    !document.hidden &&
-    navigator.onLine &&
-    !$("privacy-gate").open &&
-    screen !== "link";
-  if (!ready() || !linked) return;
+  const owner = linked;
+  const foreground = () =>
+    owner === linked && !document.hidden && navigator.onLine &&
+    !$("privacy-gate").open && screen !== "link";
+  if (!owner || !foreground()) return stopLease();
   if (!peer) {
-    const binding = linked;
-    listener.sync(desktopRoutes(binding));
+    stopLease();
+    listener.sync(desktopRoutes(owner));
     return;
   }
-  void maintainLinks(peer, linked, ready).catch(() => {});
+  // Chat watches follow selection. The renewal clock belongs to the
+  // authorized mailbox and offices, independently of the selected view.
+  void maintainLinks(peer, owner, () => foreground() && generation === linkGeneration &&
+    peer === (recipient ?? accountEndpoint)).catch(() => {});
+  const nodes = directoryNodes().map(o => ({
+    ...o,
+    participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
+  }));
+  if (!nodes.length) return stopLease();
+  const target = leasePeer(
+    peer, accountEndpoint, nodes,
+    screen === "chat" ? { via: officeRoute, inRoster: permissions.has(peer.account) } : undefined,
+  );
+  const routes = JSON.stringify(nodes.map(o => [o.key, o.url, o.participantOnly]).sort());
+  if (lease?.owner === owner && lease.target === target && lease.routes === routes) return;
+  stopLease();
+  const turn: NonNullable<typeof lease> = { owner, target, routes };
+  lease = turn;
+  const ready = () => lease === turn && foreground();
   const tick = async () => {
     if (!ready()) return;
     const started = performance.now();
-    const nodes = directoryNodes().filter(o => !officeRetryDelay(o)).map(o => ({
-      ...o,
-      participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
-    }));
-    if (nodes.length) {
-      const grants = permissions;
-      const target = leasePeer(
-        peer, accountEndpoint, nodes,
-        screen === "chat" ? { via: officeRoute, inRoster: grants.has(peer.account) } : undefined,
-      );
+    const grants = permissions;
+    const available = nodes.filter(o => !officeRetryDelay(o));
+    if (available.length)
       await renewPhone(
-        nodes,
+        available,
         target,
         () => {
           if (grants !== permissions || !ready()) throw new DOMException("Inactive", "AbortError");
         },
         (until) => {
-          if (target !== peer) return;
-          observe(peer.account, until);
+          if (!ready() || grants !== permissions || target !== recipient) return;
+          observe(target.account, until);
           showOnline();
           if (active() && officeRoute) connection(until);
         },
         presenceInterests(),
         (account, until, routed) => {
-          if (grants !== permissions) return;
+          if (grants !== permissions || !ready()) return;
           observe(account, until, routed);
-          // Do not wait for an unreachable LAN office to settle.
           scheduleOnline();
           if (active() && recipient?.account === account) connection(until);
         },
       ).catch(() => {});
-    }
-    if (ready() && directoryNodes().length)
-      leaseTimer = setTimeout(tick, leaseDelay(performance.now() - started));
+    if (ready())
+      turn.timer = setTimeout(tick, leaseDelay(performance.now() - started));
   };
-  if (directoryNodes().length) leaseTimer = setTimeout(tick, 250);
+  turn.timer = setTimeout(tick, 250);
 }
-window.addEventListener("pagehide", () => {
-  leaseGeneration++;
-  clearTimeout(leaseTimer);
-});
 window.addEventListener("pageshow", scheduleLease);
 window.addEventListener("online", scheduleLease);
 document.addEventListener("visibilitychange", scheduleLease);
 // Reuse the signed roster without replacing contact rows, changing the
 // current chat or interrupting a draft when a desktop reconnects.
 let directoryRead: object | undefined;
+// This projection belongs to one continuous, authenticated desktop
+// subscription. It cannot be restored from an office or a disk snapshot.
+let desktopView: { projection: object; contacts: Contact[]; online: Set<string> } | undefined;
 let directoryDue = false;
 // A directory change may arrive while a sheet or the privacy gate is open.
 // Reuse the foreground reader without replacing a draft or starting a poll.
@@ -2028,19 +2044,23 @@ async function syncDirectory(
   const key = "directory/" + hex(binding.certificate.signature);
   const previous = local?.contacts ?? [];
   const online = new Set<string>();
+  const projection = listener.projection();
+  let source: string | undefined;
   let discovered: Gateway[] = [],
     offices: unknown[] = [];
   let noteLinks: NoteLink[] | undefined;
   const contacts = await listContacts(
     previous,
     online,
-    (routes, hints) => {
+    (routes, hints, gateway) => {
+      source = gateway;
       offices = hints;
       discovered = routes;
     },
     { owner: binding, guard, availability: approvedDirectoryNodes().length > 0, onLinks: (links) => { noteLinks = links; } },
   ).catch(async (error) => {
     guard();
+    desktopView = undefined;
     if ([401, 403].includes(Number(httpStatus(error))) && !local?.denied) {
       setPermissions([]);
       onlineUntil.clear();
@@ -2084,6 +2104,9 @@ async function syncDirectory(
   }
   const projected = await phoneNotes(binding,local,true,guard,manual);
   guard();
+  desktopView = projection && projection === listener.projection() && source === listener.desktopId()
+    ? { projection, contacts: projected, online }
+    : undefined;
   if (projected !== contacts) onChatRefresh?.(projected);
   return projected;
 }
@@ -2981,6 +3004,11 @@ function checkOnOpen() {
         : 0;
     if (remaining > 0 && active()) {
       schedule(remaining);
+    } else if (active() && listener.ready(officeRoute) && retry.hidden &&
+               !notified && !dirty.size && $("reply-list").childElementCount) {
+      // Paint stored history immediately. A short visit needs no network
+      // read. A real wake, manual read or send still wins this deadline.
+      schedule(500);
     } else check();
   }
 }
@@ -4218,6 +4246,20 @@ const listener = officeListener(
     )
       schedule(1000);
   },
+  (projection, expires) => {
+    if (document.hidden || !navigator.onLine || $("privacy-gate").open || !linked) return;
+    if (desktopView?.projection !== projection) {
+      // A reconnect may have raced the first verified directory page.
+      if (!directoryRead && !directoryTimer && !reloadContacts.disabled) {
+        directoryDue = true;
+        flushDirectoryChange();
+      }
+      return;
+    }
+    for (const id of desktopView.online) observe(id, expires);
+    scheduleOnline();
+    if (active() && recipient && desktopView.online.has(recipient.account)) connection(expires);
+  },
 );
 desktopSelector((binding) => {
   if (
@@ -4343,6 +4385,9 @@ async function maintainLinks(
   showCall();
 }
 function suspendListener() {
+  linkGeneration++;
+  stopLease();
+  desktopView = undefined;
   directoryDue = !!linked;
   desktopReadyEpoch = undefined;
   resumeTarget = undefined;
