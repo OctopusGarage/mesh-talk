@@ -68,10 +68,17 @@ export class Availability {
       }
     );
   }
-  async exchange(env, { account, device }, data, allowed, federated) {
+  async exchange(env, { account, device }, data, allowed, federated, stream) {
     const now = seconds();
     this.#prune(now);
-    const { lease, signature, grants } = data;
+    const { lease, signature } = data;
+    const previous = this.#devices.get(device);
+    // A compact renewal can reuse only this authenticated device's still
+    // live grant set. Eviction or replacement requires a new full snapshot.
+    const resume = stream && data.grants === undefined;
+    if (resume && (!previous?.participant || previous.stream !== stream.id))
+      return [409, {}];
+    const grants = resume ? [...previous.grants.values()] : data.grants;
     const participant = data.availability === 2;
     if (
       typeof lease !== "string" ||
@@ -86,7 +93,11 @@ export class Availability {
     if (owner !== account || writer !== device || !allowed()) return [403, {}];
     const through = BigInt(end),
       expires = BigInt(until);
-    const previous = this.#devices.get(device);
+    if (stream && (!participant || stream.through !== Number(through) ||
+        grants.length !== stream.tags.length ||
+        grants.some((grant,i) => grant?.[0] !== stream.tags[i]) ||
+        (resume && (previous.session !== session || previous.through !== through ||
+                    previous.generation !== BigInt(generation))))) return [403, {}];
     if (
       previous &&
       ((previous.participant === participant &&
@@ -147,6 +158,7 @@ export class Availability {
       generation: BigInt(generation),
       sequence: BigInt(sequence),
       grants: next,
+      stream: stream?.id,
     };
     this.#devices.set(device, current);
     // Resolve only authorized references against provisioned accounts. No
@@ -178,7 +190,8 @@ export class Availability {
       try {
         const page = await federated({ lease, signature, grants });
         result.coverage = page?.coverage ?? "unavailable";
-        if (page?.peers) result.peers = page.peers;
+        if (stream && page?.changes) result.changes = page.changes;
+        else if (page?.peers) result.peers = page.peers;
         if (preferPublic) return publicAccounts(page);
       } catch {
         result.coverage = "unavailable";
@@ -372,17 +385,23 @@ export class DirectoryInterests {
 const localOffice = Symbol("locally registered devices");
 export class PublicAnnouncements {
   #sources = new Map();
+  #subscriptions = new Map();
+  #changed = new Set();
   #checks;
   constructor(checks) {
     this.#checks = checks;
   }
   clear() {
     this.#sources.clear();
+    this.#subscriptions.clear();
+    this.#changed.clear();
   }
   revoke(source) {
     this.#sources.delete(source);
   }
   #prune(now) {
+    for (const [key, sub] of this.#subscriptions)
+      if (sub.end <= now) this.#subscriptions.delete(key);
     for (const [source, rows] of this.#sources) {
       for (const [id, row] of rows)
         if (row.peer.expires_at_secs <= now) rows.delete(id);
@@ -414,11 +433,14 @@ export class PublicAnnouncements {
     if (old && old.peer.expires_at_secs >= row.peer.expires_at_secs) return false;
     if (!old && (rows.size >= 1024 ||
         [...rows.values()].filter(item => item.account === account).length >= 64)) return false;
+    this.#mark(old,row);
     rows.set(id, row);
     this.#sources.set(localOffice, rows);
     return true;
   }
   withdraw(account, device) {
+    for (const [key, sub] of this.#subscriptions)
+      if (sub.owner === account && (!device || sub.device === device)) this.#subscriptions.delete(key);
     const rows = this.#sources.get(localOffice);
     if (!rows) return;
     for (const [id, row] of rows) {
@@ -451,6 +473,7 @@ export class PublicAnnouncements {
     for (const [id, row] of updates) {
       if ((others.get(id)?.peer.expires_at_secs ?? 0) < row.peer.expires_at_secs)
         changed = true;
+      this.#mark(rows.get(id) ?? others.get(id),row);
       rows.set(id, row);
     }
     if (rows.size) this.#sources.set(source, rows);
@@ -469,10 +492,68 @@ export class PublicAnnouncements {
     }
     return { changed, value };
   }
+  // Only a new identity or changed signed announcement needs immediate
+  // fan-out. Deadline-only renewals ride the next existing lease response.
+  #mark(old,row) {
+    if (this.#subscriptions.size && (!old ||
+        old.peer.announce.sig.join() !== row.peer.announce.sig.join()))
+      this.#changed.add(row.account);
+  }
+  #delta(sub,peers,reset,renew) {
+    const changed = [], fresh = [];
+    const known = new Map();
+    for (const peer of peers) {
+      const id = peer.announce.user_id;
+      const signature = peer.announce.sig.join();
+      const old = sub.known.get(id);
+      if (reset || old?.signature !== signature) changed.push(peer);
+      else if (renew && old.until !== peer.expires_at_secs) fresh.push([id,peer.expires_at_secs]);
+      else {
+        known.set(id,old);
+        continue;
+      }
+      known.set(id,{signature,until:peer.expires_at_secs});
+    }
+    if (!renew && !changed.length) return;
+    sub.known = known;
+    return {id:sub.id,version:++sub.version,reset,peers:changed,fresh};
+  }
+  subscribe({lease,grants},stream,peers) {
+    const [,owner,device,,through,,,expiry] = lease.split("\n");
+    const key = owner + "/" + device;
+    const prior = this.#subscriptions.get(key);
+    const end = Math.min(Number(expiry),stream.expires);
+    if (end <= Number(seconds()) || (!prior && this.#subscriptions.size >= 64)) return;
+    const audience = grants.filter(([,rights]) => rights.includes("s")).map(([tag]) => tag);
+    const reset = !prior || prior.id !== stream.id || prior.version !== stream.version ||
+      prior.through !== through || prior.tags.join() !== audience.join();
+    // The credential and mailbox never enter the retained subscription.
+    const sub = {owner,device,through,end,tags:audience,id:stream.id,
+      version:reset ? 0 : prior.version,known:reset ? new Map() : prior.known};
+    this.#subscriptions.set(key,sub);
+    return this.#delta(sub,peers,reset,true);
+  }
+  changes(pins) {
+    if (!this.#changed.size) return [];
+    this.#prune(Number(seconds()));
+    const updates = [];
+    for (const sub of this.#subscriptions.values()) {
+      if (![...this.#changed].some(account => sub.tags.includes(
+        this.#checks.participantReference(sub.owner,account,BigInt(sub.through))))) continue;
+      const peers = this.#matching(sub.owner,sub.through,new Set(sub.tags),pins);
+      const page = this.#delta(sub,peers,false,false);
+      if (page) updates.push({owner:sub.owner,device:sub.device,end:sub.end,page});
+    }
+    this.#changed.clear();
+    return updates;
+  }
   read({ lease, grants }, pins) {
     this.#prune(Number(seconds()));
     const [, owner, , , through] = lease.split("\n");
     const audience = new Set(grants.filter(([, rights]) => rights.includes("s")).map(([tag]) => tag));
+    return this.#matching(owner,through,audience,pins);
+  }
+  #matching(owner,through,audience,pins) {
     const best = new Map();
     for (const row of this.#live(pins).values()) {
       const tag = this.#checks.participantReference(owner, row.account, BigInt(through));

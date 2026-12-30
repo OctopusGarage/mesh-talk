@@ -87,6 +87,12 @@ checks physical reclamation after restart and preserves an unrelated attachment.
 
 ## Validate the data that authorizes a durable cursor
 
+When independent writers share a conversation, a numeric offset from
+one writer cannot represent progress at another. Let each source recheck
+access on every page. Order eligible prefixes under the projection owner
+and verify continuation after adding and withdrawing an owner, including
+a restart, in the [federated custody regression](../services/public-post-office/custody.test.mjs).
+
 For signed office snapshots, check each retained capability against the
 destination's current role and capacity rules before publishing the cursor.
 Exercise correctly signed, inadmissible rows followed by a valid import

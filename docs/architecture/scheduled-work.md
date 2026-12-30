@@ -483,6 +483,14 @@ their slots until native settlement. Restoration drains only pending work.
 
 ## Mobile conversation replies
 
+The existing foreground lease owner renews signed liveness every seven
+seconds. With a negotiated [participant subscription](../network/post-office-federation.md#authorized-foreground-availability),
+send one presence exchange for both roles. New announcements wake only
+interested viewers. Deadline changes and gap repair use the same turn.
+Keep one verifier and coalesce pending work by device up to 64 records.
+Page hide, socket replacement or loss of authority invalidates any late
+completion. No per-contact timer or persisted online cache is needed.
+
 Phone linking opens the camera only on an explicit scan. Keep one 720 × 720
 frame in flight in a local worker and wait at least 180 ms between attempts.
 Stop capture on recognition, cancellation, backgrounding, error or timeout.

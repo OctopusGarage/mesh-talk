@@ -4825,6 +4825,32 @@ test("public announcements merge by device, expire at origin and survive loss of
   const send = (source, peers, after = "") => office.exchange(source, pins, {peers, after});
   const read = () => office.read({lease:"test\nowner\nphone\n1\n2000000000",
     grants:[["owner01","dps"]]}, pins);
+  const viewer = {lease:"test\nowner\nphone\n1\n2000000000\nsession\n1\n"+(now+15),
+    grants:[["owner01","dps","proof"]]};
+  const subscribe = version => office.subscribe(viewer,{id:"stream",version,expires:now+15},read());
+  assert.deepEqual(subscribe(0),{id:"stream",version:1,reset:true,peers:[],fresh:[]});
+  send("east",[peer(2,9,2)]);
+  assert.deepEqual(office.changes(pins),[]);
+  send("east",[peer(1,9)]);
+  const [update] = office.changes(pins);
+  assert.deepEqual(update.page,{id:"stream",version:2,reset:false,peers:[peer(1,9)],fresh:[]});
+  send("east",[peer(1,13)]);
+  assert.deepEqual(office.changes(pins),[]);
+  assert.deepEqual(subscribe(2),{id:"stream",version:3,reset:false,peers:[],
+    fresh:[[peer(1).announce.user_id,now+13]]});
+  // Lose the version 3 response. Recovery must return a complete current
+  // snapshot, including the signed bytes that a compact update omits.
+  assert.deepEqual(subscribe(2),{id:"stream",version:1,reset:true,peers:[peer(1,13)],fresh:[]});
+  office.withdraw("owner","phone");
+  send("west",[peer(3,14)]);
+  assert.deepEqual(office.changes(pins),[]);
+  office.clear();
+  subscribe(0);
+  Date.now.mock.mockImplementation(() => (now+16)*1000);
+  send("east",[peer(1,20)]);
+  assert.deepEqual(office.changes(pins),[]);
+  office.clear();
+  Date.now.mock.mockImplementation(() => now*1000);
   const bad = peer(2);
   bad.announce.name = "tampered";
   assert.equal(send("untrusted", [peer(1)]), undefined);
@@ -4906,7 +4932,7 @@ test("federated custody survives restart and fences prior policy and membership"
   const source = await officeModules();
   const bindings = {
     PWA_ORIGIN: "https://phone.test",
-    ACCOUNT_KEYS: account,
+    ACCOUNT_KEYS: [account, recipient.account].join(","),
     DIRECT_ACCOUNTS: [account, recipient.account].join(","),
     ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
     NODE_SIGNING_PKCS8: hex(
@@ -4952,7 +4978,7 @@ test("federated custody survives restart and fences prior policy and membership"
     const { nonce } = await post("challenge", b);
     let payload =
       action === "read"
-        ? age.lifetime ? "page-v2:0" : "page-v1:0"
+        ? (age.lifetime ? "page-v2:" : "page-v1:") + (age.after ?? 0)
         : hex(
             await digest(
               action === "deposit" ? value : text(JSON.stringify(value)),
@@ -4980,7 +5006,7 @@ test("federated custody survives restart and fences prior policy and membership"
         nonce,
         signature,
         ...(action === "read"
-          ? { after: 0 }
+          ? { after: age.after ?? 0 }
           : action === "deposit"
             ? { event: hex(value) }
             : { packet: JSON.stringify(value) }),
@@ -5167,6 +5193,56 @@ test("federated custody survives restart and fences prior policy and membership"
     assert(!stop.enabled);
     await request(sibling,"deposit",await envelope(),201);
     assert.equal((await request(other,"read")).items.length,1);
+    // Both endpoints independently authorize the same opaque conversation.
+    // Their SQLite cursors are unrelated, including after a restart or withdrawal.
+    const firstPage = await request(other,"read",null,200,{lifetime:1});
+    const offset = firstPage.items[0].cursor;
+    await change(recipient,"device",true,await state(recipient));
+    const inbound = await envelope(recipient);
+    const back = await request(recipient,"deposit",inbound,201);
+    const forward = await request(sibling,"deposit",await envelope(),201);
+    const both = await request(other,"read",null,200,{lifetime:1,after:offset});
+    assert.deepEqual(both.items.map(row=>row.id).sort(),[back.id,forward.id].sort());
+    assert.ok(both.items[0].cursor > offset && both.items[1].cursor > both.items[0].cursor);
+    assert.deepEqual((await inventory(other)).mailboxes,[mailbox]);
+    assert.equal((await request(other,"deposit",inbound)).id, back.id);
+    // Native bridges round down to seconds. An exact echo can shorten the
+    // matching row without designating either endpoint for a new write.
+    const earlier = Math.floor((back.expires-1)/1000)*1000;
+    await request(other,"deposit",inbound,410,{expires:Date.now()-1});
+    const echo = await request(other,"deposit",inbound,200,{expires:earlier});
+    assert.equal(echo.expires,earlier);
+    assert.equal((await request(recipient,"deposit",inbound)).expires,earlier);
+    const prior = await request(other,"read",null,200,{lifetime:1,after:offset});
+    assert.deepEqual(prior.items.map(row=>row.cursor),both.items.map(row=>row.cursor));
+    assert.equal(prior.items.find(row=>row.id===back.id).expires,earlier);
+    await request(other,"deposit",await envelope(),403);
+    await worker.dispose();
+    worker = start(other);
+    assert.deepEqual((await request(other,"read",null,200,{lifetime:1,after:offset})).items,prior.items);
+    const expected = [];
+    for (let i = 0; i < 13; ++i) {
+      const writer = i % 2 ? recipient : sibling;
+      expected.push((await request(writer,"deposit",await envelope(writer),201)).id);
+    }
+    const delivered = [];
+    let after = both.items.at(-1).cursor;
+    for (let i = 0; i < 4; i++) {
+      const result = await request(other,"read",null,200,{after});
+      assert.ok(result.items.length <= 8);
+      for (const item of result.items) {
+        assert.ok(item.cursor > after);
+        delivered.push(item.id);
+        after = item.cursor;
+      }
+      if (!result.more) break;
+    }
+    assert.deepEqual(delivered.sort(),expected.sort());
+    await change(recipient,"device",false,await state(recipient));
+    const remaining = await request(other,"read",null,200,{after:offset});
+    assert.ok(remaining.items.every(item=>item.id !== back.id));
+    assert.ok(remaining.items.some(item=>item.id === forward.id));
+    assert.deepEqual((await request(other,"read",null,200,{after})).items,[]);
     await post("revoke", { account, device: phone.device });
     assert.equal((await state(sibling)).enabled,false);
     assert.deepEqual((await inventory(other)).mailboxes, []);
@@ -5175,6 +5251,37 @@ test("federated custody survives restart and fences prior policy and membership"
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("participant pushes are bound to one negotiated viewer and socket lifetime", async () => {
+  const {attachOfficeSession,observeOffice} = await import("../../packages/web-protocol/office-request.js");
+  const route = {url:"https://test.example",key:"11".repeat(32)};
+  const proof = {account:"22".repeat(32),device:"33".repeat(32),mailbox:"44".repeat(32)};
+  const values = [];
+  const open = capability => {
+    const life = new AbortController();
+    const read = attachOfficeSession(route,{...proof,participantStream:capability},
+      {readyState:1},life.signal,() => life.abort());
+    return version => read(JSON.stringify({participants:{version}}));
+  };
+  const listen = (scope,override) => observeOffice(route,proof.account,proof.device,
+    override ?? proof.mailbox,scope,current => ({current,update:page=>values.push(page.version)}));
+  open(undefined);
+  assert.equal(listen("a"),undefined);
+  const first = open(1);
+  assert.equal(listen("a","55".repeat(32)),undefined);
+  const a = listen("a");
+  assert.equal(a,listen("a"));
+  first(1);
+  const b = listen("b");
+  assert.ok(!a.current() && b.current());
+  const next = open(1);
+  assert.equal(b.current(),false);
+  first(2);
+  next(3);
+  listen("c");
+  next(4);
+  assert.deepEqual(values,[1,4]);
 });
 
 test("foreground live mail overtakes a stalled scan without overlapping one chat", async () => {

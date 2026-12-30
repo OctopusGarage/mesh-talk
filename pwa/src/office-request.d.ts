@@ -40,6 +40,15 @@ export interface Subscription {
   also?: Subscription[];
 }
 
+export function observeOffice<T extends { update(page: unknown): void }>(
+  office: Office,
+  account: string,
+  device: string,
+  mailbox: string,
+  scope: string,
+  create: (current: () => boolean) => T,
+): T | undefined;
+
 export function attachOfficeSession(
   office: Office,
   proof: Subscription,
@@ -106,6 +115,7 @@ export function mailRequest(
   packet: string,
 ): Promise<{
   expires: number;
+  observation?: import("./availability.js").Observation;
   peer?: { announce: Announcement; expires_at_secs: number };
   peers?: { announce: Announcement; expires_at_secs: number }[];
 }>;

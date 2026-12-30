@@ -1,6 +1,6 @@
 import { AccountChallenges } from "./challenges.mjs";
 import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
-  transitState, transitCapacity, transitNetwork, transitRoutes, transitRows, withdrawTransit } from "./transit.mjs";
+  transitState, transitCapacity, transitNetwork, transitRoutes, transitPage, transitEcho, withdrawTransit } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
@@ -306,6 +306,7 @@ export function accountClass(Base, checks) {
       this.busy = new WeakSet();
       // A receive permit belongs to this socket generation, never to storage.
       this.live = new WeakMap();
+      this.viewers = new WeakMap();
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS account_bridges(device TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS routes(mailbox TEXT PRIMARY KEY,expires INTEGER);CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
@@ -520,7 +521,8 @@ export function accountClass(Base, checks) {
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
-        let [status, value] = await this.handle(action, body, inventory ? "inventory" : "mail");
+        let [status, value] = await this.handle(action, body, inventory ? "inventory" : "mail", null, null, null,
+          !inventory && action === "presence" ? socket : null);
         if (challenge && status === 200)
           value.signature = await officeSignature(this.config, body.client);
         if (action === "live" && status === 202)
@@ -632,6 +634,7 @@ export function accountClass(Base, checks) {
     }
     webSocketClose(socket) {
       this.live.delete(socket);
+      this.viewers.delete(socket);
       socket.close(1000);
     }
     bridge(b) {
@@ -708,7 +711,35 @@ export function accountClass(Base, checks) {
     }
     // Internal RPC only. No public endpoint can choose a source or send an
     // unverified device record into another account's directory.
-    localAnnouncement(account, device, peer) {
+    deliverParticipants({owner,device,end,page}) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !directoryPins(this.config) ||
+          end <= Date.now()/1000 || !this.accountAccess({device}) ||
+          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(owner)) return;
+      for (const socket of this.ctx.getWebSockets("device/" + device)) {
+        const sub = this.viewers.get(socket);
+        if (!sub || sub.id !== page.id || sub.end <= Date.now()/1000 ||
+            socket.readyState !== 1 || !this.ctx.getTags(socket).includes("account/" + owner) ||
+            this.writer({device,mailbox:sub.mailbox}) !== "AccountPhone") continue;
+        try { this.sendSocket(socket, JSON.stringify({participants:page})); }
+        catch { this.viewers.delete(socket); }
+      }
+    }
+    notifyViewers(pins) {
+      const pending = this.broadcasts.changes(this.directorySources(pins));
+      if (!pending.length) return;
+      const run = async () => {
+        while (pending.length) {
+          const update = pending.pop();
+          try {
+            const target = update.owner === pins.source ? this : this.config.MAIL.getByName(update.owner);
+            await target.deliverParticipants(update);
+          } catch { /* The next signed renewal reconciles any skipped version. */ }
+        }
+      };
+      const work = Promise.all(Array.from({length:Math.min(4,pending.length)},run));
+      this.ctx.waitUntil?.(work);
+    }
+    localAnnouncement(account, device, peer, watch) {
       const pins = directoryPins(this.config);
       if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins ||
           !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(account) ||
@@ -716,21 +747,24 @@ export function accountClass(Base, checks) {
         return;
       if (!peer) return this.broadcasts.withdraw(account, device);
       if (this.sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length) return;
-      if (this.broadcasts.register(account, device, peer))
+      if (this.broadcasts.register(account, device, peer)) {
         this.notifyPublishers(this.directorySockets(pins.source, this.directorySources(pins)));
+        this.notifyViewers(pins);
+      }
+      if (watch) return this.queryParticipants(pins.source,watch.data,watch.stream);
     }
-    async updateAnnouncement(account, device, peer) {
+    async updateAnnouncement(account, device, peer, watch) {
       const pins = directoryPins(this.config);
       if (!pins) return;
       try {
         const target = account === pins.source ? this : this.config.MAIL.getByName(pins.source);
-        await target.localAnnouncement(account, device, peer);
+        return await target.localAnnouncement(account, device, peer, watch);
       } catch {
         // Optional presence recovers at the next renewal. A missing reply
         // must not invalidate an independently committed mailbox operation.
       }
     }
-    queryParticipants(source, data) {
+    queryParticipants(source, data, stream) {
       const pins = directoryPins(this.config);
       if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins || pins.source !== source ||
           (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(source))))
@@ -738,9 +772,12 @@ export function accountClass(Base, checks) {
       const sources = this.directorySources(pins);
       const peers = this.broadcasts.read(data, sources);
       const active = this.directorySockets(source, sources);
-      if (peers.length || [...active.values()].some(socket => this.synced.has(socket)))
-        return { coverage: "federated", peers };
-      if (active.size) return { coverage: "syncing" };
+      const available = peers.length || [...active.values()].some(socket => this.synced.has(socket));
+      if (available || active.size || (stream && !this.ctx.getWebSockets("directory-v2").length)) {
+        const coverage = available ? "federated" : active.size ? "syncing" : "disconnected";
+        if (stream) return {coverage,peers,changes:this.broadcasts.subscribe(data,stream,peers)};
+        return available ? {coverage,peers} : {coverage};
+      }
       // Compatibility with a fleet that has not enabled publication yet.
       const bridges = new Map();
       for (const socket of this.ctx.getWebSockets("directory-v2")) {
@@ -770,6 +807,16 @@ export function accountClass(Base, checks) {
         throw Error("Transit unavailable");
       return transitRoutes(this.sql,id,mailbox);
     }
+    transitPage(id, mailbox, after) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitPage(this.sql,id,mailbox,after,checks);
+    }
+    transitEcho(id, mailbox, event) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitEcho(this.sql,id,mailbox,event);
+    }
     transitChanged(id, mailbox) {
       if (transitNetwork(this.config)?.id !== id) throw Error("Transit unavailable");
       this.invalidateRoutes(mailbox,"mail");
@@ -797,7 +844,7 @@ export function accountClass(Base, checks) {
       }
       this.sql.exec("DELETE FROM transit_wake WHERE ticket=?",wake.ticket);
     }
-    async handle(action, b, socket = null, requestOrigin = null, forwarded = null, delivery = null) {
+    async handle(action, b, socket = null, requestOrigin = null, forwarded = null, delivery = null, viewer = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       const network = transitNetwork(this.config);
@@ -810,7 +857,7 @@ export function accountClass(Base, checks) {
         return [403, {}];
       // Only an internal call from the nonce owner can select the second leg.
       // HTTP and WebSocket dispatch cannot supply this argument.
-      if (forwarded && (!member || forwarded !== network.id || !["read","deposit"].includes(action)))
+      if (forwarded && (!member || forwarded.id !== network.id || action !== "deposit"))
         return [403,{}];
       if (member && (!network.members.includes(b.device) ||
           !(action === "challenge" ||
@@ -1000,7 +1047,7 @@ export function accountClass(Base, checks) {
           : socket === "inventory" ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
-      let registration;
+      let registration, observation;
       if (action === "challenge") {
         const writer = this.writer(b);
         const nonce = this.challenges.issue(b, now, socket === "inventory" || socket === "mail");
@@ -1010,6 +1057,8 @@ export function accountClass(Base, checks) {
           {
             nonce,
             socketProof: 1,
+            ...(writer === "AccountPhone" && permitted && directoryPins(this.config)
+              ? {participantStream:1} : {}),
             ...(socket === "inventory" && !member ? { bridgePresence: 1 } : {}),
             directory: 1,
             ...(permitted && accountAccess() && writer === "AccountPhone" &&
@@ -1053,7 +1102,7 @@ export function accountClass(Base, checks) {
           noteGrant = permitted || (await certified(b));
         }
       } else if (action === "presence" || action === "presence-bridge") {
-        if (typeof b.packet !== "string" || b.packet.length > (action === "presence-bridge" ? 96 * 1024 : 8192))
+        if (typeof b.packet !== "string" || b.packet.length > (action === "presence-bridge" ? 96 * 1024 : 32 * 1024))
           return [400, {}];
         try {
           packet = JSON.parse(b.packet);
@@ -1089,8 +1138,23 @@ export function accountClass(Base, checks) {
                   tags.length <= 64 && tags.every(validId))
                 registration = {announce: lease.announce, expires_at_secs: lease.expires};
             }
+            // Participant proofs are local to the public account. Never
+            // forward them inside the mailbox lease to a LAN bridge.
+            let original = b.packet;
+            if (packet.observe !== undefined) {
+              const {observe,...publicLease} = packet;
+              original = JSON.stringify(publicLease);
+              if (viewer && registration && validId(observe?.id) &&
+                  Number.isSafeInteger(observe.version) && observe.version >= 0 &&
+                  JSON.stringify(observe).length <= 24 * 1024) {
+                const [through,tags] = JSON.parse(packet.watch);
+                const {id,version,...data} = observe;
+                observation = {data,stream:{id,version,through,tags,expires:lease.expires}};
+              }
+            }
+            if (original.length > 8192) return [400,{}];
             packet = {
-              packet: b.packet,
+              packet: original,
               expires: lease.expires,
               device: b.device,
             };
@@ -1183,7 +1247,7 @@ export function accountClass(Base, checks) {
              (action === "read" && b.lifetime === 1)) && checks.publicPhoneWriter(this.writer(b)))
           return [403,{}];
         if (member && !forwarded) return [202,{}];
-        if (forwarded && !transitRoutes(sql,forwarded,b.mailbox).length) return [403,{}];
+        if (forwarded && !transitRoutes(sql,forwarded.id,b.mailbox).length) return [403,{}];
         // Classify current grants inside the same transaction as custody.
         const custodyNow = Date.now();
         if (wire && b.expires !== undefined && b.expires <= custodyNow) return [410,{}];
@@ -1382,7 +1446,7 @@ export function accountClass(Base, checks) {
           );
 
           // Read one extra row at most to avoid another empty authenticated poll.
-          const rows = forwarded ? transitRows(sql,forwarded,b,checks.mailPageScanLimit) : sql.exec(
+          const rows = sql.exec(
             "SELECT cursor,id,wire,expires FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
             b.mailbox,
             b.after,
@@ -1404,6 +1468,11 @@ export function accountClass(Base, checks) {
           return [200, { items, more: false }];
         }
         const id = hex(wire.subarray(0, 32));
+        // An echo identified before this call can only reuse that exact
+        // eligible row. A withdrawal or expiry must not turn it into a write.
+        if (forwarded?.echo !== undefined &&
+            transitEcho(sql,forwarded.id,b.mailbox,id)?.cursor !== forwarded.echo)
+          return [403,{}];
         const deadline = delivery?.expires ?? b.expires;
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
@@ -1445,7 +1514,7 @@ export function accountClass(Base, checks) {
         return [201, { id, ...receipt }];
       });
       if (member && !forwarded && answer[0] === 202)
-        return routeTransit(this.config,network,action,b);
+        return routeTransit(this.ctx,this.config,network,action,b,checks);
       if (wire && answer[0] === 201) {
         // A signed account subscription opts into live ciphertext. One query
         // for the actual predecessor, since other mailboxes share the counter.
@@ -1499,9 +1568,27 @@ export function accountClass(Base, checks) {
         } catch { /* Policy remains authoritative while notification transport recovers. */ }
         if (!allowed() || this.writer(b) !== "AccountPhone") return [403,{}];
       }
-      if (notifyDirectory) this.notifyPublishers(notifyDirectory);
+      if (notifyDirectory) {
+        this.notifyPublishers(notifyDirectory);
+        this.notifyViewers(directoryPins(this.config));
+      }
       if (publishAnnouncement) {
-        await this.updateAnnouncement(b.account, b.device, registration);
+        let published = false;
+        if (observation && allowed() && viewer.readyState === 1) {
+          const {stream,data} = observation;
+          const active = () => allowed() && viewer.readyState === 1 &&
+            this.writer(b) === "AccountPhone" && this.leases.get(b.mailbox) === packet;
+          const [status,result] = await this.availability.exchange(this.config,b,data,active,
+            verified => {
+              published = true;
+              return this.updateAnnouncement(b.account,b.device,registration,{data:verified,stream});
+            },stream);
+          if (status === 200 && active() && result.changes) {
+            this.viewers.set(viewer,{id:stream.id,end:stream.expires,mailbox:b.mailbox});
+            answer[1] = {...answer[1],observation:result};
+          }
+        }
+        if (!published) await this.updateAnnouncement(b.account, b.device, registration);
         if (!allowed() || this.writer(b) !== "AccountPhone") {
           await this.updateAnnouncement(b.account, b.device);
           return [403, {}];
@@ -1614,7 +1701,7 @@ export function accountClass(Base, checks) {
     async #armStoredWork() {
       const next = this.sql
         .exec(
-          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts)",
+          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order)",
         )
         .one().due;
       if (next !== null) await arm(this.ctx, Math.max(Date.now() + 200, next));

@@ -2,7 +2,7 @@
 // proof lifetime are independent of the mailbox selected for chat delivery.
 import { availabilityChecks } from "./envelope.js";
 import { hex, utf8, fingerprint, unhex } from "./wire.js";
-import { mailRequest, type Office } from "./office-request.js";
+import { mailRequest, observeOffice, type Office } from "./office-request.js";
 import { verifyRecipient, type Announcement } from "./recipient.js";
 import type { Binding } from "./device.js";
 import type { DeviceKeys } from "./message.js";
@@ -109,21 +109,12 @@ export async function acceptAnnouncements(
   }
 }
 
-export async function availabilityTurn(
-  offices: Office[],
-  binding: Binding,
-  device: DeviceKeys,
-  mailbox: string,
-  interests: Map<string, Permission>,
-  guard: () => void,
-  onProof: (account: string, until: number, routed?: boolean) => void,
-  participant = false,
+type Receive = (account: string, until: number, routed?: boolean) => void;
+
+async function signedTurn(
+  binding: Binding, device: DeviceKeys, interests: Map<string, Permission>,
+  guard: () => void, onProof: Receive, participant: boolean,
 ) {
-  const eligible = offices.filter(
-    (office) =>
-      office.presence && (unsupported.get(office.key) ?? 0) < performance.now(),
-  );
-  if (!eligible.length || !interests.size) return;
   const owner = hex(binding.certificate.account_ed25519_pub);
   const writer = hex(binding.certificate.device_ed25519_pub);
   const now = seconds();
@@ -181,7 +172,7 @@ export async function availabilityTurn(
       ),
     ),
   );
-  const packet = JSON.stringify({
+  const data = {
     availability: participant ? 2 : 1,
     // This viewer verifies signed public announcements as well as proofs.
     // Older offices ignore the preference and still return both.
@@ -189,7 +180,7 @@ export async function availabilityTurn(
     lease,
     signature,
     grants,
-  });
+  };
   const accept = async (proof: Proof) => {
     const time = seconds();
     if (
@@ -243,6 +234,142 @@ export async function availabilityTurn(
     if (Number(expires) * 1000 > Date.now())
       onProof(id, Number(expires) * 1000);
   };
+  return { data, accept, owner, through, now, grants };
+}
+
+export interface Observation {
+  proofs: Proof[];
+  changes?: unknown;
+}
+
+type Changes = {
+  id: string;
+  version: number;
+  reset: boolean;
+  peers: PublicPeer[];
+  fresh: [string, number][];
+};
+
+// The cache belongs to the current socket and exact signed audience. Only
+// re-use announcement bytes, never a verdict or an earlier expiry.
+export function participantStream(current: () => boolean) {
+  const id = hex(crypto.getRandomValues(new Uint8Array(32)));
+  let version = 0, generation = 0, verifying = false;
+  const known = new Map<string, PublicPeer>();
+  const pending = new Map<string, PublicPeer>();
+  let deliver: ((peers: PublicPeer[], live: () => boolean) => Promise<void>) | undefined;
+  const reset = () => {
+    generation++;
+    version = 0;
+    known.clear();
+    pending.clear();
+  };
+  const drain = async () => {
+    if (verifying) return;
+    verifying = true;
+    try {
+      while (current() && pending.size && deliver) {
+        const batch = [...pending.values()];
+        pending.clear();
+        const prior = generation;
+        await deliver(batch, () => current() && prior === generation);
+      }
+    } catch {
+      reset();
+    } finally {
+      verifying = false;
+    }
+  };
+  const update = (value: unknown) => {
+    const page = value as Changes;
+    if (!current() || !page || page.id !== id) return;
+    if (page.reset === true) reset();
+    if (page.version !== version + 1 || (!version && !page.reset) ||
+        !Array.isArray(page.peers) || !Array.isArray(page.fresh) ||
+        page.peers.length + page.fresh.length > 64) return reset();
+    const now = Date.now()/1000;
+    for (const [key,row] of known) if (row.expires_at_secs <= now) known.delete(key);
+    for (const peer of page.peers) {
+      const key = peer?.announce?.user_id;
+      if (typeof key !== "string" || !/^[a-f0-9]{32}$/.test(key) ||
+          !Number.isSafeInteger(peer.expires_at_secs) || peer.expires_at_secs > now+16)
+        return reset();
+      known.set(key,peer);
+      pending.set(key,peer);
+    }
+    for (const item of page.fresh) {
+      if (!Array.isArray(item) || item.length !== 2) return reset();
+      const [key,until] = item;
+      const row = known.get(key);
+      if (!row || !Number.isSafeInteger(until) || until > now+16 || until <= now)
+        return reset();
+      const renewed = {announce:row.announce,expires_at_secs:until};
+      known.set(key,renewed);
+      pending.set(key,renewed);
+    }
+    if (known.size > 64 || pending.size > 64) return reset();
+    version = page.version;
+    void drain();
+  };
+  return {update, reset, bind(receive: NonNullable<typeof deliver>) {
+    deliver = receive;
+    return {id,version};
+  }};
+}
+
+export async function observeParticipants(
+  office: Office, binding: Binding, device: DeviceKeys, mailbox: string,
+  interests: Map<string, Permission>, guard: () => void, onProof: Receive,
+) {
+  const cert = binding.certificate;
+  const scope = JSON.stringify([...interests.values()].map(row => [row.through,row.tag]));
+  const stream = observeOffice(office, hex(cert.account_ed25519_pub),
+    hex(cert.device_ed25519_pub),mailbox,scope,participantStream);
+  if (!stream) return;
+  const signed = await signedTurn(binding,device,interests,guard,onProof,true);
+  if (!signed) return;
+  guard();
+  const until = Math.min(Number(signed.now) + 15,signed.through);
+  const {id,version} = stream.bind((peers,current) => acceptAnnouncements(
+    peers,interests,until,() => {
+      guard();
+      if (!current()) throw new DOMException("Inactive","AbortError");
+    },onProof));
+  return {
+    packet: {...signed.data,id,version,grants:version ? undefined : signed.grants},
+    async accept(result?: Observation) {
+      guard();
+      if (!result?.changes || !Array.isArray(result.proofs) ||
+          result.proofs.length > signed.grants.length) {
+        stream.reset();
+        return false;
+      }
+      stream.update(result.changes);
+      for (const proof of result.proofs) await signed.accept(proof);
+      return true;
+    },
+  };
+}
+
+export async function availabilityTurn(
+  offices: Office[],
+  binding: Binding,
+  device: DeviceKeys,
+  mailbox: string,
+  interests: Map<string, Permission>,
+  guard: () => void,
+  onProof: (account: string, until: number, routed?: boolean) => void,
+  participant = false,
+) {
+  const eligible = offices.filter(
+    (office) =>
+      office.presence && (unsupported.get(office.key) ?? 0) < performance.now(),
+  );
+  if (!eligible.length || !interests.size) return;
+  const signed = await signedTurn(binding,device,interests,guard,onProof,participant);
+  if (!signed) return;
+  const {owner,through,now,grants,accept,data} = signed;
+  const packet = JSON.stringify(data);
   await Promise.allSettled(
     eligible.map((office) =>
       navigator.locks.request(

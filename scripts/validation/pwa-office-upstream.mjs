@@ -807,11 +807,11 @@ fixture: try {
               ).status,
               403,
             );
-          const choose = async (change = {}, status = 200) => {
+          const choose = async (change = {}, status = 200, subject = author) => {
             const scope = {
-              account: viewerId,
-              device: author.device,
-              certificate: author.certificate,
+              account: subject.account ?? account,
+              device: subject.device,
+              certificate: subject.certificate,
               mailbox: separate,
             };
             const { nonce, transit } = await (
@@ -821,8 +821,8 @@ fixture: try {
             const packet = JSON.stringify({ transit: 1, ...change });
             const input = await officeRequestText(
               "directory",
-              viewerId,
-              author.device,
+              scope.account,
+              scope.device,
               separate,
               nonce,
               hex(await digest(text(packet))),
@@ -831,7 +831,7 @@ fixture: try {
               ...scope,
               nonce,
               packet,
-              signature: await signed(author.signing.privateKey, text(input)),
+              signature: await signed(subject.signing.privateKey, text(input)),
             };
             const reply = await call("directory", request);
             assert.equal(reply.status, status);
@@ -946,6 +946,34 @@ fixture: try {
           assert.equal(confirmed.eventId, sent.eventId);
           assert.equal(confirmed.logicalId, sent.logicalId);
           assert.equal(confirmed.clock, sent.clock);
+          // Both participants can independently opt into the same conversation.
+          // Neither member may bind the shared cursor to a single account.
+          const other = await choose({}, 200, phone);
+          const enabled = await choose(
+            { network, revision: other.revision, enabled: true }, 200, phone,
+          );
+          assert.equal(enabled.enabled, true);
+          const observed = [];
+          endpoint.trackSocketReply = (frame) => {
+            if (frame.mailbox === separate && ["read", "deposit"].includes(frame.action))
+              observed.push([frame.action, frame.status]);
+          };
+          try {
+            const left = await deposit(call, separate, phone);
+            const right = await deposit(call, separate, author);
+            for (const post of [localPost, secondPost]) {
+              await awaitValue(async () => {
+                const { items } = await read(post, 0, separate, phone);
+                const ids = new Set(items.map((item) => item.id));
+                return ids.has(left) && ids.has(right);
+              }, "Both accounts reach each transit member on one shared mailbox");
+            }
+            assert.ok(observed.some(([action, status]) => action === "read" && status === 200));
+            assert.ok(!observed.some(([, status]) => status === 403));
+          } finally {
+            endpoint.trackSocketReply = undefined;
+          }
+          await choose({ network, revision: enabled.revision, enabled: false }, 200, phone);
           assert.equal(
             (await choose({ network, revision: 1, enabled: false })).revision,
             2,

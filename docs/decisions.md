@@ -13,6 +13,20 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep a network cursor independent of a conversation's account owners
+
+Both devices can opt into the same opaque mailbox. Order only eligible
+prefixes in the [network writer](network/post-office-federation.md), retain
+the existing numeric cursor format and keep authorization at each source.
+A shared ID alone cannot select a reverse destination.
+
+## Attach foreground subscription recovery to the signed lease
+
+Use one [versioned subscription](network/post-office-federation.md#authorized-foreground-availability)
+per active viewer. Deliver new announcements over the authenticated socket.
+Fold updated deadlines into signed liveness renewal and repair missed
+changes with a snapshot. Keep separate exchanges for older peers.
+
 ## Reuse verified directory observations during phone renewal
 
 A participating phone can accept a current, signed public observation for

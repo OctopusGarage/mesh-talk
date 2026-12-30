@@ -1,4 +1,4 @@
-import { acceptAnnouncements, availabilityTurn, participantPage, legacyPresence, type Permission } from "./availability.js";
+import { observeParticipants, acceptAnnouncements, availabilityTurn, participantPage, legacyPresence, type Permission } from "./availability.js";
 import {
   loadDevice,
   borrowDatabase,
@@ -95,6 +95,7 @@ async function officeName(binding: Binding, peer: Target, guard?: Guard) {
 // The active route and approved fallback offices share short-lived introductions.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
 type DirectoryWatch = {
+  observation?: Awaited<ReturnType<typeof observeParticipants>>;
   page: Map<string, Permission>;
   receive: (account: string, until: number, routed?: boolean) => void;
 };
@@ -112,7 +113,7 @@ export function presenceFor(
     office.key,
     hex(box.id),
     hex(binding.certificate.signature),
-    !!subscriptions,
+    subscriptions?.observation?.packet.id ?? !!subscriptions,
   ]);
   const introduction = introductions.get(key);
   if (
@@ -181,8 +182,15 @@ export async function announceAtOffice(
     account,
     mailbox,
     "presence",
-    JSON.stringify({ lease, signature, targetAccount: peer.account, watch, watchSignature }),
+    JSON.stringify({ lease, signature, targetAccount: peer.account, watch, watchSignature,
+      observe: subscriptions?.observation?.packet }),
   );
+  if (subscriptions?.observation && !await subscriptions.observation.accept(result.observation)) {
+    // A hibernated writer or a connection replaced mid-turn may need the
+    // full signed audience again. Restore reciprocal coverage immediately.
+    await availabilityTurn([office],binding,device,mailbox,subscriptions.page,
+      () => office.beforeRequest?.(),subscriptions.receive,true);
+  }
   const now = Date.now() / 1000;
   if (
     !Number.isSafeInteger(result.expires) ||
@@ -547,10 +555,18 @@ export async function renewPhone(
   const page = interests?.size && receive && participating.length
     ? await participantPage(binding, device, interests.keys(), guard) : undefined;
   guard();
+  const observers = new Map<string,DirectoryWatch["observation"]>();
+  if (page && receive) {
+    await Promise.all(participating.map(async office => {
+      const observer = await observeParticipants(office,binding,device,hex(box.id),page,guard,receive);
+      if (observer) observers.set(office.key + "/" + office.url,observer);
+    }));
+  }
+  guard();
   const availability = async () => {
     if (!receive || !interests?.size) return;
     if (page) {
-      const modern = participating.filter(o => !legacyPresence(o));
+      const modern = participating.filter(o => !legacyPresence(o) && !observers.has(o.key + "/" + o.url));
       await availabilityTurn(modern,binding,device,hex(box.id),page,guard,receive,true);
     }
     // A host that did not advertise participation can still accept the
@@ -581,7 +597,7 @@ export async function renewPhone(
             binding,
             peer,
             box,
-            office.participantOnly && page && receive ? {page,receive} : undefined,
+            office.participantOnly && page && receive ? {page,receive,observation:observers.get(office.key + "/" + office.url)} : undefined,
           );
         },
       ),

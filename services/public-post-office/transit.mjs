@@ -1,3 +1,5 @@
+import { hex } from "../../packages/web-protocol/envelope.js";
+import { arm } from "./mobile.mjs";
 import { fingerprint, unhex } from "../../packages/web-protocol/wire.js";
 
 // Operators name both ends. This list admits partitions only. Each account
@@ -44,11 +46,18 @@ export function setupTransit(sql) {
     CREATE TABLE IF NOT EXISTS transit_routes(device TEXT,mailbox TEXT,expires INTEGER,
       PRIMARY KEY(device,mailbox));
     CREATE TABLE IF NOT EXISTS transit_mail(cursor INTEGER PRIMARY KEY,device TEXT,revision INTEGER);
+    CREATE TABLE IF NOT EXISTS transit_order(
+      position INTEGER PRIMARY KEY AUTOINCREMENT,mailbox TEXT,source TEXT,local INTEGER,expires INTEGER,
+      UNIQUE(mailbox,source,local));
+    CREATE INDEX IF NOT EXISTS transit_head ON transit_order(mailbox,position);
+    CREATE INDEX IF NOT EXISTS transit_resume ON transit_order(mailbox,source,position);
+    CREATE INDEX IF NOT EXISTS transit_expiry ON transit_order(expires);
     CREATE TABLE IF NOT EXISTS transit_wake(id INTEGER PRIMARY KEY CHECK(id=1),ticket TEXT);
   `);
 }
 
 export function expireTransit(sql, now) {
+  sql.exec("DELETE FROM transit_order WHERE expires<=?", now);
   sql.exec("DELETE FROM transit_routes WHERE expires<=?", now);
   sql.exec("DELETE FROM transit_mail WHERE NOT EXISTS (SELECT 1 FROM mail WHERE mail.cursor=transit_mail.cursor)");
 }
@@ -158,32 +167,131 @@ export function transitRoutes(sql,network,mailbox) {
     : sql.exec(query,network,Date.now())).toArray().map(row => row.mailbox);
 }
 
-export function transitRows(sql,network,b,limit) {
-  return sql.exec(`SELECT m.cursor,m.id,m.wire,m.expires FROM mail m
-    JOIN transit_mail t ON t.cursor=m.cursor
-    WHERE m.mailbox=? AND m.cursor>? AND EXISTS(SELECT 1 ${active}
+// A return submitted by another member can be an echo of an already
+// authorized envelope. Never consult private mail to disambiguate a write.
+const eligibleMail = ` FROM mail m JOIN transit_mail t ON t.cursor=m.cursor
+    WHERE m.mailbox=? AND m.expires>? AND EXISTS(SELECT 1 ${active}
       AND r.device=t.device AND r.mailbox=m.mailbox
-      AND t.revision=CASE WHEN ${follows} THEN MAX(IFNULL(p.revision,0),a.revision) ELSE p.revision END)
-    ORDER BY m.cursor LIMIT ?`,b.mailbox,b.after,network,Date.now(),limit);
+      AND t.revision=CASE WHEN ${follows} THEN MAX(IFNULL(p.revision,0),a.revision) ELSE p.revision END)`;
+
+export function transitPage(sql, network, mailbox, after, checks) {
+  if (!transitRoutes(sql,network,mailbox).length) return null;
+  const now = Date.now();
+  const rows = sql.exec("SELECT m.cursor,m.id,m.wire,m.expires" + eligibleMail +
+    " AND m.cursor>? ORDER BY m.cursor LIMIT ?",mailbox,now,network,now,after,checks.mailPageScanLimit);
+  const items = [];
+  let size = 0;
+  for (const row of rows) {
+    if (!checks.mailPageAllows(items.length,size,row.wire.byteLength)) return {items,more:true};
+    size += row.wire.byteLength;
+    items.push(row);
+  }
+  return {items,more:false};
 }
 
-// Re-resolve ownership on every operation. An ambiguous opaque ID is never
-// used to select a tenant. No partition IDs or denial records leave this RPC.
-export async function routeTransit(env,network,action,b) {
+export function transitEcho(sql,network,mailbox,id) {
+  const now = Date.now();
+  return sql.exec("SELECT m.cursor,m.id,m.expires" + eligibleMail + " AND m.id=?",
+    mailbox,now,network,now,id).toArray()[0];
+}
+
+// Old readers retain a numeric account cursor. Start the network stream
+// above that range and replay retained events once, by stable event ID.
+// The index stores ordering only. No wire, consent or authorization is cached.
+const base = 2 ** 42;
+const head = (sql,mailbox) => sql.exec(
+  "SELECT COALESCE(MAX(position),0) AS n FROM transit_order WHERE mailbox=?",mailbox).one().n;
+
+async function readTransit(ctx,env,network,b,checks) {
+  const {sql} = ctx.storage;
+  const {mailbox} = b;
+  for (let attempt = 0; attempt < 2; ++attempt) {
+    const version = head(sql,mailbox);
+    const pages = await Promise.all(network.accounts.map(async source => {
+      const after = sql.exec(`SELECT local FROM transit_order
+        WHERE mailbox=? AND source=? AND position<=? ORDER BY position DESC LIMIT 1`,
+        mailbox,source,b.after-base).toArray()[0]?.local ?? 0;
+      const page = await env.MAIL.getByName(source).transitPage(network.id,mailbox,after);
+      return page && {source,...page};
+    }));
+    const permitted = pages.filter(Boolean);
+    if (!permitted.length) return [403,{}];
+    const candidates = permitted.flatMap(page => page.items);
+    if (!candidates.length) return [200,{items:[],more:false}];
+    await arm(ctx,Math.min(...candidates.map(row => row.expires)));
+    // Do not advance over a concurrent reader's freshly indexed prefix.
+    if (head(sql,mailbox) !== version) continue;
+    return ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      const items = [];
+      let more = permitted.some(page => page.more);
+      let size = 0;
+      // Each partition supplied an unbroken eligible prefix. Append missing
+      // positions in round-robin order, so a hot writer cannot starve another.
+      const ordered = [];
+      const count = Math.max(...permitted.map(page => page.items.length));
+      for (let i = 0; i < count; ++i) {
+        for (const {source,items} of permitted) {
+          const row = items[i];
+          if (!row || row.expires <= now) continue;
+          const key = [mailbox,source,row.cursor];
+          const old = sql.exec("SELECT position FROM transit_order WHERE mailbox=? AND source=? AND local=?",...key).toArray()[0];
+          const {position} = old ?? sql.exec(
+            "INSERT INTO transit_order(mailbox,source,local,expires) VALUES(?,?,?,?) RETURNING position",
+            ...key,row.expires).one();
+          ordered.push({...row,cursor:base + position});
+        }
+      }
+      if (!ordered.length && more) return [503,{}];
+      // A byte-limited page can end before another partition's previously
+      // indexed row. Never pass the first unseen position of a truncated page.
+      let ceiling = Infinity;
+      for (const {source,items,more} of permitted) {
+        if (!more) continue;
+        const next = sql.exec(`SELECT position FROM transit_order
+          WHERE mailbox=? AND source=? AND local>? ORDER BY local LIMIT 1`,
+          mailbox,source,items.at(-1).cursor).toArray()[0];
+        if (next) ceiling = Math.min(ceiling,base + next.position);
+      }
+      for (const row of ordered.sort((a,b) => a.cursor-b.cursor)) {
+        if (row.cursor >= ceiling || !checks.mailPageAllows(items.length,size,row.wire.byteLength)) {
+          more = true;
+          break;
+        }
+        size += row.wire.byteLength;
+        items.push({cursor:row.cursor,id:row.id,event:hex(new Uint8Array(row.wire)),
+          ...(b.lifetime === 1 ? {expires:row.expires} : {})});
+      }
+      return [200,{items,more}];
+    });
+  }
+  return [503,{}];
+}
+
+export async function routeTransit(ctx,env,network,action,b,checks) {
+  if (action === "read") return readTransit(ctx,env,network,b,checks);
   const inventory = action === "presence-bridge";
   if (inventory && b.packet === '{"subscribe":true}') return [200,{}];
-  const owners = new Map();
-  const pages = await Promise.all(network.accounts.map(account =>
-    env.MAIL.getByName(account).transitInventory(network.id,inventory ? null : b.mailbox)));
-  for (const [index,page] of pages.entries()) {
-    for (const mailbox of page) owners.set(mailbox,owners.has(mailbox) ? null : network.accounts[index]);
-  }
+  const targets = network.accounts.map(account => env.MAIL.getByName(account));
+  const pages = await Promise.all(targets.map(target =>
+    target.transitInventory(network.id,inventory ? null : b.mailbox)));
   if (inventory) {
-    const mailboxes = [...owners.keys()].filter(id => owners.get(id)).sort();
+    const mailboxes = [...new Set(pages.flat())].sort();
     if (mailboxes.length > 256) return [507,{}];
     return [200,{network:network.id,mailboxes,denied:[]}];
   }
-  const owner = owners.get(b.mailbox);
-  if (!owner) return [403,{}];
-  return env.MAIL.getByName(owner).handle(action,b,false,null,network.id);
+  const owners = targets.filter((_,i) => pages[i].includes(b.mailbox));
+  if (owners.length === 1) return owners[0].handle(action,b,false,null,{id:network.id});
+  if (owners.length > 1) {
+    const id = b.event.slice(0,64);
+    const matches = (await Promise.all(owners.map(async target => {
+      const row = await target.transitEcho(network.id,b.mailbox,id);
+      return row && {target,cursor:row.cursor};
+    }))).filter(Boolean);
+    if (matches.length === 1) {
+      const {target,cursor} = matches[0];
+      return target.handle(action,b,false,null,{id:network.id,echo:cursor});
+    }
+  }
+  return [403,{}];
 }

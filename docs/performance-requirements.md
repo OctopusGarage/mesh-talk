@@ -1671,6 +1671,16 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+For a [subscribed public viewer](network/post-office-federation.md#authorized-foreground-availability),
+a renewal without an identity change must use one signed operation and
+must not fan out deadline-only pushes. Test the first snapshot, changed
+announcement, deadline-only delta, missing version, expiry and withdrawal
+in the [public custody tests](../services/public-post-office/custody.test.mjs).
+The network reader merges at most eight partition pages, each at most eight
+records and 64 KiB. Only newly indexed positions write ordering state.
+Recheck two owners across restart, a 13-event continuation and withdrawal
+in the same suite. These bounds do not measure deployed RPC or SQL billing.
+
 Charge each HTTPS challenge attempt durably on the JS office. Keep at most
 128 unspent proofs per active account and
 256 device counters in SQLite. Reuse an existing device row across UTC

@@ -151,7 +151,23 @@ export function attachOfficeSession(
     const { id, cursor, event } = item;
     return { items: [{ id, cursor, event }], more: pushed.has(mailbox + "/" + cursor) };
   }
-  const session = { send, supersede, take, pushed };
+  // One foreground viewer per authenticated socket. No mailbox wake can
+  // create a viewer, or move one across accounts, endpoints or lifetimes.
+  let viewer;
+  const observe = (route,account,device,mailbox,scope,create) => {
+    if (proof.participantStream !== 1 || signal.aborted || socket.readyState !== 1 ||
+        route.url !== office.url || route.lifetimeSignal !== office.lifetimeSignal ||
+        proof.account !== account || proof.device !== device || !boxes.includes(mailbox)) return;
+    const key = mailbox + "/" + scope;
+    if (viewer?.key !== key) {
+      const current = () => sessions.get(office.key) === session && !signal.aborted &&
+        socket.readyState === 1 && viewer?.value === value;
+      const value = create(current);
+      viewer = {key,value};
+    }
+    return viewer.value;
+  };
+  const session = { send, supersede, take, pushed, observe };
   const previous = sessions.get(office.key);
   sessions.set(office.key, session);
   signal.addEventListener(
@@ -159,6 +175,7 @@ export function attachOfficeSession(
     () => {
       clearPermit();
       pushed.clear();
+      viewer = undefined;
       if (sessions.get(office.key) === session) sessions.delete(office.key);
       if (pending) {
         const error = new ConnectionProblem(new URL(office.url).origin);
@@ -177,7 +194,9 @@ export function attachOfficeSession(
     if (signal.aborted || sessions.get(office.key) !== session) return;
     try {
       if (typeof data !== "string" || data.length > 144 * 1024) return fail();
-      const { id, status, value, live, push } = JSON.parse(data);
+      const { id, status, value, live, push, participants } = JSON.parse(data);
+      if (participants && proof.participantStream === 1)
+        return viewer?.value.update(participants);
       if (push) {
         if (proof.packet !== pushInbox || !wake || !/^[a-f0-9]{64}$/.test(push.mailbox) ||
             !Number.isSafeInteger(push.after) || push.after < 0 ||
@@ -241,6 +260,10 @@ export function attachOfficeSession(
       fail();
     }
   };
+}
+
+export function observeOffice(office,account,device,mailbox,scope,create) {
+  return sessions.get(office.key)?.observe(office,account,device,mailbox,scope,create);
 }
 
 function requestRoute(office) {
@@ -347,7 +370,7 @@ export async function mailProof(
   const attached = await socketChallenge(office, context, action);
   const supportsAccounts = !!attached || await checkOffice(office);
   if (office.accountOnly && !supportsAccounts) return;
-  const { nonce, accountAccess, directory, direct, transit, availability, participant, contactNotes, events, multi, inbox, inboxPush, inboxFrame, live, watch, phoneSocket, socketProof } =
+  const { nonce, accountAccess, directory, direct, transit, availability, participant, participantStream, contactNotes, events, multi, inbox, inboxPush, inboxFrame, live, watch, phoneSocket, socketProof } =
     attached ?? await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (office.transitOnly && (action !== "directory" || transit !== 1 || accountAccess !== true))
@@ -442,6 +465,8 @@ export async function mailProof(
         ? { event: hex(value) }
         : { after: value }),
   };
+  if (participantStream === 1 && action === "events" && accountAccess === true && device.certificate)
+    Object.defineProperty(proof, "participantStream", {value:1});
   if (watchFrame) Object.defineProperty(proof, "watchFrame", { value: watchFrame });
   if (socketProof === 1 && (action === "events" || action === "presence-bridge"))
     Object.defineProperty(proof, "socketProof", { value: 1 });

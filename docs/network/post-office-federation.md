@@ -1198,10 +1198,24 @@ same SQLite transaction. A signed foreground lease can activate a return
 route. Retries reuse the existing ID and expiry without creating eligibility.
 The network object authenticates a member's challenge for the exact
 operation. It projects opaque mailbox IDs across at most eight admitted
-partitions and resolves a unique owner again before each transfer. Ambiguous
-IDs stay unavailable. Each partition gets an equal integer share of 256
-routes. Exhaustion rejects a new scoped deposit with 507. Reads join the
-current policy generation, unexpired lease and original custody row.
+partitions. Both endpoints of a conversation can authorize the same ID.
+Advertise it once. For reads, each partition returns just its current eligible
+prefix, at most eight envelopes or 64 KiB. The network writer orders the
+prefixes round-robin and returns at most one such page. It keeps only
+(mailbox, source, local cursor, original deadline) at an increasing SQLite
+position. An indexed position never grants access. Recheck live eligibility
+for every read. A concurrent change to the same mailbox retries once before
+a temporary failure. Reclaim positions through the existing expiry alarm.
+
+Network cursors begin above 2^42. A legacy account cursor below that boundary
+replays retained eligible events once on upgrade. Native ingress deduplicates
+by event ID. No account identifier leaves the network writer. A fresh reverse
+write needs one current owner. With multiple owners only an exact echo of
+one eligible envelope may return its existing receipt, without extending
+its lifetime or writing another copy. Reject unaddressed new writes in that
+case. Each partition gets an equal integer share of 256 routes. Exhaustion
+rejects a new scoped deposit with 507. Reads join the current policy
+generation, unexpired lease and original custody row.
 Reverse submissions use the same envelope verifier, quotas, device hints and
 custody receipt as other deposits. Only a verified recipient proof advances
 delivery. A withdrawal fences new reads even if a client misses the wake.
@@ -1357,7 +1371,28 @@ expired entries on the next read or publication. A device revocation
 invalidates that publisher independently of its siblings.
 
 The current pilot sends up to 64 interests with the active chat and visible
-rows first. A version 2 viewer that verifies public announcements can sign
+rows first. A public office with a pinned directory can advertise
+`participantStream: 1` to a certified account viewer. The PWA uses the
+existing authenticated mailbox socket. Its signed presence packet carries
+a version 2 participant lease and the full signed audience on first use or
+replacement. Only the same device, session, generation, deadline and ordered
+watch tags may reuse live grants. Strip the extension before exposing the
+original lease to a LAN bridge. Other clients retain the separate exchange.
+
+The carrier installs the subscription and takes its first snapshot in one
+turn. Keep at most 64 volatile viewers, each with up to 64 interests and no
+mailbox or credential. A new signed device announcement wakes matching
+viewers through their account writer with at most four concurrent calls per
+change. Recheck the socket, device, role and deadline before dispatch.
+Renewals carry a version and send only changed entries or updated original
+deadlines. A deadline needs the corresponding signed announcement on the
+phone. The phone verifies every received announcement, including a reused
+one, before presentation. A missed version, new socket, lost volatile state
+or changed audience requires a fresh snapshot. If the office cannot resume
+the verified audience, repair it with the independent signed exchange.
+Suspension stops renewal. Never promote a missing match to an offline fact.
+
+A version 2 viewer that verifies public announcements can sign
 `preferAnnouncements: true` in its availability packet. The JS office
 consults the existing directory populated by signed registration and
 federation changes. Skip a reciprocal lookup only for an exact account in
