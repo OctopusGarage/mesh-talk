@@ -200,6 +200,8 @@
         "crates/mesh-talk-core/src/postoffice/opaque.rs",
         "crates/mesh-talk-protocol/src/mailbox/mod.rs",
         "crates/mesh-talk-core/src/node/file_consent_store.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/file_completion.rs",
         "crates/mesh-talk-core/src/node/postbox.rs",
         "crates/mesh-talk-core/src/node/bridge_directory.rs",
         "crates/mesh-talk-core/src/postoffice/mod.rs",
@@ -207,6 +209,11 @@
         "crates/mesh-talk-core/src/discovery/roster.rs",
         "crates/mesh-talk-core/src/discovery/announce.rs",
         "crates/mesh-talk-protocol/src/discovery/announce.rs"
+      ],
+      "context_skip_test_modules": [
+        "crates/mesh-talk-core/src/node/postbox.rs",
+        "crates/mesh-talk-core/src/postoffice/mod.rs",
+        "crates/mesh-talk-core/src/discovery/roster.rs"
       ]
     },
     {

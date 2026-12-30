@@ -87,6 +87,11 @@ runner includes each supporting source in the model prompt and records its path
 in the report. This lets the model assess delegated production validation without
 requiring duplicated guards in an orchestration module. Unprovided dependencies
 remain unverified; minimum passing scores and security requirements still apply.
+For large Rust support files, `context_skip_test_modules` lists paths where
+the runner can omit trailing, conventionally indented `#[cfg(test)]` modules
+named `tests` or ending in `_tests`. The report records that selection.
+The subject always stays intact. Measure the full rendered prompt, including
+the rubric and framing, against the federation case's 1 MiB input limit.
 When ownership moves behind a helper, update the affected case contexts with the
 implementation that proves its rubric guarantees. A facade or re-export alone
 does not establish the delegated behavior; report missing context separately

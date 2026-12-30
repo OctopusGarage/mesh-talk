@@ -5,6 +5,7 @@ import { symlinkSync, copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import { buildPrompt } from "./ai-eval.mjs";
 
 const ROOT = new URL("..", import.meta.url);
 
@@ -281,12 +282,19 @@ test("ai eval includes declared supporting sources and records their provenance"
   const report = join(tmp, "report.json");
   const provider = join(tmp, "provider.mjs");
   writeFileSync(primary, "PRIMARY_SOURCE");
-  writeFileSync(support, "DELEGATED_VALIDATION");
+  writeFileSync(support, [
+    "DELEGATED_VALIDATION",
+    "#[cfg(test)]", "mod earlier_tests {", "    fn exercise() {}", "}",
+    "PRODUCTION_AFTER_TESTS",
+    "#[cfg(test)]", "mod routed_tests {", "    fn omitted_route() {}", "}",
+    "", "#[cfg(test)]", "mod tests {", "    fn omitted_unit() {}", "}", "",
+  ].join("\r\n"));
   writeFileSync(translations, JSON.stringify({ message: "STATUS_COPY", settings: "UNRELATED_COPY" }));
   writeFileSync(prompt, "Evaluate the supplied production sources.");
   writeFileSync(suite, JSON.stringify({ evaluator_prompt: prompt, cases: [{
     id: "MT-CONTEXT-001", name: "delegated validation", subject_file: primary,
     context_files: [support, translations],
+    context_skip_test_modules: [support],
     context_json_sections: { [translations]: ["message"] },
     min_score: 0.85, scenario: "Check the validator.", rubric: ["Validation exists."],
   }] }));
@@ -294,6 +302,7 @@ test("ai eval includes declared supporting sources and records their provenance"
 process.stdin.on("data", chunk => input += chunk);
 process.stdin.on("end", () => {
   if (!input.includes("PRIMARY_SOURCE") || !input.includes("DELEGATED_VALIDATION")) throw Error("Missing production context");
+  if (!input.includes("PRODUCTION_AFTER_TESTS") || input.includes("omitted_")) throw Error("Incorrect Rust source context");
   if (!input.includes("STATUS_COPY") || input.includes("UNRELATED_COPY")) throw Error("Incorrect translation context");
   console.log(JSON.stringify({case_id:"MT-CONTEXT-001",pass:true,score:1,findings:[],evidence:["DELEGATED_VALIDATION"],required_improvements:[]}));
 });`);
@@ -303,6 +312,7 @@ process.stdin.on("end", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const [entry] = JSON.parse(readFileSync(report, "utf8")).cases;
   assert.deepEqual(entry.context_files, [support, translations]);
+  assert.deepEqual(entry.context_skip_test_modules, [support]);
   assert.deepEqual(entry.context_json_sections, { [translations]: ["message"] });
 });
 
@@ -364,12 +374,20 @@ test("source rubric cases include the owners of delegated guarantees", () => {
   }
 });
 
-test("federation source context stays within the model input budget", () => {
+test("federation prompt keeps production owners within the model input budget", () => {
   const suite = JSON.parse(readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"));
   const entry = suite.cases.find(entry => entry.id === "MT-AI-010");
-  const sources = [entry.subject_file, ...entry.context_files];
-  const bytes = sources.reduce((total, path) => total + readFileSync(new URL(path, ROOT)).byteLength, 0);
-  assert.ok(bytes < 1024 * 1024, `MT-AI-010 supplied sources exceed 1 MiB: ${bytes} bytes`);
+  const prompt = buildPrompt(suite, entry);
+  for (const file of entry.context_files) {
+    const source = readFileSync(new URL(file, ROOT), "utf8");
+    const prefix = entry.context_skip_test_modules.includes(file)
+      ? source.split(/^#\[cfg\(test\)\]/m)[0] : source;
+    assert.ok(prefix && prompt.includes(prefix), `missing source for ${file}`);
+  }
+  for (const owner of ["file_consent", "file_completion"])
+    assert.ok(entry.context_files.includes(`crates/mesh-talk-core/src/node/${owner}.rs`));
+  const bytes = Buffer.byteLength(prompt);
+  assert.ok(bytes < 1024 * 1024, `MT-AI-010 prompt exceeds 1 MiB: ${bytes} bytes`);
 });
 
 test("desktop UX scenarios include every production view and resolve their evidence", () => {
