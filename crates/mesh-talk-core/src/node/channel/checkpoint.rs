@@ -21,7 +21,9 @@ pub(in crate::node) mod causal;
 mod cleanup;
 mod current;
 mod file_preview;
-pub(in crate::node) use current::{ChannelSource, VisibleLocalState};
+pub(in crate::node) use current::{
+    ChannelSource, MembershipPage, MembershipQuery, VisibleLocalState,
+};
 pub(in crate::node) use file_preview::FileReceivePreview;
 mod pending;
 pub(in crate::node) use pending::ChannelReceiveBudget;

@@ -1113,6 +1113,12 @@ loads retain their own revision lookup. See the
 
 ## Check authority facts at the point of use
 
+When qualifying devices for shared groups, batch the local account check
+across a bounded page. Each group still needs its own live source revision.
+A stale checkpoint ends the page before repair. Match both device keys
+without calling arbitrary code under the database guard. See the
+[membership budget](performance-requirements.md#current-channel-membership-reads).
+
 Use one current source check for each scalar answer or page. Recheck
 independently after a yield. Seek historical grants through the existing
 account index and request another page only when a successor exists.

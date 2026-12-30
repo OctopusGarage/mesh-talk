@@ -276,6 +276,11 @@ until the entire array statement ends. Snapshot each value in a completed
 statement before acquiring the next metadata lock. The archive's held-identity
 control must also prove suppression is free, preserving the identity-then-
 suppression order used by file-row visibility checks.
+For batched authority reads, limit the guarded page and restrict matching
+to exact keys in caller-owned memory. Check the owner on each page and the
+source for each row. Release the guards before preparing stale input. Count
+both kinds of check, including a short page, in
+`membership_pages_stop_at_first_match_and_recheck_every_group_on_a_miss`.
 Avoid invoking arbitrary callbacks while guarded. Where a commit callback must
 run inside an authority guard, keep that contract narrow and inspect its complete
 call chain. Queue presentation without retaining a guard needed by the UI;

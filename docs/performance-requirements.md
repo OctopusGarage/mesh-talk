@@ -4741,6 +4741,17 @@ and `receipt_page_seeks_exact_scoped_keys_and_preserves_sparse_slots`.
 
 ### Current channel membership reads
 
+For device eligibility, inspect at most eight groups per log and database
+guard. A full miss across nine ready groups takes two guards. In three
+passes, require six guards (previously 27), six account checks and all 27
+source validations and state decodes. A first-group hit reads one state.
+Release the guards at a stale source and resume after that group using the
+same bounded preparation allowance. No membership answer survives the call.
+The scan still scales with the number of groups on a miss. There is no new
+startup work, timer or idle scan. Exercise
+`membership_pages_stop_at_first_match_and_recheck_every_group_on_a_miss`
+and `current_group_membership_unapplied_leave_fails_closed_and_advances_boundedly`.
+
 Read the published job, projection and authority rows under one guard with
 account and exact source checks. Reuse the published revision only for this
 read. Independent replay loads must resolve their own source revision. Decode

@@ -26,6 +26,8 @@ SELECT replica, (
 )
 FROM requested WHERE k IS NOT NULL";
 use super::*;
+use crate::identity::device::PublicIdentity;
+use std::collections::HashMap;
 #[cfg(test)]
 thread_local! {
     static STATE_HYDRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -35,6 +37,37 @@ enum HistoryReadScope {
     Unrestricted,
     Blocked,
     Current(ChannelSource),
+}
+
+type MemberDeviceKey = ([u8; 32], [u8; 32]);
+
+/// Only exact, in-memory device comparisons may run under the log and
+/// profile guards. Caller metadata on unresolved devices stays opaque.
+pub(in crate::node) enum MembershipQuery<'a, V: Copy = ()> {
+    Device(&'a PublicIdentity),
+    Remaining(&'a mut HashMap<MemberDeviceKey, V>),
+}
+
+impl<V: Copy> MembershipQuery<'_, V> {
+    fn resolve(&mut self, members: &[PublicIdentity]) -> bool {
+        match self {
+            Self::Device(peer) => members.contains(peer),
+            Self::Remaining(keys) => {
+                for member in members {
+                    keys.remove(&(member.ed25519_pub, member.x25519_pub));
+                }
+                keys.is_empty()
+            }
+        }
+    }
+}
+
+/// A membership query stops before preparing a stale group. The caller
+/// releases log and database guards, prepares that group and queries it again.
+pub(in crate::node) enum MembershipPage {
+    Resolved,
+    Checked(usize),
+    Prepare(usize),
 }
 
 struct ContentVisibility {
@@ -221,31 +254,95 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<(ChannelState, ChannelSource, bool)>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
-            let mut rows = statement.query(params![
-                channel.as_bytes().as_slice(),
-                self.account.as_slice()
-            ])?;
-            let Some(row) = rows.next()? else {
-                return Ok(None);
-            };
-            let job = row
-                .get(0)
-                .map_err(|_| invalid("invalid current channel job"))?;
-            let revision = row.get(1)?;
-            replay::require_source_on(c, channel, job, revision)?;
-            // Decode directly from the live row. Only the compiled query survives this read.
-            let bytes = row
-                .get_ref(2)?
-                .as_blob()
-                .map_err(|_| invalid("invalid current channel state"))?;
-            #[cfg(test)]
-            STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
-            let state = ChannelState::decode_current(bytes).map_err(|e| invalid(&e.to_string()))?;
-            let source = self.channel_source(channel, job, revision);
-            let idle = check_idle && self.message_reception_idle_on(c, &source)?;
-            Ok(Some((state, source, idle)))
+            self.current_state_and_idle_on(c, channel, check_idle)
         })
+    }
+
+    // The caller checked the account under this guard. Keep source validation
+    // and decoding next to the row for both reception and membership reads.
+    fn current_state_and_idle_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+        check_idle: bool,
+    ) -> Result<Option<(ChannelState, ChannelSource, bool)>, LogError> {
+        let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
+        let mut rows = statement.query(params![
+            channel.as_bytes().as_slice(),
+            self.account.as_slice()
+        ])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let job = row
+            .get(0)
+            .map_err(|_| invalid("invalid current channel job"))?;
+        let revision = row.get(1)?;
+        replay::require_source_on(c, channel, job, revision)?;
+        // Decode directly from the live row. Only the compiled query survives this read.
+        let bytes = row
+            .get_ref(2)?
+            .as_blob()
+            .map_err(|_| invalid("invalid current channel state"))?;
+        #[cfg(test)]
+        STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
+        let state = ChannelState::decode_current(bytes).map_err(|e| invalid(&e.to_string()))?;
+        let source = self.channel_source(channel, job, revision);
+        let idle = check_idle && self.message_reception_idle_on(c, &source)?;
+        Ok(Some((state, source, idle)))
+    }
+
+    /// Share the account check across at most eight groups, with only one
+    /// decoded state live. Inspect only the two device keys in memory.
+    /// Stop immediately on a match, error or missing authority.
+    pub(in crate::node) fn visit_membership_page<V: Copy>(
+        &self,
+        repository: &crate::eventlog::repository::EventRepository,
+        channels: &[ConversationId],
+        me: &PublicIdentity,
+        query: &mut MembershipQuery<'_, V>,
+    ) -> Result<MembershipPage, LogError> {
+        const PAGE: usize = 8;
+        let database = self.profile.database();
+        if !repository.uses_database(database) {
+            return Err(LogError::StaleCursor);
+        }
+        let page = &channels[..channels.len().min(PAGE)];
+        database.read(|c| {
+            self.check_account_on(c)?;
+            for (index, &id) in page.iter().enumerate() {
+                match self.membership_state_on(c, repository, id) {
+                    Ok(Some(state)) => {
+                        if state.members().contains(me) && query.resolve(state.members()) {
+                            return Ok(MembershipPage::Resolved);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(LogError::StaleCursor) => return Ok(MembershipPage::Prepare(index)),
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(MembershipPage::Checked(page.len()))
+        })
+    }
+
+    fn membership_state_on(
+        &self,
+        c: &Connection,
+        repository: &crate::eventlog::repository::EventRepository,
+        id: ConversationId,
+    ) -> Result<Option<ChannelState>, LogError> {
+        if let Some((state, _, _)) = self.current_state_and_idle_on(c, id, false)? {
+            return Ok(Some(state));
+        }
+        // A current non-local state cannot grant membership. A missing
+        // checkpoint with retained controls still needs bounded preparation.
+        if self.current_source_on(c, id)?.is_some()
+            || !repository.has_kind_on(c, &id, crate::eventlog::EventKind::MembershipChange)?
+        {
+            return Ok(None);
+        }
+        Err(LogError::StaleCursor)
     }
 
     /// Canonical prefix membership is distinct from causal ancestry. These

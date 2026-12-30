@@ -2125,6 +2125,10 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
+            "name": "Shared-group discovery checks at most eight current states per read, validates each source, stops at the first complete answer and releases the read before preparing a stale group.",
+            "reference": "docs/performance-requirements.md#current-channel-membership-reads"
+          },
+          {
             "name": "Capability maintenance probes only sibling or existing group relationships and never competes with an unrelated discovered DM route. Ordinary unchanged wakes respect retained retry deadlines even for incomplete cycles; scheduling observation never acknowledges success, while fresh semantics, failed observations, explicit drivers and timer-disabled recovery remain live. Completed account groups without inherited devices preserve a matching input across sparse repair without reopening group bodies; real deadlines and errors still recheck.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },

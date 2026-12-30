@@ -1144,7 +1144,7 @@ impl Node {
                 return Ok(Vec::new());
             }
             // Mixed groups can still contain devices already covered by DM.
-            let mut unresolved = BTreeSet::new();
+            let mut unresolved = HashMap::new();
             let mut peers = Vec::new();
             for peer in members {
                 let key = (peer.ed25519_pub, peer.x25519_pub);
@@ -1153,7 +1153,7 @@ impl Node {
                         .historical_author(&peer.ed25519_pub)
                         .filter(|proof| proof.public() == peer)
                 {
-                    unresolved.insert(key);
+                    unresolved.insert(key, ());
                     peers.push(proof);
                 }
             }
@@ -1161,19 +1161,15 @@ impl Node {
                 // Resolve all exact device pairs in one bounded checkpoint pass.
                 // A stale scope keeps the watch pending without discarding
                 // devices already proven by another current group.
-                match self.visit_shared_group_members(|members| {
-                    for member in members {
-                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
-                    }
-                    unresolved.is_empty()
-                }) {
+                use super::channel::checkpoint::MembershipQuery;
+                match self.visit_shared_group_members(MembershipQuery::Remaining(&mut unresolved)) {
                     Ok(_) => {}
                     Err(LogError::StaleCursor) => pending = true,
                     Err(error) => return Err(error),
                 }
                 peers.retain(|proof| {
                     let peer = proof.public();
-                    !unresolved.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                    !unresolved.contains_key(&(peer.ed25519_pub, peer.x25519_pub))
                 });
             }
             Ok(peers)

@@ -1,4 +1,5 @@
 //! Serialized durable privacy decisions and authenticated disclosure boundaries.
+use super::channel::checkpoint::{MembershipPage, MembershipQuery};
 use super::peer_directory::PeerDirectory;
 use super::route_timing::poll_before;
 use super::session_pool::{
@@ -975,14 +976,14 @@ impl Node {
         account.is_some_and(|a| a == self.account_id() || state.policy.allows(&a))
     }
     pub(in crate::node) fn group_member(&self, public: &PublicIdentity) -> Result<bool, LogError> {
-        self.visit_shared_group_members(|members| members.contains(public))
+        self.visit_shared_group_members(MembershipQuery::<()>::Device(public))
     }
 
     /// Visit each current local membership once, stopping when the caller has
     /// resolved every requested peer. A partial scan cannot prove absence.
-    pub(in crate::node) fn visit_shared_group_members(
+    pub(in crate::node) fn visit_shared_group_members<V: Copy>(
         &self,
-        mut resolved: impl FnMut(&[PublicIdentity]) -> bool,
+        mut targets: MembershipQuery<'_, V>,
     ) -> Result<bool, LogError> {
         let channel_ids = {
             let book = self.channels.lock().expect("channels lock not poisoned");
@@ -993,42 +994,34 @@ impl Node {
         let mut budget = crate::eventlog::sync::network::PreparationBudget::default();
         let mut pending = false;
         let me = self.identity.public();
-        for id in channel_ids {
-            let mut query = || -> Result<Option<bool>, LogError> {
-                // Retain the existing append/decision fence, but release it
-                // before preparation acquires its own channel/log guards.
-                let log = self.log.lock().expect("log lock not poisoned");
-                match self.channel_checkpoints.current_state(id)? {
-                    Some(state) => Ok(Some(
-                        state.members().contains(&me) && resolved(state.members()),
-                    )),
-                    None => {
-                        // A published non-local state cannot grant membership.
-                        // An absent checkpoint for retained controls is pending.
-                        if self.channel_checkpoints.source_binding(id)?.is_some()
-                            || !log
-                                .repository()?
-                                .has_kind(&id, crate::eventlog::EventKind::MembershipChange)?
-                        {
-                            Ok(Some(false))
-                        } else {
-                            Ok(None)
-                        }
-                    }
+        let mut query = |ids: &[crate::eventlog::ConversationId]| {
+            let log = self.log.lock().expect("log lock not poisoned");
+            self.channel_checkpoints.visit_membership_page(
+                log.repository()?,
+                ids,
+                &me,
+                &mut targets,
+            )
+        };
+        let mut remaining = channel_ids.as_slice();
+        while !remaining.is_empty() {
+            let index = match query(remaining)? {
+                MembershipPage::Resolved => return Ok(true),
+                MembershipPage::Checked(count) => {
+                    remaining = &remaining[count..];
+                    continue;
                 }
+                MembershipPage::Prepare(index) => index,
             };
-            match query() {
-                Ok(Some(true)) => return Ok(true),
-                Ok(Some(false)) => continue,
-                Ok(None) | Err(LogError::StaleCursor) => {}
-                Err(error) => return Err(error),
-            }
+            // The page ends at the first stale source. Never replay already
+            // checked groups or let this repair reset the shared allowance.
+            let id = remaining[index];
+            remaining = &remaining[index + 1..];
             match self.prepare_channel_admission(id, &mut budget) {
-                Ok(()) => match query() {
-                    Ok(Some(true)) => return Ok(true),
-                    Ok(Some(false)) => {}
-                    Ok(None) | Err(LogError::StaleCursor) => pending = true,
-                    Err(error) => return Err(error),
+                Ok(()) => match query(std::slice::from_ref(&id))? {
+                    MembershipPage::Resolved => return Ok(true),
+                    MembershipPage::Checked(_) => {}
+                    MembershipPage::Prepare(_) => pending = true,
                 },
                 Err(LogError::StaleCursor) => pending = true,
                 Err(error) => return Err(error),

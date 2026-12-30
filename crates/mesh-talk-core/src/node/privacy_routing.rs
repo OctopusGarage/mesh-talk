@@ -317,12 +317,8 @@ impl Node {
         if unresolved.is_empty() {
             return Ok(peers);
         }
-        let scan = self.visit_shared_group_members(|members| {
-            for member in members {
-                unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
-            }
-            unresolved.is_empty()
-        });
+        use super::channel::checkpoint::MembershipQuery;
+        let scan = self.visit_shared_group_members(MembershipQuery::Remaining(&mut unresolved));
         // Live and account-allowed routes require a complete decision. An
         // unproven private fallback alone was never an admitted route. Defer
         // it on error without granting a departure from a partial scan.
