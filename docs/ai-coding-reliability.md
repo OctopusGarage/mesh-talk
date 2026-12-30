@@ -3909,6 +3909,14 @@ recovery assertions. Do not reject it solely because dispatch preceded publicati
 bookkeeping, or accept send attempts as received/validated bytes. Copy diagnostic mutex
 values before panicking so the first failure does not poison observation state.
 
+Local capacity can defer a selected Control request before it opens a socket.
+The retry carries the same demand in a new child. In the queued-control fixture,
+match the fresh response nonce to a live request for that demand. Hold the source
+intent until the same child validates the partial page, then preserve its exact
+continuation for replay. A deferred child, an unrelated completion or a failed
+read cannot release the hold. See
+`queued_foreground_accepts_only_the_validated_retry_after_local_deferral`.
+
 Scope fixture transformations and assertions to the owning configuration table,
 not globally unique text. Test the same valid value in an unrelated profile and
 verify that it stays unchanged. The [Nextest fixture owner](../scripts/diagnostics/test-fixtures/nextest.mjs)

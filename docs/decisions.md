@@ -105,6 +105,9 @@ The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
 The queued-source fixture keeps the latest comparison evidence per peer so
 one busy sibling cannot evict another sibling's proof of retirement.
+After local admission defers a selected request, its retry runs in a new
+child. Bind the foreground continuation to the child that validates the
+nonce-matched response before releasing the source intent.
 Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
 belongs at the shared receiver. A recent session rejection can route a
 certified sibling's next Wake directly over a fresh authenticated socket.
