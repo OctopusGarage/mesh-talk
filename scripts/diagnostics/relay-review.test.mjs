@@ -542,6 +542,23 @@ test("desktop review separates slow dials, history probes and optional receipt s
     assert.equal(totals[key], n + (key === "probes" ? 2 : 0), key);
 });
 
+test("control replay distinguishes changed inputs, coalescing, sweeps and outcomes", () => {
+  const counts = {
+    replay_metadata: 1, replay_network: 2, replay_roster: 3, replay_availability: 4,
+    replay_maintenance: 5, replay_paced: 6, replay_complete: 7, replay_more: 8,
+    replay_limited: 9, replay_deferred: 10, replay_full: 11, replay_quiet: 12,
+    replay_retry: 13, replay_scoped: 14,
+  };
+  const row = desktop("12:00:30", Object.entries(counts).map(([k, v]) => k + "=" + v).join(" "));
+  const { totals } = client([row, row, desktop("12:01:00", "replay_full=1 replay_private=99")]);
+  for (const [key, n] of Object.entries(counts))
+    assert.equal(totals[key], n + (key === "replay_full" ? 1 : 0), key);
+  assert.equal(totals.replay_private, undefined);
+  const legacy = client([desktop("12:00:30", "replay_roster=4 replay_full=3")]);
+  assert.equal(legacy.totals.replay_paced, 0);
+  assert.equal(legacy.totals.replay_full, 3);
+});
+
 test("desktop group continuations retain measured phases without inferring older samples", () => {
   const counts = {
     group_empty: 27,

@@ -467,20 +467,23 @@ impl ChannelRecoveryBackoff {
     }
 }
 type ControlDevice = ([u8; 32], [u8; 32]);
-type DirectControlRoutes = HashMap<
-    ControlDevice,
-    (
+#[derive(PartialEq, Eq)]
+enum ControlRosterRoute {
+    Member(
         crate::discovery::roster::SchedulingEndpoints,
         Option<String>,
         bool,
     ),
->;
+    // Endpoint changes affect the full digest, but do not introduce an office.
+    Office(Option<String>, bool),
+}
 
 struct ChannelRouteInput {
     direct_changes: HashSet<ControlDevice>,
     digest: [u8; 32],
     metadata_epoch: u64,
     renewed: bool,
+    offices_changed: bool,
     cache_change: ControlCacheChange,
     authority: (u64, u64),
 }
@@ -494,7 +497,7 @@ enum ControlCacheChange {
 
 #[derive(Default)]
 struct ControlRouteObservation {
-    roster: DirectControlRoutes,
+    roster: HashMap<ControlDevice, ControlRosterRoute>,
     cached: Option<(u64, u64)>,
 }
 
@@ -531,8 +534,9 @@ impl ControlRouteObservation {
             {
                 return ControlCacheChange::Shared;
             }
-            // Office proof changes invalidate the suffix above. Keep looking
-            // for a simultaneous member route, which must still wake now.
+            // A new office or role transition invalidates the suffix.
+            // A known office can refresh its address or signed port alone.
+            // Keep looking for a simultaneous member route.
             if proof.post_office {
                 impact = ControlCacheChange::OfficeRoute;
                 continue;
@@ -1019,6 +1023,8 @@ struct ChannelControlInputs {
     roster_wake: ControlRosterWake,
     history: super::opaque_relay::ControlHistoryBudget,
     office_at: Option<tokio::time::Instant>,
+    // Eligibility alone never arms the timer. Retain at most one follow-up.
+    next_office_refresh: Option<tokio::time::Instant>,
     authority: (u64, u64),
     // Bounded by one replay page. Only the owning loop drains these IDs,
     // after an in-flight page has released its cursor and recipient snapshot.
@@ -1046,6 +1052,7 @@ impl ChannelControlInputs {
             roster_wake: ControlRosterWake::default(),
             history,
             office_at: None,
+            next_office_refresh: None,
             authority: routes.authority,
             changed_groups: BTreeSet::new(),
             input: routes.digest,
@@ -1120,6 +1127,7 @@ impl ChannelControlInputs {
         if self.office_at.take_if(|at| *at <= now).is_none() {
             return false;
         }
+        self.next_office_refresh = Some(now + super::opaque_relay::ControlHistoryBudget::WINDOW);
         // The full cut covers the roster suffix collected before release.
         self.roster_wake.pending = None;
         true
@@ -1167,6 +1175,7 @@ impl ChannelControlInputs {
         let ChannelRouteInput {
             digest: input,
             renewed,
+            offices_changed,
             cache_change,
             authority,
             direct_changes,
@@ -1187,9 +1196,9 @@ impl ChannelControlInputs {
         #[cfg(not(test))]
         let _ = cause;
         self.input = input;
-        // A new office address cannot open an exhausted history window.
-        // Keep one full repair at its earliest release. Do not discard
-        // direct progress or reprepare every group on each address change.
+        // Limit broad preparation itself. Repeated changes to an existing
+        // office can otherwise spend no history credits and wake all groups
+        // on every notification. An authority change or recovery stays urgent.
         if global
             && matches!(
                 counter,
@@ -1198,10 +1207,20 @@ impl ChannelControlInputs {
             && cache_change != ControlCacheChange::Shared
             && !authority_changed
             && direct_changes.is_empty()
-            && let Some(at) = self.history.resume_at()
         {
-            self.office_at = Some(self.office_at.map_or(at, |old| old.min(at)));
-            return Some(false);
+            use crate::storage::work_summary::{Activity, activity};
+            let now = tokio::time::Instant::now();
+            let refresh = !renewed && !offices_changed;
+            let cooling = self.next_office_refresh.filter(|at| refresh && *at > now);
+            if let Some(at) = self.history.resume_at().max(cooling) {
+                self.office_at = Some(self.office_at.map_or(at, |old| old.min(at)));
+                activity(Activity::ReplayPaced);
+                return Some(false);
+            }
+            if refresh {
+                self.next_office_refresh =
+                    Some(now + super::opaque_relay::ControlHistoryBudget::WINDOW);
+            }
         }
         // Metadata stays immediately eligible even when it observes a direct
         // route change first. Only the route scope belongs to roster cooldown.
@@ -2510,25 +2529,37 @@ impl Node {
         drop(roster);
         // For controls only post offices are shared destinations. Ordinary
         // routes belong to exact recipients. Custody keeps its own route set.
+        let mut offices_changed = false;
         if let Some(observation) = direct.as_deref_mut() {
             let previous = &mut observation.roster;
-            let mut current = DirectControlRoutes::new();
+            let mut current = HashMap::with_capacity(peers.len());
             peers = peers
                 .into_iter()
                 .filter_map(|row| {
+                    let id = (row.0.ed25519_pub, row.0.x25519_pub);
+                    let prior = previous.remove(&id);
                     if row.2 {
+                        let route = ControlRosterRoute::Office(row.1.clone(), row.4);
+                        offices_changed |= prior.as_ref() != Some(&route);
+                        current.insert(id, route);
                         return Some(row);
                     }
-                    let id = (row.0.ed25519_pub, row.0.x25519_pub);
-                    let route = (row.3, row.1, row.4);
-                    if previous.remove(&id).as_ref() != Some(&route) {
+                    let route = ControlRosterRoute::Member(row.3, row.1, row.4);
+                    if prior.as_ref() != Some(&route) {
                         direct_changes.insert(id);
                     }
                     current.insert(id, route);
                     None
                 })
                 .collect();
-            direct_changes.extend(previous.keys().copied());
+            for (device, prior) in previous.drain() {
+                match prior {
+                    ControlRosterRoute::Member(..) => {
+                        direct_changes.insert(device);
+                    }
+                    ControlRosterRoute::Office(..) => offices_changed = true,
+                }
+            }
             *previous = current;
         }
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
@@ -2561,6 +2592,7 @@ impl Node {
             digest: Sha256::digest(bytes).into(),
             metadata_epoch,
             renewed,
+            offices_changed,
             cache_change,
             authority,
         }
@@ -9366,6 +9398,102 @@ mod fanout_tests {
         notify_metadata(&mut inputs);
         assert!(changed(&mut inputs, &node).await);
         assert!(inputs.roster_wake.pending.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes() {
+        use crate::identity::account::Account;
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        node.configure_privacy(
+            dir.path(),
+            "pw",
+            &node.signed_announce("owner", 1),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        let member = DeviceIdentity::generate();
+        let group = node
+            .create_channel("selected", vec![member.public()])
+            .await
+            .unwrap();
+        let relay = DeviceIdentity::generate();
+        let account = Account::generate();
+        let office =
+            |port| Announce::new_post_office_with_account(&relay, &account, "office", port);
+        let live = |proof: &Announce, last| {
+            node.roster.lock().unwrap().update(
+                proof,
+                std::net::Ipv4Addr::new(127, 0, 0, last).into(),
+                &node.user_id(),
+            );
+        };
+        let persist = |proof: &Announce| {
+            node.privacy
+                .state
+                .write()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .proofs
+                .record(proof)
+                .unwrap();
+            node.storage.database().maintenance_waker().notify();
+        };
+        live(&office(9), 1);
+        persist(&office(9));
+        let mut inputs = ChannelControlInputs::new(&node, Default::default());
+        let start = tokio::time::Instant::now();
+        let due = start + Duration::from_secs(30);
+        // The first usable change after settling remains prompt. Repeated
+        // roster and committed port changes share its original deadline.
+        live(&office(9), 2);
+        assert_eq!(inputs.changed(&node, false).await, Some(true));
+        for last in 3..=10 {
+            tokio::time::advance(Duration::from_secs(1)).await;
+            if last % 2 == 0 {
+                persist(&office(10 + u16::from(last)));
+            } else {
+                live(&office(9), last);
+            }
+            assert_eq!(
+                inputs.changed(&node, false).await,
+                Some(false),
+                "update {last}"
+            );
+            assert_eq!(inputs.office_at, Some(due));
+        }
+        live(&Announce::new(&member, "member", 9), 11);
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*group.as_bytes()])
+        );
+        assert_eq!(inputs.office_at, Some(due));
+        assert_eq!(inputs.changed(&node, false).await, Some(true));
+        assert!((due..=due + Duration::from_millis(1)).contains(&tokio::time::Instant::now()));
+        assert!(inputs.office_at.is_none());
+
+        persist(&office(99));
+        assert_eq!(inputs.changed(&node, false).await, Some(false));
+        let mut replay = ChannelControlReplay::new();
+        // A new office cannot inherit another office's delay.
+        live(
+            &Announce::new_post_office(&DeviceIdentity::generate(), "new", 9),
+            12,
+        );
+        assert_eq!(inputs.changed(&node, false).await, Some(true));
+        inputs.apply_changes(&mut replay, true);
+        assert!(inputs.office_at.is_none());
+        // A signed transition away and back between observations leaves a gap.
+        persist(&Announce::new_with_account(&relay, &account, "member", 9));
+        persist(&office(100));
+        assert_eq!(inputs.changed(&node, false).await, Some(true));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(61), inputs.changed(&node, false))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

@@ -127,8 +127,11 @@ histories for fewer checks per minute. Never infer custody from rank or
 from elapsed time. See the [limits](performance-requirements.md).
 
 An office route update cannot reopen the exhausted control window.
-Merge those updates at its first release before preparing group history.
-Keep uncertainty and direct member changes eligible through the
+Merge those updates before preparing group history. Even with credits,
+pace broad repairs for address churn on established offices. Keep the first
+eligible change prompt and retain one follow-up in the same 30-second
+window. A fixed deadline prevents starvation. Keep uncertainty, lease
+recovery and direct member changes eligible through the
 [control recovery owner](network-design-reference.md).
 
 ## Qualify a ready file export during exclusive checkout

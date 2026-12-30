@@ -1053,6 +1053,7 @@ impl fmt::Display for Summary {
                 "replay_maintenance",
                 w.work[Activity::ReplayMaintenance as usize],
             ),
+            ("replay_paced", w.work[Activity::ReplayPaced as usize]),
             ("replay_complete", w.work[Activity::ReplayComplete as usize]),
             ("replay_more", w.work[Activity::ReplayMore as usize]),
             ("replay_limited", w.work[Activity::ReplayLimited as usize]),
@@ -1618,6 +1619,7 @@ pub(crate) enum Activity {
     ReplayRoster,
     ReplayAvailability,
     ReplayMaintenance,
+    ReplayPaced,
     ReplayComplete,
     ReplayMore,
     ReplayLimited,
@@ -2267,6 +2269,7 @@ mod tests {
         w.work[Activity::ReplayRoster as usize] = 3;
         w.work[Activity::ReplayAvailability as usize] = 4;
         w.work[Activity::ReplayMaintenance as usize] = 5;
+        w.record_activity(Activity::ReplayPaced, 2);
         w.work[Activity::ReplayComplete as usize] = 6;
         w.work[Activity::ReplayMore as usize] = 7;
         w.work[Activity::ReplayLimited as usize] = 8;
@@ -2295,7 +2298,7 @@ mod tests {
             w.record_activity(Activity::publication_probe(true), 10);
         });
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
-        assert!(text.contains("replay_metadata=1 replay_network=2 replay_roster=3 replay_availability=4 replay_maintenance=5"));
+        assert!(text.contains("replay_metadata=1 replay_network=2 replay_roster=3 replay_availability=4 replay_maintenance=5 replay_paced=2"));
         assert!(text.contains("replay_complete=6 replay_more=7 replay_limited=8 replay_deferred=9 control_history_limited=10"));
         let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(
@@ -2327,7 +2330,12 @@ mod tests {
         );
         assert!(saturated.contains(&extra));
         assert!(saturated.contains(&format!(" probe_account={} ", u64::MAX)));
-        assert_eq!(saturated.len(), quiet.len() + 1068 + extra.len());
+        let paced = format!(" replay_paced={n}");
+        assert!(saturated.contains(&paced));
+        assert_eq!(
+            saturated.len(),
+            quiet.len() + 1068 + extra.len() + paced.len()
+        );
         assert!(saturated.len() < 1536);
     }
 

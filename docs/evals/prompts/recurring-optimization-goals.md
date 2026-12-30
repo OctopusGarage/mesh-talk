@@ -200,6 +200,10 @@ For budgeted account fanout, compare the corresponding `account_`
 counters, `account_misses_after_ack` and `shared_recovery_probes` with
 page advancement, resets and office restarts. A shared observation can
 span two sampling windows. Do not assume that a miss identifies a retry.
+Use `relay-review.mjs client` to compare the `replay_roster` and
+`replay_maintenance` input counts with `replay_paced` where available.
+Report `replay_full`, `replay_quiet`, `replay_scoped` and `replay_retry`
+separately. Inputs may coalesce and one sweep can visit many groups.
 For budgeted cursor resets compare `budget_reset_plan`, `budget_reset_stale`,
 `budget_reset_shared` and `budget_reset_reopen` with the total. A nonzero
 `budget_cursor_refreshed` belongs to kept progress. Older builds omit these

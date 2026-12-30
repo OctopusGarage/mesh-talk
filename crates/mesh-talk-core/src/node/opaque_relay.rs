@@ -274,7 +274,7 @@ enum HistoryBatch {
 impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
     const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
-    const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+    pub(in crate::node) const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
     pub(in crate::node) fn background() -> Self {
         Self {

@@ -668,8 +668,11 @@ cover these two paths separately.
 Charge repeated background wakeups before expensive shared preparation
 when only a blocked destination could benefit. Preserve independent
 member routes, policy changes and uncertainty about the change history.
-Exercise the fixed deadline and a concurrent member change in
-`direct_control_routes_scope_persisted_proofs_and_endpoint_changes`.
+An empty replay can spend no credits. Also limit its preparation before
+the credit check, with no periodic wake when inputs settle. Exercise both
+available and exhausted credit, a fixed deadline and an independent member
+change in `office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
+and `direct_control_routes_scope_persisted_proofs_and_endpoint_changes`.
 
 Sharing a read must not join unrelated latency dependencies. The roster owner
 shares only peers and people; conditional group metadata runs outside session

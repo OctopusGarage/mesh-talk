@@ -641,19 +641,21 @@ impl PeerDirectory {
         // Keep a gap even if the same device changes back before observation.
         let previous = self.by_id(&announce.user_id);
         if browser
-            || announce.post_office
             || previous.is_some_and(|old| {
-                old.post_office || old.tcp_port == 0 || old.account_cert != announce.account_cert
+                old.post_office != announce.post_office
+                    || old.tcp_port == 0
+                    || old.account_cert != announce.account_cert
             })
+            || (announce.post_office && (previous.is_none() || accept_account_change))
         {
             self.invalidate_bindings();
         } else {
-            // Both device keys were pinned above. Only an ordinary refresh
-            // of an existing non-office presence with the same certificate
-            // can leave a live selection intact. New devices affect lookup.
-            let refresh = previous.is_some() && !accept_account_change;
+            // Both keys are pinned. Expose a known office refresh to the
+            // scheduler without relaxing its selection or completion checks.
+            let ordinary_refresh =
+                !announce.post_office && previous.is_some() && !accept_account_change;
             self.changes.record(&announce.public());
-            if !refresh {
+            if !ordinary_refresh {
                 self.selection_revision = self.changes.revision();
             }
         }

@@ -1703,6 +1703,7 @@
             "two_nodes_exchange_a_call_signal_and_bind_from_to_the_authenticated_peer",
             "periodic_private_probes_reuse_fresh_signed_discovery_but_network_change_forces_noise",
             "node::privacy_routes::tests::",
+            "office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes",
             "direct_control_routes_scope_persisted_proofs_and_endpoint_changes",
             "direct_control_routes_keep_metadata_independent_of_roster_cooldown",
             "identical_selected_proofs_reuse_verification_but_keep_linked_binding_checks",

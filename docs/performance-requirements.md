@@ -3913,9 +3913,20 @@ coalesced writes, identical observations and recovery after a gap.
 During a blocked control history window, eight new cached addresses for
 one office must require zero immediate group preparations and one full
 repair at the original release. A direct member change in between still
-selects its group. Retain one deadline and two revision numbers on the
-existing subscriber. Reuse its timer and clear the deadline on full
-invalidation, release or owner drop.
+selects its group. Retain one pending deadline and one eligibility time
+on the existing subscriber. Reuse its timer and clear pending work on
+full invalidation, release or owner drop.
+
+Exercise `office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
+with credits available. Start with an existing office. After the first
+prompt address change, eight more live address or signed port changes
+must trigger zero immediate full sweeps and a single follow-up at 30 s
+(within 1 ms of timer resolution). A member still selects its group.
+A second office or role change must bypass this delay. After settling,
+61 seconds without another input must produce no additional wake.
+Use the existing control roster map, at most 1,024 entries including
+offices. Keep only the account and online state for each office key.
+Do no extra database reads or startup scans.
 
 The control worker retains at most 32 additional group IDs (1 KiB of keys)
 while roster work is delayed. Merge them at the existing deadline and

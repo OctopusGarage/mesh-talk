@@ -228,6 +228,23 @@ browser or sibling dependency, account transition or bulk pruning requires
 shared repair even if the roster wakes first. Keep independent cursors for
 observers. No scheduling hint survives restart.
 
+A replay can prepare every group without consuming any history credits.
+For endpoint-only changes on established offices, admit the first eligible
+broad wake and coalesce further changes until the end of the 30-second
+history window. Reuse the existing deadline, preserving the later of
+the two initial constraints when history is also blocked. Later inputs
+cannot slide a pending deadline. An eligibility time alone never arms
+a timer. Full invalidation consumes the pending wake. Keep member changes
+and metadata independent.
+
+The control snapshot distinguishes office identity, account and online
+state from interchangeable endpoints. A signed refresh for a known office
+with both keys, role and certificate unchanged can use the same scheduling
+path as its cached IP. Its full and selection revisions still advance.
+New offices, recovered leases, changed accounts, role transitions and
+uncertain input histories bypass the endpoint cooldown. Admission and
+all existing history limits still apply.
+
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
 database commits supply no profile wake. A change only to the eligible relay

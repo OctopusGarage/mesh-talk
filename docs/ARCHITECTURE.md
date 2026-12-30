@@ -3255,7 +3255,12 @@ no IDs, timestamps of individual messages or payloads.
 Count started sweeps separately. `replay_scoped` selects changed groups,
 `replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
 after settling and `replay_full` covers startup and broad invalidations.
-Continuation pages do not start a sweep. `probe_replay` is the subset of
+Continuation pages do not start a sweep. The sparse `replay_paced`
+counts office-only changes deferred by the history limit or endpoint
+cooldown. A broader invalidation can consume the pending wake. The
+counter carries no routes or identities. Older builds omit it.
+
+`probe_replay` is the subset of
 `probe_publication` admitted for modern group control recovery.
 `probe_account` is the disjoint subset for account-task history publications,
 including journal recovery with a confirmation target. Both are already
