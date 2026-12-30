@@ -219,6 +219,7 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
     let message = "b".repeat(64);
 
     let custody = node.observe_channel_custody_revision().await.unwrap();
+    let publication = node.group_publication_revision().unwrap();
     let file_authority = node.group_file_authority_revision().unwrap();
     let meta = node
         .mark_account_message_seen_if(conversation.clone(), message.clone(), |commit| commit())
@@ -245,7 +246,9 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.group_file_authority_revision().unwrap(),
         file_authority
     );
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     node.documents_imported_domain(Some(AccountDocumentDomain::ReadReceipt));
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     assert_eq!(
         node.group_file_authority_revision().unwrap(),
         file_authority
@@ -271,9 +274,15 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.observe_channel_custody_revision().await.unwrap(),
         witnessed
     );
+    let changed_publication = node.group_publication_revision().unwrap();
+    assert_ne!(changed_publication, publication);
     let changed = node.group_file_authority_revision().unwrap();
     assert_ne!(changed, file_authority);
     node.documents_imported_domain(None);
+    assert_ne!(
+        node.group_publication_revision().unwrap(),
+        changed_publication
+    );
     assert_ne!(node.group_file_authority_revision().unwrap(), changed);
 }
 

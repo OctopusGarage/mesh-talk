@@ -24,6 +24,12 @@ pub(crate) struct IndexedRecallLog {
     source: PublishedHistorySource,
     revision: u64,
 }
+
+static RECALLED: crate::node::transcript_repository::EventMembership =
+    crate::node::transcript_repository::EventMembership::new(|slot| {
+        format!("EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?{slot})")
+    });
+
 impl IndexedRecallLog {
     pub(crate) fn from_profile(
         profile: Arc<ProfileStorage>,
@@ -231,37 +237,14 @@ impl IndexedRecallLog {
         conversation: ConversationId,
         id: EventId,
     ) -> Result<bool, LogError> {
-        self.source
-            .profile()
-            .database()
-            .read(|c| Self::contains_on(c, conversation, id))
-    }
-    fn contains_on(
-        c: &Connection,
-        conversation: ConversationId,
-        id: EventId,
-    ) -> Result<bool, LogError> {
-        Ok(c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?2)",
-        )?
-        .query_row(
-            rusqlite::params![conversation.as_bytes().as_slice(), id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+        RECALLED.contains(self.source.profile(), conversation, id)
     }
     pub(in crate::node) fn contains_page(
         &self,
         conversation: ConversationId,
         ids: &[EventId],
     ) -> Result<Vec<bool>, LogError> {
-        if ids.len() > crate::node::transcript_repository::MAX_PAGE_ROWS {
-            return Err(LogError::InvalidPageBudget);
-        }
-        self.source.profile().database().read(|c| {
-            ids.iter()
-                .map(|&id| Self::contains_on(c, conversation, id))
-                .collect()
-        })
+        RECALLED.contains_page(self.source.profile(), conversation, ids)
     }
     pub(crate) fn mark(
         &self,

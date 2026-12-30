@@ -675,8 +675,10 @@ invalidates live readers. Only changes lacking a signed publication can
 restart migration. A holder report cannot fill a missing historical scope.
 A holder report also leaves group membership, access publication and
 directory contents unchanged. Track their scheduling inputs separately
-from the live custody and display revisions. Unknown document changes
-still wake all affected owners.
+from the live custody and display revisions. A read receipt, draft or
+private note still notifies document sync and its interface readers.
+It leaves settled group access and directory publication alone. Unknown
+document changes still wake all affected owners.
 See [performance requirements](performance-requirements.md).
 
 ## Keep document locator batches private to account open
@@ -858,7 +860,10 @@ rows. Reopening the runtime reconstructs scratch if the database is faulted.
 
 An exact reuse result already verifies readiness, current authority and the
 source cut. Return that view directly from the session helper. Preserve the
-separate checks before export and after any wait. File availability reads
+separate checks before export and after any wait. On an exact history
+checkout, the upload check includes the participant and the captured
+logical order. Construct the local owner before that check.
+File availability reads
 one bounded window against outgoing membership and the captured cutoff.
 Keep the result local to the request. Validate retention in fixed pages
 inside the selection transaction. An exact upload lookup may combine the
@@ -1036,7 +1041,8 @@ turn. The published checkpoint and the retained event log remain authoritative.
 
 Use the existing paired source and destructive revisions. Read file headers,
 local suppression and recall marks once per owner for the selected result
-page. Preserve each event position even when its header is missing.
+page. Batch the indexed mark predicates into one statement per owner.
+Preserve each event position even when its header is missing.
 The caller still compares inputs across materialization and verifies the
 published head. See [performance requirements](performance-requirements.md).
 

@@ -1427,6 +1427,26 @@ mod tests {
             before,
             "an unchanged routine local turn must select before reading document blobs"
         );
+
+        use crate::node::account_documents::AccountDocumentDomain;
+        let mut state = turn.state;
+        let repair = state.publication_repair_at;
+        for domain in [
+            AccountDocumentDomain::ReadReceipt,
+            AccountDocumentDomain::Draft,
+            AccountDocumentDomain::PrivateNote,
+        ] {
+            source.documents_changed_domain(Some(domain));
+            let turn = state.run(source.clone(), 0, false);
+            assert_eq!(
+                source.account_documents.lock().unwrap().body_read_count(),
+                before,
+                "{domain:?} reopened settled group documents"
+            );
+            assert!(!turn.more_inventory);
+            state = turn.state;
+            assert_eq!(state.publication_repair_at, repair);
+        }
     }
 
     #[tokio::test]

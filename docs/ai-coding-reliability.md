@@ -4457,6 +4457,8 @@ owned failure deadlines remain necessary; a failed pass is not completion.
 The [local publication regressions](../crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs)
 count actual body reads and cover profile/proof/control changes, in-flight
 invalidation, failed writes and timer-driven recovery without periodic peer polls.
+Also send unrelated document changes through the same notification owner.
+Verify both observer delivery and quiet publication with an unmoved repair deadline.
 Comparing unchanged publication after loading its encrypted old payload is still
 repeated work. Delivery retries must evaluate the durable reference and current
 retry deadlines before hydrating the event body. The real direct-custody
@@ -4476,6 +4478,9 @@ count actual EventRepository body fetches/decodes for real committed Text and Fi
 results as well as document reads and signatures; a Rename-only fixture or a
 document-store counter cannot detect repeated event preparation. They also cover
 changed inputs, File retirement, expiry, repair and replacement.
+A single connection guard can still execute one statement per key. Count
+executions on the cached statement across full and padded pages, as in
+`event_mark_pages_rebind_keys_and_recheck_each_owner`.
 Measure connection entries separately from body reads. For a bounded
 metadata page, vary each key independently and check missing positions
 so a batched lookup cannot transfer another row's suppression decision.

@@ -236,6 +236,77 @@ impl TranscriptRepository {
     }
 }
 
+const MEMBERSHIP_WIDTHS: usize = MAX_PAGE_ROWS.next_power_of_two().ilog2() as usize + 1;
+
+/// Keep each owner's indexed predicate, but execute the page as one SELECT.
+/// The conversation is parameter 1. Each result column has its own event key.
+pub(in crate::node) struct EventMembership {
+    predicate: fn(usize) -> String,
+    statements: [std::sync::OnceLock<String>; MEMBERSHIP_WIDTHS],
+}
+
+impl EventMembership {
+    pub(in crate::node) const fn new(predicate: fn(usize) -> String) -> Self {
+        Self {
+            predicate,
+            statements: [const { std::sync::OnceLock::new() }; MEMBERSHIP_WIDTHS],
+        }
+    }
+
+    fn sql(&self, count: usize) -> &str {
+        let width = count.next_power_of_two();
+        self.statements[width.ilog2() as usize].get_or_init(|| {
+            let columns = (2..width + 2).map(self.predicate).collect::<Vec<_>>();
+            format!("SELECT {}", columns.join(","))
+        })
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn contains(
+        &self,
+        profile: &ProfileStorage,
+        conversation: ConversationId,
+        id: EventId,
+    ) -> Result<bool, LogError> {
+        profile.database().read(|c| {
+            Ok(c.prepare_cached(self.sql(1))?.query_row(
+                params![conversation.as_bytes().as_slice(), id.as_bytes().as_slice()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn contains_page(
+        &self,
+        profile: &ProfileStorage,
+        conversation: ConversationId,
+        ids: &[EventId],
+    ) -> Result<Vec<bool>, LogError> {
+        if ids.len() > MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        profile.database().read(|c| {
+            let mut statement = c.prepare_cached(self.sql(ids.len()))?;
+            // Rebind every slot, including padding left by a wider request.
+            let keys = std::iter::once(Some(conversation.as_bytes().as_slice()))
+                .chain(ids.iter().map(|id| Some(id.as_bytes().as_slice())))
+                .chain(std::iter::repeat_n(
+                    None,
+                    ids.len().next_power_of_two() - ids.len(),
+                ));
+            Ok(
+                statement.query_row(rusqlite::params_from_iter(keys), |row| {
+                    (0..ids.len()).map(|i| row.get(i)).collect()
+                })?,
+            )
+        })
+    }
+}
+
 // One plan per power-of-two batch width, bounded by the 128-key page.
 // Only SQL text is shared. Each execution still observes current profile rows.
 pub(super) fn history_lookup_sql(count: usize) -> &'static str {

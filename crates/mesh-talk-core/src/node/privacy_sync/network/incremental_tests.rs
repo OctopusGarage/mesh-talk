@@ -1534,7 +1534,15 @@ async fn ready_history_upload_owner_retirement_reuses_exact_principal_selection(
         Some(captured),
         "fresh adapter must observe the exact same full-principal source"
     );
+    use crate::storage::database::observations::READ_GUARDS;
+    let checks = VIEW_CHECKS.get();
+    let reads = READ_GUARDS.get();
     let upload = store.open_history_upload(&conversation).unwrap();
+    assert_eq!(
+        (VIEW_CHECKS.get() - checks, READ_GUARDS.get() - reads),
+        (1, 6),
+        "validate the retained participant and logical order together after checkout"
+    );
     let prepared_rows = prepare_upload(&store, &upload);
     assert_eq!(collect_ids(&store, &upload), expected);
     let written = database

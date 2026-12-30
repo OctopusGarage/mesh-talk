@@ -616,7 +616,18 @@ impl Node {
         // group membership, the directory we publish or its access controls.
         // Keep unknown changes broad, including when repairing damaged storage.
         let holder_report = domain == Some(AccountDocumentDomain::ChannelCustody);
-        if !holder_report {
+        // These private edits still notify account sync and UI readers.
+        // Neither the group directory nor its access records use them.
+        if !holder_report
+            && !matches!(
+                domain,
+                Some(
+                    AccountDocumentDomain::ReadReceipt
+                        | AccountDocumentDomain::Draft
+                        | AccountDocumentDomain::PrivateNote
+                )
+            )
+        {
             self.group_publication_document_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
         }

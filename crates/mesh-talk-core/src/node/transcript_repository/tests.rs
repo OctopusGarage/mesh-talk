@@ -1728,3 +1728,89 @@ fn ever_history_metadata_survives_clear_for_sent_received_and_files() {
             .contains(&conv(1))
     );
 }
+
+#[test]
+fn event_mark_pages_rebind_keys_and_recheck_each_owner() {
+    use crate::node::{account_suppression::IndexedAccountSuppression, recall::IndexedRecallLog};
+    use rusqlite::StatementStatus::Run;
+
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut deleted = IndexedAccountSuppression::from_profile(
+        owner.clone(),
+        &dir.path().join("account-suppression.log"),
+        "pw",
+    )
+    .unwrap();
+    let mut recalled =
+        IndexedRecallLog::from_profile(owner.clone(), &dir.path().join("recalls.log"), "pw")
+            .unwrap();
+    let a = EventId::new([4; 32]);
+    let b = EventId::new([5; 32]);
+    let host = conv(1);
+    let keys = [a, b, a, b];
+    let site = || {
+        crate::storage::work_summary::LAST_SITE
+            .take()
+            .unwrap()
+            .file()
+    };
+    assert!(deleted.contains_page(host, &[]).unwrap().is_empty());
+    assert!(matches!(
+        recalled.contains_page(host, &[b; MAX_PAGE_ROWS + 1]),
+        Err(LogError::InvalidPageBudget)
+    ));
+    deleted.suppress(host, a).unwrap();
+    recalled.record(host, b, 1).unwrap();
+    assert_eq!(
+        deleted.contains_page(host, &keys).unwrap(),
+        [true, false, true, false]
+    );
+    assert!(site().ends_with("account_suppression.rs"));
+    assert_eq!(
+        recalled.contains_page(host, &keys).unwrap(),
+        [false, true, false, true]
+    );
+    assert!(site().replace('\\', "/").ends_with("recall/indexed.rs"));
+    assert_eq!(
+        deleted.contains_page(conv(2), &keys[..3]).unwrap(),
+        [false; 3]
+    );
+    assert_eq!(
+        recalled.contains_page(host, &[b, b, a]).unwrap(),
+        [true, true, false]
+    );
+    // Three and four keys must use the same statement exactly once per page.
+    owner
+        .database()
+        .read(|c| {
+            for (table, key) in [("transcript_suppression", "id"), ("recall_marks", "target")] {
+                let columns = (2..=5)
+                    .map(|slot| {
+                        format!(
+                            "EXISTS(SELECT 1 FROM {table} WHERE conversation=?1 AND {key}=?{slot})"
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let statement = c.prepare_cached(&format!("SELECT {}", columns.join(",")))?;
+                assert_eq!(statement.get_status(Run), 2);
+            }
+            Ok(())
+        })
+        .unwrap();
+    recalled.record(host, a, 2).unwrap();
+    assert_eq!(recalled.contains_page(host, &keys).unwrap(), [true; 4]);
+    assert_eq!(
+        deleted.contains_page(host, &[b; MAX_PAGE_ROWS]).unwrap(),
+        vec![false; MAX_PAGE_ROWS]
+    );
+    deleted.suppress(host, b).unwrap();
+    assert_eq!(
+        deleted.contains_page(host, &[b; MAX_PAGE_ROWS]).unwrap(),
+        vec![true; MAX_PAGE_ROWS]
+    );
+}

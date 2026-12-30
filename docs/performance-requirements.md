@@ -124,6 +124,12 @@ the input. This adds no startup scan or idle schedule. Exercise
 `settled_publication_batches_file_inputs_and_rechecks_each_key` with
 four committed files and independent suppression changes. The guard
 budget drops from 14 to four while each file still gets three point checks.
+Count SQL executions separately. Each mark owner runs one indexed SELECT
+per nonempty page, with one EXISTS column per slot. At 16 files the two
+owners issue two statements instead of 32. Cache only SQL text for the
+eight power-of-two widths through 128 keys, rebind every slot and discard
+answers after use. Verify padding, duplicates, scope and live changes in
+`event_mark_pages_rebind_keys_and_recheck_each_owner`.
 
 For each legacy group departure projection, visit the existing child links
 once and look up only entries whose parent names that group. No links means
@@ -210,6 +216,11 @@ An unchanged observation must neither copy nor sort the roster again.
 Exercise `established_digest_tracks_full_keys_and_genesis_across_projection_changes`.
 Always observe current storage, policy and proof owners independently.
 
+When checking out an exact ready history upload, keep both source stamps
+and activation. Validate the participant and captured order together once
+after checkout. The settled fixture uses six connection reads, including
+both pairs of stamp observations. Exercise
+`ready_history_upload_owner_retirement_reuses_exact_principal_selection`.
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
 and compare policy and source observations across the work. Each validation
@@ -2680,6 +2691,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Exercise the actual turn in
    `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Display reads and subsequent repair pages check the stored bytes again.
+   After settling, read receipts, drafts and private notes alone must cause
+   zero additional group publication body reads and leave the repair deadline
+   unchanged. Exercise `unchanged_local_publication_reads_no_document_bodies_after_settle`
+   and `read_receipt_publication_only_invalidates_receipt_observers`.
    An identical local publication still checks its durable bytes
    and repairs a missing or unreadable payload. A group access publication
    reads its unchanged local control document once per turn. Keep the signed

@@ -1233,7 +1233,8 @@ impl GuardedSyncStore<'_> {
                 && pull_only == self.pull_only
                 && self.history_sync_stamp(conversation)?.as_ref() == view.metadata_stamp.as_ref()
             {
-                self.validate_view(&view)?;
+                // The upload check below validates this view and its logical
+                // order together. Constructing the local owner needs no read.
                 let upload = HistoryUpload {
                     binding: view.repository.history_binding.clone(),
                     view,

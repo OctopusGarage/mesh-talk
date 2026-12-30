@@ -863,6 +863,7 @@
             "node::account_documents::group_operations::",
             "node::account_documents::public_profile::tests::",
             "node::account_sync::local_maintenance::",
+            "read_receipt_publication_only_invalidates_receipt_observers",
             "node::runtime_work::",
             "control_task_lifetime_scope_restores_outer_witness_after_panic",
             "local_cancel_ack_during_remote_commit_rolls_forward_without_action_required",
@@ -1027,7 +1028,7 @@
         "guide": "docs/architecture/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
-            "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
+            "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Each deletion and recall page uses one statement with independent indexed predicates. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
           },
           {
@@ -1273,7 +1274,7 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Routine local access and inventory publication compares complete pre-work input revisions before body reads, retains bounded page progress and newer dirty work, and owns failed retry and sparse integrity-repair deadlines independently of peer polling. Direct document integrity checks remain authoritative.",
+            "name": "Routine local access and inventory publication excludes read receipts, drafts and private notes from its scheduling inputs, compares complete pre-work input revisions before body reads, retains bounded page progress and newer dirty work, and owns failed retry and sparse integrity-repair deadlines independently of peer polling. Direct document integrity checks remain authoritative.",
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {
@@ -5181,7 +5182,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Ready evicted history selections reuse the existing shared prepared-view cache only under exact full recipient, source, authority, mode and distinct protocol purpose; reducers are released, incomplete or failed plans do not qualify, and runtime closure fences checkout and publication. Mailbox progress and custody evidence remain independent, while parked and active selections retain their existing shared limits. Retained hints are flushed per bounded outgoing page, and published order pointers and jobs are read together while retaining the current generation fence. Read wrapper hints only for the current outgoing event so interrupted pages do not prefetch unused hints. Superseded fingerprint revisions replace their exact scope rather than evicting unrelated scopes. Empty selection cleanup stays read-only.",
+            "name": "Ready evicted history selections validate participant and logical order once together after checkout and reuse the existing shared prepared-view cache only under exact full recipient, source, authority, mode and distinct protocol purpose; reducers are released, incomplete or failed plans do not qualify, and runtime closure fences checkout and publication. Mailbox progress and custody evidence remain independent, while parked and active selections retain their existing shared limits. Retained hints are flushed per bounded outgoing page, and published order pointers and jobs are read together while retaining the current generation fence. Read wrapper hints only for the current outgoing event so interrupted pages do not prefetch unused hints. Superseded fingerprint revisions replace their exact scope rather than evicting unrelated scopes. Empty selection cleanup stays read-only.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
