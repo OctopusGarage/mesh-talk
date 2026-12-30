@@ -1920,11 +1920,20 @@ periodic discovery work. Share 64 pending or active hints across two
 outbound slots for both directions. Keep at most 256 recent participant
 locators for two minutes. Each of the 64 existing watch sessions can
 replace at most 64 volatile locators. Retire them with the connection.
-No idle scan, extra task, durable route write or timer is needed. Exercise
+Retire an unsent hint after 120 seconds. At capacity, fresh work can
+replace the oldest hint waiting for a route. Fold the first route retry
+or expiry into the federation loop's existing deadline. Never wake solely
+for a busy slot. Rank at most two free candidates per direction in a
+single pass over the edges per direction and dispatch decision. No idle
+scan, extra task or durable route write is needed. Run the long
+`live_mail_reconnects_after_authenticated_transport_loss` case explicitly
+with `--ignored` to exercise the real 30-second cooldown. Exercise
 `upstream_return_reaches_participant_during_frozen_inventory`,
 `watch_scopes_retire_on_replacement_and_disconnect` and
-`recent_participant_hints_are_bounded_and_expire_even_when_idle`. Limit each mailbox and neighbour to one slot.
-Try at most two neighbours sequentially for 1.2 seconds each. Keep two
+`recent_participant_hints_are_bounded_and_expire_even_when_idle` and
+`route_backoff_delays_but_does_not_discard_committed_mail`. Limit each
+mailbox and neighbour to one slot. Allow at most two sequential attempts
+of 1.2 seconds each, including retries after transport failure. Keep two
 inbound handlers with a three-second handshake budget. Each inbound path probe considers at most
 two of 256 authenticated neighbours seen within 120 seconds. Cap a path
 at six offices and delegate at most seven further attempts per initial

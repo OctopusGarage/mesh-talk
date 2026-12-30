@@ -5,15 +5,39 @@ use mesh_talk_core::{
     eventlog::ConversationId,
     postoffice::live::{Arrival, ArrivalSource},
 };
-use std::collections::VecDeque;
+use std::{cmp::Reverse, collections::VecDeque};
 
 const FRESH: Duration = Duration::from_secs(120);
 const CAPACITY: usize = 64;
 const SLOTS: usize = 2;
 
+#[derive(Clone, Copy)]
+enum Turn {
+    First,
+    // A miss is authoritative for this offer. A failed connection isn't.
+    Alternate(EdgeKey),
+    AfterTransport,
+}
+
+struct Queued {
+    arrival: Arrival,
+    turn: Turn,
+    expires: Instant,
+    // An earlier discovery or a healthy alternate can wake this before the deadline.
+    wake: Option<Instant>,
+}
+
+// Apart from a learned hop, every offer of a given direction has the
+// same ranking and excludes at most one neighbour. Compute the best two
+// once per direction per dispatch turn, even with 64 parked offers.
+struct Candidates {
+    ready: [Option<EdgeKey>; 2],
+    next: Option<Instant>,
+}
+
 #[derive(Default)]
 pub(super) struct Dispatch {
-    pending: VecDeque<(Arrival, Option<EdgeKey>)>,
+    pending: VecDeque<Queued>,
     active: HashMap<ConversationId, EdgeKey>,
     learned: HashMap<(ConversationId, ArrivalSource), (EdgeKey, Instant)>,
     unavailable: HashMap<(EdgeKey, ArrivalSource), Instant>,
@@ -24,16 +48,99 @@ pub(super) struct Attempt {
     pub peer: PublicIdentity,
     pub addr: SocketAddr,
     first: bool,
+    expires: Instant,
 }
 
 impl Dispatch {
     pub fn has_room(&self) -> bool {
         self.pending.len() + self.active.len() < CAPACITY
+            || self.pending.iter().any(|job| job.wake.is_some())
     }
 
     pub fn enqueue(&mut self, arrival: Arrival) {
-        if arrival.source != ArrivalSource::Federation && self.has_room() {
-            self.pending.push_back((arrival, None));
+        if arrival.source == ArrivalSource::Federation {
+            return;
+        }
+        if self.pending.len() + self.active.len() == CAPACITY {
+            // A disconnected route must not starve fresh mail for a healthy one.
+            let Some((oldest, _)) = self
+                .pending
+                .iter()
+                .enumerate()
+                .filter(|(_, job)| job.wake.is_some())
+                .min_by_key(|(_, job)| job.expires)
+            else {
+                return;
+            };
+            self.pending.remove(oldest);
+        }
+        self.pending.push_back(Queued {
+            arrival,
+            turn: Turn::First,
+            expires: Instant::now() + FRESH,
+            wake: None,
+        });
+    }
+
+    // Called after next() drains immediately eligible work. Busy slots wake
+    // on completion, so an earlier due time cannot spin the federation loop.
+    pub fn deadline(&self) -> Option<Instant> {
+        if self.active.len() == SLOTS {
+            return None;
+        }
+        self.pending.iter().filter_map(|job| job.wake).min()
+    }
+
+    fn available_at(
+        &self,
+        key: EdgeKey,
+        edge: &Edge,
+        source: ArrivalSource,
+        now: Instant,
+    ) -> Option<Instant> {
+        if self.active.values().any(|busy| *busy == key)
+            || (now.saturating_duration_since(edge.observed) >= FRESH
+                && edge
+                    .last_success
+                    .is_none_or(|last| now.saturating_duration_since(last) >= FRESH))
+        {
+            return None;
+        }
+        let route = edge.route_ready_at();
+        Some(
+            self.unavailable
+                .get(&(key, source))
+                .map_or(route, |until| route.max(*until)),
+        )
+    }
+
+    fn candidates(
+        &self,
+        edges: &HashMap<EdgeKey, Edge>,
+        source: ArrivalSource,
+        now: Instant,
+    ) -> Candidates {
+        let mut next = None;
+        let mut best = [None, None];
+        for (&key, edge) in edges {
+            let Some(due) = self.available_at(key, edge, source, now) else {
+                continue;
+            };
+            if due > now {
+                next = Some(next.unwrap_or(due).min(due));
+                continue;
+            }
+            let rank = (Reverse(edge.last_success), Reverse(edge.observed), key);
+            if best[0].is_none_or(|old| rank < old) {
+                best[1] = best[0];
+                best[0] = Some(rank);
+            } else if best[1].is_none_or(|old| rank < old) {
+                best[1] = Some(rank);
+            }
+        }
+        Candidates {
+            ready: best.map(|entry| entry.map(|(_, _, key)| key)),
+            next,
         }
     }
 
@@ -49,53 +156,63 @@ impl Dispatch {
         self.learned.retain(|_, (_, until)| *until > now);
         self.unavailable
             .retain(|(k, _), until| *until > now && edges.contains_key(k));
+        let (mut outbound, mut inbound) = (None, None);
         for _ in 0..self.pending.len() {
-            let (arrival, tried) = self.pending.pop_front()?;
+            let mut job = self.pending.pop_front()?;
+            if now >= job.expires {
+                continue;
+            }
+            job.wake = None;
+            let arrival = job.arrival;
             let scope = arrival.mailbox;
             if self.active.contains_key(&scope) {
-                self.pending.push_back((arrival, tried));
+                self.pending.push_back(job);
                 continue;
             }
             if arrival.source == ArrivalSource::Participant && local(&scope) {
                 continue;
             }
-            let previous = self
+            // Discovery allows a handshake even when the first history
+            // exchange is stuck. No locator is sent before mutual authentication.
+            let cache = match arrival.source {
+                ArrivalSource::Participant => &mut outbound,
+                ArrivalSource::Upstream => &mut inbound,
+                ArrivalSource::Federation => continue,
+            };
+            let allowed =
+                |key: &EdgeKey| !matches!(job.turn, Turn::Alternate(previous) if previous == *key);
+            let learned = self
                 .learned
                 .get(&(scope, arrival.source))
-                .map(|(key, _)| key);
-            // Recent discovery allows a handshake even when the first history
-            // exchange is stuck. No locator is sent before mutual authentication.
-            let best = edges
-                .iter()
-                .filter(|(key, edge)| {
-                    Some(**key) != tried
-                        && !self.unavailable.contains_key(&(**key, arrival.source))
-                        && (now.saturating_duration_since(edge.observed) < FRESH
-                            || edge
-                                .last_success
-                                .is_some_and(|t| now.saturating_duration_since(t) < FRESH))
-                        && edge.routes.values().any(|route| route.retry_at <= now)
-                })
-                .min_by_key(|(key, edge)| {
-                    (
-                        self.active.values().any(|busy| busy == *key),
-                        Some(*key) != previous,
-                        std::cmp::Reverse(edge.last_success),
-                        std::cmp::Reverse(edge.observed),
-                        **key,
-                    )
+                .map(|(key, _)| *key)
+                .filter(allowed)
+                .filter(|key| {
+                    edges
+                        .get(key)
+                        .and_then(|edge| self.available_at(*key, edge, arrival.source, now))
+                        .is_some_and(|due| due <= now)
                 });
-            let Some((key, edge)) = best else { continue };
-            if self.active.values().any(|busy| busy == key) {
-                self.pending.push_back((arrival, tried));
+            let choice = learned.or_else(|| {
+                let routes =
+                    cache.get_or_insert_with(|| self.candidates(edges, arrival.source, now));
+                routes.ready.into_iter().flatten().find(allowed)
+            });
+            let Some(key) = choice else {
+                // Waiting spends no attempt and owns no connection. A busy
+                // neighbour wakes on completion, never on a short poll.
+                let retry = cache.as_ref().and_then(|routes| routes.next);
+                job.wake = Some(retry.unwrap_or(job.expires).min(job.expires));
+                self.pending.push_back(job);
                 continue;
-            }
-            self.active.insert(scope, *key);
+            };
+            let edge = &edges[&key];
+            self.active.insert(scope, key);
             return Some(Attempt {
                 arrival,
                 addr: edge.next_route(now),
                 peer: edge.peer.clone(),
-                first: tried.is_none(),
+                first: matches!(job.turn, Turn::First),
+                expires: job.expires,
             });
         }
         None
@@ -115,8 +232,17 @@ impl Dispatch {
                 self.unavailable
                     .insert((key, attempt.arrival.source), now + Duration::from_secs(30));
             }
-            if attempt.first {
-                self.pending.push_front((attempt.arrival, Some(key)));
+            if attempt.first && now < attempt.expires {
+                self.pending.push_front(Queued {
+                    arrival: attempt.arrival,
+                    turn: if failed {
+                        Turn::AfterTransport
+                    } else {
+                        Turn::Alternate(key)
+                    },
+                    expires: attempt.expires,
+                    wake: None,
+                });
             }
         }
     }
@@ -144,6 +270,171 @@ mod tests {
                 x25519_pub: [n; 32],
             },
         );
+    }
+
+    #[test]
+    fn route_backoff_delays_but_does_not_discard_committed_mail() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        let e = edges.values_mut().next().unwrap();
+        let mut queue = Dispatch::default();
+        queue.enqueue(hint(7));
+        let now = Instant::now();
+        e.route_failed(e.preferred_addr, now);
+        let due = e.ready_at();
+        assert!(queue.next(&edges, |_| false, now).is_none());
+        assert_eq!(queue.deadline(), Some(due));
+        assert!(
+            queue
+                .next(&edges, |_| false, due - Duration::from_millis(1))
+                .is_none()
+        );
+        let offer = queue
+            .next(&edges, |_| false, due)
+            .expect("original hint at route recovery");
+        assert_eq!(offer.arrival.id, hint(7).id);
+        assert_eq!(queue.deadline(), None);
+        queue.finish(offer, true, false, due);
+        assert!(queue.next(&edges, |_| false, due).is_none());
+        assert!(queue.pending.is_empty());
+    }
+
+    #[test]
+    fn discovery_can_wake_a_cold_offer_and_transport_keeps_its_retry_budget() {
+        let mut queue = Dispatch::default();
+        queue.enqueue(hint(8));
+        let mut edges = HashMap::new();
+        assert!(queue.next(&edges, |_| false, Instant::now()).is_none());
+        edge(&mut edges, 1);
+        let now = Instant::now();
+        let first = queue.next(&edges, |_| false, now).expect("cold discovery");
+        queue.finish(first, false, true, now);
+        assert!(
+            queue
+                .next(&edges, |_| false, now + Duration::from_secs(29))
+                .is_none()
+        );
+        let due = now + Duration::from_secs(30);
+        assert_eq!(queue.deadline(), Some(due));
+        let last = queue
+            .next(&edges, |_| false, due)
+            .expect("second attempt on the only route");
+        assert_eq!(last.arrival.id, hint(8).id);
+        queue.finish(last, false, true, due);
+        assert!(
+            queue
+                .next(&edges, |_| false, due + Duration::from_secs(30))
+                .is_none()
+        );
+        assert!(queue.pending.is_empty());
+    }
+
+    #[test]
+    fn parked_hint_wakes_on_an_alternate_and_rechecks_the_local_exporter() {
+        let mut queue = Dispatch::default();
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        let e = edges.values_mut().next().unwrap();
+        e.route_failed(e.preferred_addr, Instant::now());
+        queue.enqueue(hint(1));
+        queue.enqueue(hint(2));
+        assert!(queue.next(&edges, |_| false, Instant::now()).is_none());
+        let due = queue.deadline().unwrap();
+        edge(&mut edges, 2);
+        let now = Instant::now();
+        assert!(now < due);
+        let offer = queue.next(&edges, |s| *s == hint(1).mailbox, now).unwrap();
+        assert_eq!(offer.arrival.id, hint(2).id);
+        assert_eq!(offer.addr.port(), 8002);
+        queue.finish(offer, true, false, now);
+        assert!(queue.next(&edges, |_| false, due).is_none());
+        assert!(queue.deadline().is_none());
+    }
+
+    #[test]
+    fn offline_hints_have_a_hard_bound_and_retire_without_extending_the_deadline() {
+        let mut queue = Dispatch::default();
+        let edges = HashMap::new();
+        for i in 0..CAPACITY {
+            queue.enqueue(hint(i as u8));
+        }
+        let now = Instant::now();
+        assert!(!queue.has_room());
+        assert!(queue.next(&edges, |_| false, now).is_none());
+        assert!(queue.has_room());
+        let until = queue.deadline().unwrap();
+        assert!(
+            queue
+                .next(&edges, |_| false, now + Duration::from_secs(10))
+                .is_none()
+        );
+        assert_eq!(queue.deadline(), Some(until));
+        queue.enqueue(hint(99));
+        assert_eq!(queue.pending.len(), CAPACITY);
+        assert!(queue.pending.iter().any(|p| p.arrival.id == hint(99).id));
+        assert!(!queue.pending.iter().any(|p| p.arrival.id == hint(0).id));
+        assert!(
+            queue
+                .next(&edges, |_| false, Instant::now() + FRESH)
+                .is_none()
+        );
+        assert!(queue.pending.is_empty());
+        assert!(queue.deadline().is_none());
+    }
+
+    #[test]
+    fn occupied_slots_wait_for_completion_even_when_a_route_becomes_due() {
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        edge(&mut edges, 2);
+        let now = Instant::now();
+        let due = now + Duration::from_secs(1);
+        let mut queue = Dispatch::default();
+        for key in edges.keys() {
+            queue
+                .unavailable
+                .insert((*key, ArrivalSource::Upstream), due);
+        }
+        queue.enqueue(Arrival {
+            source: ArrivalSource::Upstream,
+            ..hint(7)
+        });
+        queue.enqueue(hint(8));
+        queue.enqueue(hint(9));
+        let a = queue.next(&edges, |_| false, now).unwrap();
+        assert_eq!(queue.deadline(), Some(due));
+        let b = queue.next(&edges, |_| false, now).unwrap();
+        assert!(queue.deadline().is_none());
+        assert!(queue.next(&edges, |_| false, due).is_none());
+        assert!(queue.deadline().is_none());
+        queue.finish(a, true, false, due);
+        let c = queue.next(&edges, |_| false, due).unwrap();
+        assert_eq!(c.arrival.id, hint(7).id);
+        queue.finish(b, true, false, due);
+        queue.finish(c, true, false, due);
+        assert!(queue.deadline().is_none());
+    }
+
+    #[test]
+    fn a_negative_reply_never_retries_the_same_neighbour() {
+        let mut queue = Dispatch::default();
+        let mut edges = HashMap::new();
+        edge(&mut edges, 1);
+        queue.enqueue(hint(7));
+        let now = Instant::now();
+        let offer = queue.next(&edges, |_| false, now).unwrap();
+        queue.finish(offer, false, false, now);
+        assert!(
+            queue
+                .next(&edges, |_| false, now + Duration::from_secs(31))
+                .is_none()
+        );
+        edge(&mut edges, 2);
+        let later = now + Duration::from_secs(32);
+        let second = queue.next(&edges, |_| false, later).unwrap();
+        assert_eq!(second.addr.port(), 8002);
+        queue.finish(second, false, false, later);
+        assert!(queue.pending.is_empty());
     }
 
     #[test]

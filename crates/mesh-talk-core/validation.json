@@ -4819,7 +4819,7 @@
         "guide": "docs/network/post-office-federation.md",
         "invariants": [
           {
-            "name": "Live dispatch authenticates each link before disclosure and requires the exact downstream acceptance. Run the federation_runtime:: binary tests for cold discovery, occupied neighbours and both directions across a stalled inventory. An upstream import must reach a participant even with an active local exporter. A missed hint must preserve the repair cursor.",
+            "name": "Live dispatch authenticates each link before disclosure and requires the exact downstream acceptance. Run the federation_runtime:: binary tests for cold discovery, unavailable routes, bounded expiry, alternate paths, occupied neighbours and both directions across a stalled inventory. Require progress on the original ID after transport backoff without a second arrival. Run cargo test -p mesh-talk-core --bin mesh-talk-node live_mail_reconnects_after_authenticated_transport_loss -- --ignored for a real cooldown and exact live acceptance on loopback. An upstream import must reach a participant even with an active local exporter. A missed hint must preserve the repair cursor.",
             "reference": "docs/network/post-office-federation.md#directed-live-handoff"
           },
           {

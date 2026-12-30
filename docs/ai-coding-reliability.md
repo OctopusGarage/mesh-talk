@@ -2558,6 +2558,15 @@ acceptance at each hop before returning success. Exercise
 `live_handoff_requires_current_outlet_and_preserves_history_and_origin`
 and the [handoff contract](network/post-office-federation.md#directed-live-handoff).
 
+If a committed arrival is the only wake, an empty set of usable routes
+must not consume that wake during temporary backoff. Keep the work under
+the existing owner with a fixed lifetime, bounded capacity and an explicit
+next wake. Distinguish a negative reply from failure to contact a peer.
+Verify the original ID progresses after backoff without a second arrival
+and that full slots cannot schedule a busy loop. Exercise
+`route_backoff_delays_but_does_not_discard_committed_mail` and
+`offline_hints_have_a_hard_bound_and_retire_without_extending_the_deadline`.
+
 ## R06: Exact authority and stale completions
 
 When an indexed fallback validates the source on its own connection, avoid a

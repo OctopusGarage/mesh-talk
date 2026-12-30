@@ -150,6 +150,9 @@ committed local, live and reconciled arrivals for their own activated
 scopes. Imports carry durable echo exclusions and skip urgent export.
 An inbound probe may continue along a bounded authenticated path within
 its handler. A federation replica never starts another search.
+The federation loop includes waiting offers in its existing earliest
+deadline. Reconsider them on route changes even before that deadline.
+A busy slot wakes on completion. No timer runs for an empty queue.
 Dropping the owner retires hints and outlet registrations. Lag falls
 back to the existing change watch and inventory repair.
 

@@ -126,13 +126,16 @@ impl Edge {
         );
     }
 
-    fn ready_at(&self) -> Instant {
+    fn route_ready_at(&self) -> Instant {
         self.routes
             .values()
             .map(|route| route.retry_at)
             .min()
             .unwrap()
-            .max(self.retry_at)
+    }
+
+    fn ready_at(&self) -> Instant {
+        self.route_ready_at().max(self.retry_at)
     }
 
     fn next_route(&self, now: Instant) -> SocketAddr {
@@ -363,6 +366,7 @@ pub(super) async fn run_federation_loop(
 #[derive(Clone, Default)]
 struct LoopObservations {
     successful_rounds: Vec<usize>,
+    accepted_live: Option<mesh_talk_core::eventlog::EventId>,
     dirty_turns: usize,
     fallback_turns: usize,
     quiescent_dirty_baseline: Option<usize>,
@@ -565,6 +569,7 @@ async fn run_federation_loop_inner(
                     .map(|probe| probe.retry_at),
             )
             .chain(idle_connections.values().map(|(deadline, _)| *deadline))
+            .chain(dispatch.deadline())
             .min();
         let retry_at = next_retry.map(|next| {
             tokio::time::Instant::now() + next.saturating_duration_since(Instant::now())
@@ -576,6 +581,10 @@ async fn run_federation_loop_inner(
                 }
             }
             Some((job, accepted, failed)) = live.next(), if !live.is_empty() => {
+                #[cfg(test)]
+                if accepted && let Some(control) = &control {
+                    control.observations.send_modify(|o| o.accepted_live = Some(job.arrival.id));
+                }
                 dispatch.finish(job, accepted, failed, Instant::now());
             }
             result = exchanges.next(), if !exchanges.is_empty() => {
@@ -1307,18 +1316,32 @@ mod tests {
 
     #[tokio::test]
     async fn live_mail_overtakes_a_frozen_inventory_on_the_same_peer() {
-        check_live_mail_during_frozen_inventory(false).await;
+        check_live_mail_during_frozen_inventory(LiveCase::Outbound).await;
     }
 
     #[tokio::test]
     async fn upstream_return_reaches_participant_during_frozen_inventory() {
-        check_live_mail_during_frozen_inventory(true).await;
+        check_live_mail_during_frozen_inventory(LiveCase::Return).await;
     }
 
-    async fn check_live_mail_during_frozen_inventory(imported: bool) {
+    #[tokio::test]
+    #[ignore = "exercises the full 30-second live transport cooldown on loopback"]
+    async fn live_mail_reconnects_after_authenticated_transport_loss() {
+        check_live_mail_during_frozen_inventory(LiveCase::Disconnect).await;
+    }
+
+    enum LiveCase {
+        Outbound,
+        Return,
+        Disconnect,
+    }
+
+    async fn check_live_mail_during_frozen_inventory(case: LiveCase) {
         use mesh_talk_core::eventlog::{ConversationId, Event, EventKind};
         use mesh_talk_core::postoffice::opaque::RelayMailbox;
         use mesh_talk_core::transport::SecureChannel;
+        let imported = matches!(case, LiveCase::Return);
+        let disconnect = matches!(case, LiveCase::Disconnect);
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         let mut origin = local_store(&a);
@@ -1365,8 +1388,14 @@ mod tests {
                     _ = &mut frozen => break serving,
                 }
             };
-            // Keep the first authenticated socket alive without polling its
-            // next round. Only the next connection can deliver the new mail.
+            // Keep the history socket alive without polling its next round.
+            if disconnect {
+                let mut first = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
+                    .await
+                    .unwrap();
+                assert_eq!(first.recv().await.unwrap(), b"MTFL1Q");
+                drop(first);
+            }
             let live = SecureChannel::accept(listener.accept().await.unwrap().0, &server)
                 .await
                 .unwrap();
@@ -1452,7 +1481,8 @@ mod tests {
         } else {
             origin.ingest(message).unwrap();
         }
-        let hint = tokio::time::timeout(Duration::from_secs(2), incoming.recv())
+        let wait = Duration::from_secs(if disconnect { 35 } else { 2 });
+        let hint = tokio::time::timeout(wait, incoming.recv())
             .await
             .expect("live handoff blocked by inventory")
             .unwrap();
@@ -1462,6 +1492,15 @@ mod tests {
         );
         assert_eq!(hint.id, id);
         assert_eq!(target.live_mail(&hint).unwrap().unwrap().id, *id.as_bytes());
+        // Inventory repair can also write a replica. Require the sender to
+        // observe the live protocol's acceptance of this exact envelope.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while observed.borrow().accepted_live != Some(id) {
+                observed.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("missing live acceptance");
         worker.await.unwrap();
         runner.abort();
         maintenance.abort();

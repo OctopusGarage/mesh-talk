@@ -553,14 +553,24 @@ locators in memory. Replace watched scopes on the next valid request and
 release them on disconnect. These observations authorize no new read,
 export or federation peer. Trusted peers learn that an office is a candidate
 for the opaque locator. They receive no device identity or address.
-For both directions the scheduler considers
-up to two recently observed or successful neighbours. Prefer a free
+For either direction the scheduler has two attempts to reach a recently
+observed or successful neighbour. Prefer a free
 neighbour and the last successful handoff for the exact locator. Recent
 discovery permits a handshake before inventory succeeds. It grants no
 access to a locator. Two outbound slots serve distinct neighbours and
-mailboxes. Recheck local availability before a retry. A transport failure cools the
-candidate for 30 seconds. An inventory cursor retry does not block this
-operation. A cold cache cannot determine a global shortest path.
+mailboxes. Recheck local availability before a retry.
+
+When no usable route exists, retain the offer for at most 120 seconds
+from admission. The federation loop wakes on discovery, link completion
+or the first applicable route deadline. Waiting uses neither a connection
+nor an attempt. A failed transport cools that neighbour in that direction
+for 30 seconds. A different neighbour can serve immediately. With only
+one neighbour, the remaining attempt can use it after backoff. An explicit
+negative reply excludes that neighbour for the rest of this offer.
+The oldest waiting offer yields to new mail when the queue fills.
+Discarding an offer never removes custody or changes a repair cursor.
+An inventory cursor retry does not block this operation. A cold cache
+cannot determine a global shortest path.
 
 On a fresh authenticated Noise channel require the existing mutual
 membership proof or peer pin. Negotiate `MTFL1Q` for an exporter or
