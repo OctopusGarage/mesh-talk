@@ -148,6 +148,27 @@ struct ActiveFanout {
     route_retry: Option<tokio::time::Instant>,
     recovery: Option<Arc<ControlReplayTargets>>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FanoutRetry {
+    at: tokio::time::Instant,
+    failure_seconds: u64,
+    waiting_for_history: bool,
+}
+
+impl FanoutRetry {
+    fn deadline(self, shared_release: Option<tokio::time::Instant>) -> tokio::time::Instant {
+        // Another group can consume the next window before this turn is
+        // admitted. Only a retry parked by history has that dependency.
+        if self.waiting_for_history
+            && let Some(release) = shared_release
+        {
+            return self.at.max(release);
+        }
+        self.at
+    }
+}
+
 /// Only the source journal's bounded group index supplies observations. Remembered
 /// sequences therefore have at most its 100,000 distinct source groups. No event
 /// bodies, transmission confirmations or additional durable jobs live here.
@@ -170,7 +191,7 @@ pub(super) struct FanoutQueue {
     active: HashMap<ConversationId, ActiveFanout>,
     route_after: HashMap<ConversationId, tokio::time::Instant>,
     seen: HashMap<ConversationId, u64>,
-    retry_at: HashMap<ConversationId, (tokio::time::Instant, u64)>,
+    retry_at: HashMap<ConversationId, FanoutRetry>,
 }
 
 /// Roster observations include heartbeats. Only new full identities or changed
@@ -225,10 +246,16 @@ impl FanoutQueue {
     }
 
     fn ready_index(&self) -> Option<usize> {
+        if self.queued.is_empty() {
+            return None;
+        }
         let now = tokio::time::Instant::now();
-        self.queued
-            .iter()
-            .position(|group| self.retry_at.get(group).is_none_or(|(at, _)| *at <= now))
+        let release = self.history.resume_at();
+        self.queued.iter().position(|group| {
+            self.retry_at
+                .get(group)
+                .is_none_or(|retry| retry.deadline(release) <= now)
+        })
     }
 
     fn can_refill_early(&self) -> bool {
@@ -396,7 +423,10 @@ impl FanoutQueue {
         // A newer revision or semantic route wake during the worker wins over
         // the old completion and must not inherit its cooldown.
         if !active.refreshed {
-            let previous = self.retry_at.get(&group).map_or(0, |(_, seconds)| *seconds);
+            let previous = self
+                .retry_at
+                .get(&group)
+                .map_or(0, |retry| retry.failure_seconds);
             if let Some(turn) = active.recovery {
                 let mut cursor = RelayCursor {
                     first: turn
@@ -417,10 +447,11 @@ impl FanoutQueue {
                     self.relay_start.insert(group, cursor);
                     self.retry_at.insert(
                         group,
-                        (
-                            active.route_retry.map_or(at, |route| route.min(at)),
-                            previous,
-                        ),
+                        FanoutRetry {
+                            at: active.route_retry.map_or(at, |route| route.min(at)),
+                            failure_seconds: previous,
+                            waiting_for_history: active.route_retry.is_none(),
+                        },
                     );
                     return true;
                 }
@@ -438,18 +469,30 @@ impl FanoutQueue {
             let deadline = active
                 .route_retry
                 .map_or(deadline, |route| route.min(deadline));
-            self.retry_at.insert(group, (deadline, seconds));
+            self.retry_at.insert(
+                group,
+                FanoutRetry {
+                    at: deadline,
+                    failure_seconds: seconds,
+                    waiting_for_history: false,
+                },
+            );
         }
         true
     }
 
     pub(super) fn next_retry(&self) -> Option<tokio::time::Instant> {
-        if self.active.len() >= WORKERS {
+        if self.queued.is_empty() || self.active.len() >= WORKERS {
             return None;
         }
+        let release = self.history.resume_at();
         self.queued
             .iter()
-            .filter_map(|group| self.retry_at.get(group).map(|(at, _)| *at))
+            .filter_map(|group| {
+                self.retry_at
+                    .get(group)
+                    .map(|retry| retry.deadline(release))
+            })
             .min()
     }
 
@@ -482,14 +525,16 @@ impl FanoutQueue {
                 *next
             }
         };
+        let release = self.history.resume_at();
         for group in &self.queued {
-            if let Some((at, _)) = self.retry_at.get_mut(group)
+            if let Some(retry) = self.retry_at.get_mut(group)
                 && affected(*group)
             {
                 if let Some(cursor) = self.relay_start.get_mut(group) {
                     cursor.suffix = None;
                 }
-                *at = (*at).min(route_deadline(*group));
+                retry.at = retry.deadline(release).min(route_deadline(*group));
+                retry.waiting_for_history = false;
             }
         }
         for (group, active) in &mut self.active {
@@ -514,7 +559,14 @@ impl FanoutQueue {
             && self.queued.len() < CAPACITY
         {
             self.queued.push_back(group);
-            self.retry_at.insert(group, (due, 0));
+            self.retry_at.insert(
+                group,
+                FanoutRetry {
+                    at: due,
+                    failure_seconds: 0,
+                    waiting_for_history: false,
+                },
+            );
             return false;
         }
         self.route_after.remove(&group);
@@ -535,6 +587,65 @@ mod tests {
         let mut bytes = [0; 32];
         bytes[..8].copy_from_slice(&(index as u64).to_be_bytes());
         ConversationId::new(bytes)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_fanout_parked_groups_follow_the_shared_history_deadline() {
+        let mut queue = FanoutQueue::new();
+        // Everyone has already tried direct delivery and reached history.
+        for index in 0..CAPACITY {
+            let id = group(index);
+            assert!(queue.observe(id, 1));
+            assert_eq!(queue.start_next(), Some(id));
+            let turn = queue.recovery_targets(id);
+            if index == 0 {
+                turn.history.exhaust_selection_for_test();
+            }
+            assert!(turn.history.blocked());
+            assert!(queue.defer(id));
+        }
+        tokio::time::sleep_until(queue.next_retry().unwrap()).await;
+        // One worker consumes the next window before its peers are admitted.
+        let first = queue.start_next().unwrap();
+        assert_eq!(first, group(0));
+        let turn = queue.recovery_targets(first);
+        turn.history.exhaust_selection_for_test();
+        let release = turn.history.resume_at().unwrap();
+        assert!(queue.defer(first));
+        assert_eq!(
+            queue.next_retry(),
+            Some(release),
+            "stale deadlines must not spin the account loop"
+        );
+        let mut redundant = 0;
+        while let Some(id) = queue.start_next() {
+            assert!(queue.recovery_targets(id).history.blocked());
+            assert!(queue.defer(id));
+            redundant += 1;
+            assert!(redundant <= CAPACITY);
+        }
+        assert_eq!(redundant, 0, "workers started with history already blocked");
+        assert_eq!(queue.next_retry(), Some(release));
+
+        // A changed route or a newer journal revision can make useful direct
+        // progress. Neither grants permission to exceed the shared allowance.
+        queue.wake_pending_for(|id| id == group(2));
+        assert_eq!(queue.start_next(), Some(group(2)));
+        assert!(queue.recovery_targets(group(2)).history.blocked());
+        assert!(queue.defer(group(2)));
+        queue.wake_pending_for(|id| id == group(2));
+        assert_eq!(
+            queue.start_next(),
+            None,
+            "roster churn must respect the cooldown"
+        );
+        assert!(queue.observe(group(3), 2));
+        assert_eq!(queue.start_next(), Some(group(3)));
+        assert!(!queue.finished(group(3)));
+        assert_eq!(queue.start_next(), None);
+        assert_eq!(queue.next_retry(), Some(release));
+        tokio::time::sleep_until(release).await;
+        assert_eq!(queue.start_next(), Some(group(1)));
     }
 
     #[tokio::test(start_paused = true)]

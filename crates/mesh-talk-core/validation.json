@@ -1029,6 +1029,10 @@
         "guide": "docs/architecture/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
+            "name": "Use the current shared history deadline for both timer selection and worker admission on parked account groups. Keep new revisions, route recovery and independent retries eligible.",
+            "reference": "docs/architecture/scheduled-work.md"
+          },
+          {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Each deletion and recall page uses one statement with independent indexed predicates. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
           },
@@ -4136,6 +4140,10 @@
         "summary": "Stage ordinary private and group attachment ciphertext in recipient-encrypted post-office custody before receiver approval, preserving exact recipient consent and verified completion.",
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
+          {
+            "name": "Commit one offer decision and its file ticket together. Preserve prior scan progress, recover outstanding preference changes and keep unrelated files on their existing source deadlines.",
+            "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
           {
             "name": "Select the download source during a complete consent scan. After dialing, check every offer again before using the first manifest signed by the authenticated peer. A pending decision or read failure prevents exchange.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"

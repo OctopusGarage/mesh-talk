@@ -1439,8 +1439,11 @@ See the [attachment transfer architecture](architecture/attachment-transfer.md) 
 end-to-end behavior shared by both modes and their payload-specific implementations.
 
 The durable download queue owns receive consent, bounded work admission and
-exact-revision completion for both attachment modes. One transaction checks
-the account owner, advances at most one policy page and captures the next
+exact-revision completion for both attachment modes. One offer decision
+commits its ticket and advances a matching scan generation atomically,
+preserving the cursor and completion flag. A missed preference change
+still requires discovery. One transaction checks the account owner,
+reads current policy, advances at most one policy page and captures the next
 demand ticket before rotating a contested page. Rotation and discovery
 reserve contiguous ticket ranges. Workers check current consent after the
 transaction and acknowledge only the selected revision. A fresh eligible small
@@ -4451,7 +4454,7 @@ alone cannot retire the receive job or grant a receipt.
 For a managed copy still missing signed chunks, pace repeated background
 attempts against the same unproductive peer. Check consent and select eligible
 sources on each turn. A wait applies only to the matching file, work revision,
-retained count, demand and network generations, peer identity, account,
+retained count, file-specific demand and network generations, peer identity, account,
 route set, availability and direct recovery observation. Explicit pulls and
 large attachments with short custody bypass this wait. A new source can
 proceed even when every previously selected peer is waiting. See the

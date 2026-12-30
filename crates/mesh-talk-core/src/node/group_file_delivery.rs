@@ -1221,13 +1221,10 @@ impl Node {
     fn group_file_discovery_input(&self) -> Result<GroupFileDiscoveryInput, LogError> {
         let projection = self.group_file_authority_revision()?;
         let paused = self.group_file_sharing_status().paused;
-        let files = *self.group_file_changes.borrow();
-        let policy = self
-            .attachment_consent
-            .lock()
-            .expect("consent lock")
-            .generation()?;
-        Ok((projection, paused, files, policy))
+        // Opening a participant and every broad preference write publish
+        // this watch. The durable decision counter also covers inbound files.
+        let changes = *self.group_file_changes.borrow();
+        Ok((projection, paused, changes.files, changes.policy))
     }
 
     /// Rebuild bounded work from the durable group rows, including older sends.

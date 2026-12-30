@@ -4,7 +4,10 @@ use super::{MAGIC, ReceiveClass, ReceiveDecision, Record};
 use crate::{
     eventlog::{ConversationId, EventId, LogError},
     identity::account::AccountPublic,
-    node::transcript_repository::{ATTACHMENT_CONSENT, publication::PublishedHistorySource},
+    node::{
+        filebook::{FileDownload, indexed::IndexedFileBook},
+        transcript_repository::{ATTACHMENT_CONSENT, publication::PublishedHistorySource},
+    },
     storage::{
         profile::{
             context::ProfileStorage,
@@ -221,6 +224,7 @@ impl IndexedAttachmentConsent {
         u64::try_from(value).map_err(|_| invalid("invalid attachment policy generation"))
     }
 
+    #[cfg(test)]
     pub(crate) fn generation(&self) -> Result<u64, LogError> {
         self.source
             .profile()
@@ -502,6 +506,51 @@ impl IndexedAttachmentConsent {
             Ok(())
         })
     }
+    // Read the policy and consume its cursor on one connection. An old turn
+    // must never reset the cursor after a concurrent single-file decision.
+    fn with_download_policy<T>(
+        &self,
+        book: &IndexedFileBook,
+        operation: impl FnOnce(&Connection, &ParticipantEventOwner, u64) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let profile = self.source.profile();
+        profile.database().transaction(|c| {
+            let owner = self.check_on(c)?;
+            book.check_download_owner(profile, owner)?;
+            operation(c, owner, Self::generation_on(c, owner)?)
+        })
+    }
+
+    pub(in crate::node) fn begin_download_turn(
+        &self,
+        book: &IndexedFileBook,
+    ) -> Result<(i64, Vec<FileDownload>), LogError> {
+        self.with_download_policy(book, |c, _, generation| {
+            book.begin_download_turn_on(c, generation)
+        })
+    }
+
+    pub(super) fn request_download_scan(&self, book: &IndexedFileBook) -> Result<(), LogError> {
+        self.with_download_policy(book, |c, _, generation| {
+            book.request_download_scan_on(c, generation)
+        })
+    }
+
+    pub(super) fn decide_download(
+        &mut self,
+        book: &IndexedFileBook,
+        file: ConversationId,
+        event: EventId,
+        accept: bool,
+    ) -> Result<(), LogError> {
+        self.source.check_write()?;
+        self.with_download_policy(book, |c, owner, previous| {
+            put_on(c, &owner.namespace(), Record::File { event, accept })?;
+            book.queue_decision_on(c, file, event, previous)
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn decide(&mut self, event: EventId, accept: bool) -> Result<(), LogError> {
         self.write(Record::File { event, accept })
     }

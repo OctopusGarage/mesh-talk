@@ -523,7 +523,10 @@ across channels, recipients and post offices. It retains only admission
 times. A refused history probe schedules its retry against both the probe
 batch and the rows still needed on the interrupted page. Preserve
 authenticated progress across a yield and keep foreground confirmation
-independent. Arbitrary message age cannot prove a control or
+independent. A worker can consume the next allowance while peers are
+queued. Recheck the shared deadline before starting a group parked for
+history. Preserve independent direct retries and new work.
+Arbitrary message age cannot prove a control or
 parent is dispensable. When a dense run saturates the window,
 reconnecting at each staggered page release can repeat setup for every
 page. Combine nearby releases under the existing deadline only when the
@@ -649,9 +652,17 @@ A peer with a valid offer can have no retained chunks in the requested
 window. The participant receive worker may defer that peer after an empty
 reply and a completed fallback with no progress. Keep only a bounded retry
 deadline keyed by the file and peer, qualified by the revision, author,
-retained count, demand, network and route. Continue to select eligible sources
+retained count, file-specific demand, network and route. Continue to select eligible sources
 and check current consent. Explicit pulls bypass pacing. See the
 [receive worker schedule](architecture/scheduled-work.md).
+
+Commit an explicit decision and its file ticket together. The publication
+generation still advances for every decision. Carry a matching download scan
+forward without changing its position. A missing or older scan must still
+cover outstanding preferences. A queue wake can preempt bulk work without
+reopening unrelated source deadlines. The authored manifest scan observes
+broad preferences through the existing file watch. Incoming decisions wake
+the receiver and progress observers only.
 
 ## Bound replica repair to two distinct holders
 

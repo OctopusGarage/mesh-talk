@@ -43,6 +43,41 @@ const DOWNLOAD_BULK_RESUME_GRACE: Duration = Duration::from_secs(3);
 type RepairKey = (ConversationId, [u8; 32]);
 pub(super) type FileSourceRetries = super::delivery_retry::RetrySchedule<RepairKey, RepairSource>;
 
+// A wake can preempt any queue turn, but only the changed file earns a
+// fresh source attempt. Keep no offers, grants or chunk maps in the watch.
+#[derive(Default)]
+pub(super) struct FileDownloadDemand {
+    pub(super) generation: u64,
+    floor: u64,
+    recent: std::collections::VecDeque<(ConversationId, u64)>,
+}
+
+impl FileDownloadDemand {
+    const CAPACITY: usize = 256;
+
+    fn note(&mut self, file: ConversationId) {
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(index) = self.recent.iter().position(|(id, _)| *id == file) {
+            self.recent.remove(index);
+        } else if self.recent.len() == Self::CAPACITY {
+            // An evicted signal must not resurrect a wait from before that
+            // signal. Files outside the retained set may conservatively retry.
+            self.floor = self.recent.pop_front().expect("full demand history").1;
+        }
+        self.recent.push_back((file, self.generation));
+    }
+
+    fn for_pass(&self, file: ConversationId, started: u64) -> u64 {
+        // Never let a late reply consume demand that raced queue selection.
+        self.recent
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == file)
+            .map_or(self.floor, |(_, stamp)| *stamp)
+            .min(started)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RepairEpoch {
     demand: u64,
@@ -2235,9 +2270,9 @@ impl Node {
 
     /// Wake both the receive producer and an in-flight pass after the durable
     /// queue accepts new demand. Progress-only mailbox and file wakes stay separate.
-    pub(in crate::node) fn note_file_download_demand(&self) {
+    pub(in crate::node) fn note_file_download_demand(&self, file: ConversationId) {
         self.file_download_demand
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+            .send_modify(|demand| demand.note(file));
         self.file_pull_notify.notify_one();
     }
 
@@ -2271,16 +2306,15 @@ impl Node {
         let mut changes = self.file_download_demand.subscribe();
         // A notification racing this pass must invalidate even a late result.
         let epoch = runtime.map(|_| RepairEpoch {
-            demand: *changes.borrow(),
+            demand: changes.borrow().generation,
             network: *self.network_changes.borrow(),
         });
-        let generation = self
+        let book = self.files.lock().expect("files lock").clone();
+        let (mut frontier, pending) = self
             .attachment_consent
             .lock()
             .expect("consent lock")
-            .generation()?;
-        let book = self.files.lock().expect("files lock").clone();
-        let (mut frontier, pending) = book.begin_download_turn(generation)?;
+            .begin_download_turn(&book)?;
         let mut observed_end = frontier;
         let cursor = self
             .file_pull_cursor
@@ -2481,7 +2515,13 @@ impl Node {
                 let repair = epoch
                     .zip(manifest.as_ref())
                     .filter(|(_, m)| m.size() <= crate::postoffice::LARGE_ATTACHMENT_BYTES)
-                    .map(|(epoch, m)| (epoch, super::media_store::manifest_is_media(m)));
+                    .map(|(mut epoch, m)| {
+                        epoch.demand = self
+                            .file_download_demand
+                            .borrow()
+                            .for_pass(work.file, epoch.demand);
+                        (epoch, super::media_store::manifest_is_media(m))
+                    });
                 self.pull_encrypted_attachment(
                     EncryptedDownload {
                         work,
@@ -5711,6 +5751,33 @@ mod file_recovery_tests {
         let second = select(500, 0, 1).pop().unwrap();
         assert_eq!(second.delay, Duration::from_secs(60));
         assert_eq!(READ_GUARDS.get(), before);
+    }
+
+    #[test]
+    fn file_download_demand_preserves_late_wakes_and_bounds_history() {
+        let mut demand = super::FileDownloadDemand::default();
+        let id = |n: usize| {
+            let mut bytes = [0u8; 32];
+            bytes[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            super::ConversationId::new(bytes)
+        };
+        let file = id(0);
+        demand.note(file);
+        let pass = demand.generation;
+        for _ in 0..512 {
+            demand.note(id(1));
+        }
+        assert_eq!(demand.recent.len(), 2);
+        assert_eq!(demand.for_pass(file, demand.generation), pass);
+        demand.note(file);
+        assert_eq!(demand.for_pass(file, pass), pass);
+        assert!(demand.for_pass(file, demand.generation) > pass);
+        for n in 1..=super::FileDownloadDemand::CAPACITY {
+            demand.note(id(n));
+        }
+        assert_eq!(demand.recent.len(), super::FileDownloadDemand::CAPACITY);
+        assert!(demand.for_pass(file, demand.generation) > pass);
+        assert_eq!(demand.for_pass(file, pass), pass);
     }
 
     #[test]

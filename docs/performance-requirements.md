@@ -2812,6 +2812,9 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    wake for overflow, direct answers and other semantic changes. Exercise
    `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`
    and `group_file_full_queue_request_survives_older_discovery_eof`.
+   An inbound decision must leave the authored scan asleep. Sampling its
+   inputs adds zero database reads beyond group authority. A preference
+   change still wakes the scan through the existing file watch.
    Each download turn checks its owner once and selects at most eight jobs
    with one validated lookahead that must not grow the result buffer.
    Warm file selection, ticket ranges and rotation reads must reuse compiled
@@ -2823,6 +2826,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    page of at most 128 offers. Keep manifest bodies and network work outside
    this transaction. Exercise `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`
    and `durable_download_work_is_bounded_fair_and_survives_reopen`.
+   One explicit decision on a settled queue costs one write commit with one
+   file ticket and zero unrelated rediscoveries. Read the policy generation
+   inside the download turn with no separate read guard. Fail the ticket
+   write and require no decision, generation advance or wake. A broad
+   preference change that missed its wake must still revisit both offers.
+   Exercise `one_attachment_decision_does_not_rediscover_other_offers`.
    Select a signed download source within one complete consent scan before
    dialing and one fresh scan afterward. Each scan keeps one candidate and
    a page of at most 128 offers. The warm single-offer fixture takes five
@@ -2837,7 +2846,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    retain at most 256 file and peer retry hints in memory. Check only the
    existing three-source page. After two unchanged attempts, eight unrelated
    wakes inside the next minute must cause zero new source admissions.
-   Explicit pulls, a new revision and fresh demand each admit a new attempt.
+   Explicit pulls, a new revision and fresh demand for that file each admit
+   a new attempt. Keep up to 256 distinct file stamps on the existing watch.
+   Repeated demand for one file uses one entry. Eviction can advance the
+   fallback stamp. A late result must leave newer demand eligible. Exercise
+   `file_download_demand_preserves_late_wakes_and_bounds_history`.
    With a returning sender, recover a three-chunk file in at most eight
    background turns and keep its download retired after rediscovery. See
    `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
@@ -3666,6 +3679,11 @@ two-page background pace and upload rule. Keep two bounded timestamp queues,
 one last upload time and one deadline for the account queue, one fixed-size
 relay cursor per pending group and at most two active decisions. The cursor
 retains a count and source binding for up to five minutes without renewal.
+When 128 retries already depend on history and the first worker exhausts
+the next window, admit zero of the other 127 on the old deadline. Select
+the new release for the timer. Verify new revisions, route changes and
+eventual resumption in
+`account_fanout_parked_groups_follow_the_shared_history_deadline`.
 A multi-recipient recovery can read one channel source before selection.
 A refusal before selection must avoid even this read. No periodic work runs
 for an empty queue. Grant live priority only to the original 15-second

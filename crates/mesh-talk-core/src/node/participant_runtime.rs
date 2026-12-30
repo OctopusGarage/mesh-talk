@@ -174,7 +174,7 @@ impl Node {
         let mut channels = node.subscribe_channel_changes();
         let mut peers = node.file_pull_peers();
         let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
-        let mut demand = *node.file_download_demand.borrow();
+        let mut demand = node.file_download_demand.borrow().generation;
         let mut repairs = node
             .roster
             .lock()
@@ -189,7 +189,7 @@ impl Node {
             repairs.mark_unchanged();
             // A demand arriving during this pass belongs to the next one.
             // Progress, roster and timer wakes cannot renew this credit.
-            let generation = *node.file_download_demand.borrow();
+            let generation = node.file_download_demand.borrow().generation;
             let fresh = generation != demand;
             demand = generation;
             let receiving = Arc::clone(&node);

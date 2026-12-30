@@ -2944,7 +2944,7 @@ impl Node {
             .request_download(file)?;
         let invalidated = repair.invalidate_damaged_cache();
         drop(repair);
-        self.note_file_download_demand();
+        self.note_file_download_demand(file);
         self.note_file_progress_change();
         invalidated.map_err(|err| NodeError::File(format!("invalidate retained attachment: {err}")))
     }

@@ -1,9 +1,10 @@
 //! Durable bounded download scheduling. New validated offers enqueue in their
 //! transaction; policy changes scan only metadata and completion uses exact ACKs.
 use super::indexed::{IndexedFileBook, active, blob, invalid};
-use crate::eventlog::{ConversationId, LogError};
-use crate::storage::profile::participant::event_ownership;
+use crate::eventlog::{ConversationId, EventId, LogError};
+use crate::storage::profile::{context::ProfileStorage, participant::event_ownership};
 use rusqlite::{Connection, params};
+use std::sync::Arc;
 
 pub(super) const SCHEMA:&str="
 CREATE TABLE file_download_scan(account BLOB PRIMARY KEY CHECK(length(account)=32),policy BLOB CHECK(policy IS NULL OR length(policy)=8),after_file BLOB CHECK(after_file IS NULL OR length(after_file)=32),done INTEGER NOT NULL CHECK(done IN(0,1)),next_ticket INTEGER NOT NULL CHECK(typeof(next_ticket)='integer' AND next_ticket>0)) WITHOUT ROWID;
@@ -97,14 +98,52 @@ impl IndexedFileBook {
         })
     }
 
-    pub(crate) fn request_download_scan(&self, generation: u64) -> Result<(), LogError> {
-        self.profile.database().transaction(|c| {
-            self.check(c)?;
-            self.request_download_scan_on(c, generation)
-        })
+    /// The consent transaction already checked the active owner. Both handles
+    /// must belong to that same profile and account incarnation.
+    pub(in crate::node) fn check_download_owner(
+        &self,
+        profile: &Arc<ProfileStorage>,
+        owner: &event_ownership::ParticipantEventOwner,
+    ) -> Result<(), LogError> {
+        if !Arc::ptr_eq(profile, &self.profile) || self.receive_owner.as_ref() != Some(owner) {
+            return Err(LogError::StaleCursor);
+        }
+        Ok(())
     }
 
-    fn request_download_scan_on(&self, c: &Connection, generation: u64) -> Result<(), LogError> {
+    /// A decision affects exactly the file bound to this live offer. Advance
+    /// the scan marker only if it already covered the preceding policy.
+    /// An unstarted scan, a missed preference change or a partial page keeps
+    /// its own recovery path. The decision and new ticket commit together.
+    pub(in crate::node) fn queue_decision_on(
+        &self,
+        c: &Connection,
+        file: ConversationId,
+        event: EventId,
+        previous: u64,
+    ) -> Result<(), LogError> {
+        let account = self.account.as_slice();
+        let live: bool = c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM file_book_offers WHERE account=?1 AND event=?2 AND file=?3)",
+        )?.query_row(params![account,event.as_bytes().as_slice(),file.as_bytes().as_slice()], |r| r.get(0))?;
+        if !live {
+            return Err(LogError::StaleCursor);
+        }
+        enqueue(c, &self.account, &[file], true)?;
+        c.prepare_cached("UPDATE file_download_scan SET policy=?1 WHERE account=?2 AND policy=?3")?
+            .execute(params![
+                (previous + 1).to_be_bytes().as_slice(),
+                account,
+                previous.to_be_bytes().as_slice()
+            ])?;
+        Ok(())
+    }
+
+    pub(in crate::node) fn request_download_scan_on(
+        &self,
+        c: &Connection,
+        generation: u64,
+    ) -> Result<(), LogError> {
         c.execute(
             "UPDATE file_download_scan SET policy=?1,after_file=NULL,done=0
              WHERE account=?2 AND policy IS NOT ?1",
@@ -115,14 +154,23 @@ impl IndexedFileBook {
 
     /// Capture the demand frontier after discovery and before ticket rotation.
     /// No manifest reads, consent decisions or network waits inside this turn.
+    pub(in crate::node) fn begin_download_turn_on(
+        &self,
+        c: &Connection,
+        generation: u64,
+    ) -> Result<(i64, Vec<FileDownload>), LogError> {
+        let frontier = self.discover_downloads_on(c, generation)?;
+        Ok((frontier, self.claim_downloads_on(c)?))
+    }
+
+    #[cfg(test)]
     pub(crate) fn begin_download_turn(
         &self,
         generation: u64,
     ) -> Result<(i64, Vec<FileDownload>), LogError> {
         self.profile.database().transaction(|c| {
             self.check(c)?;
-            let frontier = self.discover_downloads_on(c, generation)?;
-            Ok((frontier, self.claim_downloads_on(c)?))
+            self.begin_download_turn_on(c, generation)
         })
     }
 

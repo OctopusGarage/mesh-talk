@@ -489,7 +489,8 @@ pub struct Node {
     pub(in crate::node) file_pull_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) file_source_retries: Mutex<super::serving::FileSourceRetries>,
     pub(in crate::node) file_download_slots: tokio::sync::Semaphore,
-    pub(in crate::node) file_download_demand: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) file_download_demand:
+        tokio::sync::watch::Sender<super::serving::FileDownloadDemand>,
     pub(super) group_file_delivery: super::group_file_delivery::GroupFileDelivery,
     /// Hint from actual relay replies. Kept only for this installed runtime.
     pub(super) attachment_relay_notices: Mutex<super::files::AttachmentRelayNotices>,
@@ -499,7 +500,8 @@ pub struct Node {
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
     pub(in crate::node) file_changes: tokio::sync::watch::Sender<u64>,
-    pub(in crate::node) group_file_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) group_file_changes:
+        tokio::sync::watch::Sender<super::ui_state::GroupFileChanges>,
     /// Encrypted, account-local attachment receive preferences and exact offer decisions.
     pub(in crate::node) attachment_consent:
         Mutex<super::attachment_consent::IndexedAttachmentConsent>,
@@ -1569,7 +1571,7 @@ impl Node {
             file_pull_gate: tokio::sync::Mutex::new(()),
             file_source_retries: Mutex::default(),
             file_download_slots: tokio::sync::Semaphore::new(super::serving::DOWNLOAD_SLOTS),
-            file_download_demand: tokio::sync::watch::channel(0).0,
+            file_download_demand: tokio::sync::watch::channel(Default::default()).0,
             group_file_delivery: Default::default(),
             attachment_relay_notices: Default::default(),
             relay_retry_after: Mutex::new(HashMap::new()),
@@ -1577,7 +1579,7 @@ impl Node {
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
             file_changes: tokio::sync::watch::channel(0).0,
-            group_file_changes: tokio::sync::watch::channel(0).0,
+            group_file_changes: tokio::sync::watch::channel(Default::default()).0,
             attachment_consent: Mutex::new(attachment_consent),
             export_lock: Mutex::new(()),
             file_consent: Mutex::new(file_consent),

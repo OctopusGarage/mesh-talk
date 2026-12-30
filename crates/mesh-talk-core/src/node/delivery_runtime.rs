@@ -1703,7 +1703,7 @@ impl Node {
                                 entry.wall_clock,
                             )
                         {
-                            self.note_file_download_demand();
+                            self.note_file_download_demand(manifest.file_conv());
                             if !self.certified_sibling(&sender) {
                                 let logical = self.file_message_row_logical_id(&entry)?;
                                 let aliases = self

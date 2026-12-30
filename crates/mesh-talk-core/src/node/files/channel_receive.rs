@@ -383,7 +383,7 @@ impl Node {
             event.author,
             event.id,
         );
-        self.note_file_download_demand();
+        self.note_file_download_demand(manifest.file_conv());
         if self.file_incoming.is_legacy() {
             if metadata.batch_complete {
                 if let Some(file) = self.received_file_for_reception(&entry, &metadata)? {

@@ -831,11 +831,97 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
 }
 
 #[tokio::test]
+async fn one_attachment_decision_does_not_rediscover_other_offers() {
+    let mut f = GroupRelayFixture::new().await;
+    let (_, first, _) = f.offer().await;
+    let (_, second, _) = f.offer().await;
+    assert_ne!(first, second);
+    let book = f.b.files.lock().unwrap().clone();
+    let turn = || {
+        f.b.attachment_consent
+            .lock()
+            .unwrap()
+            .begin_download_turn(&book)
+            .unwrap()
+            .1
+    };
+    let initial = turn();
+    assert_eq!(initial.len(), 2);
+    for work in initial {
+        book.finish_download(work).unwrap();
+    }
+    assert!(turn().is_empty());
+    let db = f.b.storage.database();
+    let generation = || f.b.attachment_consent.lock().unwrap().generation().unwrap();
+    let previous = generation();
+    let demand = f.b.file_download_demand.subscribe();
+    let outgoing = f.b.group_file_changes.subscribe();
+    let progress = f.b.subscribe_file_changes();
+    db.transaction(|c| {
+        c.execute_batch(
+            "CREATE TEMP TRIGGER reject_ticket BEFORE INSERT ON file_download_pending
+                         BEGIN SELECT RAISE(ABORT,'reject ticket'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(f.b.decide_attachment(second, false).is_err());
+    assert_eq!(generation(), previous);
+    assert!(!demand.has_changed().unwrap());
+    assert_eq!(
+        f.b.attachment_consent_status(second).unwrap(),
+        Some(ReceiveDecision::Pending)
+    );
+    assert!(turn().is_empty());
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER reject_ticket")?;
+        Ok(())
+    })
+    .unwrap();
+    let commits = db.successful_write_commits();
+    f.b.decide_attachment(second, false).unwrap();
+    assert_eq!(db.successful_write_commits() - commits, 1);
+    assert!(demand.has_changed().unwrap());
+    assert!(progress.has_changed().unwrap());
+    assert!(
+        !outgoing.has_changed().unwrap(),
+        "inbound consent woke authored history"
+    );
+    assert_eq!(
+        generation(),
+        previous + 1,
+        "publication decisions still fence stale readers"
+    );
+    let reads = crate::storage::database::observations::READ_GUARDS.get();
+    let changed = turn();
+    assert_eq!(
+        crate::storage::database::observations::READ_GUARDS.get(),
+        reads,
+        "the download turn must not open a separate policy read"
+    );
+    assert_eq!(changed.len(), 1, "one decision reopened settled history");
+    assert_eq!(changed[0].file, second);
+    book.finish_download(changed[0]).unwrap();
+    // Simulate interruption between a broad policy write and its wake.
+    // A later decision must not acknowledge the missed scan.
+    f.b.attachment_consent
+        .lock()
+        .unwrap()
+        .set_global_auto(true)
+        .unwrap();
+    f.b.decide_attachment(second, true).unwrap();
+    let all = turn();
+    assert_eq!(all.len(), 2, "broad preferences must still revisit history");
+}
+
+#[tokio::test]
 async fn empty_signed_window_paces_only_the_unchanged_background_source() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let mut f = GroupRelayFixture::new().await;
+    let (_, other, _) = f.offer().await;
     let (_, file, payload) = f.offer().await;
+    assert_ne!(other, file);
     f.b.decide_attachment(file, true).unwrap();
     // Keep the real offer, but retire just the source's signed bodies.
     let chunks = {
@@ -886,6 +972,7 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         2,
         "first repair stays prompt"
     );
+    f.b.decide_attachment(other, false).unwrap();
     for _ in 0..8 {
         f.b.pull_pending_files_in_runtime().await;
     }
@@ -900,7 +987,7 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
     for chunk in chunks {
         f.a.log.lock().unwrap().append_durable(chunk).unwrap();
     }
-    f.b.note_file_download_demand();
+    f.b.note_file_download_demand(file);
     f.b.pull_pending_files_in_runtime().await;
     assert_eq!(attempts.load(Ordering::Relaxed), 4);
     assert_eq!(f.b.read_file(file).unwrap(), payload);
@@ -963,7 +1050,8 @@ async fn cached_group_media_without_completion_recovers_signed_chunks_and_retire
     tokio::time::sleep(Duration::from_millis(550)).await;
     f.b.pull_pending_files_in_runtime().await;
     assert_eq!(attempts(), 2);
-    for _ in 0..8 {
+    for id in 0..8 {
+        f.b.note_file_download_demand(ConversationId::new([id; 32]));
         f.b.pull_pending_files_in_runtime().await;
     }
     assert_eq!(
@@ -978,7 +1066,7 @@ async fn cached_group_media_without_completion_recovers_signed_chunks_and_retire
     f.b.files.lock().unwrap().request_download(file).unwrap();
     f.b.pull_pending_files_in_runtime().await;
     assert_eq!(attempts(), 4, "a newer durable revision is new work");
-    f.b.note_file_download_demand();
+    f.b.note_file_download_demand(file);
     f.b.pull_pending_files_in_runtime().await;
     assert_eq!(attempts(), 5, "new demand must interrupt the wait");
     *f.b.account_client_test_hook.lock().unwrap() = None;

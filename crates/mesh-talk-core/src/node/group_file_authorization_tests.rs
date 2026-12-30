@@ -1835,10 +1835,33 @@ async fn group_file_stable_refill_eof_skips_unchanged_rows() {
 #[tokio::test]
 async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
     use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
+    use crate::storage::database::observations::READ_GUARDS;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     node.refill_group_file_delivery().unwrap();
     take_reads();
+    let reads = READ_GUARDS.get();
+    node.group_file_authority_revision().unwrap();
+    let authority_reads = READ_GUARDS.get() - reads;
+    let reads = READ_GUARDS.get();
+    let input = node.group_file_discovery_input().unwrap();
+    assert_eq!(
+        READ_GUARDS.get() - reads,
+        authority_reads,
+        "unexpected consent read during discovery"
+    );
+    node.attachment_consent
+        .lock()
+        .unwrap()
+        .decide(EventId::new([191; 32]), false)
+        .unwrap();
+    assert_eq!(node.group_file_discovery_input().unwrap(), input);
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        take_reads(),
+        0,
+        "an unrelated incoming decision reopened authored history"
+    );
     node.set_network_cost(super::super::network_cost::NetworkCost::Restricted);
     node.refill_group_file_delivery().unwrap();
     assert!(

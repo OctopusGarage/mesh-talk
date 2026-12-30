@@ -225,22 +225,17 @@ pub(super) enum AttachmentPeerRole {
 
 impl Node {
     pub(in crate::node) fn queue_approved_incomplete_files(&self) {
-        let schedule = (|| -> Result<(), LogError> {
-            let generation = self
-                .attachment_consent
-                .lock()
-                .expect("consent lock")
-                .generation()?;
-            self.files
-                .lock()
-                .expect("files lock")
-                .request_download_scan(generation)
-        })();
+        let book = self.files.lock().expect("files lock").clone();
+        let schedule = self
+            .attachment_consent
+            .lock()
+            .expect("consent lock")
+            .request_download_scan(&book);
         if let Err(error) = schedule {
             log::warn!("file policy scan deferred: {error}");
         }
         self.file_pull_notify.notify_one();
-        self.note_file_change();
+        self.note_file_policy_change();
     }
 
     pub(in crate::node) fn incoming_offer(
@@ -569,6 +564,7 @@ impl Node {
             self.check_attachment_space(&manifest)?;
         }
         // One durable decision covers all identical signed offer events for this file.
+        let book = self.files.lock().expect("files lock").clone();
         {
             use crate::transport::diagnostics;
             let mut consent = self
@@ -579,7 +575,7 @@ impl Node {
                 && consent
                     .file_decision(file)
                     .is_ok_and(|decision| decision != Some(accept));
-            consent.decide(event, accept).map_err(NodeError::Log)?;
+            consent.decide_download(&book, file, event, accept)?;
             if changed {
                 diagnostics::record_message(|metrics| {
                     let counter = if accept {
@@ -591,12 +587,8 @@ impl Node {
                 });
             }
         }
-        self.files
-            .lock()
-            .expect("files lock")
-            .request_download(file)?;
-        self.note_file_download_demand();
-        self.note_file_change();
+        self.note_file_download_demand(file);
+        self.note_file_progress_change();
         Ok(())
     }
 

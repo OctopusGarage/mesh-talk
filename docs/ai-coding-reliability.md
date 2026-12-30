@@ -3577,11 +3577,18 @@ check that a skipped turn preserves the pending revision and restore a live
 endpoint during the wait. See
 `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
 
+Separate a queue wake from the scope of a change. A single attachment
+decision must invalidate outstanding publication checks and schedule its
+own file atomically. Keep the policy scan position only if it covered the
+previous generation. Check rollback, unrelated history and an intervening
+preference change in `one_attachment_decision_does_not_rediscover_other_offers`.
+
 Scope a negative availability result to the exact source and requested
 window. Validate the reply and finish any required fallback before pacing
 the next attempt. An unavailable extension, unclaimed lane, timeout or
 cancelled pull cannot establish absence. Check that explicit demand bypasses
-a wait and a restored source completes the pending transfer in
+a wait for that file, a decision on a different file preserves the wait,
+and a restored source completes the pending transfer in
 `empty_signed_window_paces_only_the_unchanged_background_source`.
 
 Give finite buffer dispatch an explicit settled state. A remote buffer's
@@ -3626,6 +3633,13 @@ to pending/active work and exclude active deadlines from timer selection. The
 checks capped spacing, revision replacement, wake races, overflow cleanup and
 success deduplication; the real source-invalidation fanout regressions retain
 original event/sequence authority through repeated failure and recovery.
+
+When retries share a rolling allowance, record which attempts actually
+stopped for lack of capacity. Check the current release before scheduling
+the next timer and before starting work. An older deadline can expire
+while a sibling consumes the next window. Preserve unrelated direct work
+and explicit wakes. Exercise
+`account_fanout_parked_groups_follow_the_shared_history_deadline`.
 
 A validated durable fallback must warm the existing bounded runtime owner even
 when no subsequent mutation occurs; otherwise fresh adapters can repeatedly
