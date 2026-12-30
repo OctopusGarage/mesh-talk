@@ -450,6 +450,53 @@ it.each([
   },
 );
 
+it("stops a superseded seek after the first successful partial range", async () => {
+  serve();
+  const input = vi.spyOn(segments, "videoInput");
+  const starts: number[] = [];
+  const { reader, source, failed } = start();
+  const target = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: vi.fn(),
+  });
+  source.addSourceBuffer.mockReturnValue(target);
+  vi.spyOn(segments, "videoSegments").mockImplementation(
+    async function* (_, at) {
+      starts.push(at);
+      if (at === 83) {
+        const [, , signal, recovery, generation] = input.mock.calls[0];
+        const read = segments.videoRangeReader(
+          "reader",
+          524288,
+          signal,
+          recovery,
+          generation,
+        );
+        readVideoRange.mockClear().mockImplementation(async () => {
+          reader.advance(
+            { currentTime: 15, paused: false } as HTMLVideoElement,
+            true,
+          );
+          return new ArrayBuffer(262144);
+        });
+        await read(0, 524288);
+      }
+      yield [new Uint8Array([at])];
+    },
+  );
+  try {
+    reader.advance(
+      { currentTime: 83, paused: false } as HTMLVideoElement,
+      true,
+    );
+    await vi.waitFor(() => expect(starts).toEqual([83, 15]));
+    expect(readVideoRange).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
+
 it("cancels a pending retry deadline when the user changes target", async () => {
   serve();
   const cancel = vi.fn();
@@ -547,19 +594,21 @@ it.each(["progress", "export", "seek", "pause", "close", "drain", "complete"])(
       async function* (_, at) {
         if (at === 83 || event === "drain") {
           const owner = input.mock.calls[0][3]!();
-          for (let i = 0; i < 3; i++)
-            attempts.push((await owner?.retry(attempts.length)) ?? false);
+          for (let i = 0; i < 3; i++) {
+            const retry = (await owner?.retry(attempts.length)) ?? false;
+            attempts.push(retry);
+            if (!retry) throw new segments.RangeUnavailable();
+          }
         }
         yield [new Uint8Array([at])];
       },
     );
     const { reader, source, failed } = start(progress, true);
-    source.addSourceBuffer.mockReturnValue(
-      Object.assign(new EventTarget(), {
-        buffered: { length: 0 },
-        appendBuffer: vi.fn(),
-      }),
-    );
+    const buffer = Object.assign(new EventTarget(), {
+      buffered: { length: 0 },
+      appendBuffer: vi.fn(),
+    });
+    source.addSourceBuffer.mockReturnValue(buffer);
     try {
       reader.advance(
         {
@@ -573,6 +622,7 @@ it.each(["progress", "export", "seek", "pause", "close", "drain", "complete"])(
       expect(progress).toHaveBeenCalledTimes(3);
       if (event === "complete") {
         expect(attempts).toEqual([true, true, false]);
+        expect(failed).toHaveBeenCalledWith("route");
         return;
       }
       reader.notifyProgress(42, false);
@@ -592,6 +642,15 @@ it.each(["progress", "export", "seek", "pause", "close", "drain", "complete"])(
           ["progress", "export", "drain"].includes(event),
         ]),
       );
+      if (event === "pause") {
+        expect(buffer.appendBuffer).not.toHaveBeenCalled();
+        reader.advance({ currentTime: 15, paused: false } as HTMLVideoElement);
+        await vi.waitFor(() =>
+          expect(buffer.appendBuffer).toHaveBeenCalledExactlyOnceWith(
+            new Uint8Array([15]),
+          ),
+        );
+      }
       expect(failed).not.toHaveBeenCalled();
     } finally {
       reader.close();

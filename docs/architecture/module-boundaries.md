@@ -254,6 +254,9 @@ opening range within the [poster budget](../performance-requirements.md#outgoing
 without waiting for a progress event. For a stalled macOS MediaSource seek or refill during
 playback, keep the unread range pending once for the file card's next
 progress or completion signal. Pause or release cancels that wait.
+After a pause interrupts packet assembly, keep the reader and wait for
+play or a new seek before rebuilding the packet stream. Check the target
+before requesting each remaining part of a large read.
 An unbuffered seek replaces pending packet work. Discard both the data and
 range failures of a superseded read before advancing to the latest target.
 A parser worker captures its playback target before reading. Only that target can spend

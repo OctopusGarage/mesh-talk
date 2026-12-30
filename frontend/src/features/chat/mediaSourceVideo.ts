@@ -141,25 +141,39 @@ export function mediaSourceVideo(
   let buffer: SourceBuffer | undefined;
   let position = 0;
   let playing = false;
+  // A pause or new target can retire packet reads without closing the input.
+  // Reaching the prefetch margin only ends recovery, not the packet itself.
+  let generation = 0;
   // On macOS the first fragment can race the bulk transfer before play.
   // Share two retries across metadata and poster reads, without parking a
   // speculative reader on future download progress.
   let recovery = waitOnStall
     ? playbackRecovery(undefined, progress, "opening")
     : undefined;
-  const input = videoInput(token, size, signal, () => {
-    if (seek !== undefined && !recovery?.opening) return;
-    // Ordinary playback can run out of buffered packets without a seek.
-    // Bind prefetch and demand reads to the same active playback window.
-    if (playing && waitOnStall && !recovery)
-      recovery = playbackRecovery(undefined, progress, "wait");
-    return recovery;
-  });
+  const input = videoInput(
+    token,
+    size,
+    signal,
+    () => {
+      if (seek !== undefined && !recovery?.opening) return;
+      // Ordinary playback can run out of buffered packets without a seek.
+      // Bind prefetch and demand reads to the same active playback window.
+      if (playing && waitOnStall && !recovery)
+        recovery = playbackRecovery(undefined, progress, "wait");
+      return recovery;
+    },
+    () => generation,
+  );
   function endRecovery() {
     recovery?.cancel();
     recovery = undefined;
   }
   let wake: (() => void) | undefined;
+  function waitForDemand() {
+    return new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+  }
   async function pump() {
     const info = await describeVideo(input);
     signal.throwIfAborted();
@@ -186,10 +200,7 @@ export function mediaSourceVideo(
         if (end - position > (recovery?.opening ? FRAME_MARGIN : LEAD))
           endRecovery();
         if (!segments || end - position > (playing ? LEAD : FRAME_MARGIN)) {
-          if (seek === undefined && !signal.aborted)
-            await new Promise<void>((resolve) => {
-              wake = resolve;
-            });
+          if (seek === undefined && !signal.aborted) await waitForDemand();
           continue;
         }
         if (
@@ -199,11 +210,15 @@ export function mediaSourceVideo(
           await update(target, signal, () => target.remove(0, position - 8));
         }
         if (seek !== undefined) continue;
-        const next = await segments.next().catch((error: unknown) => {
-          // A superseded packet read can time out while the sender is busy.
-          // Only the current target may retire the reader.
-          if (seek !== undefined && error instanceof RangeUnavailable) return;
-          throw error;
+        const started = generation;
+        const next = await segments.next().catch(async (error: unknown) => {
+          if (!(error instanceof RangeUnavailable) || started === generation)
+            throw error;
+          // Cancellation closes the generator. Wait for play or an explicit
+          // seek before rebuilding it, leaving the paused frame in place.
+          while (!playing && seek === undefined && !signal.aborted)
+            await waitForDemand();
+          seek ??= position;
         });
         if (signal.aborted) return;
         if (!next || seek !== undefined) continue;
@@ -239,6 +254,7 @@ export function mediaSourceVideo(
     },
     advance(clip: HTMLVideoElement, seeking = false) {
       position = clip.currentTime;
+      if (buffer && playing && clip.paused) generation++;
       playing = !clip.paused;
       if (playing) recovery?.activate();
       if (recovery && (!playing || position >= recovery.until)) endRecovery();
@@ -246,6 +262,7 @@ export function mediaSourceVideo(
         seeking &&
         (seek !== undefined || !buffer || !bufferedUntil(buffer, position))
       ) {
+        if (buffer) generation++;
         endRecovery();
         seek = position;
         recovery = playing

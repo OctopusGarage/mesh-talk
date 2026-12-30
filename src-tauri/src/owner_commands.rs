@@ -3301,13 +3301,16 @@ mod tests {
         assert!(receiver.invoke("open_video_reader", args.clone()).is_err());
         target.decide_attachment(file, true).unwrap();
         assert!(receiver.invoke("early_thumbnail", args.clone()).is_err());
-        let token = receiver
-            .invoke("open_video_reader", args)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let request = |window: &str, method: &str, range: &str| {
+        let open_reader = || {
+            receiver
+                .invoke("open_video_reader", args.clone())
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let token = open_reader();
+        let request_for = |token: &str, window: &str, method: &str, range: &str| {
             let req = Request::builder()
                 .method(method)
                 .header("Range", range)
@@ -3316,11 +3319,12 @@ mod tests {
             tauri::async_runtime::block_on(crate::chat_commands::test_video_response(
                 &receiver.app_state,
                 &receiver.node,
-                &token,
+                token,
                 window,
                 req,
             ))
         };
+        let request = |window, method, range| request_for(&token, window, method, range);
         assert!(request("other", "GET", "bytes=0-3").is_err());
         assert!(request("main", "POST", "bytes=0-3").is_err());
         let invalid = request("main", "GET", "bytes=65536-").unwrap();
@@ -3378,12 +3382,19 @@ mod tests {
         assert!(ipc(0, 4).is_err());
         assert!(request("main", "GET", "bytes=0-3").is_err());
         assert!(receiver.invoke("activate_video_reader", args).is_err());
+        // Lock an independently live reader so explicit close cannot mask
+        // a missing lock check on the range path.
+        let live = open_reader();
+        let read = || request_for(&live, "main", "GET", "bytes=0-3");
+        assert_eq!(read().unwrap().body().as_slice(), &bytes[..4]);
         crate::app_lock::lock_app(
             receiver.webview.state::<AppState>(),
             receiver.webview.state::<crate::app_lock::AppLock>(),
         )
         .unwrap();
-        assert!(request("main", "HEAD", "bytes=0-").is_err());
+        assert!(read().is_err());
+        assert!(request_for(&live, "main", "HEAD", "bytes=0-").is_err());
+        crate::chat_commands::close_video_reader(live);
     }
 
     #[test]

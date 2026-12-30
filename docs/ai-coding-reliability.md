@@ -2226,6 +2226,10 @@ well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and
 verify that the same reader serves the latest target in the
 [MediaSource playback tests](../frontend/src/features/chat/mediaSourceVideo.test.ts).
+Also resolve the first part of a superseded read successfully and check
+that the reader never requests its suffix. A cancelled retry must follow
+the parser's real failure path in tests. Pause during the wait, confirm
+that the reader stays open and resume from the current position.
 Exercise failures separated by successful pages and failures within one
 short read. Verify the delay resets when the unread offset advances while
 the total retry allowance remains bounded across workers. For mismatched

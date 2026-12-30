@@ -32,6 +32,7 @@ export function videoRangeReader(
   size: number,
   signal: AbortSignal,
   recovery?: () => Recovery | undefined,
+  generation?: () => number,
 ) {
   let tail: { owner: Recovery; start: number; bytes: Uint8Array } | undefined;
   signal.addEventListener(
@@ -45,6 +46,7 @@ export function videoRangeReader(
     signal.throwIfAborted();
     if (end - start > 4 * MiB) throw Error("Oversized media sample");
     const owner = recovery?.();
+    const started = generation?.();
     const bytes = new Uint8Array(end - start);
     let offset = start;
     // Never satisfy a request solely from the tail. Even a contiguous
@@ -66,6 +68,7 @@ export function videoRangeReader(
     let failures = 0;
     while (offset < end) {
       signal.throwIfAborted();
+      if (generation?.() !== started) throw new RangeUnavailable();
       const length = Math.min(256 * 1024, limit - offset);
       let part: ArrayBuffer;
       try {
@@ -101,6 +104,7 @@ export function videoInput(
   size: number,
   signal: AbortSignal,
   recovery?: () => Recovery | undefined,
+  generation?: () => number,
 ) {
   return new Input({
     formats: [MP4, QTFF, WEBM],
@@ -114,7 +118,7 @@ export function videoInput(
         if (!signal.aborted && !(error instanceof RangeUnavailable))
           throw error;
       },
-      read: videoRangeReader(token, size, signal, recovery),
+      read: videoRangeReader(token, size, signal, recovery, generation),
     }),
   });
 }
