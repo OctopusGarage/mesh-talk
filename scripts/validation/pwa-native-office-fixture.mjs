@@ -130,6 +130,30 @@ export async function verifyNativeOffice({
     { stdio: ["ignore", "pipe", "inherit"] },
   );
   const exit = once(relay, "exit");
+  // A healthy socket can carry every renewal. Match the same phone and
+  // conversation on both transports and require the browser to show it live.
+  let peerUntil = 0;
+  const observePresence = (scope, entry) => {
+    if (
+      scope.device === grant.device &&
+      scope.mailbox === grant.mailbox &&
+      entry?.announce?.name === "Recipient" &&
+      Number.isSafeInteger(entry.expires_at_secs) &&
+      entry.expires_at_secs > Date.now() / 1000
+    )
+      peerUntil = entry.expires_at_secs * 1000;
+  };
+  const observeHTTP = async (response) => {
+    if (
+      response.url() !== office + "/v1/presence" ||
+      response.request().method() !== "POST" ||
+      response.status() !== 200
+    )
+      return;
+    const value = await response.json().catch(() => null);
+    if (value?.peer)
+      observePresence(response.request().postDataJSON(), value.peer);
+  };
   try {
     const lines = createInterface({ input: relay.stdout })[
       Symbol.asyncIterator
@@ -241,21 +265,8 @@ export async function verifyNativeOffice({
     await openChatConnections(page);
     const phoneId = (await page.locator("#device-id").textContent()).trim();
     assert.match(phoneId, /^[a-f0-9]{32}$/);
-    let sawPeer = false;
-    page.on("response", async (r) => {
-      if (
-        r.url() !== office + "/v1/presence" ||
-        r.request().method() !== "POST" ||
-        r.status() !== 200
-      )
-        return;
-      const value = await r.json().catch(() => null);
-      if (
-        value?.peer?.announce?.name === "Recipient" &&
-        value.peer.expires_at_secs > Date.now() / 1000
-      )
-        sawPeer = true;
-    });
+    endpoint.trackPhonePresence = observePresence;
+    page.on("response", observeHTTP);
     // Renew immediately before the first bridge round. The local office
     // rejects presence once, but the inbound mail cursor must still advance.
     const renew = async () => {
@@ -425,8 +436,6 @@ export async function verifyNativeOffice({
       "Passed signed mailbox page and reply visible before receipt upload.",
     );
     assert.equal(await federatedReply.count(), 1);
-    await checkRepliesUntil(page, () => sawPeer, bridge);
-    console.log("Passed native contact presence through the public office.");
     // Pull the destination receipt through the same two offices. The browser
     // retains the queued event until the receipt's immutable binding verifies.
     const received = page
@@ -455,6 +464,20 @@ export async function verifyNativeOffice({
         "Passed receipt-triggered recovery of a lost computer upload.",
       );
     }
+    // The chat paints presence only while the details dialog is closed.
+    // Keep the same relay cadence while waiting for a verified live peer.
+    await page.locator("#close").click();
+    const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
+    const presenceDeadline = Date.now() + 90000;
+    while (peerUntil <= Date.now() || !(await online.isVisible())) {
+      assert.ok(
+        Date.now() < presenceDeadline,
+        "Expected current recipient presence over HTTPS or WSS and an online chat subtitle",
+      );
+      await bridge();
+    }
+    console.log("Passed native contact presence through the public office.");
+    await openChatConnections(page);
     // Exercise HTTPS during a WebSocket outage using the current office.
     localSocketUnavailable = true;
     for (const socket of localSockets) socket.destroy();
@@ -637,7 +660,6 @@ export async function verifyNativeOffice({
     assert.equal(await reply.count(), 1);
     await page.locator("#close").click();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
     // Presence paints before the separate signed subscription handshake.
     const watchDeadline = Date.now() + 10000;
@@ -1380,6 +1402,8 @@ export async function verifyNativeOffice({
       "Passed desktop recovery after office delivery with fallback retained across reload.",
     );
   } finally {
+    page.off("response", observeHTTP);
+    endpoint.trackPhonePresence = undefined;
     await Promise.all([phones.close(), crossing.close()]);
     if (relay.exitCode === null && relay.signalCode === null)
       relay.kill("SIGTERM");

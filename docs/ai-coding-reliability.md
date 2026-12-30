@@ -4772,6 +4772,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For a browser operation that can move between HTTPS and WebSocket, match
+the reply to the same device and request scope on either transport. Check
+the visible outcome while the evidence is current. The [native office
+fixture](../scripts/validation/pwa-native-office-fixture.mjs) requires both
+the recipient's live announcement and the online chat subtitle. Exercise
+forced fallback separately when the transport itself is under test.
+
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The
 [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs) pauses device key

@@ -318,6 +318,8 @@ export async function prepareOffice(tls, listen) {
             if (reply.id === pending.id) {
               if (reply.status === 200 && pending.action === "challenge")
                 endpoint.socketProofs++;
+              if (reply.status === 200 && pending.action === "presence")
+                endpoint.trackPhonePresence?.(pending, reply.value?.peer);
               if (reply.status === 200 && pending.broadcast !== undefined) {
                 endpoint.socketBroadcastUploads += pending.broadcast;
                 endpoint.broadcastUploads += pending.broadcast;
