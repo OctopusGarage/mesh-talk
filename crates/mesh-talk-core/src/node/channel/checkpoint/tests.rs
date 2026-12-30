@@ -56,6 +56,65 @@ fn metadata_page_skips_unrelated_conversations() {
     }
 }
 
+#[test]
+fn archived_metadata_short_tail_needs_no_empty_query() {
+    use rusqlite::StatementStatus;
+
+    let fixture = Fixture::new(0);
+    let store = &fixture.store;
+    let db = store.profile.database();
+    let runs = || {
+        db.read(|c| {
+            Ok(c.prepare_cached(METADATA_PAGE)?
+                .reset_status(StatementStatus::Run))
+        })
+        .unwrap()
+    };
+    let sender = fixture.sender.public();
+    let mut expected = Vec::new();
+    for (count, queries) in [(0, 1), (1, 1), (32, 2), (33, 2)] {
+        db.transaction(|c| {
+            while expected.len() < count {
+                let id = ConversationId::new([128 + expected.len() as u8; 32]);
+                c.execute(
+                    "INSERT INTO event_conversations(domain,conversation,revision,event_count,
+                     stored_bytes,max_lamport,v2_count,v3_count,v4_count)
+                     VALUES (?1,?2,0,0,0,zeroblob(8),0,0,0)",
+                    params![b"MeshPartEventsV1".as_slice(), id.as_bytes().as_slice()],
+                )?;
+                let state = ChannelState::from_meta(
+                    id,
+                    ChannelMeta {
+                        name: "archive".into(),
+                        members: vec![sender.clone()],
+                        epoch: 0,
+                        owner: sender.user_id(),
+                    },
+                );
+                ChannelCheckpointStore::install_current_on(
+                    c,
+                    &state,
+                    [1; 16],
+                    0,
+                    0,
+                    &store.account,
+                    false,
+                )?;
+                expected.push(id);
+            }
+            Ok(())
+        })
+        .unwrap();
+        runs();
+        let mut ids = Vec::new();
+        store
+            .visit_archived_metadata(|state| ids.push(state.id()))
+            .unwrap();
+        assert_eq!(ids, expected);
+        assert_eq!(runs(), queries, "archive length {count}");
+    }
+}
+
 pub(super) struct Fixture {
     _directory: tempfile::TempDir,
     pub(super) me: DeviceIdentity,

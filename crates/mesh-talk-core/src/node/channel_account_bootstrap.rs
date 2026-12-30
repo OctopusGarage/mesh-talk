@@ -214,6 +214,31 @@ impl AccountGroupRequest {
     }
 }
 impl AccountGroupResponse {
+    // listed_channel_ids supplies distinct IDs in cursor order. Check one
+    // eligible successor to distinguish a full final page from a continuation.
+    fn group_page(
+        ids: &[ConversationId],
+        after: Option<ConversationId>,
+        mut eligible: impl FnMut(ConversationId) -> Result<bool, NodeError>,
+    ) -> Result<Self, NodeError> {
+        let start = after.map_or(0, |cursor| {
+            ids.partition_point(|id| id.as_bytes() <= cursor.as_bytes())
+        });
+        let mut channels = Vec::new();
+        let mut next = None;
+        for &id in &ids[start..] {
+            if !eligible(id)? {
+                continue;
+            }
+            if channels.len() == MAX_GROUPS {
+                next = channels.last().copied();
+                break;
+            }
+            channels.push(id);
+        }
+        Ok(Self::Groups { channels, next })
+    }
+
     pub(super) fn encode(&self) -> Vec<u8> {
         encode(RESPONSE_MAGIC, self)
     }
@@ -623,24 +648,12 @@ impl super::Node {
                         return Ok(());
                     }
                     let own_account = self.account.public().ed25519_pub;
-                    let mut channels = Vec::new();
-                    for row in self.list_channels()? {
-                        if after.is_some_and(|after| row.id.as_bytes() <= after.as_bytes()) {
-                            continue;
-                        }
-                        let projection = self.account_group_projection(row.id)?;
-                        if projection.authority.current_event().is_some()
+                    AccountGroupResponse::group_page(&self.listed_channel_ids()?, after, |id| {
+                        let projection = self.account_group_projection(id)?;
+                        Ok(projection.authority.current_event().is_some()
                             && (projection.authority.account_grant(&own_account).is_some()
-                                || projection.authority.has_revocation(&own_account)?)
-                        {
-                            channels.push(row.id);
-                        }
-                    }
-                    channels.sort_unstable_by_key(|channel| *channel.as_bytes());
-                    channels.truncate(MAX_GROUPS + 1);
-                    let next = (channels.len() > MAX_GROUPS).then(|| channels[MAX_GROUPS - 1]);
-                    channels.truncate(MAX_GROUPS);
-                    AccountGroupResponse::Groups { channels, next }
+                                || projection.authority.has_revocation(&own_account)?))
+                    })?
                 }
                 AccountGroupRequest::BindingTransitions {
                     channel: group,
@@ -1021,6 +1034,56 @@ mod tests {
                 .unwrap()
                 .seal_sender_message(b"removed account")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn group_page_checks_only_to_the_first_eligible_successor_and_rechecks_on_resume() {
+        let ids: Vec<_> = (0..(2 * MAX_GROUPS + 2))
+            .map(|i| ConversationId::new([i as u8; 32]))
+            .collect();
+        let mut checked = Vec::new();
+        let AccountGroupResponse::Groups { channels, next } =
+            AccountGroupResponse::group_page(&ids, None, |id| {
+                checked.push(id);
+                Ok(id != ids[0] && id != ids[MAX_GROUPS + 1])
+            })
+            .unwrap()
+        else {
+            panic!("expected group page")
+        };
+        assert_eq!(channels, ids[1..=MAX_GROUPS]);
+        assert_eq!(next, Some(ids[MAX_GROUPS]));
+        assert_eq!(checked, ids[..=MAX_GROUPS + 2]);
+
+        // The skipped group becomes eligible and the former lookahead loses its grant.
+        checked.clear();
+        let AccountGroupResponse::Groups {
+            channels,
+            next: end,
+        } = AccountGroupResponse::group_page(&ids, next, |id| {
+            checked.push(id);
+            Ok(id != ids[MAX_GROUPS + 2])
+        })
+        .unwrap()
+        else {
+            panic!("expected group page")
+        };
+        assert_eq!(checked, ids[MAX_GROUPS + 1..]);
+        assert_eq!(channels.len(), MAX_GROUPS);
+        assert_eq!(channels[0], ids[MAX_GROUPS + 1]);
+        assert_eq!(channels[1..], ids[MAX_GROUPS + 3..]);
+        assert_eq!(end, None);
+
+        // Do not certify the end of a page if the lookahead could not be read.
+        assert!(
+            AccountGroupResponse::group_page(&ids, None, |id| {
+                if id == ids[MAX_GROUPS] {
+                    return Err(LogError::StaleCursor.into());
+                }
+                Ok(true)
+            })
+            .is_err()
         );
     }
 

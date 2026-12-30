@@ -59,8 +59,11 @@ addresses. Keep private route cache changes and due repairs independent.
 Keep successful inventory
 deadlines and settled groups tied to admitted capabilities and their routes.
 After qualifying candidates, a fresh matching observation can preserve
-the original deadline. Due work, missing evidence and candidate overflow still
-run through the normal maintenance turn.
+the original deadline. On an early timed wake, this also applies to a
+deferred rotation. Preserve its cursor, pending work and lack of completion.
+Due work, missing evidence and candidate overflow still run through the
+normal maintenance turn. An explicit or event-only driver must advance an
+unfinished rotation even before a retry deadline.
 
 A signed holder report wakes live message custody and display observers.
 It leaves the account channel membership and local directory publication
@@ -79,6 +82,20 @@ in addition to the usual settlement and input checks. Exercise
 `deferred_channel_is_not_acknowledged_by_another_channels_success` with one
 deferred and one ready group. Eight stable turns should need at most four
 full listings, and a privacy change must force a fresh listing.
+
+Build the maintenance list in channel ID order. The channel book and
+current archived checkpoints already supply ordinary IDs. A reference
+alone still requires a readable inventory and a current source. For an
+archived temporary group, the inventory may change the dissolution flag.
+Apply the same expiry and visibility checks as the display list. None of
+these IDs grants participation. Check current authority on the selected
+group and recheck on every sibling request.
+
+For a peer's binding transitions, resume the pending group or seek past
+the last completed group ID. Wrap once, checking current membership until
+the first eligible group. Only that same group may resume a device page.
+A failed request retries its group from the first device after backoff.
+A removed group cannot shift the rotation by changing an array offset.
 
 When a group-control fanout is already waiting for repair, the first changed
 member route can advance its existing retry. Further roster changes for the

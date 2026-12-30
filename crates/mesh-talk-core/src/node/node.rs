@@ -130,26 +130,18 @@ fn archived_channel_summaries(
     checkpoints: &super::channel::checkpoint::ChannelCheckpointStore,
 ) -> Result<Vec<ChannelSummary>, LogError> {
     let mut summaries = Vec::new();
-    let mut after = None;
-    loop {
-        let page = checkpoints.metadata_page(after, false)?;
-        if page.is_empty() {
-            break;
-        }
-        for state in page {
-            after = Some(state.id());
-            summaries.push(ChannelSummary {
-                id: state.id(),
-                name: state.name().to_string(),
-                member_count: state.members().len(),
-                owner: state.owner().to_string(),
-                archived: true,
-                dissolved: state.is_dissolved(),
-                left: false,
-                pending_invite: false,
-            });
-        }
-    }
+    checkpoints.visit_archived_metadata(|state| {
+        summaries.push(ChannelSummary {
+            id: state.id(),
+            name: state.name().to_string(),
+            member_count: state.members().len(),
+            owner: state.owner().to_string(),
+            archived: true,
+            dissolved: state.is_dissolved(),
+            left: false,
+            pending_invite: false,
+        });
+    })?;
     Ok(summaries)
 }
 
@@ -1833,6 +1825,63 @@ impl Node {
         self.account_profiles.avatar(account_id)
     }
 
+    fn additional_channel_inventory(
+        &self,
+        covered: &HashSet<ConversationId>,
+    ) -> impl Iterator<Item = (ConversationId, super::GroupInventoryReference)> {
+        self.group_inventory_references_excluding_local(covered)
+            .into_values()
+            .filter_map(move |reference| {
+                let mut bytes = [0; 32];
+                hex::decode_to_slice(&reference.channel_id, &mut bytes).ok()?;
+                let id = ConversationId::new(bytes);
+                (!covered.contains(&id)).then_some((id, reference))
+            })
+    }
+
+    fn channel_list_visible(&self, id: ConversationId, dissolved: bool) -> Result<bool, LogError> {
+        Ok(!super::temporary::marked(id) || (!dissolved && !self.temporary_hidden(id)?))
+    }
+
+    /// Same visible order as list_channels, without projecting member counts
+    /// or looking up names. An ID is only a candidate for live maintenance.
+    pub(super) fn listed_channel_ids(&self) -> Result<Vec<ConversationId>, NodeError> {
+        let book = self.channels.lock().expect("channels mutex not poisoned");
+        let local: Vec<_> = book
+            .channel_ids()
+            .into_iter()
+            .filter_map(|id| book.state(&id).map(|s| (id, s.is_dissolved())))
+            .collect();
+        drop(book);
+        let mut covered = HashSet::with_capacity(local.len());
+        let mut by_id = std::collections::BTreeMap::new();
+        for (id, dissolved) in local {
+            covered.insert(id);
+            by_id.insert(*id.as_bytes(), dissolved);
+        }
+        // A verified archive already supplies an ordinary ID even when a
+        // sibling's display document is missing. For a temporary archive that
+        // document may change dissolution, so retain its live visibility check.
+        self.channel_checkpoints.visit_archived_metadata(|state| {
+            let id = state.id();
+            by_id.entry(*id.as_bytes()).or_insert(state.is_dissolved());
+            if !super::temporary::marked(id) {
+                covered.insert(id);
+            }
+        })?;
+        for (id, reference) in self.additional_channel_inventory(&covered) {
+            by_id.insert(*id.as_bytes(), reference.dissolved);
+        }
+        let mut ids = Vec::with_capacity(by_id.len());
+        for (bytes, dissolved) in by_id {
+            let id = ConversationId::new(bytes);
+            if self.channel_list_visible(id, dissolved)? {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
     /// Summaries of all channels this node is a member of.
     pub fn list_channels(&self) -> Result<Vec<ChannelSummary>, NodeError> {
         let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -1871,38 +1920,24 @@ impl Node {
             .into_iter()
             .map(|channel| (*channel.id.as_bytes(), channel))
             .collect();
-        for reference in self
-            .group_inventory_references_excluding_local(&local_ids)
-            .into_values()
-        {
-            let Ok(bytes) = hex::decode(&reference.channel_id) else {
-                continue;
-            };
-            let Ok(bytes) = <[u8; 32]>::try_from(bytes) else {
-                continue;
-            };
-            let id = ConversationId::new(bytes);
-            if !local_ids.contains(&id) {
-                by_id.insert(
-                    bytes,
-                    ChannelSummary {
-                        id,
-                        name: reference.name,
-                        member_count: reference.member_count,
-                        owner: reference.owner,
-                        archived: true,
-                        dissolved: reference.dissolved,
-                        left: reference.left,
-                        pending_invite: reference.pending_invite,
-                    },
-                );
-            }
+        for (id, reference) in self.additional_channel_inventory(&local_ids) {
+            by_id.insert(
+                *id.as_bytes(),
+                ChannelSummary {
+                    id,
+                    name: reference.name,
+                    member_count: reference.member_count,
+                    owner: reference.owner,
+                    archived: true,
+                    dissolved: reference.dissolved,
+                    left: reference.left,
+                    pending_invite: reference.pending_invite,
+                },
+            );
         }
         let mut visible = Vec::with_capacity(by_id.len());
         for channel in by_id.into_values() {
-            if !super::temporary::marked(channel.id)
-                || (!channel.dissolved && !self.temporary_hidden(channel.id)?)
-            {
+            if self.channel_list_visible(channel.id, channel.dissolved)? {
                 visible.push(channel);
             }
         }

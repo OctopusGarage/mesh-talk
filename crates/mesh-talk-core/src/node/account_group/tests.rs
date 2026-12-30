@@ -2316,6 +2316,19 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     .await
     .unwrap();
     let info = |id| owner.temporary_chat_info(id).unwrap().unwrap();
+    let visible = |node: &Node| {
+        let ids = node.listed_channel_ids().unwrap();
+        assert_eq!(
+            ids,
+            node.list_channels()
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        );
+        ids
+    };
+    assert_eq!(visible(&owner).len(), 3);
     let before = info(idle);
     assert_eq!(info(until).expires_at_ms, end);
     assert_eq!(before.hard_deadline_ms, Some(before.created_at_ms + 180000));
@@ -2336,9 +2349,11 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     owner.dissolve_channel(idle).await.unwrap();
     owner.await_channel_metadata(idle).await.unwrap();
     assert_eq!(info(idle).expires_at_ms, 0);
+    assert!(!visible(&owner).contains(&idle));
     assert!(owner.channel_history(idle, 10).unwrap().is_empty());
     let deadline = info(fixed).expires_at_ms;
     Arc::get_mut(&mut owner).unwrap().expiry_clock_start = (std::time::Instant::now(), deadline);
+    assert_eq!(visible(&owner), vec![until]);
     assert!(owner.channel_history(fixed, 10).unwrap().is_empty());
     assert!(
         owner

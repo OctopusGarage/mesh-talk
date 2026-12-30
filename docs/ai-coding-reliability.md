@@ -1723,6 +1723,10 @@ An ineligible device can still hide an eligible fallback. Vary its address
 and remove the device separately. Count membership checks before any
 inventory reads, as in `account_maintenance_ignores_only_relay_address_changes`.
 A transport retry must leave healthy groups parked and preserve pending work.
+When an unrelated endpoint changes before a timed retry, requalify routes
+without advancing an unfinished cursor or acknowledging its work. Exercise
+`deferred_account_maintenance_requalifies_routes_without_settling_or_sliding`
+and verify that explicit drivers and due retries still advance.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;
@@ -3673,6 +3677,11 @@ For a scoped metadata page with a lookahead, check the final row before
 accepting the terminal cursor. Avoid an extra empty read when the same
 owner still holds the scope. Exercise empty, full, continued and expired
 tails in `file_deadlines_check_the_last_header_without_an_empty_tail_read`.
+For an ordered, permission-filtered page, stop at the first eligible
+successor. Resume after the last returned ID and apply current permission
+again, including to any previously skipped IDs after the cursor. Failure
+during lookahead cannot establish completion. Exercise
+`group_page_checks_only_to_the_first_eligible_successor_and_rechecks_on_resume`.
 
 A bounded queue may share a global discovery result within one retry pass.
 Keep independent per-item authorization and observation of later commits.

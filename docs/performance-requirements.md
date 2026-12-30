@@ -531,6 +531,11 @@ under that guard. An absent publication, pending replay or changed account
 generation must fail closed. Exercise
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
 
+When requesting binding transitions, stop at the first eligible shared
+group in ID order. With 128 eligible groups, require one membership check
+per choice. If no group qualifies, check each candidate at most once.
+Exercise `binding_rotation_checks_only_until_a_live_member_and_scopes_the_page_cursor`.
+
 After the local recovery owner parks, three queued metadata changes for
 one removed group and one change during dispatch must yield two targeted
 turns and two history sweeps. No additional timer or self-notification
@@ -4349,6 +4354,32 @@ or earlier inventory polls if both observations agree after qualification.
 Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`
 and `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`.
 The same endpoint change on a sibling must invalidate its capability.
+
+For an unfinished rotation, six unrelated address updates before the
+retry previously caused six inventory body reads. Require zero and leave
+the deadline and cursor unchanged. Qualify changed routes and keep the
+cycle incomplete.
+Check sibling, privacy, missing body, explicit and due turns in
+`deferred_inventory_ignores_unrelated_routes_but_rechecks_live_sources` and
+`deferred_account_maintenance_requalifies_routes_without_settling_or_sliding`.
+
+Use current IDs for account maintenance without resolving display member
+counts. With a verified ordinary archive and a sibling reference, eight
+explicit listings previously read the inventory body eight times. Require
+zero reads for those listings and one for a display query. Exercise
+`maintenance_uses_archived_checkpoint_ids_without_rereading_display_inventory`
+and `temporary_chat_rules_and_terminal_cleanup`. A sibling page stops
+checking authority at the first eligible group beyond 64. Recheck that
+candidate on resume. Ineligible IDs still require a decision and a sparse
+page can visit every remaining candidate. Building the ordered ID list
+still visits the current book, archive metadata and uncovered references.
+Do not add a cache, timer or startup scan to maintain this list.
+
+For archived metadata, filter in the ordered checkpoint query before
+limiting the page to 32. Consume a short final page without an empty
+follow-up query. With 0, 1, 32 and 33 archived groups, require 1, 1, 2
+and 2 executions respectively. Exercise
+`archived_metadata_short_tail_needs_no_empty_query`.
 
 For a live post office, retain its identity, role and account in the existing
 candidate digest. Omit its addresses from this worker's comparison. In

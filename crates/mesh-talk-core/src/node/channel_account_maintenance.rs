@@ -128,11 +128,46 @@ struct Capability {
     pending: VecDeque<ConversationId>,
     binding_poll_at: Instant,
     binding_failed: bool,
-    binding_channel: Option<ConversationId>,
-    binding_after: Option<String>,
-    binding_cursor: usize,
+    binding: BindingRotation,
     binding_turn: bool,
 }
+
+// A position in the visible ID order, never a grant. Only the current
+// group's continuation may carry a device cursor across turns.
+enum BindingRotation {
+    First,
+    Resume(ConversationId, Option<String>),
+    After(ConversationId),
+}
+
+impl BindingRotation {
+    fn has_more(&self) -> bool {
+        matches!(self, Self::Resume(_, Some(_)))
+    }
+
+    fn select(
+        &self,
+        ids: &[ConversationId],
+        mut eligible: impl FnMut(ConversationId) -> Result<bool, LogError>,
+    ) -> Result<Option<(ConversationId, Option<String>)>, LogError> {
+        let start = match self {
+            Self::First => 0,
+            Self::Resume(id, _) => ids.partition_point(|next| next.as_bytes() < id.as_bytes()),
+            Self::After(id) => ids.partition_point(|next| next.as_bytes() <= id.as_bytes()),
+        };
+        for &id in ids[start..].iter().chain(&ids[..start]) {
+            if eligible(id)? {
+                let after = match self {
+                    Self::Resume(previous, after) if *previous == id => after.clone(),
+                    _ => None,
+                };
+                return Ok(Some((id, after)));
+            }
+        }
+        Ok(None)
+    }
+}
+
 // A scheduling hint for one rotation. No document bodies, authority or
 // completion evidence survive here. An interrupted turn drops the hint.
 struct LocalRotation {
@@ -281,10 +316,7 @@ impl ChannelAccountMaintenance {
                 if value.account_hint.as_deref() == Some(own_account) {
                     deadline = deadline.min(value.poll_at);
                 }
-                if !value.pending.is_empty()
-                    || value.after.is_some()
-                    || value.binding_after.is_some()
-                {
+                if !value.pending.is_empty() || value.after.is_some() || value.binding.has_more() {
                     deadline = deadline.min(now + Duration::from_secs(3));
                 }
             }
@@ -317,9 +349,7 @@ impl ChannelAccountMaintenance {
             pending: VecDeque::new(),
             binding_poll_at: Instant::now(),
             binding_failed: false,
-            binding_channel: None,
-            binding_after: None,
-            binding_cursor: 0,
+            binding: BindingRotation::First,
             binding_turn: true,
         });
         if value.public != peer.public
@@ -341,9 +371,7 @@ impl ChannelAccountMaintenance {
                 pending: VecDeque::new(),
                 binding_poll_at: Instant::now(),
                 binding_failed: false,
-                binding_channel: None,
-                binding_after: None,
-                binding_cursor: 0,
+                binding: BindingRotation::First,
                 binding_turn: true,
             };
         }
@@ -371,11 +399,11 @@ impl Node {
                 .lock()
                 .expect("channel membership commit lock");
             let roots =
-                self.list_channels()?
+                self.listed_channel_ids()?
                     .into_iter()
-                    .try_fold(Vec::new(), |mut roots, row| {
-                        if let Some(root) = self.legacy_owner_root(row.id)? {
-                            roots.push((row.id, root));
+                    .try_fold(Vec::new(), |mut roots, id| {
+                        if let Some(root) = self.legacy_owner_root(id)? {
+                            roots.push((id, root));
                         }
                         Ok::<_, LogError>(roots)
                     })?;
@@ -451,7 +479,10 @@ impl Node {
                 }
                 // No work or wait separates the early check from admission.
                 // The completion check below still takes a fresh observation.
-                self.maintain_selected_account_channels(work, Some(selected))
+                // Even an unfinished cycle can have an outstanding retry.
+                // Qualify changed routes without spending that retry early.
+                let parked = work.observed_input;
+                self.maintain_selected_account_channels(work, Some(selected), parked)
                     .await;
                 return;
             }
@@ -464,7 +495,9 @@ impl Node {
         work: &mut ChannelAccountMaintenance,
     ) {
         let selected_input = work.input(self).await.ok();
-        self.maintain_selected_account_channels(work, selected_input)
+        // Explicit and event-only turns must advance unfinished work.
+        let settled = work.input;
+        self.maintain_selected_account_channels(work, selected_input, settled)
             .await;
     }
 
@@ -472,6 +505,7 @@ impl Node {
         self: &Arc<Self>,
         work: &mut ChannelAccountMaintenance,
         selected_input: Option<MaintenanceInput>,
+        parked: Option<MaintenanceInput>,
     ) {
         if selected_input.is_some()
             && work.input == selected_input
@@ -516,14 +550,18 @@ impl Node {
             // Verify both observations after eligibility, including peer
             // removal and endpoint replacement. A route-only wake may keep
             // the original deadline, but must never postpone a due turn.
-            if let (Some(settled), Some(selected)) = (work.input, selected_input)
-                && settled.inventory == selected.inventory
+            if let (Some(previous), Some(selected)) = (parked, selected_input)
+                && previous.inventory == selected.inventory
                 && peers.len() <= MAX_PEERS
                 && Instant::now() < work.deadline()
                 && work.input(self).await.ok() == Some(selected)
                 && Instant::now() < work.deadline()
             {
-                work.input = Some(selected);
+                // The new routes were observed, but the group skipped by
+                // this wake still owns its original deadline and cursor.
+                if work.input.is_some() {
+                    work.input = Some(selected);
+                }
                 return Ok(());
             }
             if !peers.is_empty() {
@@ -695,7 +733,7 @@ impl Node {
                         peer.supported
                             && (!peer.pending.is_empty()
                                 || peer.after.is_some()
-                                || peer.binding_after.is_some())
+                                || peer.binding.has_more())
                     })
                 {
                     work.input = selected_input;
@@ -722,12 +760,7 @@ impl Node {
         {
             work.local_list_reads += 1;
         }
-        // list_channels returns byte-ordered IDs, including archived groups.
-        let ids: Vec<_> = self
-            .list_channels()?
-            .into_iter()
-            .map(|row| row.id)
-            .collect();
+        let ids = self.listed_channel_ids()?;
         work.settled
             .retain(|id, _| ids.binary_search_by(|item| item.as_bytes().cmp(id)).is_ok());
         Ok(ids)
@@ -748,30 +781,17 @@ impl Node {
         let Some(proof) = work.proof.as_ref() else {
             return Ok(false);
         };
-        let mut groups = Vec::new();
-        for row in self.list_channels()? {
-            if self.binding_transition_group_member(row.id, &peer.public, proof)? {
-                groups.push(row.id);
-            }
-        }
-        groups.sort_unstable_by_key(|id| *id.as_bytes());
-        if groups.is_empty() {
+        let Some((channel, requested_after)) =
+            work.binding.select(&self.listed_channel_ids()?, |id| {
+                self.binding_transition_group_member(id, &peer.public, proof)
+            })?
+        else {
             work.binding_failed = false;
             work.binding_poll_at = Instant::now() + REFRESH;
-            work.binding_channel = None;
-            work.binding_after = None;
+            work.binding = BindingRotation::First;
             return Ok(false);
-        }
-        if work
-            .binding_channel
-            .is_none_or(|channel| !groups.contains(&channel))
-        {
-            work.binding_channel = Some(groups[work.binding_cursor % groups.len()]);
-            work.binding_after = None;
-        }
-        let channel = work.binding_channel.expect("selected shared group");
+        };
         work.binding_turn = false;
-        let requested_after = work.binding_after.clone();
         match self
             .query_account_groups(
                 peer,
@@ -793,18 +813,17 @@ impl Node {
                 for patch in patches {
                     let _ = self.apply_relayed_account_transition(&patch, channel);
                 }
-                work.binding_after = next;
-                if work.binding_after.is_none() {
-                    work.binding_channel = None;
-                    work.binding_cursor = work.binding_cursor.wrapping_add(1);
+                if next.is_some() {
+                    work.binding = BindingRotation::Resume(channel, next);
+                } else {
+                    work.binding = BindingRotation::After(channel);
                     work.binding_poll_at = Instant::now() + REFRESH;
                 }
             }
             _ => {
                 // Older Capability1 peers may close on the additive request.
                 // Keep their existing group migration and route support enabled.
-                work.binding_channel = None;
-                work.binding_after = None;
+                work.binding = BindingRotation::Resume(channel, None);
                 work.binding_failed = true;
                 work.binding_poll_at = Instant::now() + RETRY;
             }
@@ -2858,6 +2877,122 @@ mod tests {
         node.maintain_account_channels_after_wake(&mut work, true)
             .await;
         assert_eq!(work.eligibility_reads - before, 2);
+    }
+
+    #[test]
+    fn binding_rotation_checks_only_until_a_live_member_and_scopes_the_page_cursor() {
+        let ids: Vec<_> = (0..128).map(|i| ConversationId::new([i; 32])).collect();
+        let mut checked = Vec::new();
+        let first = BindingRotation::First
+            .select(&ids, |id| {
+                checked.push(id);
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(first, Some((ids[0], None)));
+        assert_eq!(checked, [ids[0]]);
+        let rotation = BindingRotation::Resume(ids[30], Some("device".into()));
+        assert!(rotation.has_more());
+        assert_eq!(
+            rotation.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[30], Some("device".into())))
+        );
+        // Removal between pages, including a disappearing ID, cannot
+        // transfer a cursor into a different group's device list.
+        checked.clear();
+        assert_eq!(
+            rotation
+                .select(&ids, |id| {
+                    checked.push(id);
+                    Ok(id == ids[32])
+                })
+                .unwrap(),
+            Some((ids[32], None))
+        );
+        assert_eq!(checked, ids[30..=32]);
+        assert_eq!(
+            rotation.select(&ids[31..], |_| Ok(true)).unwrap(),
+            Some((ids[31], None))
+        );
+        let retry = BindingRotation::Resume(ids[30], None);
+        assert!(!retry.has_more());
+        assert_eq!(
+            retry.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[30], None))
+        );
+        let after = BindingRotation::After(ids[127]);
+        assert_eq!(after.select(&ids, |_| Ok(true)).unwrap(), first);
+        assert_eq!(after.select(&[], |_| unreachable!()).unwrap(), None);
+        let after = BindingRotation::After(ids[30]);
+        assert_eq!(
+            after.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[31], None))
+        );
+        checked.clear();
+        assert_eq!(
+            after
+                .select(&ids, |id| {
+                    checked.push(id);
+                    Ok(false)
+                })
+                .unwrap(),
+            None
+        );
+        assert_eq!(checked.len(), ids.len());
+        assert_eq!(checked[..97], ids[31..]);
+        assert_eq!(checked[97..], ids[..31]);
+        assert!(matches!(
+            after.select(&ids, |_| Err(LogError::StaleCursor)),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
+    async fn deferred_account_maintenance_requalifies_routes_without_settling_or_sliding() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let sibling = &group.nodes[2];
+        let peer = node.routing_peer(&sibling.user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let deadline = Instant::now() + REFRESH;
+        let value = work.capability(&peer, node.privacy.generation.load(Ordering::Acquire));
+        value.supported = true;
+        value.probe_at = deadline;
+        value.poll_at = deadline;
+        value.binding_poll_at = deadline;
+        work.observed_input = Some(work.input(node).await.unwrap());
+        work.run_at = Some(deadline);
+
+        add_route(node, &group.nodes[3]);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!((work.eligibility_reads, work.local_list_reads), (1, 0));
+        assert_eq!(work.observed_input, Some(work.input(node).await.unwrap()));
+        assert!(
+            work.input.is_none(),
+            "a deferred cycle cannot acknowledge work"
+        );
+        assert_eq!(work.run_at, Some(deadline));
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(
+            work.eligibility_reads, 1,
+            "the same notification was already qualified"
+        );
+
+        add_route(node, sibling);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert!(
+            work.local_list_reads > 0,
+            "a changed sibling must trigger work"
+        );
+        let reads = work.local_list_reads;
+        work.input = None;
+        work.run_at = Some(Instant::now());
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert!(work.local_list_reads > reads, "a due retry was postponed");
     }
 
     #[tokio::test]

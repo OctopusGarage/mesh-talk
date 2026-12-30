@@ -3084,9 +3084,12 @@ Use the existing repository revision pair for scheduling before a pending
 deadline when the leased writer confirms the same source epoch. Even a
 cached SQL result previously required a connection callback. Keep the live
 in-memory inputs, scheduled observation and completion checks independent.
-Raw address churn can wake qualification without reopening successful
-comparisons. Keep the admitted peer routes in the inventory observation
-and preserve the original deadline after an unrelated address change.
+Raw address churn can wake qualification. Keep the admitted peer routes in
+the inventory observation and preserve the original deadline of both
+settled and deferred work after an unrelated address change. Observing a
+candidate never acknowledges a deferred group. Use the visible ID list
+for maintenance and sibling selection. Check current grants and revocations
+independently of the names and member counts used for display.
 See [account channel invalidations](performance-requirements.md#account-channel-invalidations).
 
 ## Check network deadlines before resuming a suspended turn

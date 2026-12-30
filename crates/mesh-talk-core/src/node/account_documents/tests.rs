@@ -10790,6 +10790,170 @@ fn idle_resource_nonlocal_inventory_listing_reads_and_checks_live_sources() {
 }
 
 #[tokio::test]
+async fn maintenance_uses_archived_checkpoint_ids_without_rereading_display_inventory() {
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Retained history");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let event = source.log.lock().unwrap().events(&id).unwrap()[0].clone();
+    {
+        let mut log = target.log.lock().unwrap();
+        log.append(event).unwrap();
+        assert!((0..32).any(|_| {
+            target
+                .channel_checkpoints
+                .project_step(log.repository().unwrap(), &target.identity, id)
+                .unwrap()
+        }));
+    }
+    assert!(target.channels.lock().unwrap().state(&id).is_none());
+    assert!(
+        target
+            .channel_checkpoints
+            .metadata_page(None, false)
+            .unwrap()
+            .iter()
+            .any(|state| state.id() == id)
+    );
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for _ in 0..8 {
+        target.maintain_account_channels(&mut work).await;
+    }
+    assert_eq!(visits.load(Ordering::Relaxed), 8);
+    assert_eq!(
+        reads() - before,
+        0,
+        "archived IDs do not need display inventory"
+    );
+    assert_eq!(target.list_channels().unwrap()[0].name, "Retained history");
+    assert_eq!(
+        reads() - before,
+        1,
+        "the display still needs live inventory"
+    );
+    assert!(!target.channel_can_send(id).unwrap());
+}
+
+#[tokio::test]
+async fn deferred_inventory_ignores_unrelated_routes_but_rechecks_live_sources() {
+    use crate::discovery::Announce;
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::net::Ipv4Addr;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Archived group");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let other = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "other",
+        47476,
+    );
+    let route = |ip| {
+        target.roster.lock().unwrap().update(
+            &other,
+            Ipv4Addr::new(127, 0, 0, ip).into(),
+            &target.user_id(),
+        );
+    };
+    route(1);
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    target.maintain_account_channels(&mut work).await;
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    let deadline = work.deadline();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for ip in 2..=7 {
+        route(ip);
+        target
+            .maintain_account_channels_after_wake(&mut work, true)
+            .await;
+    }
+    assert_eq!(
+        reads() - before,
+        0,
+        "route-only wakes reopened archived inventory"
+    );
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    assert_eq!(work.deadline(), deadline);
+
+    // A new scheduling input and an explicit turn must still rediscover the group.
+    target
+        .privacy
+        .projection_revision
+        .fetch_add(1, Ordering::SeqCst);
+    target
+        .maintain_account_channels_after_wake(&mut work, true)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 2);
+    assert_eq!(reads() - before, 1);
+    route(8);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 3);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .remove_blob_for_test(document.meta.content_hash);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(
+        visits.load(Ordering::Relaxed),
+        3,
+        "a missing body cannot grant visibility"
+    );
+    *target.account_channel_maintenance_test_hook.lock().unwrap() = None;
+}
+
+#[tokio::test]
 async fn private_notes_keep_independent_certified_writers_and_reject_stale_updates() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
