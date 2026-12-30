@@ -5496,7 +5496,40 @@ async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partia
     assert_history_budget_continuation(HistoryRetry::RelayRotation).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_paces_sustained_held_pages_across_groups() {
+    use tokio::time::{Instant, advance};
+    let worker = ControlHistoryBudget::background();
+    let window = ControlHistoryBudget::WINDOW;
+    // Each exchange uses a different cold history of 71 rows. No group
+    // alone reaches 128. Two groups together confirm eight full pages.
+    for turns in [&[32, 32, 7, 0][..], &[32, 32, 7, 0], &[16, 16, 16, 23, 0]] {
+        assert_history_budget_continuation(HistoryRetry::Rotating(worker.new_attempt(), turns))
+            .await;
+        advance(window).await;
+    }
+
+    // The last full page and the terminal seven share a window. An
+    // inactive worker recovers its initial pace without a timer.
+    let limit = |budget: &ControlHistoryBudget, after| {
+        budget.window.lock().unwrap().pace.selection_limit(
+            Instant::now() + after,
+            &HistoryBatch::DensePage {
+                prior_rows: 16,
+                following: 32,
+            },
+        )
+    };
+    assert_eq!(limit(&worker, window), 16);
+    assert_eq!(limit(&worker, 2 * window), 32);
+    assert_eq!(limit(&ControlHistoryBudget::background(), window), 32);
+    worker.note_upload();
+    assert_eq!(limit(&worker, std::time::Duration::ZERO), 64);
+    assert_eq!(limit(&worker, window), 32);
+}
+
 enum HistoryRetry {
+    Rotating(ControlHistoryBudget, &'static [usize]),
     Background,
     LongBackground,
     HeldBacklog,
@@ -5574,22 +5607,20 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
         .await;
     }
     let relay = DeviceIdentity::generate();
-    let budget = if matches!(
-        retry,
+    let budget = match &retry {
+        HistoryRetry::Rotating(worker, _) => worker.clone(),
         HistoryRetry::Background
-            | HistoryRetry::LongBackground
-            | HistoryRetry::HeldBacklog
-            | HistoryRetry::BackgroundUpload
-    ) {
-        ControlHistoryBudget::background()
-    } else {
-        ControlHistoryBudget::default()
+        | HistoryRetry::LongBackground
+        | HistoryRetry::HeldBacklog
+        | HistoryRetry::BackgroundUpload => ControlHistoryBudget::background(),
+        _ => ControlHistoryBudget::default(),
     };
     let account = ControlHistoryBudget::default();
     let mut checked = HashSet::new();
     let mut metadata_rows = Vec::new();
     let mut read_guards = Vec::new();
-    let turns: &[usize] = match retry {
+    let turns: &[usize] = match &retry {
+        HistoryRetry::Rotating(_, turns) => turns,
         HistoryRetry::Background => &[32, 32, 7, 0],
         HistoryRetry::LongBackground => &[32, 32, 32, 32, 16, 16, 23, 0],
         HistoryRetry::HeldBacklog => &[
@@ -5724,7 +5755,7 @@ async fn assert_history_budget_continuation(retry: HistoryRetry) {
     assert_eq!(checked.len(), total);
     if matches!(
         retry,
-        HistoryRetry::LongBackground | HistoryRetry::HeldBacklog
+        HistoryRetry::LongBackground | HistoryRetry::HeldBacklog | HistoryRetry::Rotating(..)
     ) {
         eprintln!("long held history metadata {metadata_rows:?}, read guards {read_guards:?}");
         assert_eq!(

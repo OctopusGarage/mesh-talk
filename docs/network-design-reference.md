@@ -3693,10 +3693,13 @@ full allowance for the next 30 seconds. Retain both queues on every rate
 change, even when occupancy exceeds the reduced allowance. A successful
 existence probe alone leaves the lower rate in force. After 128 contiguous
 acknowledged ranks, quiet recovery admits one full 16-row intermediate
-page per rolling window. This uses only the current order's verified
-prefix. Sparse pages, priority targets and terminal pages retain the
-ordinary allowance. Keep probe reservations independent so a two-part
-record can complete. The lower rate never certifies a missing rank.
+page per rolling window. Use the same limit for a continuation after
+eight full held pages across that worker, even with a short prefix.
+Only the current order's verified ranks establish progress. The shared
+count expires after 90 seconds without such a page and clears on an
+acknowledged upload. First pages, sparse pages, priority targets and
+terminal pages retain the ordinary allowance. Keep probe reservations
+independent so a two-part record can complete. The lower rate never certifies a missing rank.
 After 256 contiguous acknowledgements a quiet group may yield one
 additional window on a refused middle page under the
 [background history limits](performance-requirements.md). Keep the

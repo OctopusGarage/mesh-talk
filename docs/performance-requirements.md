@@ -775,6 +775,26 @@ the confirmations. The final seven fit alongside a full page. This costs one ext
 staggered release, full probe pairs and accelerated repair in
 `control_history_budget_paces_only_long_dense_continuations`.
 
+Check the same allowance across groups sharing a worker. After eight
+full nonterminal dense pages finish without uploads, admit a full
+continuation only when it fits the one-page selection limit, even for a
+short prefix. The first page retains the normal allowance. Count only
+completed recovery pages outside a repair burst. Keep one saturating
+count and its last progress time per worker. An acknowledged upload
+clears the count immediately. Forget it lazily after 90 seconds without
+another such page, longer than the two-window group wait. No group
+identifiers, new wake, extra read or persisted evidence are needed.
+In `control_history_budget_paces_sustained_held_pages_across_groups`,
+share one worker across three independent 71-row histories. Require
+32, 32, 7 and 0 probes for the first two and 16, 16, 16, 23 and 0 for
+the third. Accept one extra 30-second wait for that history. Check
+metadata visits, distinct confirmations, independent workers, expiry
+and upload recovery. The first two loopback histories each used 185
+read guards across all turns. The third used 192, with 44 on its first
+turn instead of 79. The extra stream costs seven more guards over the
+whole traversal. These are fixture counts, not physical reads. Sparse
+rows, first pages and other work still use their own allowances.
+
 For a single quiet account or control history, allow one 16-row middle
 page per minute after 256 contiguous acknowledgements. Only a refused
 preview after progress on this stream can delay that group by one extra

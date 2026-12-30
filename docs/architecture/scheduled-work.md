@@ -156,6 +156,12 @@ preflight consumes no capacity and authorizes no work. Select and admit
 the actual page as usual. Skip prediction for different orders, gaps,
 priority targets and unavailable evidence. Keep one counter per selection
 and clear it on export reset. No speculative page or timer is retained.
+Apply the worker's sustained history limit to both the preview and the
+actual selection. Count a held page only after every row has advanced
+the dense prefix and the upload entry lock has been released. Multiple
+groups share the count. A partial page, a reservation or a preview can
+never increase it. Reset on acknowledged upload and evaluate inactivity
+at admission without scheduling an expiry wake.
 When that preview refuses a long quiet continuation, use the existing
 account retry or pending control deadline for the extra window. Leave
 the shared release available to other groups. Clear the extra delay

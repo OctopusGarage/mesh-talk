@@ -132,6 +132,12 @@ temporarily enables four pages. This trades longer traversal of large held
 histories for fewer checks per minute. Never infer custody from rank or
 from elapsed time. See the [limits](performance-requirements.md).
 
+Rotation can keep a worker busy even when every group has a short
+prefix. Apply the same middle-page limit after eight full held pages
+across that worker. Forget this count on an acknowledged upload or
+after three windows without another held page. Keep the first page
+eligible and keep account and control recovery independent.
+
 After 256 contiguous acknowledgements, a long group history with no
 recent upload can yield one additional window to other groups. Keep the
 delay on the interrupted group. Fresh input can wake it early. A shared

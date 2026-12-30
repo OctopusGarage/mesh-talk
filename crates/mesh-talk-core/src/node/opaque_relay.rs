@@ -213,7 +213,7 @@ enum MailboxIntent {
 
 /// One control recovery worker owns this window across all groups, member
 /// devices, offices, mailbox generations, route wakes and retry attempts.
-/// Only admission times are retained. A grant is never custody evidence.
+/// Retain only timing and bounded work counts. A grant is never custody evidence.
 #[derive(Clone, Default)]
 pub(in crate::node) struct ControlHistoryBudget {
     window: std::sync::Arc<Mutex<ControlHistoryWindow>>,
@@ -246,18 +246,37 @@ enum HistoryPace {
     Standard,
     Recovery {
         last_upload: Option<tokio::time::Instant>,
+        held: Option<HeldPages>,
     },
 }
 
+// Worker-local pressure, independent of the number of groups or offices.
+// This is never a receipt and cannot advance any selection.
+struct HeldPages {
+    count: usize,
+    last: tokio::time::Instant,
+}
+
 impl HistoryPace {
+    fn held_pages(&self, now: tokio::time::Instant) -> usize {
+        match self {
+            Self::Recovery {
+                held: Some(run), ..
+            } if now < run.last + 3 * ControlHistoryBudget::WINDOW => run.count,
+            _ => 0,
+        }
+    }
+
     fn selection_limit(&self, now: tokio::time::Instant, batch: &HistoryBatch) -> usize {
         let limit = self.limit(now);
-        // Only slow the middle of a long, contiguous background traversal.
-        // A new target, the final page, sparse work and a whole probe window
-        // keep their normal allowance. A real repair restores the burst.
+        // Rotating through several short histories can keep the worker
+        // busy even when each prefix is small. Keep the first page, exact
+        // targets, sparse work, the tail and the probe lane at normal pace.
         if limit < ControlHistoryBudget::LIMIT
             && let HistoryBatch::DensePage { prior_rows, .. } = batch
-            && *prior_rows >= (2 * ControlHistoryBudget::LIMIT) as u64
+            && *prior_rows > 0
+            && (*prior_rows >= (2 * ControlHistoryBudget::LIMIT) as u64
+                || self.held_pages(now) >= ControlHistoryBudget::QUIET_PAGES)
         {
             return incremental::WRAPPER_PAGE_IDS;
         }
@@ -266,7 +285,7 @@ impl HistoryPace {
 
     fn limit(&self, now: tokio::time::Instant) -> usize {
         match self {
-            Self::Recovery { last_upload }
+            Self::Recovery { last_upload, .. }
                 if last_upload.is_none_or(|at| at + ControlHistoryBudget::WINDOW <= now) =>
             {
                 2 * incremental::WRAPPER_PAGE_IDS
@@ -285,6 +304,7 @@ enum HistoryBatch {
 
 impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    const QUIET_PAGES: usize = 2 * Self::LIMIT / incremental::WRAPPER_PAGE_IDS;
     // Four two-page windows followed by eight single-page windows.
     const HELD_PREFIX: u64 = (4 * Self::LIMIT) as u64;
     const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -293,10 +313,29 @@ impl ControlHistoryBudget {
     pub(in crate::node) fn background() -> Self {
         Self {
             window: std::sync::Arc::new(Mutex::new(ControlHistoryWindow {
-                pace: HistoryPace::Recovery { last_upload: None },
+                pace: HistoryPace::Recovery {
+                    last_upload: None,
+                    held: None,
+                },
                 ..Default::default()
             })),
             refusal: Default::default(),
+        }
+    }
+
+    // Called after releasing the upload entry and finishing a whole dense
+    // page. A sibling's acknowledged repair takes precedence over old work.
+    fn note_held_page(&self) {
+        let mut window = self.window.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let count = window.pace.held_pages(now);
+        if let HistoryPace::Recovery { last_upload, held } = &mut window.pace
+            && last_upload.is_none_or(|at| at + Self::WINDOW <= now)
+        {
+            *held = Some(HeldPages {
+                count: (count + 1).min(Self::QUIET_PAGES),
+                last: now,
+            });
         }
     }
 
@@ -306,8 +345,9 @@ impl ControlHistoryBudget {
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
         let was_quiet = window.pace.limit(now) < Self::LIMIT;
-        if let HistoryPace::Recovery { last_upload } = &mut window.pace {
+        if let HistoryPace::Recovery { last_upload, held } = &mut window.pace {
             *last_upload = Some(now);
+            *held = None;
         }
         // A sibling may have been refused while this upload was in flight.
         // Its attempt remains terminal. Let new attempts use the extra room
@@ -474,9 +514,9 @@ impl ControlHistoryBudget {
                 .map_or(at, |other| at.max(other))
         };
         let mut release = release_at(limit);
-        // During a wait the pace can only fall. Account for that one
-        // transition before reconnecting, including a later reselect.
-        let next_limit = window.pace.selection_limit(release, &batch);
+        // Account for a repair burst expiring before reconnect. An idle
+        // reset can raise the limit. Never delay this retry for extra pages.
+        let next_limit = limit.min(window.pace.selection_limit(release, &batch));
         if next_limit < limit {
             release = release_at(next_limit);
         }
@@ -505,7 +545,7 @@ impl ControlHistoryBudget {
             && matches!(batch, HistoryBatch::DensePage { prior_rows, following }
                 if prior_rows >= Self::HELD_PREFIX
                     && following > incremental::WRAPPER_PAGE_IDS)
-            && matches!(window.pace, HistoryPace::Recovery { last_upload }
+            && matches!(window.pace, HistoryPace::Recovery { last_upload, .. }
                 if last_upload.is_none_or(|at| at + Self::WINDOW * 2 <= now));
         window.resume_at = Some(release);
         let _ = self.refusal.set(HistoryRefusal {

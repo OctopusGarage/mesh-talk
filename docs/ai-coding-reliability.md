@@ -1976,6 +1976,13 @@ tail, and count distinct confirmations across reconnects. See
 `control_history_budget_paces_only_long_dense_continuations` and
 `control_history_budget_visits_a_long_held_prefix_once`.
 
+Test rotation as well as a single long job. If each short job can
+restart a burst, measure cumulative work under the shared scheduler.
+Apply any shared pace only to eligible background continuations. Check
+that an interrupted batch cannot count as completed work, a quiet gap
+restores the initial pace and an actual repair can still use the burst.
+See `control_history_budget_paces_sustained_held_pages_across_groups`.
+
 Separate a shared capacity release from a single group's voluntary wait.
 Test the last ineligible and first eligible page, recent upload expiry
 and competing failure paths. A sibling can use the shared release and

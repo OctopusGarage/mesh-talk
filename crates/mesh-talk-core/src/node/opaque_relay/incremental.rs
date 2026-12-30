@@ -1302,6 +1302,7 @@ pub(super) struct State {
 struct DensePage {
     end: DispatchedRanks,
     following: usize,
+    budgeted: bool,
 }
 
 impl State {
@@ -4266,7 +4267,7 @@ impl Node {
                     },
                 )?;
             }
-            let (mut page, dense_page, generation, profile) = {
+            let (mut page, mut dense_page, generation, profile) = {
                 let owner = self.sync_store(&p.recipient);
                 let store = owner.lock().expect("projection");
                 let mut e = state(p).lease.0.lock().expect("upload entry");
@@ -4366,6 +4367,7 @@ impl Node {
                         )
                         .map(|end| DensePage {
                             end,
+                            budgeted: false,
                             following: g
                                 .count
                                 .saturating_sub(end.last as u64 + 1)
@@ -4427,7 +4429,7 @@ impl Node {
             if sampled.is_none()
                 && let Some(budget) = &p.control_history
             {
-                let batch = match &dense_page {
+                let batch = match &mut dense_page {
                     Some(dense)
                         if matches!(observe, RoundObservation::ControlReplay(_))
                             && page.ids.len() == WRAPPER_PAGE_IDS
@@ -4435,6 +4437,7 @@ impl Node {
                             && state(p).sparse.is_none()
                             && state(p).priority_target.is_none() =>
                     {
+                        dense.budgeted = true;
                         HistoryBatch::DensePage {
                             // extends_page proved continuity from rank zero
                             // and this is a full page. Charge no future ranks.
@@ -4529,6 +4532,15 @@ impl Node {
                 state_mut(p).sparse = Some(ranks);
             }
             if let Some(prefix) = state_mut(p).dense_page.take() {
+                // A hole clears dense_page and an interrupted page never
+                // reaches here. Count only full, acknowledged recovery work.
+                if prefix.budgeted
+                    && advanced
+                    && !state(p).wrote
+                    && let Some(budget) = &p.control_history
+                {
+                    budget.note_held_page();
+                }
                 state_mut(p).dispatched = Some(prefix.end);
             }
             state_mut(p).history_done = complete;

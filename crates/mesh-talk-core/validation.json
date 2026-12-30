@@ -924,6 +924,7 @@
             "control_history_budget_paces_only_long_dense_continuations",
             "control_history_budget_visits_a_long_held_prefix_once",
             "control_history_budget_parks_only_held_background_continuations",
+            "control_history_budget_paces_sustained_held_pages_across_groups",
             "export_reuses_statements_and_resumes_at_each_parent",
             "control_history_budget_repair_expires_without_resetting_either_lane",
             "control_history_budget_keeps_a_usable_release_before_the_repair_deadline",
