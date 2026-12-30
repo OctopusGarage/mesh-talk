@@ -1,7 +1,10 @@
 //! Serialized durable privacy decisions and authenticated disclosure boundaries.
 use super::peer_directory::PeerDirectory;
 use super::*;
-use crate::discovery::{Announce, visibility::DiscoveryVisibility};
+use crate::discovery::{
+    Announce,
+    visibility::{DiscoveryPreferences, DiscoveryVisibility},
+};
 use crate::eventlog::LogError;
 use crate::identity::device::PublicIdentity;
 use crate::transport::{SecureChannel, TransportError, VerifiedPeer};
@@ -205,6 +208,17 @@ impl Node {
     pub async fn set_physical_lan_only_if(
         &self,
         enabled: bool,
+        authorize: impl FnMut(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.set_discovery_policy_if(enabled, None, authorize).await
+    }
+
+    /// Commit scope and discovery directions together after draining active sends.
+    /// A scope-only change preserves both device preferences.
+    pub async fn set_discovery_policy_if(
+        &self,
+        enabled: bool,
+        preferences: Option<DiscoveryPreferences>,
         mut authorize: impl FnMut(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()>,
     ) -> io::Result<()> {
         let _profile_wake = self.profile_policy_wake();
@@ -216,13 +230,25 @@ impl Node {
             .expect("privacy state lock not poisoned")
             .as_ref()
             .map(|state| Arc::clone(&state.visibility));
+        if visibility.is_none()
+            && preferences.is_some_and(|next| next != DiscoveryPreferences::default())
+        {
+            // An unconfigured SDK node has no discovery owner to enforce suppression.
+            return Err(denied());
+        }
+        let directions_changed = visibility.as_ref().is_some_and(|visibility| {
+            preferences.is_some_and(|next| next != visibility.preferences())
+        });
         let mut commit_node = || {
-            if self.physical_lan_only() == enabled {
+            let scope_changed = self.physical_lan_only() != enabled;
+            if !scope_changed && !directions_changed {
                 return Ok(());
             }
             self.physical_lan_only.store(enabled, Ordering::Release);
             self.privacy.generation.fetch_add(1, Ordering::SeqCst);
-            self.sessions.clear();
+            if scope_changed {
+                self.sessions.clear();
+            }
             self.clear_bridge_introductions();
             self.public_mail_policy_changed();
             self.bridge_notify.notify_one();
@@ -230,7 +256,7 @@ impl Node {
         };
         if let Some(visibility) = visibility {
             visibility
-                .set_physical_lan_only_if(enabled, |commit_visibility| {
+                .set_policy_if(enabled, preferences, |commit_visibility| {
                     authorize(&mut || {
                         commit_visibility()?;
                         commit_node()

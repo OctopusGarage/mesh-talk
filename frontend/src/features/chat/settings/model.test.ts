@@ -71,6 +71,8 @@ it("keeps relay directions separate from public discovery and explains overridin
     saving: false,
     relayEnabled: true,
     physicalOnly: false,
+    discoverPeers: true,
+    announceDevice: true,
     invisible: false as boolean | null,
     send: true,
     receive: true,

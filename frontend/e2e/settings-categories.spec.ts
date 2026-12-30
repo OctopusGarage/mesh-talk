@@ -714,3 +714,34 @@ for (const width of [1280, 390]) {
     await expectDialogFitsViewport(page, "settings-dialog");
   });
 }
+
+test("discovery and announcements can be changed independently", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "connection");
+  const find = page.locator("#setting-discover-peers");
+  const announce = page.locator("#setting-announce-device");
+  const directory = page.locator("#setting-bridge-discovery");
+  await expect(find).toBeChecked();
+  await expect(announce).toBeChecked();
+  await directory.click();
+  await expect(directory).toBeChecked();
+  await announce.click();
+  await expect(announce).not.toBeChecked();
+  await expect(find).toBeChecked();
+  await expect(directory).toBeDisabled();
+  await expect(directory).toBeChecked();
+  await find.click();
+  await expect(find).not.toBeChecked();
+  await announce.click();
+  await expect(announce).toBeChecked();
+  await expect(directory).toBeDisabled();
+  await selectSettingsCategory(page, "delivery");
+  await selectSettingsCategory(page, "connection");
+  await expect(find).not.toBeChecked();
+  await find.click();
+  await expect(directory).toBeEnabled();
+  await expect(directory).toBeChecked();
+});

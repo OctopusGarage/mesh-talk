@@ -4,12 +4,14 @@ use super::{
     runtime::{RuntimeConfig, RuntimeEvents, RuntimeNetworkOptions},
     runtime_work::{RuntimeWork, WorkPermit},
 };
+use crate::discovery::visibility::DiscoveryPreferences;
 use crate::storage::profile::ProfileStorageLease;
 use std::sync::Arc;
 
 pub struct RuntimeStartup<'a> {
     pub(super) config: RuntimeConfig<'a>,
     pub(super) events: Option<RuntimeEvents>,
+    pub(super) discovery: DiscoveryPreferences,
     pub(super) network: RuntimeNetworkOptions,
     pub(super) peer_mailbox: super::PeerMailboxPolicy,
     pub(super) assistance: super::NetworkAssistance,
@@ -36,6 +38,7 @@ impl<'a> RuntimeStartup<'a> {
         Self {
             config,
             events,
+            discovery: DiscoveryPreferences::default(),
             network: RuntimeNetworkOptions::default(),
             peer_mailbox: Default::default(),
             assistance: Default::default(),
@@ -46,6 +49,11 @@ impl<'a> RuntimeStartup<'a> {
             work,
             root,
         }
+    }
+    /// Apply device discovery preferences before the first packet.
+    pub fn with_discovery_preferences(mut self, preferences: DiscoveryPreferences) -> Self {
+        self.discovery = preferences;
+        self
     }
     pub fn with_network(mut self, network: RuntimeNetworkOptions) -> Self {
         self.network = network;

@@ -12,19 +12,42 @@ use tokio::sync::RwLock;
 
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Per-device preferences. Invisible mode and interface scope remain independent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiscoveryPreferences {
+    pub discover_peers: bool,
+    pub announce_device: bool,
+}
+
+impl Default for DiscoveryPreferences {
+    fn default() -> Self {
+        Self {
+            discover_peers: true,
+            announce_device: true,
+        }
+    }
+}
+
+enum SendKind {
+    Announce,
+    AutomaticQuery,
+    ExplicitQuery,
+}
+
 /// A shared discovery-only control. Suppression does not block TCP, conceal
 /// already advertised identities, or retract queued/transmitted datagrams.
 pub struct DiscoveryVisibility {
     public: RwLock<bool>,
+    preferences: std::sync::RwLock<DiscoveryPreferences>,
     physical_lan_only: AtomicBool,
     inventory: Arc<dyn Fn() -> Vec<LanInterface> + Send + Sync>,
     changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl DiscoveryVisibility {
-    /// Public routed probing follows the same visibility gate as LAN announcing.
+    /// Signed announcements include both proactive sends and replies.
     pub async fn is_public(&self) -> bool {
-        *self.public.read().await
+        *self.public.read().await && self.preferences().announce_device
     }
     pub fn new(public: bool) -> Self {
         Self::with_inventory(public, scope::inventory)
@@ -34,12 +57,32 @@ impl DiscoveryVisibility {
         public: bool,
         inventory: impl Fn() -> Vec<LanInterface> + Send + Sync + 'static,
     ) -> Self {
+        Self::configured(public, DiscoveryPreferences::default(), inventory)
+    }
+
+    pub(crate) fn configured(
+        public: bool,
+        preferences: DiscoveryPreferences,
+        inventory: impl Fn() -> Vec<LanInterface> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             public: RwLock::new(public),
+            preferences: std::sync::RwLock::new(preferences),
             physical_lan_only: AtomicBool::new(false),
             inventory: Arc::new(inventory),
             changes: tokio::sync::watch::channel(0).0,
         }
+    }
+
+    pub(crate) fn preferences(&self) -> DiscoveryPreferences {
+        *self.preferences.read().expect("discovery preferences")
+    }
+
+    // Serialize roster admission with a live policy change. Never keep a
+    // receive lease while sending the reply (a writer may be waiting).
+    pub(crate) async fn receive<T>(&self, apply: impl FnOnce(bool) -> T) -> T {
+        let _guard = self.public.read().await;
+        apply(self.preferences().discover_peers)
     }
 
     pub fn physical_lan_only(&self) -> bool {
@@ -47,19 +90,26 @@ impl DiscoveryVisibility {
     }
 
     pub async fn set_physical_lan_only(&self, enabled: bool) {
-        self.set_physical_lan_only_if(enabled, |commit| commit())
+        self.set_policy_if(enabled, None, |commit| commit())
             .await
             .unwrap();
     }
 
-    pub(crate) async fn set_physical_lan_only_if(
+    pub(crate) async fn set_policy_if(
         &self,
         enabled: bool,
+        preferences: Option<DiscoveryPreferences>,
         authorize: impl FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()>,
     ) -> io::Result<()> {
         let _send_guard = self.public.write().await;
         authorize(&mut || {
-            if self.physical_lan_only.swap(enabled, Ordering::AcqRel) != enabled {
+            let mut changed = self.physical_lan_only.swap(enabled, Ordering::AcqRel) != enabled;
+            if let Some(next) = preferences {
+                let mut current = self.preferences.write().expect("discovery preferences");
+                changed |= *current != next;
+                *current = next;
+            }
+            if changed {
                 self.changes
                     .send_modify(|generation| *generation = generation.wrapping_add(1));
             }
@@ -84,16 +134,30 @@ impl DiscoveryVisibility {
         &self,
         send: impl Future<Output = io::Result<T>>,
     ) -> io::Result<Option<T>> {
-        self.with_send(true, send).await
+        self.with_send(SendKind::AutomaticQuery, send).await
+    }
+
+    pub(crate) async fn with_explicit_query<T>(
+        &self,
+        send: impl Future<Output = io::Result<T>>,
+    ) -> io::Result<Option<T>> {
+        self.with_send(SendKind::ExplicitQuery, send).await
     }
 
     async fn with_send<T>(
         &self,
-        routed: bool,
+        kind: SendKind,
         send: impl Future<Output = io::Result<T>>,
     ) -> io::Result<Option<T>> {
         let public = self.public.read().await;
-        if !*public || (routed && self.physical_lan_only()) {
+        let allowed = match kind {
+            SendKind::Announce => self.preferences().announce_device,
+            SendKind::AutomaticQuery => {
+                !self.physical_lan_only() && self.preferences().discover_peers
+            }
+            SendKind::ExplicitQuery => !self.physical_lan_only(),
+        };
+        if !*public || !allowed {
             return Ok(None);
         }
         tokio::time::timeout(SEND_TIMEOUT, send)
@@ -103,7 +167,7 @@ impl DiscoveryVisibility {
     }
 
     pub async fn routed_allowed(&self) -> bool {
-        *self.public.read().await && !self.physical_lan_only()
+        *self.public.read().await && !self.physical_lan_only() && self.preferences().discover_peers
     }
 
     pub(crate) fn physical_ipv4_addrs(&self) -> Vec<std::net::Ipv4Addr> {
@@ -158,9 +222,12 @@ impl DiscoveryVisibility {
         bytes: &[u8],
         target: SocketAddr,
     ) -> io::Result<bool> {
-        self.with_send(false, self.send_announce_inner(socket, bytes, target))
-            .await
-            .map(|sent| sent.unwrap_or(false))
+        self.with_send(
+            SendKind::Announce,
+            self.send_announce_inner(socket, bytes, target),
+        )
+        .await
+        .map(|sent| sent.unwrap_or(false))
     }
 
     async fn send_announce_inner(

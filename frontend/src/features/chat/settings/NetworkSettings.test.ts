@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettingsController } from "./useSettingsController";
 
 const mocks = vi.hoisted(() => ({
+  invisible: false,
   listen: vi.fn(),
   peers: [] as object[],
   update: vi.fn(),
@@ -36,7 +37,7 @@ vi.mock("@/store/privacy", () => ({
       loaded: true,
       loading: false,
       busy: false,
-      snapshot: { invisible: false },
+      snapshot: { invisible: mocks.invisible },
     }),
 }));
 vi.mock("../PrivacySettings", () => ({ PrivacySettings: () => null }));
@@ -54,6 +55,7 @@ let host: HTMLDivElement;
 let root: Root;
 let controller: SettingsController;
 beforeEach(() => {
+  mocks.invisible = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.peers = [];
   mocks.listen.mockReset().mockResolvedValue(() => {});
@@ -73,6 +75,8 @@ beforeEach(() => {
     settings: {
       calls_enabled: true,
       physical_lan_only: false,
+      discover_peers: true,
+      announce_device: true,
       bridge_discovery_enabled: true,
       origin_sharing_enabled: false,
       post_office_enabled: true,
@@ -91,6 +95,55 @@ async function render() {
     root.render(createElement(NetworkSettings, { controller })),
   );
 }
+it.each([
+  [true, true],
+  [false, true],
+  [true, false],
+  [false, false],
+])(
+  "keeps discovery %s independent of announcing %s",
+  async (discover, announce) => {
+    controller.settings!.discover_peers = discover;
+    controller.settings!.announce_device = announce;
+    await render();
+    const bridge = host.querySelector<HTMLButtonElement>(
+      "#setting-bridge-discovery",
+    )!;
+    expect(bridge.disabled).toBe(!discover || !announce);
+    expect(bridge.getAttribute("aria-checked")).toBe("true");
+    if (bridge.disabled)
+      expect(host.textContent).toContain("settings.discoveryPausedReason");
+    for (const [id, field, value] of [
+      ["discover-peers", "discover_peers", discover],
+      ["announce-device", "announce_device", announce],
+    ] as const) {
+      const control = host.querySelector<HTMLButtonElement>("#setting-" + id)!;
+      expect(control.getAttribute("aria-checked")).toBe(String(value));
+      await act(async () => control.click());
+      expect(mocks.update).toHaveBeenLastCalledWith(
+        { [field]: !value },
+        "connection",
+      );
+      expect(control.getAttribute("aria-checked")).toBe(String(value));
+    }
+  },
+);
+
+it("preserves saved announcements while invisible and keeps passive discovery available", async () => {
+  mocks.invisible = true;
+  await render();
+  const announce = host.querySelector<HTMLButtonElement>(
+    "#setting-announce-device",
+  )!;
+  expect(announce.disabled).toBe(true);
+  expect(announce.getAttribute("aria-checked")).toBe("true");
+  expect(
+    host.querySelector<HTMLButtonElement>("#setting-discover-peers")!.disabled,
+  ).toBe(false);
+  expect(host.textContent).toContain("settings.invisibleReason");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
 function scope() {
   return host.querySelector<HTMLSelectElement>("#setting-discovery-scope")!;
 }

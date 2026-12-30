@@ -726,7 +726,10 @@ impl ParticipantRuntime {
         };
         let sent = self
             .visibility
-            .with_routed_send(self.routed_discovery.probe_if(socket, endpoint, authorize))
+            .with_explicit_query(
+                self.routed_discovery
+                    .probe_if(socket, endpoint, true, authorize),
+            )
             .await?
             .ok_or_else(|| {
                 std::io::Error::new(

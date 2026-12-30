@@ -211,7 +211,13 @@ impl Node {
                 .read()
                 .expect("privacy lock")
                 .as_ref()
-                .is_some_and(|s| s.policy.invisible())
+                .is_some_and(|s| {
+                    // The directory publishes presence and receives introductions in one exchange.
+                    let preferences = s.visibility.preferences();
+                    s.policy.invisible()
+                        || !preferences.discover_peers
+                        || !preferences.announce_device
+                })
     }
 
     /// Explicitly share this device's public presence with a discovered relay

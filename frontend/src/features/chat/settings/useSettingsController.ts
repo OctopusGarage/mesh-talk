@@ -217,6 +217,8 @@ export function useSettingsController(open: boolean) {
       post_office_send_enabled: settings.post_office_send_enabled ?? true,
       post_office_receive_enabled: settings.post_office_receive_enabled ?? true,
       physical_lan_only: settings.physical_lan_only ?? false,
+      discover_peers: settings.discover_peers ?? true,
+      announce_device: settings.announce_device ?? true,
       bridge_discovery_enabled: settings.bridge_discovery_enabled ?? false,
       origin_sharing_enabled: settings.origin_sharing_enabled ?? false,
       bridge_hub_id: settings.bridge_hub_id ?? "",

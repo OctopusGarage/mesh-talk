@@ -2979,6 +2979,10 @@
             "reference": "docs/features/settings.md#retention-and-backup"
           },
           {
+            "name": "Discovery and announcement switches change only their own saved value and explain why directory discovery is inactive.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
+          {
             "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
             "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
