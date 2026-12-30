@@ -340,21 +340,105 @@ pub(in crate::node) fn ever_history_conversations(
     if conversations.is_empty() {
         return Ok(Default::default());
     }
-    profile.database().read(|connection| {
-        let count = conversations.len();
-        let mut statement = connection.prepare_cached(history_lookup_sql(count))?;
-        // Bind every position on reuse. NULL cannot match a conversation key.
-        let keys = conversations
-            .iter()
-            .map(|id| Some(id.as_bytes().as_slice()))
-            .chain(std::iter::repeat_n(None, count.next_power_of_two() - count));
-        let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
-        // EXISTS stops at the first matching store. The result set handles
-        // repeated input keys without a temporary DISTINCT index.
-        let mut result = std::collections::HashSet::new();
-        while let Some(row) = rows.next()? {
-            result.insert(ConversationId::new(blob(row, 0)?));
+    profile
+        .database()
+        .read(|connection| history_on(connection, conversations))
+}
+
+/// Only the signed phone directory opts in. A missing conversation is never
+/// authority to include a contact. Bind the memo to this listener's open profile.
+pub(in crate::node) struct PhoneHistory {
+    profile: Arc<ProfileStorage>,
+    misses: std::sync::Mutex<Option<MissingConversations>>,
+}
+
+struct MissingConversations {
+    source: crate::storage::database::CommittedSource,
+    observed: std::time::Instant,
+    ids: std::collections::HashSet<ConversationId>,
+}
+
+impl PhoneHistory {
+    const LIMIT: usize = 8192;
+    const LIFETIME: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub(in crate::node) fn new(profile: Arc<ProfileStorage>) -> Self {
+        Self {
+            profile,
+            misses: Default::default(),
         }
-        Ok(result)
-    })
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn read(
+        &self,
+        conversations: &[ConversationId],
+    ) -> Result<std::collections::HashSet<ConversationId>, LogError> {
+        if conversations.len() > 128 {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if conversations.is_empty() {
+            return Ok(Default::default());
+        }
+        let database = self.profile.database();
+        database.read(|connection| {
+            // Validate even a complete hit under the same connection guard as
+            // the lookup. DDL can change MAIN without changing the row count.
+            let Some(source) = database.committed_source_on(connection)? else {
+                return history_on(connection, conversations);
+            };
+            let Ok(mut slot) = self.misses.try_lock() else {
+                return history_on(connection, conversations);
+            };
+            if slot
+                .as_ref()
+                .is_some_and(|old| old.source != source || old.observed.elapsed() >= Self::LIFETIME)
+            {
+                *slot = None;
+            }
+            let misses = slot.get_or_insert_with(|| MissingConversations {
+                source,
+                observed: std::time::Instant::now(),
+                ids: Default::default(),
+            });
+            let pending: Vec<_> = conversations
+                .iter()
+                .copied()
+                .filter(|id| !misses.ids.contains(id))
+                .collect();
+            if pending.is_empty() {
+                return Ok(Default::default());
+            }
+            let found = history_on(connection, &pending)?;
+            let available = Self::LIMIT - misses.ids.len();
+            misses.ids.extend(
+                pending
+                    .into_iter()
+                    .filter(|id| !found.contains(id))
+                    .take(available),
+            );
+            Ok(found)
+        })
+    }
+}
+
+fn history_on(
+    connection: &Connection,
+    conversations: &[ConversationId],
+) -> Result<std::collections::HashSet<ConversationId>, LogError> {
+    let count = conversations.len();
+    let mut statement = connection.prepare_cached(history_lookup_sql(count))?;
+    // Bind every position on reuse. NULL cannot match a conversation key.
+    let keys = conversations
+        .iter()
+        .map(|id| Some(id.as_bytes().as_slice()))
+        .chain(std::iter::repeat_n(None, count.next_power_of_two() - count));
+    let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
+    // EXISTS stops at the first matching store. The result set handles
+    // repeated input keys without a temporary DISTINCT index.
+    let mut result = std::collections::HashSet::new();
+    while let Some(row) = rows.next()? {
+        result.insert(ConversationId::new(blob(row, 0)?));
+    }
+    Ok(result)
 }

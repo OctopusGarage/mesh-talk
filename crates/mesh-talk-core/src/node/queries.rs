@@ -26,6 +26,7 @@ pub(super) fn take_contact_history_keys() -> usize {
 pub(super) struct ContactHistoryLookup<'a> {
     node: &'a Node,
     legacy: Option<LegacyContactBindings>,
+    pub(super) phone: Option<&'a super::transcript_repository::PhoneHistory>,
 }
 
 struct LegacyContactBindings {
@@ -76,6 +77,7 @@ impl Node {
         ContactHistoryLookup {
             node: self,
             legacy: None,
+            phone: None,
         }
     }
 }
@@ -102,6 +104,7 @@ impl ContactHistoryLookup<'_> {
                 .collect()
         };
         let canonical = node.indexed_history_accounts(
+            self.phone,
             accounts
                 .iter()
                 .filter(|account| !result.contains(*account))
@@ -119,7 +122,7 @@ impl ContactHistoryLookup<'_> {
             let pairs = pending
                 .into_iter()
                 .flat_map(|account| bindings.conversations(account));
-            result.extend(node.indexed_history_accounts(pairs)?);
+            result.extend(node.indexed_history_accounts(self.phone, pairs)?);
         }
         Ok(result)
     }
@@ -168,6 +171,7 @@ impl Node {
             .collect();
         let own = self.account.account_id();
         let canonical = self.indexed_history_accounts(
+            None,
             accounts
                 .into_iter()
                 .filter(|account| needed(account) && !result.contains(*account))
@@ -177,6 +181,7 @@ impl Node {
         // Filter each verified peer before expanding the local signing keys.
         let bindings = self.legacy_contact_bindings();
         let legacy = self.indexed_history_accounts(
+            None,
             bindings
                 .devices
                 .keys()
@@ -226,6 +231,7 @@ impl Node {
     #[track_caller]
     fn indexed_history_accounts(
         &self,
+        phone: Option<&super::transcript_repository::PhoneHistory>,
         associations: impl IntoIterator<Item = (String, ConversationId)>,
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let mut associations = associations.into_iter();
@@ -241,10 +247,13 @@ impl Node {
                 .iter()
                 .map(|(_, conversation)| *conversation)
                 .collect();
-            let known = super::transcript_repository::ever_history_conversations(
-                &self.storage,
-                &conversations,
-            )?;
+            let known = match phone {
+                Some(history) => history.read(&conversations)?,
+                None => super::transcript_repository::ever_history_conversations(
+                    &self.storage,
+                    &conversations,
+                )?,
+            };
             result.extend(batch.into_iter().filter_map(|(account, conversation)| {
                 known.contains(&conversation).then_some(account)
             }));

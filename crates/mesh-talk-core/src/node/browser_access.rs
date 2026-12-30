@@ -103,6 +103,8 @@ pub struct BrowserAccess {
     directory_offices: Mutex<(Vec<OfficeHint>, lan::Batch)>,
     grants: Arc<tokio::sync::RwLock<()>>,
     verified: Mutex<HashMap<String, VerifiedPhoneGrant>>,
+    // Drop the directory profile reference before the node can close it.
+    directory_history: super::transcript_repository::PhoneHistory,
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
@@ -154,6 +156,9 @@ impl BrowserAccess {
             lan: Default::default(),
             directory_offices: Mutex::new((offices.clone(), Default::default())),
             offices,
+            directory_history: super::transcript_repository::PhoneHistory::new(
+                node.storage.clone(),
+            ),
             node,
             grants: Arc::default(),
             verified: Mutex::default(),
@@ -365,7 +370,7 @@ impl BrowserAccess {
     }
 
     // The caller holds the current grant and privacy gate, never the roster
-    // mutex. No device proof or history decision survives this request.
+    // mutex. Recheck proofs and contact eligibility on each signed page.
     fn directory_proofs(
         &self,
         devices: &[DirectoryDevice],
@@ -391,6 +396,7 @@ impl BrowserAccess {
                 .collect::<std::collections::HashSet<_>>()
         });
         let mut history = self.node.contact_history_lookup();
+        history.phone = Some(&self.directory_history);
         let mut page = Vec::new();
         let target = CONTACT_PAGE_SIZE + 1;
         let mut width = target;

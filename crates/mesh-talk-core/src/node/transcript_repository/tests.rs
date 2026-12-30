@@ -1585,6 +1585,112 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
 }
 
 #[test]
+fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let keys: Vec<_> = (1..=128).map(conv).collect();
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let history = PhoneHistory::new(owner.clone());
+    let read = |keys: &[ConversationId]| history.read(keys);
+    let _ = runs();
+    assert!(read(&keys).unwrap().is_empty());
+    assert_eq!(runs(), 1);
+    for _ in 0..7 {
+        assert!(read(&keys).unwrap().is_empty());
+    }
+    assert_eq!(
+        runs(),
+        0,
+        "an unchanged phone refresh must not repeat the index query"
+    );
+    store.record_durable(&sent(1)).unwrap();
+    assert_eq!(
+        read(&keys).unwrap(),
+        std::collections::HashSet::from([conv(1)])
+    );
+    assert_eq!(runs(), 1);
+    assert!(read(&keys[1..]).unwrap().is_empty());
+    assert_eq!(runs(), 0);
+    owner
+        .database()
+        .transaction(|c| {
+            c.execute_batch(
+                "ALTER TABLE transcript_conversations RENAME TO unavailable_conversations",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(read(&keys[1..]).is_err());
+    owner
+        .database()
+        .transaction(|c| {
+            c.execute_batch(
+                "ALTER TABLE unavailable_conversations RENAME TO transcript_conversations",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(read(&keys[1..]).unwrap().is_empty());
+    assert!(read(&[conv(2); 129]).is_err());
+}
+
+#[test]
+fn phone_history_bounds_negative_keys_across_sparse_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let keys: Vec<_> = (0..8320_u64)
+        .map(|n| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(id)
+        })
+        .collect();
+    let _ = runs();
+    for batch in keys.chunks_exact(128) {
+        assert!(history.read(batch).unwrap().is_empty());
+    }
+    assert_eq!(runs(), 65);
+    for batch in keys.chunks_exact(128) {
+        assert!(history.read(batch).unwrap().is_empty());
+    }
+    assert_eq!(runs(), 1, "the 65th batch exceeds the bounded memo");
+    // Another gateway has no shared answers, even for the same profile.
+    let fresh = PhoneHistory::new(owner.clone());
+    assert!(fresh.read(&keys[..128]).unwrap().is_empty());
+    assert_eq!(runs(), 1);
+}
+
+#[test]
 fn ever_history_batches_reuse_plans_without_reusing_keys_or_answers() {
     let dir = tempfile::tempdir().unwrap();
     let owner = profile(

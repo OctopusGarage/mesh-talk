@@ -990,7 +990,7 @@ independent because a matching projection alone cannot authorize redelivery.
 
 Contact expiry needs only existence across the sent, received and file-card
 stores. Probe their composite key with a bounded set of [statement shapes](performance-requirements.md).
-Keep actual results local to each read so newly committed history protects
+Keep expiry results local to each read so newly committed history protects
 a contact immediately and unavailable metadata still fails closed.
 Desktop roster classification excludes already established history and
 deleted accounts before deriving legacy device pairs. Those exclusions
@@ -1005,7 +1005,12 @@ hidden and restored accounts. Try current roster proofs for the first
 64 accounts and one continuation candidate before checking history.
 Resolve missing rows within that batch before expanding any later accounts.
 Reuse verified legacy device bindings only within this signed page request.
-Keep the transcript and call results local to each batch.
+Roster heartbeats can repeat the same sparse directory. The listener may
+remember only absent transcript keys, subject to the [bounded source
+check](performance-requirements.md#local-storage-under-mixed-load).
+Keep call results, positive transcript matches and contact decisions local
+to each batch. Desktop eligibility and phone presence grants retain fresh
+index probes.
 Keep all devices for fallback if a proof fails. A committed call also
 qualifies its account for this observation. Recheck the current grant
 and require a valid identity proof before disclosure.

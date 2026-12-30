@@ -3897,7 +3897,13 @@ conversation index owns the sticky historical fact; automatic contact expiry in
 `src-tauri/src/contact_policy/expiry.rs` uses its existence rather than message
 counts or decrypted previews. `ever_history_metadata_survives_clear_for_sent_received_and_files`
 qualifies the sent, received and file-card boundaries. When reusing a batch
-statement, bind unused positions to NULL and probe the live index each time.
+statement, bind unused positions to NULL and probe the live index each time
+for expiry. A phone directory can skip a previously absent key only after
+checking the same open database's committed source under the read guard.
+Use both the writer epoch and MAIN version. Schema changes may affect no
+row counts. Never infer permission from a miss or reuse it for expiry.
+`phone_history_rechecks_misses_after_commit_and_schema_failure` checks
+statement execution, the first write, missing metadata and recovery.
 `ever_history_batches_reuse_plans_without_reusing_keys_or_answers` alternates
 full and partial batches and checks that a prior miss changes after a write. Completed expiry remains
 settled across wall-clock rollback and restart; `expiry_remains_consumed_after_clock_rollback_and_restart`

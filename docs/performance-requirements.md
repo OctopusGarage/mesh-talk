@@ -1520,6 +1520,18 @@ zero transcript keys for these three peers. Removing that evidence restores
 all 65 legacy checks on the next refresh. Keep call history in the existing
 account document owner and release its lock before querying storage.
 
+An authenticated phone directory may retain up to 8,192 absent conversation
+IDs per listener for up to 30 seconds of reuse from the first observation.
+Allocate on demand and discard on the next lookup after expiry or source
+change, or when the listener drops. No startup scan, timer or durable state.
+Each batch checks the leased connection's committed source under its normal
+database guard. If unavailable or the memo is busy, run the index query.
+Propagate storage errors. Keep checking live call history, account bindings,
+exclusions and grants. Never reuse positive matches or contact decisions.
+`phone_history_bounds_negative_keys_across_sparse_pages` requires 65 index
+statements for 65 cold batches of 128 absent keys and one for an immediate
+repeat. Count SQL executions separately from guards and physical reads.
+
 A phone directory page classifies only distinct accounts that can still
 supply an offline row. Skip the signed cursor prefix, host exclusions and
 restored contacts before deriving transcript keys. A call record avoids
