@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Wait for a busy endpoint before sending a pairing proof
+
+A device can start a [pairing dial](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+while another local worker authenticates the same endpoint. Use the existing
+bounded RouteProgress wait before opening the pairing socket. Keep the
+original dial deadlines, Ordinary priority and one-time proof. Retrying an
+exchange after sending could reuse a consumed code.
+
 ## Use RustSec for both Linux D-Bus dependency paths
 
 [RustSec now recognizes the zbus 5.x backport](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).

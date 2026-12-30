@@ -2382,9 +2382,15 @@ transport verification. Older hosts without route provenance retain dial-time
 validation.
 
 Each pairing dial, including permit/admission waiting and staggered candidates,
-has a 25-second ceiling; individual route authentication retains the transport
-owner's adaptive deadline. The authenticated request/response shares one
-adaptive control budget (15–60 seconds) for both send and receive. Timeout drops
+has a 25-second ceiling. The shared dialer also caps the entire route race at
+20 seconds. Before sending a pairing proof, the joining device can wait
+behind an active handshake for the same identity, endpoint and privacy
+generation. It uses the existing RouteProgress wait within both deadlines,
+holds no TCP permit while queued and keeps Ordinary priority. After admission
+it must still authenticate the pinned peer on a fresh connection. Individual
+route authentication retains the transport owner's adaptive deadline.
+Sending the request and receiving the authenticated response share one
+adaptive control budget (15–60 seconds). Timeout drops
 the attempt and its socket/permits. It never retries a possibly consumed code.
 The host preserves typed route, connection, response-timeout, clean-close,
 history-capability and protocol failures for localized inline recovery guidance;
@@ -4500,16 +4506,18 @@ The gate registry retains at most 256 live keys, prunes only expired weak entrie
 and never evicts an active owner into a duplicate gate. Ordinary callers retain
 two-second local-backpressure admission, so account negotiation can observe local
 contention before its own deadline and preserve verified progress. Bounded
-delivery exchanges explicitly select RouteProgress admission: at most the exact
-route's adaptive authentication deadline plus the two-second outbound TCP
-capacity wait, while their enclosing dial/control deadlines remain authoritative.
+delivery exchanges and device pairing explicitly select RouteProgress
+admission. They wait at most the exact route's adaptive authentication
+deadline plus the two-second outbound TCP capacity wait. The enclosing
+dial and control deadlines still apply.
 Immediate direct channel fanout uses this budget inside its 15-second peer
 turn. An ordinary dial can own the same endpoint for the entire TCP capacity
 wait before the live sender can request its reserved slot. Background channel
 repair retains ordinary backpressure. Both paths still check for reuse first.
-This policy is separate from priority and does not apply to unrelated account,
-background or interactive consumers. Generic TCP capacity admission retains its
-two-second wait; the actual handshake retains its adaptive route deadline.
+Calls, background repair and ordinary account negotiation keep the
+two-second local wait. The wait policy is independent of queue priority.
+Generic TCP capacity admission retains its two-second wait. The actual
+handshake retains its adaptive route deadline.
 Dropping a waiter, race loser or caller releases its owned state.
 Network/session clearing cannot discard an active gate; old work must retire or
 cancel before another request for that same key begins. These hints authorize

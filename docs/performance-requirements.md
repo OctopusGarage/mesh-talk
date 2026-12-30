@@ -96,6 +96,15 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
+For explicit device pairing, hold authentication admission for the exact
+endpoint past two seconds. The queued request must consume no TCP capacity
+or code attempt. Require one authenticated exchange after release. Under
+sustained contention the wait is bounded by the route's authentication
+budget plus two seconds, inside the existing 20-second dial and 25-second
+pairing limits. General calls and account negotiation keep their original
+wait. No work starts at launch or idle. Cancellation and timeout drop the
+waiter without scheduling a retry.
+
 For a sibling Wake, start the publisher between timer ticks with a reachable
 certified sibling. Require sender admission on the first poll and retirement
 on cancellation. Use the existing two senders and a single five-minute

@@ -1706,7 +1706,7 @@
             "reference": "docs/network-design-reference.md#state-and-concurrency-contract"
           },
           {
-            "name": "Default authentication admission reports bounded local backpressure before account negotiation deadlines; explicit delivery RouteProgress admission covers one adaptive handshake plus outbound TCP admission while retaining caller deadlines, queue fairness and cancellation; queued callers consume no TCP permits and never evict an active owner.",
+            "name": "Default authentication admission reports bounded local backpressure before account negotiation deadlines; explicit delivery and device pairing use RouteProgress admission for one adaptive handshake plus outbound TCP admission while retaining caller deadlines, queue fairness and cancellation; queued callers consume no TCP permits and never evict an active owner.",
             "reference": "docs/network-design-reference.md"
           },
           {
@@ -3417,18 +3417,26 @@
             "identity::manager::tests::",
             "node::account_access::tests::",
             "node::linking::",
+            "v4_pairing_waits_for_local_authentication_before_using_the_code",
+            "pairing_admission_expires_without_dialing_or_sending_a_code",
+            "ordinary_authentication_contention_reports_local_backpressure_before_negotiation",
+            "authentication_priority_cancellation_and_timeouts_release_waiter_turns",
             "node::enrollment::tests::",
             "node::pairing::"
           ]
         }
       ],
-      "consumers": ["desktop-session", "core-node"],
+      "consumers": ["desktop-session", "desktop-account-login", "core-node"],
       "capability": {
         "summary": "Share account sign-in through private certified-device access records while preserving local encrypted storage ownership.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
             "name": "Account login envelopes preserve local UUID and distinct storage secrets; collisions, corruption and stale authorization fail without legacy credential fallback",
+            "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
+          },
+          {
+            "name": "Device pairing waits for exact-endpoint authentication without holding TCP capacity, changing priority, extending dial deadlines or replaying a pairing proof.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

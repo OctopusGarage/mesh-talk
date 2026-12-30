@@ -1060,6 +1060,14 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+For [device pairing](../crates/mesh-talk-core/src/node/pairing_selection_tests.rs),
+exercise the real endpoint gate before the first request. Hold it past
+ordinary backpressure, verify that the invitation and TCP capacity remain
+untouched, then require one authenticated exchange. Also hold it through
+expiry and check the next waiter's admission. In the [desktop login tests](../src-tauri/src/shared_account_login/tests.rs),
+a login collision must reach the specific preflight rejection. A connection
+failure can leave local storage intact without testing any collision rule.
+
 Classify a disconnect consistently at request, receive and cursor recovery.
 The [GroupControl tests](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
 cover host-aborted sockets, retained page deadlines and rejection of malformed
