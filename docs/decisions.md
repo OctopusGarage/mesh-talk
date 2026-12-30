@@ -127,6 +127,8 @@ with the external holder initially offline, the first source Wake follows
 the signed report and the sibling's receipt of the message. Keep automatic
 propagation and explicit replay checks separate so background work cannot
 supply the result attributed to a manual pull.
+The simulated peer retains its profile across a pause. Its pooled sockets
+belong to the retiring reactor, including any returned during shutdown.
 
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A

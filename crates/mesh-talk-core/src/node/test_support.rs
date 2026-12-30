@@ -223,7 +223,7 @@ impl IndependentPeerRuntime {
                     tokio::runtime::Builder::new_current_thread()
                 };
                 let runtime = builder.enable_all().build().unwrap();
-                runtime.block_on(async move {
+                runtime.block_on(async {
                     let listener = TcpListener::from_std(listener).unwrap();
                     ready.send(tokio::runtime::Handle::current()).unwrap();
                     let mut shutdown_mode = PeerRuntimeShutdown::Retire;
@@ -259,6 +259,11 @@ impl IndependentPeerRuntime {
                     node.sessions.clear();
                     node.runtime_work.drain().await;
                 });
+                // An admitted exchange can return a socket after the first
+                // eviction. Retire the reactor and its tasks before handing
+                // the same Node back to a caller on another runtime.
+                drop(runtime);
+                node.sessions.clear();
             })
             .unwrap();
         Self {

@@ -4997,6 +4997,13 @@ original deadline. After the returning holder confirms, join the sibling's
 workers and withdraw its route before the explicit policy and replay checks.
 Concurrent background pulls can consume the same peer sockets or import the
 asserted version on behalf of the explicit requester.
+When a [simulated peer](../crates/mesh-talk-core/src/node/test_support.rs)
+keeps its Node across a pause, release idle sockets before draining work.
+An admitted exchange can still return an authenticated socket during drain.
+Clear those returns after the old runtime exits and before handing the Node
+back. The [pool regression](../crates/mesh-talk-core/src/node/session_pool_tests.rs)
+holds a completed exchange across the first eviction and requires a new
+authenticated connection on the next runtime.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and
