@@ -2795,6 +2795,10 @@ history events and actionable failures belong in the attachment timeline.
 Keep each send distinct by client ID while awaiting its operation result.
 This also applies to photos and folders regardless of transfer mode.
 
+On receipt, keep [file admission](architecture/attachment-transfer.md#duplicate-work-and-completion)
+independent of whether the conversation already displays the message. The first
+file receipt can still admit an automatic export after history loads.
+
 On the sending device, prefer revealing the original over exporting another
 copy. Original locations belong to the [local attachment projection](ARCHITECTURE.md#device-local-attachment-exports).
 An original may have been edited since sending. Its location and the saved

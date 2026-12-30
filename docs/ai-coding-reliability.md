@@ -1174,6 +1174,12 @@ before marking the scan complete. Account maintenance covers this with
 
 ### Missed wakes and incomplete observations
 
+When history and live events share an identity, deduplicate each effect using
+evidence that its owner handled it. Exercise both arrival orders and replay
+after dismissal. The [chat store tests](../frontend/src/store/chat.test.ts)
+open history before a file receipt and check that automatic export waits for
+readiness, runs once and leaves unread state unchanged.
+
 When readiness shares a wake with ordinary changes, retain the dependency's
 publication epoch across the attempt. Recheck it on failure and on the wake.
 Release only a matching wait, including after a wake raced completion.

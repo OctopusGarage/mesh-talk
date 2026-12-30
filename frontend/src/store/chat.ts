@@ -3237,11 +3237,20 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
       set((state) => receptionPatch(state, receiveIdentity(state, key, e)));
     return;
   }
-  const knownIdentity = Boolean(
-    key &&
+  const entries = key ? get().ledger[key] : undefined;
+  const previous =
+    entries &&
     e.event_id &&
-    Object.prototype.hasOwnProperty.call(get().ledger[key] ?? {}, e.event_id),
-  );
+    Object.prototype.hasOwnProperty.call(entries, e.event_id)
+      ? entries[e.event_id]
+      : undefined;
+  // History may already contain the message before the first file receipt.
+  // Only the receipt supplies receivedAt and queues the file for automatic export.
+  const firstReceipt =
+    !previous ||
+    (!previous.suppressed &&
+      previous.receivedAt === undefined &&
+      e.received_at !== undefined);
   const knownTray = get().incomingFiles.some((f) => f.fileConv === e.file_conv);
   // Identity controls unread/recovery; byte-transfer completion has its own events.
   // A duplicate final callback may still finish its batch after tray deduplication.
@@ -3257,7 +3266,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
     );
   if (!e.event_id && knownTray) return;
   if (e.expires_at_ms != null && e.expires_at_ms <= Date.now()) return;
-  if (!own && !knownTray && !knownIdentity)
+  if (!own && !knownTray && firstReceipt)
     set((state) => ({
       incomingFiles: [
         {
@@ -3282,7 +3291,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
   }
   const isActive = get().active !== null && convKey(get().active!) === key;
   if (!e.event_id && !own) bump(set, key, isActive && isConversationVisible());
-  if (isActive && !knownIdentity) void requestConversationReload(set, get);
+  if (isActive && !previous) void requestConversationReload(set, get);
 }
 
 useChat.subscribe((state, previous) => {

@@ -479,6 +479,7 @@ and [receive store](../../crates/mesh-talk-core/src/node/raw_receive_store.rs).
 | Boundary | Evidence and deduplication |
 | --- | --- |
 | Sending to a device | Check its current manifest-bound completion before retrying. Encrypted direct sync can query durable possession of the final signed event. A plaintext receiver can report `AlreadyComplete` or request only its missing ranges. |
+| Receiving a file card | History can populate the message ledger before the first file receipt. The desktop uses the first local receipt timestamp (`receivedAt`) to distinguish that case from replay. Queue eligible files once, preserve read state and keep suppressed or dismissed files out of the tray. |
 | Receiving bytes | Plaintext leases each digest page once per active download and skips checkpointed ranges. Encrypted pulls claim each author and sequence within a round and skip locally retained events. |
 | Retrieving from post offices | Opaque mailbox fetches claim each mailbox and outer record ID in flight. For a bounded set of recent direct commits, the participant can match the exact mailbox wrapper to a still-retained inner record and skip its body. Simultaneous first requests and unknown wrapper IDs can still overlap. Durable admission retains one inner record. |
 | Reconnecting | An interruption can replay bytes received before the last durable checkpoint. Every retry rechecks the current manifest, authorization and retained progress. |
