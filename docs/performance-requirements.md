@@ -2384,6 +2384,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    check verified range completion with the same validated file manifest.
    Read the binding body once per eligible offer, including warm requests.
    Never retain it across decisions or skip the exact signed event check.
+   In `group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure`,
+   one exact retained group offer on a shared connection requires one read
+   guard for both the binding and live event scope, down from two. Read one
+   canonical manifest body. An independent event repository still needs its
+   own guard and a missing binding needs no scope query. Check SQL execution
+   and plan reuse in `manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
    During outgoing consent control preparation, spend one publication lookup per
    eligible offer (at most eight per batch), including missing and unchanged rows.
    In `consent_publication_reads_current_policy_once_per_offer`, eight offers

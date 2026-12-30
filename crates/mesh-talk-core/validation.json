@@ -4126,6 +4126,10 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
+            "name": "After group completion handling, check the retained event scope and exact file binding in one read on a shared connection. Independent logs retain their own reader. Preserve current owner, retirement, failure and body validation checks.",
+            "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
+          {
             "name": "Private grants never authorize group receipt. Group choice, legacy ask protection and the automatic size limit apply consistently to ingress and signed consent. Exact decisions win. New automatic exports require positive consent.",
             "reference": "docs/features/settings.md#receiving-and-saving-files"
           },

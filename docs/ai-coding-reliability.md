@@ -284,6 +284,11 @@ read a conditional fact when its absence could change the decision.
 Exercise these boundaries with
 `scalar_offer_routing_reads_one_guard_and_propagates_storage_errors` and
 `incremental_receive_own_profile_transport_mapping_survives_fresh_operation_and_reopen`.
+After another owner handles completion, recheck a retained event's active
+scope. Combine it with the file binding only on the same connection and
+release both guards before decoding. Exercise independent profiles,
+read faults and retirement in
+`group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure`.
 See `consent_publication_reads_current_policy_once_per_offer` in the
 [file consent store](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs).
 

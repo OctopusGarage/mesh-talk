@@ -1210,6 +1210,10 @@ Retain account checks and current row decoding on every lookup. See the [offer q
 Qualify the optional exact event and read the bounded
 canonical manifest in one statement under the owner check. Then
 release the connection before scalar decoding and integrity checks.
+When reusing an authenticated group offer after completion handling, check
+its current event scope in that same read if the log shares this database.
+An independent or legacy log must consult its own reader. Release the log
+before decoding the manifest.
 
 Read the discovery cursor and its bounded offer page on one connection
 when the participant incarnation and profile match. Keep a separate

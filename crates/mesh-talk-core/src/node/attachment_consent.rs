@@ -263,7 +263,20 @@ impl Node {
         retained: Option<&crate::eventlog::Event>,
     ) -> Result<Option<(IncomingOffer, crate::file::AnyManifest)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        let Some(manifest) = book.manifest_for_offer(file, event_id)? else {
+        let retained = retained.filter(|event| Some(event.id) == event_id);
+        let manifest = if let Some(event) = retained {
+            let snapshot = {
+                let log = self.log.lock().expect("log lock not poisoned");
+                book.retained_offer_snapshot(file, event, &log)?
+            };
+            let Some(snapshot) = snapshot else {
+                return Ok(None);
+            };
+            snapshot.validate()?
+        } else {
+            book.manifest_for_offer(file, event_id)?
+        };
+        let Some(manifest) = manifest else {
             return Ok(None);
         };
         let ids: Box<dyn Iterator<Item = Result<EventId, LogError>>> = match event_id {
@@ -281,19 +294,7 @@ impl Node {
                 continue;
             }
             let loaded;
-            let event = if let Some(event) = retained.filter(|event| event.id == id) {
-                // Completion retention can acquire other owners between these
-                // reads. Preserve current visibility and read failures without
-                // fetching and authenticating the immutable body again.
-                if self
-                    .log
-                    .lock()
-                    .expect("log lock not poisoned")
-                    .event_conversation(&id)?
-                    != Some(event.conversation_id)
-                {
-                    continue;
-                }
+            let event = if let Some(event) = retained {
                 event
             } else {
                 loaded = self.log.lock().expect("log lock not poisoned").get(&id)?;

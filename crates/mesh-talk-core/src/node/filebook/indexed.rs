@@ -672,6 +672,49 @@ impl IndexedFileBook {
         })?;
         snapshot.map(ManifestSnapshot::validate).transpose()
     }
+    /// A retained group offer was authenticated before completion handling.
+    /// Read the current scope and the canonical binding under the same profile
+    /// guard when possible. Neither the log nor the connection owns decoding.
+    #[track_caller]
+    pub(in crate::node) fn retained_offer_snapshot(
+        &self,
+        file: ConversationId,
+        event: &Event,
+        log: &crate::eventlog::PersistentEventLog,
+    ) -> Result<Option<RetainedOfferSnapshot>, LogError> {
+        let database = self.profile.database();
+        let shared = log
+            .repository()
+            .is_ok_and(|repo| repo.uses_database(database));
+        let Some((binding, visible)) = database.read(|c| {
+            self.check(c)?;
+            let Some(binding) = manifest_snapshot_on(c, &self.account, file, Some(event.id))?
+            else {
+                return Ok(None);
+            };
+            let visible = if shared {
+                let repository = log.repository_for_read(&event.id)?;
+                Some(
+                    repository.active_event_conversation_on(c, &event.id)?
+                        == Some(event.conversation_id),
+                )
+            } else {
+                None
+            };
+            Ok(Some((binding, visible)))
+        })?
+        else {
+            return Ok(None);
+        };
+        // A different profile or legacy log must use its own reader only
+        // after releasing this connection.
+        let visible = match visible {
+            Some(visible) => visible,
+            None => log.event_conversation(&event.id)? == Some(event.conversation_id),
+        };
+        Ok(Some(RetainedOfferSnapshot { binding, visible }))
+    }
+
     /// Pure keyset projection of existing pending work. Bound file rows before
     /// reading any manifest body; never rotate tickets or acknowledge work.
     pub(crate) fn download_demand_page(
@@ -755,6 +798,18 @@ pub(in crate::node) struct ChunkManifestProof {
 pub(in crate::node) enum CustodySource {
     Chunks(u32),
     Ranges(Box<AnyManifest>),
+}
+
+pub(in crate::node) struct RetainedOfferSnapshot {
+    binding: ManifestSnapshot,
+    visible: bool,
+}
+
+impl RetainedOfferSnapshot {
+    pub(in crate::node) fn validate(self) -> Result<Option<AnyManifest>, LogError> {
+        // A missing event cannot hide corruption in a retained file binding.
+        Ok(self.visible.then_some(self.binding.validate()?))
+    }
 }
 
 struct ManifestSnapshot {

@@ -2903,6 +2903,9 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
             .unwrap(),
         writes
     );
+    use crate::storage::database::observations::READ_GUARDS;
+    let before = READ_GUARDS.get();
+    let bindings = MANIFEST_BODY_READS.get();
     assert!(
         node.incoming_offer_with_retained_event(
             fixture.file,
@@ -2913,7 +2916,24 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .unwrap()
         .is_some()
     );
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1,
+        "one guarded read for the retained event scope and canonical file binding"
+    );
+    assert_eq!(MANIFEST_BODY_READS.get() - bindings, 1);
     node.log.lock().unwrap().fail_read_for(Some(event.id));
+    assert!(
+        node.incoming_offer_with_retained_event(
+            ConversationId::new([0x31; 32]),
+            Some(event.id),
+            Some(&peer),
+            Some(&event),
+        )
+        .unwrap()
+        .is_none(),
+        "a missing file binding needs no scope read"
+    );
     assert!(
         node.incoming_offer_with_retained_event(
             fixture.file,
@@ -2936,6 +2956,37 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .is_some(),
         "the same offer recovers when its owner becomes readable"
     );
+
+    // An independent log must never consult this file book's event table.
+    let directory = tempfile::tempdir().unwrap();
+    let other = self::node(directory.path());
+    let book = node.files.lock().unwrap().clone();
+    let before = READ_GUARDS.get();
+    let snapshot = {
+        let log = other.log.lock().unwrap();
+        book.retained_offer_snapshot(fixture.file, &event, &log)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(snapshot.validate().unwrap().is_none());
+    assert_eq!(READ_GUARDS.get() - before, 2);
+
+    node.log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .begin_retirement(&event.conversation_id)
+        .unwrap();
+    assert!(matches!(
+        node.incoming_offer_with_retained_event(
+            fixture.file,
+            Some(event.id),
+            Some(&peer),
+            Some(&event),
+        ),
+        Err(LogError::ConversationRetiring)
+    ));
 }
 
 #[tokio::test]
