@@ -3904,6 +3904,10 @@ hit and an absent key before planner statistics exist. An account-wide
 index walk can report zero full scans even with a one-row limit. Bound
 VM steps and sorts as in
 `offer_pages_seek_past_unrelated_files_without_recompiling`.
+Test global and scoped lookups independently. A unique scoped plan can
+remain stable while the ordered alias search recompiles on every bind.
+Alternate keys and misses on the actual cached statements and delete the
+first alias in `received_lookup_alias_and_conflicts_remain_exact`.
 When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement

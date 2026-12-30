@@ -108,8 +108,10 @@ fn authorization_view_at(
 struct GroupProofSnapshot {
     account_public: [u8; 32],
     current: BTreeMap<[u8; 32], crate::discovery::Announce>,
-    historical: Vec<crate::discovery::Announce>,
-    owners: Vec<crate::discovery::Announce>,
+    roster_only: Vec<crate::discovery::Announce>,
+    // Public mode admits all historical owner candidates. Invisible mode
+    // restricts only owner lookup, leaving the membership inputs intact.
+    visible_owners: Option<Vec<PublicIdentity>>,
 }
 #[cfg(test)]
 thread_local! {
@@ -121,6 +123,21 @@ fn verify_binding_proof(proof: &crate::discovery::Announce) -> bool {
     proof.verify()
 }
 impl GroupProofSnapshot {
+    fn historical(&self) -> impl Iterator<Item = &crate::discovery::Announce> + Clone {
+        self.current.values().chain(&self.roster_only)
+    }
+
+    fn owner_proof(&self, device: &PublicIdentity) -> Option<&crate::discovery::Announce> {
+        if self
+            .visible_owners
+            .as_ref()
+            .is_some_and(|owners| !owners.contains(device))
+        {
+            return None;
+        }
+        self.historical().find(|proof| proof.public() == *device)
+    }
+
     fn binding_current(&self, proof: &crate::discovery::Announce) -> bool {
         proof
             .account_cert
@@ -397,46 +414,50 @@ impl Node {
                     .collect()
             })
             .unwrap_or_default();
-        let historical = if let Some(state) = guard.as_ref() {
-            let mut proofs: Vec<_> = current.values().cloned().collect();
-            if !state.policy.snapshot().invisible {
-                proofs.extend(memory.into_iter().filter(|proof| {
-                    proof.account_id().is_none() && !current.contains_key(&proof.ed25519_pub)
-                }));
-            }
-            proofs
+        // The directory already owns the first part of the historical
+        // sequence. Append only eligible device-only roster proofs.
+        let private = guard.as_ref().filter(|state| state.policy.invisible());
+        let roster_only = if private.is_some() {
+            Vec::new()
+        } else if guard.is_some() {
+            memory
+                .into_iter()
+                .filter(|proof| {
+                    proof.account_cert.is_none() && !current.contains_key(&proof.ed25519_pub)
+                })
+                .collect()
         } else {
             memory
         };
-        // Preserve historical_author's privacy eligibility, using this same
-        // directory/policy snapshot rather than reacquiring it under the log.
-        let owners = historical
-            .iter()
-            .filter(|proof| {
-                guard.as_ref().is_none_or(|state| {
-                    !state.policy.snapshot().invisible
-                        || state
-                            .proofs
-                            .account_for(&proof.public())
-                            .or_else(|| {
-                                live.get(&proof.ed25519_pub)
-                                    .filter(|announce| {
-                                        announce.public() == proof.public() && announce.verify()
-                                    })
-                                    .and_then(crate::discovery::Announce::account_id)
-                            })
-                            .is_some_and(|account| {
-                                account == self.account_id() || state.policy.allows(&account)
-                            })
+        // In invisible mode only directory proofs enter history. Resolve
+        // owner visibility against this same policy before taking the log.
+        let visible_owners = private.map(|state| {
+            let own_account = self.account_id();
+            current
+                .values()
+                .filter(|proof| {
+                    state
+                        .proofs
+                        .account_for(&proof.public())
+                        .or_else(|| {
+                            live.get(&proof.ed25519_pub)
+                                .filter(|announce| {
+                                    announce.public() == proof.public() && announce.verify()
+                                })
+                                .and_then(crate::discovery::Announce::account_id)
+                        })
+                        .is_some_and(|account| {
+                            account == own_account || state.policy.allows(&account)
+                        })
                 })
-            })
-            .cloned()
-            .collect();
+                .map(crate::discovery::Announce::public)
+                .collect()
+        });
         GroupProofSnapshot {
             account_public: self.account.public().ed25519_pub,
             current,
-            historical,
-            owners,
+            roster_only,
+            visible_owners,
         }
     }
     /// Freeze only canonical physical legacy members with verified current
@@ -454,9 +475,7 @@ impl Node {
             .into_iter()
             .filter(|head| proofs.binding_current(&head.proof))
             .collect::<Vec<_>>();
-        let mut candidates = proofs.historical.clone();
-        candidates.extend(proofs.current.values().cloned());
-        candidates.push(own);
+        let candidates = proofs.historical().chain(std::iter::once(&own));
         let log = self.log.lock().expect("log mutex");
         let projection = self.account_group_projection_with_log(&log, group)?;
         let state = projection
@@ -484,7 +503,7 @@ impl Node {
         let mut sources = Vec::new();
         for member in state.members() {
             let proof = candidates
-                .iter()
+                .clone()
                 .find(|proof| proof.public() == *member && proofs.binding_current(proof));
             let known_own = *member == self.identity.public()
                 || linked.iter().any(|device| {
@@ -1035,55 +1054,43 @@ impl Node {
             .cloned();
         let owner_proof = owner.as_ref().and_then(|device| {
             if *device == own {
-                return Some(own_proof.clone());
+                return Some(&own_proof);
             }
-            proofs
-                .owners
-                .iter()
-                .find(|proof| proof.public() == *device)
-                .cloned()
-                .or_else(|| {
-                    heads
-                        .iter()
-                        .flat_map(|head| {
-                            std::iter::once(&head.proof).chain(head.access.owner_proof.iter())
-                        })
-                        .find(|proof| proof.public() == *device && proofs.binding_current(proof))
-                        .cloned()
-                })
-        });
-        let mut candidate_proofs = proofs.historical.clone();
-        candidate_proofs.push(own_proof.clone());
-        candidate_proofs.extend(projection.authority.original_device_proofs());
-        candidate_proofs.extend(heads.iter().flat_map(|head| {
-            std::iter::once(head.proof.clone()).chain(
-                head.access
-                    .observation
-                    .sources
+            proofs.owner_proof(device).or_else(|| {
+                heads
                     .iter()
-                    .map(|bound| bound.proof.clone()),
-            )
-        }));
-        candidate_proofs.extend(owner_proof.clone());
+                    .flat_map(|head| {
+                        std::iter::once(&head.proof).chain(head.access.owner_proof.iter())
+                    })
+                    .find(|proof| proof.public() == *device && proofs.binding_current(proof))
+            })
+        });
+        // Preserve candidate order for the first member match and the
+        // last matching source. Only retained sources need owned proofs.
+        let originals = projection.authority.original_device_proofs();
+        let candidate_proofs = proofs
+            .historical()
+            .chain(std::iter::once(&own_proof))
+            .chain(&originals)
+            .chain(heads.iter().flat_map(|head| {
+                std::iter::once(&head.proof).chain(
+                    head.access
+                        .observation
+                        .sources
+                        .iter()
+                        .map(|bound| &bound.proof),
+                )
+            }))
+            .chain(owner_proof);
         let mut members = BTreeMap::new();
         for device in state.members() {
             let proof = candidate_proofs
-                .iter()
+                .clone()
                 .find(|proof| proof.public() == *device)
-                .cloned()
-                .or_else(|| {
-                    projection
-                        .authority
-                        .original_device_proofs()
-                        .into_iter()
-                        .find(|proof| proof.public() == *device)
-                });
-            if let Some(source) = Self::public_account_group_source(
-                group,
-                projection,
-                device,
-                proof.as_ref().unwrap_or(&own_proof),
-            ) {
+                .unwrap_or(&own_proof);
+            if let Some(source) =
+                Self::public_account_group_source(group, projection, device, proof)
+            {
                 members.insert(source.device.user_id(), source);
             }
         }
@@ -1091,13 +1098,19 @@ impl Node {
         let mut sources = BTreeMap::new();
         if !state.is_dissolved() {
             for proof in candidate_proofs {
-                if !proofs.binding_current(&proof) {
+                if !proofs.binding_current(proof) {
                     continue;
                 }
                 if let Some(source) =
-                    Self::public_account_group_source(group, projection, &proof.public(), &proof)
+                    Self::public_account_group_source(group, projection, &proof.public(), proof)
                 {
-                    sources.insert(source.device.user_id(), BoundSource { source, proof });
+                    sources.insert(
+                        source.device.user_id(),
+                        BoundSource {
+                            source,
+                            proof: proof.clone(),
+                        },
+                    );
                 }
             }
         }
@@ -1173,7 +1186,7 @@ impl Node {
             .collect();
         let mut result = SourceAccess {
             source,
-            owner_proof,
+            owner_proof: owner_proof.cloned(),
             controls,
             observation: AccountObservation {
                 role,
@@ -1671,6 +1684,83 @@ mod raw_view_tests {
         }
     }
 
+    #[tokio::test]
+    async fn group_proof_snapshot_borrows_directory_proofs_and_rechecks_owner_visibility() {
+        use crate::discovery::{Announce, DiscoveryVisibility};
+        use crate::identity::account::Account;
+        let (directory, node) = directory_test_node();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = Announce::new_with_account(&device, &account, "Peer", 47475);
+        let legacy = Announce::new(&DeviceIdentity::generate(), "Legacy", 47475);
+        {
+            let mut roster = node.roster.lock().unwrap();
+            for proof in [&peer, &legacy] {
+                roster.update(proof, std::net::Ipv4Addr::LOCALHOST.into(), &node.user_id());
+            }
+        }
+        let unconfigured = node.account_group_proof_snapshot();
+        assert_eq!(unconfigured.owner_proof(&peer.public()), Some(&peer));
+        assert_eq!(unconfigured.owner_proof(&legacy.public()), Some(&legacy));
+
+        node.configure_privacy(
+            directory.path(),
+            "pw",
+            &node.signed_announce("Local", 47475),
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        // An account-bearing roster record alone cannot enter configured history.
+        assert!(
+            node.account_group_proof_snapshot()
+                .owner_proof(&peer.public())
+                .is_none()
+        );
+        node.privacy
+            .state
+            .write()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .proofs
+            .record(&peer)
+            .unwrap();
+        let check = |visible: bool, legacy_visible: bool| {
+            let snapshot = node.account_group_proof_snapshot();
+            let stored = &snapshot.current[&peer.ed25519_pub];
+            assert_eq!(stored, &peer);
+            let mut history = snapshot.historical();
+            for current in snapshot.current.values() {
+                assert!(std::ptr::eq(history.next().unwrap(), current));
+            }
+            assert_eq!(history.next(), legacy_visible.then_some(&legacy));
+            assert!(history.next().is_none());
+            let owner = snapshot.owner_proof(&peer.public());
+            assert_eq!(owner.is_some(), visible);
+            if let Some(owner) = owner {
+                assert!(std::ptr::eq(owner, stored));
+            }
+            assert_eq!(
+                snapshot.owner_proof(&legacy.public()),
+                legacy_visible.then_some(&legacy)
+            );
+            assert!(snapshot.owner_proof(&node.identity.public()).is_some());
+        };
+        check(true, true);
+        node.set_invisible(true).await.unwrap();
+        check(false, false);
+        node.initiate_contact_locally(&account.account_id())
+            .await
+            .unwrap();
+        check(true, false);
+        node.set_allowed(&account.account_id(), false)
+            .await
+            .unwrap();
+        check(false, false);
+        node.set_invisible(false).await.unwrap();
+        check(true, true);
+    }
+
     fn binding_snapshot(
         account: &crate::identity::account::Account,
         current: impl IntoIterator<Item = crate::discovery::Announce>,
@@ -1681,8 +1771,8 @@ mod raw_view_tests {
                 .into_iter()
                 .map(|proof| (proof.ed25519_pub, proof))
                 .collect(),
-            historical: Vec::new(),
-            owners: Vec::new(),
+            roster_only: Vec::new(),
+            visible_owners: None,
         }
     }
 

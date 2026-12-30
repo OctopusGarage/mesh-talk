@@ -692,9 +692,12 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
         rows.entry(original.event_id).unwrap(),
         Some(original.clone())
     );
-    let mut files =
-        ReceivedStore::file_cards_from_profile(owner, &dir.path().join("received_files.log"), "pw")
-            .unwrap();
+    let mut files = ReceivedStore::file_cards_from_profile(
+        owner.clone(),
+        &dir.path().join("received_files.log"),
+        "pw",
+    )
+    .unwrap();
     files.record_durable(&original).unwrap();
     files.record_file_alias_durable(&alias).unwrap();
     files.record_file_alias_durable(&alias).unwrap();
@@ -710,6 +713,56 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
             .populated_file_hosts(&[conv(1); MAX_PAGE_ROWS + 1])
             .is_err()
     );
+
+    // Alternate hits and misses on the same statements. A cached VM can
+    // still recompile after each bind even when its run count is correct.
+    let mut other = received(2);
+    other.conversation = conv(3);
+    files.record_durable(&other).unwrap();
+    owner
+        .database()
+        .read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            files.entry(original.event_id).unwrap().as_ref(),
+            Some(&original)
+        );
+        assert_eq!(files.entry(other.event_id).unwrap().as_ref(), Some(&other));
+        assert!(files.entry(EventId::new([99; 32])).unwrap().is_none());
+        assert_eq!(
+            files
+                .entry_in(&conv(2), original.event_id)
+                .unwrap()
+                .as_ref(),
+            Some(&alias)
+        );
+        assert!(
+            files
+                .entry_in(&conv(3), original.event_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    owner
+        .database()
+        .read(|c| {
+            use rusqlite::StatementStatus::{RePrepare, Run, Sort, VmStep};
+            for (scoped, runs) in [(false, 6), (true, 4)] {
+                let sql = header_lookup_sql(scoped);
+                let q = c.prepare_cached(sql)?;
+                assert_eq!(q.get_status(Run), runs, "{sql}");
+                assert_eq!(q.get_status(RePrepare), 0, "{sql}");
+                assert_eq!(q.get_status(Sort), 0, "{sql}");
+                assert!(q.get_status(VmStep) < 100 * runs, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
+
     alias.from = "mallory".into();
     assert!(files.record_file_alias_durable(&alias).is_err());
     assert_eq!(
@@ -1437,10 +1490,8 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
         for scoped in [false, true] {
             let host = if scoped {" AND conversation=?2"} else {" AND ?2 IS NULL"};
             let scan = format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1{host} AND ?5 IS NULL AND ordinal>?3 ORDER BY ordinal LIMIT ?4");
-            let host = if scoped {" AND conversation=?3"} else {" AND ?3 IS NULL"};
-            let lookup = format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1 AND row_key=?2{host} ORDER BY ordinal LIMIT 1");
-            for sql in [scan, lookup] {
-                runs.push(c.prepare_cached(&sql)?.get_status(StatementStatus::Run));
+            for sql in [scan.as_str(), header_lookup_sql(scoped)] {
+                runs.push(c.prepare_cached(sql)?.get_status(StatementStatus::Run));
             }
         }
         Ok(runs)

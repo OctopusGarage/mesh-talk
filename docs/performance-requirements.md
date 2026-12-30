@@ -3795,6 +3795,23 @@ This bounds binding lookups only. It does not cap the number of history refreshe
 
 ### Group evidence and direct offer reads
 
+For a local group observation, reuse the directory proofs in history and
+owner lookup. Check the visibility mode once under the privacy guard.
+Keep only eligible roster additions and, in invisible mode, the full
+identities of eligible owners. Drop this working set after the observation.
+Exercise public, hidden, granted and revoked access in
+`group_proof_snapshot_borrows_directory_proofs_and_rechecks_owner_visibility`.
+An unchanged maintenance turn still reads zero document bodies after settling.
+Repair and a change of inputs must re-evaluate the evidence.
+
+A file offer can request either the first retained alias or an exact
+conversation. Rebind each transcript header lookup to the current key.
+In `received_lookup_alias_and_conflicts_remain_exact`, require zero
+recompilations and sorts and fewer than 100 VM steps per lookup on
+average for each shape, including misses. Deleting the first alias
+must expose the next one. Check an indexed plan before and after
+collecting statistics. This budget covers the header search only.
+
 Count zero-apply rounds by outcome before tuning recovery. Compare completed
 rounds separately from continuation, limit and rejection counts. Exercise
 `zero_apply_turns_partition_the_total_once_even_when_flags_overlap`.

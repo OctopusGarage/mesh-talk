@@ -423,6 +423,15 @@ the stable routing choice separate from the first exact offer of the
 authenticated peer. Re-evaluate all offers after the dial before exchanging
 identities. See [ordinary file custody](network-design-reference.md#ordinary-file-custody).
 
+## Keep proof reuse local to one group observation
+
+Group publication can inspect the same signed directory record as a
+member, owner and source. Borrow that record within one snapshot and
+copy only the evidence retained by the result. Each new observation
+resolves current bindings and privacy again. A five-minute repair
+deadline gives no permission to reuse a previous authorization.
+See [group evidence](performance-requirements.md#group-evidence-and-direct-offer-reads).
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a

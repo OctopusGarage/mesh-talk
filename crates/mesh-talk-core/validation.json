@@ -2074,7 +2074,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. A binding transition page qualifies the requester and filters recipients with one fresh membership projection. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
+            "name": "Group proof snapshots borrow current directory records within one observation and recheck private owner visibility on the next observation. Scalar authority reads reuse the statement and recheck the source on every lookup. A binding transition page qualifies the requester and filters recipients with one fresh membership projection. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
@@ -4604,7 +4604,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Owned fallible lookups and forward, reverse or insertion-order pages preserve exact keys and unsigned ordering; private validated budgets select at most 128 rows and 8 MiB before body reads, while invalid budgets and oversized first rows fail without payload fetches.",
+            "name": "Warmed transcript header lookups preserve the first surviving alias and exact conversation matches without statement recompilation. Owned fallible lookups and forward, reverse or insertion-order pages preserve exact keys and unsigned ordering; private validated budgets select at most 128 rows and 8 MiB before body reads, while invalid budgets and oversized first rows fail without payload fetches.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

@@ -157,6 +157,26 @@ pub(super) struct StoredRow {
 }
 const HEADER_COLUMNS: &str = "ordinal,conversation,row_key,clock,sequence,sender_bytes,body_bytes,deadline,logical_id,plaintext_sha256,file_conversation";
 
+fn header_lookup_sql(scoped: bool) -> &'static str {
+    use std::sync::LazyLock;
+    // A conversation selects a unique row. Across aliases, keep the first
+    // surviving ordinal and avoid a STAT4 recompile on each new key.
+    static SCOPED: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "SELECT {HEADER_COLUMNS} FROM transcript_rows
+                 WHERE kind=?1 AND row_key=?2 AND conversation=?3 ORDER BY ordinal LIMIT 1"
+        )
+    });
+    static FIRST: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "SELECT {HEADER_COLUMNS} FROM transcript_rows
+                 WHERE kind=CAST(?1 AS INTEGER) AND row_key=CAST(?2 AS BLOB) AND ?3 IS NULL
+                 ORDER BY ordinal LIMIT 1"
+        )
+    });
+    if scoped { &SCOPED } else { &FIRST }
+}
+
 pub(super) fn invalid(message: &str) -> LogError {
     LogError::CorruptFile(message.into())
 }
@@ -401,15 +421,7 @@ impl TranscriptRepository {
         conversation: Option<&ConversationId>,
         key: &[u8],
     ) -> Result<Option<Header>, LogError> {
-        let host = if conversation.is_some() {
-            " AND conversation=?3"
-        } else {
-            " AND ?3 IS NULL"
-        };
-        let query = format!(
-            "SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1 AND row_key=?2{host} ORDER BY ordinal LIMIT 1"
-        );
-        let mut statement = c.prepare_cached(&query)?;
+        let mut statement = c.prepare_cached(header_lookup_sql(conversation.is_some()))?;
         let mut rows = statement.query(params![
             kind,
             key,
