@@ -573,18 +573,18 @@ for the platform behavior.
 
 ## Linux D-Bus dependency review
 
-Use the registry releases of zbus for both Linux dependency paths. The
+Review both Linux dependency paths when updating D-Bus crates. The
 [Tauri plugins](https://github.com/tauri-apps/plugins-workspace/issues/3716)
-use the blocking 5.x API. [Version 5.19.1](https://github.com/z-galaxy/zbus/releases/tag/zbus-5.19.1)
-fixes unknown header fields and flags. Native network cost and portal clients
-use 6.9.0 or newer. Check both paths with `cargo tree --locked --target
-x86_64-unknown-linux-gnu -i zbus@5` and the equivalent command for `zbus@6`.
-Until [RustSec records the 5.x fix](https://github.com/RustSec/advisory-db/pull/3841),
-[cargo-deny](../deny.toml) blocks every version below 6.9.0 except 5.19.1
-through its bans check. Remove the advisory exception and both bans together
-when the database includes that release. When changing the plugin API, verify
-notifications, file reveal, single-instance activation, screenshots and network
-cost observation on Linux.
+use the blocking zbus 5.x API. Native network cost and portal clients use 6.x.
+[RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)
+requires zbus 5.19.2 or later in 5.x and 6.10.0 or later in 6.x.
+The plugin path also needs [zvariant 5.15.2 or later](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
+
+Inspect `cargo tree --locked --target x86_64-unknown-linux-gnu -i zbus@5`
+and repeat for `zbus@6` and `zvariant`. Run `cargo deny check` with current
+RustSec data to verify the locked versions. When changing the plugin API,
+verify notifications, file reveal, single-instance activation, screenshots
+and network cost observation on Linux.
 
 ## Frontend dependency audit exceptions
 

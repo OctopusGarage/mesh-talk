@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Use RustSec for both Linux D-Bus dependency paths
+
+[RustSec now recognizes the zbus 5.x backport](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
+Retire the temporary exception and its paired version bans together. The
+advisory check covers both major versions and the plugin serializer during
+[Linux D-Bus dependency review](ci-maintenance.md#linux-d-bus-dependency-review).
+
 ## Separate draft feedback from merge evidence
 
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
