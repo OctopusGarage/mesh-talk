@@ -4190,6 +4190,12 @@ When grouping indexed lookups, bind the input position and validate each
 slot independently. Equal total counts can hide an extra edge in one slot
 and a missing edge in another. Exercise both defects and the switch between
 scalar and grouped execution in `selection_lookup_plans_reuse_indexed_statements`.
+A cache hit removed before batching can leave a gap in an otherwise
+ordered request. Compare cold pager misses with exact lookups after
+omitting an interior key and interleaving another writer. Matching
+endpoints never certify interior rows. Exercise misleading endpoints,
+duplicates, absent keys and failed reads before caching any part of the
+batch in `split_wrapper_pages_recheck_each_prediction_before_publication`.
 Adjacent checks may coincide only when no effect or suspension intervenes.
 Exercise withdrawal both during a reply and across a yield before reusing
 an admission check, as in the private file history continuation tests.

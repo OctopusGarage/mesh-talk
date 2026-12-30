@@ -1345,10 +1345,15 @@ round, so its context still covers identity discovery.
 An ordered sweep one page larger than the authenticated mapping cache
 can evict the next page on every admission. Replace consecutive slots in
 groups of one lookup page and alternate halves of the existing allocation.
-For seven to fifteen entirely cold keys, one padded statement checks
-the actual last key before trying adjacent rowids. Check every key and
-fall back to the unique index within the same snapshot. The extra VM
-steps trade against fewer scattered index pages. No cached mapping
+An authenticated hit removed before a storage lookup can split a dense
+run. For seven to sixteen cold keys, classify the endpoints once within
+the query. Keep the dense lookup off the last index leaf. For a gap of
+at most one page, try positions relative to both ends. For alternating
+uploads, require a matching second position as well as the expected
+span before using a stride of two. Verify each predicted key and fall
+back to the unique index in the same snapshot. Longer gaps and reversed
+pages skip the row predictions. The extra VM steps trade against fewer
+scattered index pages. No cached mapping
 authorizes an upload or proves custody. See the
 [read budget](performance-requirements.md).
 

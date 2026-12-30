@@ -2576,15 +2576,25 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
    Exercise the production selector on a fresh connection and confirm
    it executed the intended statement for 7, 15 and 16 keys. Check the tail
-   by candidate rowid
-   so its unique-index leaf stays cold. Require zero SQL recompilations
-   when rebinding a full page or changing the tail length on the same
-   statement. Reversed and scattered pages may add at most two pager
-   misses over that order's indexed baseline. Record VM steps alongside
-   misses. With the bundled SQLite, consecutive 7- and 15-key tails
-   reduced misses from 12 and 20 to five each, increasing VM steps from
-   171 to 311 and 227 to 503. These are cold fixture counts. Measure
-   process physical reads separately.
+   by candidate rowid so its unique-index leaf stays cold. Require zero
+   SQL recompilations when rebinding a full page or changing the tail
+   length on the same statement. Reversed and scattered pages may add
+   at most two pager misses over that order's indexed baseline.
+   Test a cached ID omitted before binding and another upload interleaved
+   with the requested rows. Try at most two predicted rowids per key.
+   Limit the extra span to 16 rows. For a stride of two, check the second
+   key as well as the endpoints. In
+   `split_wrapper_pages_recheck_each_prediction_before_publication`,
+   require exact results even for misleading hints and no partial cache
+   publication when a fallback reads a malformed value.
+   On the same fixture, split and alternating pages must improve on
+   indexed misses for seven keys and halve them for 15 and 16. Record VM
+   steps too. With bundled SQLite, omitting one middle row reduced misses
+   from 12, 20 and 21 to 7, 6 and 6 respectively. The 16-key page used
+   810 VM steps versus 589 previously. Consecutive pages stayed at five
+   misses with 365, 597 and 594 steps. A scattered 16-key page stayed at
+   36 misses with 512 steps versus 589. These are cold fixture counts.
+   Measure process physical reads and the layout mix separately.
    For exact target lookups, verify live membership before consulting
    the existing authenticated wrapper cache. A repeated selected target
    needs zero additional hint opens in

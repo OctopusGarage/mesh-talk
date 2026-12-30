@@ -92,13 +92,11 @@ fn wrapper_page_sql(page: WrapperPage) -> &'static str {
             slots = *SLOTS,
         )
     });
-    // History uploads often insert a whole page in order. Find the first
-    // row by key, then check the last key at its predicted rowid to avoid
-    // reading another scattered index leaf. Even a matching span can contain
-    // unrelated rows. Validate every key and fall back to its exact index
-    // seek on a mismatch or hole in this same snapshot. Compare the scalar
-    // result outside the tail lookup. Binding the tail key inside an EXISTS
-    // query can make SQLite recompile the cached statement on every page.
+    // The caller can omit already authenticated IDs. Concurrent uploads can
+    // also split a run or interleave two runs. Classify the endpoints once
+    // per statement. A dense page need not touch the last key's index leaf.
+    // Compare the scalar key outside the rowid subquery to avoid recompiling
+    // the statement on each bind. No predicted row is trusted by position.
     fn dense(tail: bool) -> String {
         // All tail lengths share one statement. Bind the real endpoint
         // separately and skip the padding. Full pages need neither.
@@ -111,16 +109,39 @@ fn wrapper_page_sql(page: WrapperPage) -> &'static str {
         } else {
             ("", (WRAPPER_PAGE_IDS - 1).to_string(), WRAPPER_PAGE_IDS)
         };
+        let verified = |candidate: &str| {
+            format!(
+                "(SELECT p.sequence FROM opaque_wrapper_ids p NOT INDEXED
+                  WHERE p.sequence={candidate} AND p.key=wanted.k)"
+            )
+        };
+        let first = "(SELECT sequence FROM opaque_wrapper_ids WHERE key=?1)";
+        let forward = verified(&format!("{first}+wanted.pos"));
+        let alternating = verified(&format!("{first}+2*wanted.pos"));
+        let backward = verified(&format!(
+            "(SELECT sequence-{last} FROM opaque_wrapper_ids WHERE key=?{count})+wanted.pos"
+        ));
+        // For a short split, try both ends. A wider or reversed span goes
+        // straight to the index. All misses use the same snapshot.
         format!(
             "WITH wanted(pos,k) AS (VALUES {slots})
              SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w NOT INDEXED
              WHERE {filter}w.sequence=coalesce(
-               (SELECT p.sequence FROM opaque_wrapper_ids p NOT INDEXED
-                WHERE p.sequence=(SELECT a.sequence FROM opaque_wrapper_ids a
-                  WHERE a.key=?1 AND (
-                    SELECT z.key FROM opaque_wrapper_ids z NOT INDEXED
-                    WHERE z.sequence=a.sequence+{last})=?{count})+wanted.pos
-                  AND p.key=wanted.k),
+               CASE (SELECT CASE
+                 WHEN (SELECT z.key FROM opaque_wrapper_ids z NOT INDEXED
+                       WHERE z.sequence=a.sequence+{last})=?{count} THEN 'dense'
+                 ELSE (SELECT CASE
+                   WHEN z.sequence=a.sequence+2*{last}
+                     AND (SELECT b.key FROM opaque_wrapper_ids b NOT INDEXED
+                          WHERE b.sequence=a.sequence+2)=?2 THEN 'alternating'
+                   WHEN z.sequence BETWEEN a.sequence+{last}+1
+                                      AND a.sequence+{last}+{WRAPPER_PAGE_IDS} THEN 'split'
+                   END FROM opaque_wrapper_ids z WHERE z.key=?{count})
+                 END FROM opaque_wrapper_ids a WHERE a.key=?1)
+               WHEN 'dense' THEN {forward}
+               WHEN 'alternating' THEN {alternating}
+               WHEN 'split' THEN coalesce({forward},{backward})
+               END,
                (SELECT sequence FROM opaque_wrapper_ids WHERE key=wanted.k))",
             slots = *SLOTS,
         )
@@ -1496,6 +1517,60 @@ mod tests {
     }
 
     #[test]
+    fn split_wrapper_pages_recheck_each_prediction_before_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let c = Connection::open(root.path().join("wrappers.db")).unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        let keys = (0..2 * WRAPPER_PAGE_IDS as u8)
+            .map(|n| [n])
+            .collect::<Vec<_>>();
+        for key in &keys {
+            c.execute(
+                "INSERT INTO opaque_wrapper_ids(key,value) VALUES(?1,?1)",
+                [key.as_slice()],
+            )
+            .unwrap();
+        }
+        for width in [7, WRAPPER_PAGE_IDS - 1, WRAPPER_PAGE_IDS] {
+            for alternating in [false, true] {
+                let mut page = (0..width)
+                    .map(|i| {
+                        let slot = if alternating {
+                            2 * i
+                        } else if i < width / 2 {
+                            i
+                        } else {
+                            i + 2
+                        };
+                        keys[slot].as_slice()
+                    })
+                    .collect::<Vec<_>>();
+                // The endpoints and second slot suggest a layout, but the
+                // middle includes a moved key, a duplicate and an absence.
+                page.swap(2, width - 2);
+                page[3] = page[1];
+                page[4] = b"missing";
+                let mut expected = page.iter().map(|k| Some(k.to_vec())).collect::<Vec<_>>();
+                expected[4] = None;
+                let mut reads = WrapperReads::default();
+                c.execute(
+                    "UPDATE opaque_wrapper_ids SET value='bad' WHERE key=?1",
+                    [page[width - 2]],
+                )
+                .unwrap();
+                assert!(reads.select(&c, &page).is_err());
+                assert!(reads.entries.is_empty() && reads.previous.is_empty());
+                c.execute("UPDATE opaque_wrapper_ids SET value=key", [])
+                    .unwrap();
+                for _ in 0..2 {
+                    assert_eq!(reads.select(&c, &page).unwrap(), expected);
+                }
+                assert_eq!(reads.queries, 2);
+            }
+        }
+    }
+
+    #[test]
     fn dense_wrapper_page_avoids_scattered_index_leaves() {
         use rusqlite::StatementStatus;
         let root = tempfile::tempdir().unwrap();
@@ -1616,6 +1691,22 @@ mod tests {
             .take(WRAPPER_PAGE_IDS)
             .cloned()
             .collect::<Vec<_>>();
+        let check_savings = |page: &[Vec<u8>], layout: &str| {
+            let width = page.len();
+            let (indexed, _) = measure(page, false);
+            let (misses, _) = measure(page, true);
+            eprintln!("{layout} width={width} indexed={indexed} misses={misses}");
+            assert!(
+                misses < indexed,
+                "{layout} width={width}: {misses} vs {indexed}"
+            );
+            if width >= WRAPPER_PAGE_IDS - 1 {
+                assert!(
+                    misses * 2 <= indexed,
+                    "{layout} width={width}: {misses} vs {indexed}"
+                );
+            }
+        };
         // A short last page can still have adjacent rowids and scattered keys.
         for width in [7, WRAPPER_PAGE_IDS - 1, WRAPPER_PAGE_IDS] {
             let mut page = keys[128..128 + width].to_vec();
@@ -1634,6 +1725,27 @@ mod tests {
             let (indexed, _) = measure(&sparse[..width], false);
             let (scattered, _) = measure(&sparse[..width], true);
             assert!(scattered <= indexed + 2, "{scattered} vs {indexed}");
+            // Omit a cached interior ID or let another upload interrupt
+            // this page. A gap of width - 1 mimics alternating endpoints.
+            for (cut, gap) in [
+                (1, 1),
+                (width / 2, 1),
+                (width - 1, 1),
+                (width / 2, width - 1),
+                (width / 2, WRAPPER_PAGE_IDS),
+            ] {
+                let mut split = keys[128..128 + width].to_vec();
+                split[cut..].clone_from_slice(&keys[128 + cut + gap..128 + width + gap]);
+                check_savings(&split, &format!("split cut={cut} gap={gap}"));
+            }
+            let alternating = keys
+                .iter()
+                .skip(128)
+                .step_by(2)
+                .take(width)
+                .cloned()
+                .collect::<Vec<_>>();
+            check_savings(&alternating, "alternating");
         }
     }
 
