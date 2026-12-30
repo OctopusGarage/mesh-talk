@@ -1760,7 +1760,10 @@ A producer revision gate must precede expensive routing filters and projection
 hydration. Computing that gate must not repeatedly materialize unchanged metadata.
 Use the admitted descriptive header when a projection needs just one field.
 The group inventory publication regression counts profile body reads while
-checking the actual member name and lock boundary.
+checking the actual member name and lock boundary. Count connection guards
+and SQL executions too. A header-only lookup per device can still repeat the
+same account query. Test duplicate devices, missing rows, a later name change
+and a failed page before considering an account projection settled.
 Within a publication, count body reads across the initial check, merge and
 dependent projections. Reuse the check only for the exact complete head
 under the owner lock. Preserve repair of missing side records and test

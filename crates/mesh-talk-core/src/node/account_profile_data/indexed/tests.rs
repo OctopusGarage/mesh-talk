@@ -203,6 +203,80 @@ fn indexed_profile_projection_ack_is_exact_and_names_need_no_payload() {
 }
 
 #[test]
+fn inventory_profile_name_page_rebinds_and_recovers_after_storage_failure() {
+    use rusqlite::StatementStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        IndexedAccountProfileStore::from_profile(owner.clone(), &dir.path().join("profiles"), "pw")
+            .unwrap();
+    let account = Account::generate();
+    let id = account.account_id();
+    assert!(store.record(value(&account, 1, None)).unwrap());
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(name_page_sql(4))?
+                    .get_status(StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let before = runs();
+    let expected = vec![(id.clone(), "Person".to_owned())];
+    assert_eq!(
+        store.display_names_page(&["a", "b", "c", &id]).unwrap(),
+        expected
+    );
+    assert!(
+        store
+            .display_names_page(&["a", "b", "c"])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(runs() - before, 2, "one SELECT per page, including misses");
+    assert!(store.display_names_page(&[]).unwrap().is_empty());
+    assert!(matches!(
+        store.display_names_page(&["x"; NAME_PAGE + 1]),
+        Err(LogError::InvalidPageBudget)
+    ));
+    owner
+        .database()
+        .read(|c| {
+            let query = format!("EXPLAIN QUERY PLAN {}", name_page_sql(NAME_PAGE));
+            let detail: String =
+                c.query_row(&query, rusqlite::params_from_iter(["a"; NAME_PAGE]), |r| {
+                    r.get(3)
+                })?;
+            assert!(
+                detail.contains("SEARCH current_account_profile_headers USING PRIMARY KEY"),
+                "{detail}"
+            );
+            Ok(())
+        })
+        .unwrap();
+    // A bad header must fail the page rather than silently falling back
+    // to a historical device name. The next lookup sees restored storage.
+    owner.database().transaction(|c| {
+        c.execute_batch("CREATE TEMP VIEW current_account_profile_headers AS SELECT account,NULL AS name FROM main.current_account_profile_headers")?;
+        Ok(())
+    }).unwrap();
+    assert!(store.display_names_page(&[&id]).is_err());
+    owner
+        .database()
+        .transaction(|c| {
+            c.execute_batch("DROP VIEW temp.current_account_profile_headers")?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.display_names_page(&[&id]).unwrap(), expected);
+}
+
+#[test]
 fn publication_revisions_seek_a_single_page_and_one_lookahead() {
     let dir = tempfile::tempdir().unwrap();
     let owner = profile(

@@ -4184,8 +4184,23 @@ when both local names agree. Eight unchanged checks require eight connection
 reads and zero profile bodies, with no new cache, timer or startup work. A
 changed value must pass body verification before projection. Check
 `own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes`.
-Publishing a member name loads zero profile bodies
-regardless of avatar size. Bindings for those members and a known custody holder
+Publishing a member name loads zero profile bodies regardless of avatar size.
+For the first 256 selected devices, resolve current bindings in member order.
+Deduplicate accounts within this publication and read one indexed header
+page per 64 distinct keys. A page uses one connection guard and one SELECT.
+Empty input needs neither. Keep only seven SQL shapes, rebind all slots
+and discard the answers at the end of the group. Use the original device
+order and per-device fallbacks for missing names. A storage failure defers
+the whole publication. No startup scan, maintenance timer or persistent
+cache is added. In
+`inventory_profile_names_deduplicate_accounts_and_recheck_each_publication`
+256 occurrences of one account need one guard and 256 distinct keys need
+four. Exercise the indexed plan, shorter padded page and storage recovery
+in `inventory_profile_name_page_rebinds_and_recovers_after_storage_failure`.
+Check the real publication, lock order, distinct names on two devices
+of one account and their replacement by a signed profile in
+`group_inventory_releases_channels_before_profile_lookup`.
+Bindings for those members and a known custody holder
 use exact identity lookups, preserving conflict and role checks as unrelated
 discovery history grows. Mailbox watch setup derives only the locator; file
 custody confirmation uses the ID of the exchange that supplied the outer event.

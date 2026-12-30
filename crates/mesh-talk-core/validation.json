@@ -1253,6 +1253,8 @@
             "node::channels::fanout_tests::settled_channel_custody_waits_for_semantic_change_instead_of_three_second_scan",
             "node::runtime_work::blocking_result_tests::",
             "node::account_profile_io::tests::group_inventory_releases_channels_before_profile_lookup",
+            "inventory_profile_names_deduplicate_accounts_and_recheck_each_publication",
+            "inventory_profile_name_page_rebinds_and_recovers_after_storage_failure",
             "node::account_profile_io::tests::profile_publication_releases_store_before_channel_delivery",
             "node::account_profile_io::tests::unchanged_profile_publication_reuses_retained_events_across_retries_and_reopen",
             "node::account_profile_io::tests::publication_avatar_reuses_exact_projection_and_repairs_conflicts",
@@ -1297,6 +1299,10 @@
           {
             "name": "Routine local access and inventory publication excludes read receipts, drafts and private notes from its scheduling inputs, compares complete pre-work input revisions before body reads, retains bounded page progress and newer dirty work, and owns failed retry and sparse integrity-repair deadlines independently of peer polling. Direct document integrity checks remain authoritative.",
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
+          },
+          {
+            "name": "Each group inventory publication looks up distinct account names in indexed pages of at most 64 keys after releasing the channel and log guards. Do not hydrate avatars or reuse names across publications. A missing row permits a device fallback while a failed page defers publication.",
+            "reference": "docs/performance-requirements.md"
           },
           {
             "name": "Local listing and recovery seek within group inventory keys. Physical local groups exclude inventory rows before copying metadata or hydrating bodies. Nonlocal references and direct readers retain current binding and missing/corrupt-body checks.",

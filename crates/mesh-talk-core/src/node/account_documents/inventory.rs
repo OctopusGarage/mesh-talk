@@ -1115,6 +1115,22 @@ impl Node {
                     member.user_id(),
                 )
             });
+            let members: Vec<_> = members
+                .into_iter()
+                .take(MAX_MEMBERS)
+                .map(|public| {
+                    let account = if state.owner_account_id().is_some() {
+                        state
+                            .member_account_id(&public.user_id())
+                            .map(str::to_owned)
+                    } else {
+                        self.account_id_for_device(&public)
+                    };
+                    (public, account)
+                })
+                .collect();
+            let names =
+                self.profile_display_names(members.iter().filter_map(|(_, id)| id.as_deref()))?;
             let mut reference = GroupInventoryReference {
                 channel_id,
                 source_device: own.clone(),
@@ -1128,20 +1144,11 @@ impl Node {
                 legacy_membership: state.owner_account_id().is_none(),
                 members: members
                     .into_iter()
-                    .take(MAX_MEMBERS)
-                    .map(|public| {
-                        let account_id = if state.owner_account_id().is_some() {
-                            state
-                                .member_account_id(&public.user_id())
-                                .map(str::to_owned)
-                        } else {
-                            self.account_id_for_device(&public)
-                        };
+                    .map(|(public, account_id)| {
                         let name = account_id
                             .as_ref()
-                            .map(|account| self.profile_display_name(account))
-                            .transpose()?
-                            .flatten()
+                            .and_then(|id| names.get(id))
+                            .cloned()
                             .or_else(|| {
                                 self.historical_author(&public.ed25519_pub)
                                     .filter(|proof| {
@@ -1158,15 +1165,15 @@ impl Node {
                                     && name.len() <= 512
                                     && !name.chars().any(char::is_control)
                             });
-                        Ok::<_, NodeError>(GroupInventoryMember {
+                        GroupInventoryMember {
                             post_office: self.device_is_post_office(&public),
                             pending: !state.is_accepted_member(&public.user_id()),
                             public,
                             account_id,
                             name,
-                        })
+                        }
                     })
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .collect(),
                 members_complete: state.members().len() <= MAX_MEMBERS,
                 observer: AccountDevice {
                     public: self.identity.public(),

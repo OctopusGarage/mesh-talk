@@ -82,18 +82,36 @@ impl Node {
             .subscribe_own_changes(self.account_id())
     }
 
-    pub(in crate::node) fn profile_display_name(
-        &self,
-        account_id: &str,
-    ) -> Result<Option<String>, LogError> {
+    fn profiles_for_name_lookup(&self) -> std::sync::MutexGuard<'_, IndexedAccountProfileStore> {
         #[cfg(test)]
         if let Some(hook) = self.profile_read_hook.lock().unwrap().take() {
             hook();
         }
-        self.profiles
-            .lock()
-            .expect("profiles mutex not poisoned")
-            .display_name(account_id)
+        self.profiles.lock().expect("profiles mutex not poisoned")
+    }
+
+    pub(in crate::node) fn profile_display_name(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<String>, LogError> {
+        self.profiles_for_name_lookup().display_name(account_id)
+    }
+
+    /// One inventory selects at most 256 devices. Do not retain a profile
+    /// guard while consulting the directory or verifying discovery fallbacks.
+    pub(in crate::node) fn profile_display_names<'a>(
+        &self,
+        accounts: impl Iterator<Item = &'a str>,
+    ) -> Result<std::collections::BTreeMap<String, String>, LogError> {
+        let mut ids: Vec<_> = accounts.collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut names = std::collections::BTreeMap::new();
+        for page in ids.chunks(super::account_profile_data::indexed::NAME_PAGE) {
+            let rows = self.profiles_for_name_lookup().display_names_page(page)?;
+            names.extend(rows);
+        }
+        Ok(names)
     }
 
     /// Return the signed nickname for the current account. During periodic

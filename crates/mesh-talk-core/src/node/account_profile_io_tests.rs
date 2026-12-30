@@ -343,16 +343,95 @@ async fn profile_publication_releases_store_before_channel_delivery() {
     }
 }
 
+#[test]
+fn inventory_profile_names_deduplicate_accounts_and_recheck_each_publication() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Account::generate();
+    let node = open(dir.path(), &owner);
+    let first = owner.account_id();
+    let other = Account::generate();
+    let last = other.account_id();
+    let update = |account: &Account, revision, name: &str| {
+        let card = AccountProfile::new(
+            account,
+            revision,
+            name.into(),
+            String::new(),
+            Some(vec![7; 8192]),
+        );
+        assert!(node.profiles.lock().unwrap().record(card).unwrap());
+    };
+    update(&owner, 1, "First");
+    update(&other, 1, "Last");
+    crate::node::account_profile_data::reset_indexed_body_reads();
+    let read = |ids: &[&str], expected| {
+        let before = READ_GUARDS.get();
+        let names = node.profile_display_names(ids.iter().copied()).unwrap();
+        let guards = READ_GUARDS.get() - before;
+        eprintln!(
+            "inventory profile names: {} inputs used {guards} guards",
+            ids.len()
+        );
+        assert_eq!(guards, expected);
+        names
+    };
+    assert!(read(&[], 0).is_empty());
+    let repeated = vec![first.as_str(); 256];
+    assert_eq!(read(&repeated, 1)[&first], "First");
+    let missing: Vec<_> = (0..254).map(|i| format!("{i:032x}")).collect();
+    let mut ids = vec![first.as_str(), last.as_str()];
+    ids.extend(missing.iter().map(String::as_str));
+    let names = read(&ids, 4);
+    assert_eq!(names.len(), 2);
+    assert_eq!(names[&first], "First");
+    assert_eq!(names[&last], "Last");
+    assert_eq!(crate::node::account_profile_data::indexed_body_reads(), 0);
+    update(&owner, 2, "Renamed");
+    crate::node::account_profile_data::reset_indexed_body_reads();
+    let names = read(&[&first, &missing[0], &first, &last], 1);
+    assert_eq!(names.len(), 2);
+    assert_eq!(names[&first], "Renamed");
+    assert!(!names.contains_key(&missing[0]));
+    assert_eq!(crate::node::account_profile_data::indexed_body_reads(), 0);
+}
+
 #[tokio::test]
 async fn group_inventory_releases_channels_before_profile_lookup() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
     let node = open(dir.path(), &account);
     node.set_profile_display_name("Alice").unwrap();
+    // A missing profile must keep the verified names of two different
+    // devices even though both bind to the same account.
+    let contact = Account::generate();
+    let devices = [
+        (crate::identity::device::DeviceIdentity::generate(), "Phone"),
+        (
+            crate::identity::device::DeviceIdentity::generate(),
+            "Tablet",
+        ),
+    ];
     let channel = node
-        .create_channel("Inventory lock order", vec![])
+        .create_channel(
+            "Inventory lock order",
+            devices.iter().map(|(device, _)| device.public()).collect(),
+        )
         .await
         .unwrap();
+    for (device, name) in &devices {
+        let proof =
+            crate::discovery::announce::Announce::new_with_account(device, &contact, *name, 47001);
+        node.roster.lock().unwrap().update(
+            &proof,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+    }
+    node.roster
+        .lock()
+        .unwrap()
+        .evict_stale(std::time::Duration::ZERO);
     let weak = Arc::downgrade(&node);
     let checked = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let checked_hook = checked.clone();
@@ -395,12 +474,26 @@ async fn group_inventory_releases_channels_before_profile_lookup() {
     assert!(checked.load(std::sync::atomic::Ordering::SeqCst));
     let references = node.group_inventory_references();
     let reference = references.get(&hex::encode(channel.as_bytes())).unwrap();
-    assert!(
-        reference
-            .members
-            .iter()
-            .any(|member| member.name.as_deref() == Some("Alice"))
-    );
+    assert_eq!(reference.members.len(), 3);
+    assert_eq!(reference.members[0].public, node.identity.public());
+    assert_eq!(reference.members[0].name.as_deref(), Some("Alice"));
+    let mut expected = devices.map(|(device, name)| (device.public(), name));
+    expected.sort_by_key(|(public, _)| public.user_id());
+    for (member, (public, name)) in reference.members[1..].iter().zip(&expected) {
+        assert_eq!(&member.public, public);
+        assert_eq!(member.account_id, Some(contact.account_id()));
+        assert_eq!(member.name.as_deref(), Some(*name));
+    }
+    let profile = AccountProfile::new(&contact, 1, "Shared".into(), String::new(), None);
+    node.receive_account_profile(&profile).unwrap();
+    node.try_publish_group_inventory_groups(&[channel]).unwrap();
+    let refreshed = node.group_inventory_references();
+    let members = &refreshed[&hex::encode(channel.as_bytes())].members;
+    assert_eq!(members.len(), 3);
+    for (member, (public, _)) in members[1..].iter().zip(&expected) {
+        assert_eq!(&member.public, public);
+        assert_eq!(member.name.as_deref(), Some("Shared"));
+    }
 }
 
 #[test]

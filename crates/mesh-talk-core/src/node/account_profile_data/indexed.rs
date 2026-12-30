@@ -11,6 +11,22 @@ use std::{path::Path, sync::Arc};
 
 pub(crate) mod status;
 pub(in crate::node) const PROFILE_REPAIR_PAGE: usize = 16;
+pub(in crate::node) const NAME_PAGE: usize = 64;
+
+// Share only SQL text. Rebind every slot, including padding, on each execution.
+fn name_page_sql(count: usize) -> &'static str {
+    static SQL: std::sync::LazyLock<[String; NAME_PAGE.ilog2() as usize + 1]> =
+        std::sync::LazyLock::new(|| {
+            std::array::from_fn(|power| {
+                let keys = vec!["?"; 1 << power].join(",");
+                format!(
+                    "SELECT account,name FROM current_account_profile_headers WHERE account IN ({keys})"
+                )
+            })
+        });
+    &SQL[count.next_power_of_two().trailing_zeros() as usize]
+}
+
 const PUBLICATION_REVISIONS: &str =
     "SELECT account,change_revision FROM current_account_profile_headers
     WHERE account>?1 ORDER BY account LIMIT ?2";
@@ -223,6 +239,35 @@ impl IndexedAccountProfileStore {
             .profile()
             .database()
             .read(|c| Self::display_name_on(c, account))
+    }
+
+    /// Descriptive headers only. A missing account has no entry in the result.
+    pub(in crate::node) fn display_names_page(
+        &self,
+        accounts: &[&str],
+    ) -> Result<Vec<(String, String)>, LogError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if accounts.len() > NAME_PAGE {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let sql = name_page_sql(accounts.len());
+        self.source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(sql)?;
+            let padding = statement.parameter_count() - accounts.len();
+            let keys = accounts
+                .iter()
+                .copied()
+                .map(Some)
+                .chain(std::iter::repeat_n(None, padding));
+            let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
+            let mut names = Vec::with_capacity(accounts.len());
+            while let Some(row) = rows.next()? {
+                names.push((row.get(0)?, row.get(1)?));
+            }
+            Ok(names)
+        })
     }
 
     fn display_name_on(c: &Connection, account: &str) -> Result<Option<String>, LogError> {

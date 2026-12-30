@@ -1272,6 +1272,15 @@ a suspended drain. Charge a late scheduler yield locally only if it began
 with time remaining. Preserve the deadline for a sent query and the fairness
 cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
+## Resolve group inventory names by account
+
+Preserve the selected device order and its independently verified bindings.
+Group inventory reads descriptive headers for distinct accounts in bounded
+pages, then applies device-specific fallback after releasing the profile
+guard. Only SQL text survives a publication. No cached name can mask an
+account change, missing profile or storage failure.
+See [performance requirements](performance-requirements.md).
+
 ## Share the participant database during background Profile selection
 
 A full query page can monopolize the shared connection while mailbox work
