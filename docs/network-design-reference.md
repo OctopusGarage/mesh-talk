@@ -3985,7 +3985,7 @@ Match the full relay/recipient/mailbox/intent key, local producer fingerprint,
 store UUID, conversation, physical epoch and first-seen identity. The upper
 uses relay-domain ordinals. Admission and skipping HAVE for a confirmed
 control require the same mailbox revision and a nondecreasing upper.
-Only NoControlDue on an established mailbox also permits skipping all work
+Only NoControlDue on an established mailbox remains a cache hit
 when both values advance. An append cannot create a local decision or
 first publication. A delta reset disables reuse for the entire offer page.
 
@@ -4000,6 +4000,19 @@ reopen and authorize the exact current signed event before sending.
 Drop superseded selections. Missing evidence, rollback, expiry or replacement
 restore ordinary preparation. External files and elapsed time remain
 subject to the original finite local recheck interval.
+
+After a positive recheck, another append during a watch delta may defer
+the same wrapper's HAVE for 30 seconds from that reply. Require the exact
+live recheck proof, including the full producer clock, identity, established
+mailbox and unexpired original deadline. Initial confirmation alone is
+insufficient. Keep the last observed upper and revision separately to
+reject regressions and revision changes without growth. Deferral advances
+neither confirmed custody nor a timer. Never delay incoming entries.
+A new probe disarms the interval before I/O. A reset or unavailable scope
+clears it for that mailbox. A full pass always compares against the last
+confirmed floor and bypasses deferral. The next eligible pass after 30
+seconds may probe again. If the burst stops, the original five-minute
+repair still bounds silent loss. No additional wake is scheduled.
 
 At the end of a duplex drain on a guarded TCP connection, the client
 may pipeline up to eight consecutive confirmed consent probes once

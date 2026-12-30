@@ -4002,6 +4002,19 @@ Count successful in-place floor updates as `consent_rechecked`, separate
 from fresh admissions and discovery misses. Check expiry across 64 appends in
 `quiet_consent_mailbox_append_only_preserves_unpublished_pending_work`.
 
+Keep at most one optional instant and two observed counters per offer
+within the existing 512 entries. No extra task, store read or timer is
+needed. On 90 successive one-second appends to a stable mailbox, require
+three positive rechecks of a confirmed offer at seconds 1, 31 and 61 in
+`quiet_consent_watch_burst_keeps_the_first_probe_and_fixed_repair_deadlines`.
+An interrupted full pass, rollback, missing evidence, source change or
+expiry must restore work. On real TCP, after eight successful rechecks
+and a second append, require zero old HAVE requests and one producer
+observation on the watch delta. A full drain of the same revision still
+requires all eight probes. Compare with
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet`. Measure physical
+I/O separately from the number of probes avoided.
+
 When diagnosing repeated consent work, separate lookups from removals.
 Compare `consent_absent` with expiry cleanup (`consent_pruned`) and
 capacity removals (`consent_evicted`) across consecutive windows. Keep

@@ -1517,6 +1517,11 @@ from connection admissions. Exercise a second writer, a manifest switch and
 account adoption after warming the exact lookup. Keep the owner check and
 any volatile fallback live. See
 `relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
+For an append notification, distinguish the last observed version from
+the last verified copy. Coalescing repeated probes cannot advance a receipt,
+postpone the repair deadline or outlive an unsuccessful fresh attempt.
+Check a burst followed by a full pass at the same revision in
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet`.
 Count database callbacks as well as worker starts during backoff. Capture
 the file generation before the consent read and carry it across completion.
 A changed generation or failed observation must force fresh evidence.

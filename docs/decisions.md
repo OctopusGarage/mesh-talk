@@ -1225,6 +1225,12 @@ advance only that offer's remote observation. Keep the original five-minute
 local check deadline. A missing wrapper requires a live signed selection
 before upload.
 
+A burst of appends can wake the same receiver every second. After a
+positive recheck, coalesce repeated probes of that exact control for
+30 seconds on watch deltas only. Track observations separately so a full
+drain can still detect a loss. Keep the first probe, changed local work,
+incoming messages and destructive mailbox changes immediate.
+
 Avoid serial round trips for consecutive confirmed offers at the end
 of a guarded TCP drain. Use the existing ordered HAVE frames, bounded
 by the eight-offer page. Keep selection live per send and share one

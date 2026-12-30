@@ -976,6 +976,20 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             "the next drain must reuse the complete window"
         );
         NetworkSyncStore::ingest(&mut relay_writer, mailbox.wrap(&growth(100)).unwrap()).unwrap();
+        // A watch delta can coalesce the new append with the just-finished
+        // positive rechecks. It must not move their confirmed floors. A full
+        // drain of this exact same revision still has to probe all eight.
+        let coalesced = confirmed_consent_drain(
+            &node,
+            office.clone(),
+            &relay,
+            &sender.public(),
+            &expected_ids,
+            WindowReply::WatchDelta,
+        )
+        .await;
+        assert!(coalesced.is_empty());
+        assert_eq!(super::super::file_consent::offered_observations::count(), 0);
         let start = cold_progress(0xf2);
         confirmed_consent_drain(
             &node,
@@ -2152,6 +2166,7 @@ async fn counted_scope_exchange_with_intent(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WindowReply {
+    WatchDelta,
     SingleRequest,
     Stored,
     Truncated,
@@ -2229,7 +2244,10 @@ async fn confirmed_consent_drain(
             .await
             .unwrap();
         }
-        if reply == WindowReply::ReplaceDuringRepair {
+        if reply == WindowReply::WatchDelta {
+            assert_eq!(requests.len(), 0, "old controls on an append burst");
+            assert!(uploads.is_empty());
+        } else if reply == WindowReply::ReplaceDuringRepair {
             assert_eq!(requests.len(), 9);
             assert_eq!(uploads, [requests[1]]);
             assert_eq!(requests[8], requests[1]);
@@ -2288,7 +2306,10 @@ async fn confirmed_consent_drain(
         mailbox,
         None,
         MailboxIntent::Duplex,
-        RoundObservation::Drain(&budget, None),
+        RoundObservation::Drain(
+            &budget,
+            (reply == WindowReply::WatchDelta).then_some(&|_| {}),
+        ),
     );
     let result = budget.run(attempt).await.unwrap();
     assert_eq!(
@@ -2305,6 +2326,11 @@ async fn confirmed_consent_drain(
         return Vec::new();
     }
     result.unwrap();
+    if reply == WindowReply::WatchDelta {
+        assert!(trace.0.is_empty());
+        assert_eq!(incremental::CONTROL_SCOPE_READS.with(|n| n.get()), 1);
+        return std::mem::take(&mut trace.1);
+    }
     if reply == WindowReply::SingleRequest {
         assert_eq!(trace.0, [true, false].repeat(8));
         assert_eq!(incremental::CONTROL_SCOPE_READS.with(|n| n.get()), 17);

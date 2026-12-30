@@ -408,6 +408,26 @@ test("group failures keep legacy totals distinct from phase and retry evidence",
 const desktop = (time, details) =>
   `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 cpu_ms=300 skipped_windows=0 window_ms=30000 sql=[calls=40 rows=0 pages=0 us=45 max_us=9] overflow=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ipc=0 history_checks=3 db_mailbox=[calls=30 rows=0 pages=0 us=35 max_us=8 wait_us=0 wait_max_us=0] db_other=[calls=10 rows=0 pages=0 us=10 max_us=9 wait_us=0 wait_max_us=0] ${details}`;
 
+test("desktop watch and probe totals retain sparse outcomes once per window", () => {
+  const counts = {
+    drain_watch_consumed: 8,
+    drain_dial_fresh: 5,
+    drain_dial_reused: 21,
+    drain_probe_closed_reused: 4,
+    drain_probe_closed_fresh: 1,
+    drain_probe_closed_replacement: 2,
+    drain_probe_redial: 3,
+    drain_probe_recovered: 1,
+    consent_watch_coalesced: 17,
+  };
+  const fields = Object.entries(counts).map(([key, n]) => key + "=" + n).join(" ");
+  const row = desktop("12:00:30", fields + " drain_probe_private=99");
+  const { totals, duplicates } = client([row, row, desktop("12:01:00", "")]);
+  assert.equal(duplicates, 1);
+  for (const [key, n] of Object.entries(counts)) assert.equal(totals[key], n);
+  assert.equal(totals.drain_probe_private, undefined);
+});
+
 test("desktop consent comparison weights complete windows and separates mailbox guards", () => {
   const first = desktop("12:00:30", "consent_hit=8 consent_absent=3 consent_floor_changed=5 consent_learned=2 consent_rechecked=4 drain_watch_changed=1 by_task=[other=1 ipc=7]");
   const longer = desktop("12:01:30", "consent_floor_changed=1 consent_main_changed=4 consent_policy_changed=5 consent_remote_changed=6 consent_expired=2 consent_prepare_moved=3 consent_unscoped=1 consent_private=77")

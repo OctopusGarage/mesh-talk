@@ -10,6 +10,7 @@ const MAX_QUIET_CONSENTS: usize = 512;
 const MAX_SHARED_SCOPE_BYTES: usize = 128 * 1024;
 const MAX_SCOPE_BYTES: usize = 512;
 const QUIET_CONSENT_TTL: Duration = Duration::from_secs(300);
+const WATCH_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 type Offer = (ConversationId, EventId);
 
 /// Only identifiers survive a network wait. Consent decisions have no event
@@ -108,7 +109,15 @@ struct ConfirmedControl {
     recheck: Option<ConsentRecheck>,
 }
 
+// Only a successful HAVE recheck opens this interval. The last observed
+// append detects regressions and is never a confirmed custody floor.
+struct WatchRecheck {
+    confirmed_at: Instant,
+    observed: (i64, i64),
+}
+
 struct QuietConsent {
+    watch: Option<WatchRecheck>,
     kind: QuietConsentKind,
     scope: Arc<ControlScope>,
     offer: Offer,
@@ -118,6 +127,56 @@ struct QuietConsent {
 }
 
 impl QuietConsent {
+    fn lookup_reason(&self, scope: &ControlScope, now: Instant) -> usize {
+        // An isolated local profile append can leave a settled offer quiet.
+        // Keep full comparisons for rechecks, new evidence and publication.
+        if !self
+            .scope
+            .work_stamp
+            .settled_offers_unchanged_since(&scope.work_stamp)
+        {
+            reason::CONSENT_MAIN_CHANGED
+        } else if self.scope.source != scope.source {
+            reason::CONSENT_POLICY_CHANGED
+        } else if self.scope.remote != scope.remote {
+            reason::CONSENT_REMOTE_CHANGED
+        } else if !self.accepts_lookup_floor(scope) {
+            reason::CONSENT_FLOOR_CHANGED
+        } else if self.elapsed_at(now) >= QUIET_CONSENT_TTL {
+            reason::CONSENT_EXPIRED
+        } else {
+            reason::CONSENT_HIT
+        }
+    }
+
+    // Only delay repeat probes on a watch delta, never receipt processing.
+    // Taking the interval first disarms it before any fresh work can fail.
+    fn coalesce_watch_recheck(
+        &mut self,
+        scope: &ControlScope,
+        now: Instant,
+        class: usize,
+        watch_delta: bool,
+    ) -> bool {
+        let Some(mut watch) = self.watch.take() else {
+            return false;
+        };
+        if now.saturating_duration_since(watch.confirmed_at) >= WATCH_RECHECK_INTERVAL
+            || !(ControlScope::accepts_remote_floor(watch.observed, scope)
+                || self.advanced(watch.observed, scope))
+        {
+            return false;
+        }
+        let coalesce = watch_delta
+            && class == reason::CONSENT_FLOOR_CHANGED
+            && self.recheck(scope, self.offer, now).is_some();
+        if coalesce || class == reason::CONSENT_HIT {
+            watch.observed = scope.floor;
+            self.watch = Some(watch);
+        }
+        coalesce
+    }
+
     // The caller checked the exact local producer, offer and remote binding.
     // A remote append cannot create a local decision or a first publication.
     // It can change the evidence needed for a previously sent control.
@@ -194,6 +253,7 @@ impl QuietConsentCache {
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
+    #[cfg(test)]
     fn observed_reason(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> usize {
         let Some(hint) = self
             .entries
@@ -202,26 +262,10 @@ impl QuietConsentCache {
         else {
             return reason::CONSENT_ABSENT;
         };
-        // An isolated local profile append can leave a settled offer quiet.
-        // Keep full comparisons for rechecks, new evidence and publication.
-        if !hint
-            .scope
-            .work_stamp
-            .settled_offers_unchanged_since(&scope.work_stamp)
-        {
-            reason::CONSENT_MAIN_CHANGED
-        } else if hint.scope.source != scope.source {
-            reason::CONSENT_POLICY_CHANGED
-        } else if hint.scope.remote != scope.remote {
-            reason::CONSENT_REMOTE_CHANGED
-        } else if !hint.accepts_lookup_floor(scope) {
-            reason::CONSENT_FLOOR_CHANGED
-        } else if hint.elapsed_at(now) >= QUIET_CONSENT_TTL {
-            reason::CONSENT_EXPIRED
-        } else {
-            reason::CONSENT_HIT
-        }
+        hint.lookup_reason(scope, now)
     }
+
+    #[cfg(test)]
     fn contains(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> bool {
         self.observed_reason(scope, offer, now) == reason::CONSENT_HIT
     }
@@ -276,6 +320,10 @@ impl QuietConsentCache {
             outer: proof.outer,
             floor: scope.floor,
         };
+        hint.watch = Some(WatchRecheck {
+            confirmed_at: now,
+            observed: scope.floor,
+        });
         true
     }
 
@@ -353,6 +401,7 @@ impl QuietConsentCache {
         }
         self.scope_bytes += cost;
         self.entries.push_back(QuietConsent {
+            watch: None,
             kind,
             scope,
             offer,
@@ -464,40 +513,59 @@ impl Node {
 
     fn unsettled_consent_offers(
         &self,
+        key: &[u8],
         scope: Option<&ControlScope>,
-        offers: Vec<Offer>,
+        mut offers: Vec<Offer>,
+        watch_delta: bool,
     ) -> Vec<Offer> {
+        use crate::node::filebook::indexed::CONSENT_OFFER_PAGE as PAGE;
         use crate::storage::work_summary::{self, Activity};
+        let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+        let entries = &mut cache.quiet_consents.entries;
         let Some(scope) = scope else {
+            // A reset or unknown producer restores ordinary work, including
+            // the next attempt if this one fails before a new confirmation.
+            for hint in entries {
+                if hint.scope.key == key {
+                    hint.watch = None;
+                }
+            }
+            drop(cache);
             work_summary::activity_count(Activity::ConsentUnscoped, offers.len() as u64);
             return offers;
         };
-        let observe = self.order_work_observation.is_some() || work_summary::is_installed();
-        let cache = self.opaque_upload_cache.lock().expect("upload cache");
         let now = Instant::now();
-        // One bounded discovery page. Classify once and release the cache
-        // before touching either observer. The ordinary lookup remains the
-        // fallback for hosts without diagnostics and any larger page.
-        use crate::node::filebook::indexed::CONSENT_OFFER_PAGE as PAGE;
-        if observe && offers.len() <= PAGE {
-            let mut reasons = [0; PAGE];
-            for (class, offer) in reasons.iter_mut().zip(&offers) {
-                *class = cache.quiet_consents.observed_reason(scope, offer, now);
+        // Classify once under the cache lock. Neither observer runs inside it.
+        let mut reasons = [0; PAGE];
+        let mut count = 0;
+        let mut coalesced = 0;
+        offers.retain(|offer| {
+            let mut class = reason::CONSENT_ABSENT;
+            let mut defer = false;
+            if let Some(hint) = entries
+                .iter_mut()
+                .find(|hint| hint.offer == *offer && hint.scope.key == scope.key)
+            {
+                class = hint.lookup_reason(scope, now);
+                defer = hint.coalesce_watch_recheck(scope, now, class, watch_delta);
             }
-            drop(cache);
-            return offers
-                .into_iter()
-                .zip(reasons)
-                .filter_map(|(offer, class)| {
-                    self.observe_mailbox_work(class, None);
-                    (class != reason::CONSENT_HIT).then_some(offer)
-                })
-                .collect();
+            if count < PAGE {
+                reasons[count] = class;
+                count += 1;
+            }
+            coalesced += u64::from(defer);
+            class != reason::CONSENT_HIT && !defer
+        });
+        drop(cache);
+        if self.order_work_observation.is_some() || work_summary::is_installed() {
+            for &class in &reasons[..count] {
+                self.observe_mailbox_work(class, None);
+            }
+            if coalesced != 0 {
+                work_summary::activity_count(Activity::ConsentWatchCoalesced, coalesced);
+            }
         }
         offers
-            .into_iter()
-            .filter(|offer| !cache.quiet_consents.contains(scope, offer, now))
-            .collect()
     }
 
     // Prepare ordinary offers only up to the first possible HAVE. A pending
@@ -813,8 +881,12 @@ impl Node {
                         // Even a rollback to a previously seen floor must run discovery
                         // cold. Fresh results can still be learned after the normal fence.
                         queue.allow_recheck = !reset;
-                        queue.offers = self
-                            .unsettled_consent_offers(scope.as_ref().filter(|_| !reset), offers);
+                        queue.offers = self.unsettled_consent_offers(
+                            &state(p).key,
+                            scope.as_ref().filter(|_| !reset),
+                            offers,
+                            matches!(observe, RoundObservation::Drain(_, Some(_))),
+                        );
                         state_mut(p).control_scope = scope;
                     }
                 }
@@ -1489,6 +1561,92 @@ mod tests {
         assert!(cache.remember_outcome(&unbound, pending, now, QuietConsentKind::NoControlDue));
         unbound.floor = (7, 8);
         assert!(!cache.contains(&unbound, &pending, now));
+    }
+
+    #[test]
+    fn quiet_consent_watch_burst_keeps_the_first_probe_and_fixed_repair_deadlines() {
+        let mut cache = QuietConsentCache::default();
+        let now = Instant::now();
+        let offer = (ConversationId::new([1; 32]), EventId::new([2; 32]));
+        let prior = scope();
+        assert!(cache.remember(&prior, offer, now));
+        let at = |step: i64| ControlScope {
+            floor: (prior.floor.0 + step, prior.floor.1 + step),
+            ..prior.clone()
+        };
+        let due = |hint: &mut QuietConsent, step, t| {
+            let scope = at(step);
+            let class = hint.lookup_reason(&scope, t);
+            !hint.coalesce_watch_recheck(&scope, t, class, true)
+        };
+        let mut probes = 0;
+        for step in 1..=90 {
+            let t = now + Duration::from_secs(step);
+            if due(&mut cache.entries[0], step as i64, t) {
+                let current = at(step as i64);
+                let proof = cache.entries[0].recheck(&current, offer, t).unwrap();
+                assert!(cache.record_recheck(&current, offer, proof, t));
+                probes += 1;
+            }
+        }
+        assert_eq!(probes, 3, "probe immediately, then at 31s and 61s");
+        let hint = &mut cache.entries[0];
+        assert_eq!(hint.checked, now);
+        assert_eq!(
+            hint.recheck(&at(91), offer, now + Duration::from_secs(90))
+                .unwrap()
+                .floor,
+            at(61).floor
+        );
+        // A rollback relative to the latest observation must bypass pacing,
+        // even when it is still above the last confirmed floor.
+        assert!(due(hint, 89, now + Duration::from_secs(90)));
+        assert!(due(hint, 91, now + Duration::from_secs(90)));
+
+        let near_expiry = now + QUIET_CONSENT_TTL - Duration::from_secs(1);
+        let proof = hint.recheck(&at(92), offer, near_expiry).unwrap();
+        assert!(cache.record_recheck(&at(92), offer, proof, near_expiry));
+        let hint = &mut cache.entries[0];
+        assert!(!due(hint, 93, near_expiry));
+        assert!(due(hint, 94, now + QUIET_CONSENT_TTL));
+        assert!(
+            hint.recheck(&at(94), offer, now + QUIET_CONSENT_TTL)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn quiet_consent_watch_burst_disarms_before_a_changed_or_failed_exchange() {
+        let mut cache = QuietConsentCache::default();
+        let offer = (ConversationId::new([1; 32]), EventId::new([2; 32]));
+        let prior = scope();
+        let mut next = prior.clone();
+        next.floor = (7, 8);
+        let mut append = prior.clone();
+        append.floor = (8, 9);
+        let now = Instant::now();
+        for boundary in ["source", "epoch", "first_seen", "revision", "upper", "full"] {
+            assert!(cache.remember(&prior, offer, now));
+            let proof = cache.entries[0].recheck(&next, offer, now).unwrap();
+            assert!(cache.record_recheck(&next, offer, proof, now));
+            let mut changed = append.clone();
+            match boundary {
+                "source" => changed.source[0] ^= 1,
+                "epoch" => changed.remote.epoch += 1,
+                "first_seen" => changed.remote.first_seen = None,
+                "revision" => changed.floor.1 = 7,
+                "upper" => changed.floor.0 = 7,
+                "full" => {}
+                _ => unreachable!(),
+            }
+            let hint = &mut cache.entries[0];
+            let class = hint.lookup_reason(&changed, now);
+            assert_ne!(class, reason::CONSENT_HIT);
+            assert!(!hint.coalesce_watch_recheck(&changed, now, class, boundary != "full"));
+            // No positive reply arrived. A later watch must try immediately.
+            let class = hint.lookup_reason(&append, now);
+            assert!(!hint.coalesce_watch_recheck(&append, now, class, true));
+        }
     }
 
     #[test]

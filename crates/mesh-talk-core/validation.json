@@ -5127,6 +5127,10 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
+            "name": "A watch delta may coalesce only repeated probes of an exact positively rechecked consent wrapper during a fixed 30-second interval. Keep observed revisions separate from custody, restore probes on a full pass and preserve immediate data processing and the original five-minute repair.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
             "name": "A targeted confirmation for a relay-only peer publishes the federated scope before the office-local copy without skipping either custody check.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },

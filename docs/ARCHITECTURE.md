@@ -3342,6 +3342,12 @@ admission add neither. A later absent lookup cannot identify the earlier
 removal. These counts cannot establish recipient delivery. No new query,
 per-offer log, identifying field or independent timer is allowed.
 
+Within `consent_floor_changed`, `consent_watch_coalesced` counts deferred
+repeat probes on a watch delta. `consent_rechecked` counts actual positive
+rechecks committed to a live hint. The two can occur in separate windows.
+The offline client report retains these aggregate totals alongside the
+sparse mailbox dial, probe closure and replacement counts.
+
 The offline `relay-review.mjs client` report groups complete desktop windows
 by the presence of `consent_floor_changed`. A change can mean a different
 mailbox revision or a regressing upper bound. Multiple offers may observe
