@@ -678,6 +678,7 @@ it("preserves the target if a second outage interrupts the first frame after rel
 it.each([
   ["Macintosh", "video/webm", true, "blob:segmented-reader"],
   ["Macintosh", "video/mp4", true, "meshvideo://localhost/token"],
+  ["Macintosh", "video/mp4", false, "meshvideo://localhost/token"],
   ["Macintosh", "video/webm", false, "meshvideo://localhost/token"],
   ["Windows NT", "video/webm", true, "meshvideo://localhost/token"],
 ])(
@@ -721,7 +722,10 @@ function boxHeader(type: string, size: number, extended = false) {
 it.each([
   ["tail index", boxHeader("mdat", 19_316_895), true],
   ["extended media size", boxHeader("mdat", 19_316_895, true), true],
-  ["front index", boxHeader("moov", 74_271), false],
+  ["front index", boxHeader("moov", 74_271), true],
+  ["extended front index", boxHeader("moov", 74_271, true), true],
+  ["truncated front index", boxHeader("moov", 80, true).slice(0, 12), false],
+  ["invalid index size", boxHeader("moov", 90_000_000), false],
   ["truncated header", boxHeader("mdat", 40, true).slice(0, 12), false],
   ["media extends to EOF", boxHeader("mdat", 0), false],
   ["invalid box", boxHeader("free", 4), false],
@@ -761,6 +765,41 @@ it.each([
     }
   },
 );
+
+it("seeks a front-indexed macOS MP4 on the same segmented reader without a native reload", async () => {
+  macMp4();
+  mocks.readVideoRange.mockResolvedValueOnce(boxHeader("moov", 74_047).buffer);
+  const { host, close } = await mount(true, undefined, "video/mp4", 18_177_530);
+  try {
+    const clip = host.querySelector("video")!;
+    Object.defineProperty(clip, "duration", { value: 110 });
+    Object.defineProperty(clip, "paused", { value: false });
+    clip.load = vi.fn();
+    clip.getVideoPlaybackQuality = vi.fn(
+      () =>
+        ({
+          totalVideoFrames: 38,
+        }) as VideoPlaybackQuality,
+    );
+    await act(async () => clip.dispatchEvent(new Event("play")));
+    clip.currentTime = 83;
+    await act(async () => clip.dispatchEvent(new Event("seeking")));
+    await act(async () => clip.dispatchEvent(new Event("seeked")));
+    clip.currentTime = 86;
+    await act(async () => clip.dispatchEvent(new Event("timeupdate")));
+    expect(clip.playbackRate).toBe(1);
+    expect(clip.load).not.toHaveBeenCalled();
+    expect(mocks.segmented).toHaveBeenCalledTimes(1);
+    const stream = mocks.segmented.mock.results[0].value;
+    expect(stream.advance).toHaveBeenCalledWith(clip, true);
+    expect(mocks.openVideoReader).toHaveBeenCalledTimes(1);
+    expect(mocks.closeVideoReader).not.toHaveBeenCalled();
+  } finally {
+    await close();
+  }
+  expect(mocks.segmented.mock.results[0].value.close).toHaveBeenCalledTimes(1);
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("token");
+});
 
 it("avoids direct macOS metadata probes when the initial MP4 read fails", async () => {
   macMp4();

@@ -2185,7 +2185,11 @@ file is requested in the [player tests](../frontend/e2e/video-player-layout.spec
 For interrupted video, a successful seek, a running clock and a complete
 download can coexist with a frozen picture. Exercise a source outage in the
 native player with a moving test clip. Check fresh frames and changing
-pixels near the target after reconnect. Cover the false end of playback
+pixels near the target after reconnect. During a distant seek, ignore
+callbacks from the old position and transitions to black. Sample
+`currentTime` with the presented frame's `mediaTime` to detect a moving
+picture that still trails the clock. Frame counters can reset on reload.
+Cover the false end of playback
 and user cancellation in the
 [reader tests](../frontend/src/features/chat/ProgressiveMedia.test.ts).
 

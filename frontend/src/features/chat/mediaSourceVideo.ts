@@ -42,7 +42,7 @@ function update(buffer: SourceBuffer, signal: AbortSignal, change: () => void) {
 function playbackRecovery(
   position: number | undefined,
   progress: () => Promise<number | null>,
-  waitOnStall: boolean,
+  mode: "opening" | "bounded" | "wait",
 ) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -56,7 +56,7 @@ function playbackRecovery(
   // Park once on this file's progress. No clock or roster event can
   // establish that more bytes are available.
   function waitForDownload() {
-    waitOnStall = false;
+    mode = "bounded";
     return new Promise<boolean>((resolve) => {
       function finish(retry: boolean) {
         resume = undefined;
@@ -78,19 +78,25 @@ function playbackRecovery(
   }
   return {
     until: position === undefined ? Infinity : position + LEAD,
+    get opening() {
+      return mode === "opening";
+    },
+    activate() {
+      if (mode === "opening") mode = "wait";
+    },
     notifyProgress(chunks: number, available: boolean) {
       observed = available ? Infinity : Math.max(observed, chunks);
       resume?.();
     },
     cancel: () => controller.abort(),
     async retry() {
-      if (attempts >= 12) return false;
+      if (attempts >= (mode === "opening" ? 2 : 12)) return false;
       const delay = Math.min(500 * 2 ** attempts++, 4000);
       const latest = await progress().catch(() => 0);
       if (signal.aborted || latest === null) return false;
       if (done === undefined || latest <= done) {
         if (stalled >= 2)
-          return waitOnStall && done !== Infinity && waitForDownload();
+          return mode === "wait" && done !== Infinity && waitForDownload();
         stalled++;
       }
       done = Math.max(done ?? 0, latest);
@@ -127,13 +133,18 @@ export function mediaSourceVideo(
   let buffer: SourceBuffer | undefined;
   let position = 0;
   let playing = false;
-  let recovery: ReturnType<typeof playbackRecovery> | undefined;
+  // On macOS the first fragment can race the bulk transfer before play.
+  // Share two retries across metadata and poster reads, without parking a
+  // speculative reader on future download progress.
+  let recovery = waitOnStall
+    ? playbackRecovery(undefined, progress, "opening")
+    : undefined;
   const input = videoInput(token, size, signal, () => {
-    if (seek !== undefined) return;
+    if (seek !== undefined && !recovery?.opening) return;
     // Ordinary playback can run out of buffered packets without a seek.
     // Bind prefetch and demand reads to the same active playback window.
     if (playing && waitOnStall && !recovery)
-      recovery = playbackRecovery(undefined, progress, true);
+      recovery = playbackRecovery(undefined, progress, "wait");
     return recovery;
   });
   function endRecovery() {
@@ -164,7 +175,8 @@ export function mediaSourceVideo(
           );
         }
         const end = bufferedUntil(target, position);
-        if (end - position > LEAD) endRecovery();
+        if (end - position > (recovery?.opening ? FRAME_MARGIN : LEAD))
+          endRecovery();
         if (!segments || end - position > (playing ? LEAD : FRAME_MARGIN)) {
           if (seek === undefined && !signal.aborted)
             await new Promise<void>((resolve) => {
@@ -220,6 +232,7 @@ export function mediaSourceVideo(
     advance(clip: HTMLVideoElement, seeking = false) {
       position = clip.currentTime;
       playing = !clip.paused;
+      if (playing) recovery?.activate();
       if (recovery && (!playing || position >= recovery.until)) endRecovery();
       if (
         seeking &&
@@ -228,7 +241,11 @@ export function mediaSourceVideo(
         endRecovery();
         seek = position;
         recovery = playing
-          ? playbackRecovery(position, progress, waitOnStall)
+          ? playbackRecovery(
+              position,
+              progress,
+              waitOnStall ? "wait" : "bounded",
+            )
           : undefined;
       }
       wake?.();

@@ -717,6 +717,13 @@ during a source interruption, including a seek four seconds from the end.
 Verify moving frames near the target without a click, then seek again
 and compare the final export to the source.
 
+Before playback on macOS, allow the visible MediaSource reader two
+additional range attempts across metadata and the opening fragment.
+Use the same file status check and 0.5 and 1 second backoffs as active
+playback. Never park a speculative read on future download progress.
+Retire this allowance at the poster buffer margin. If playback starts
+first, carry spent attempts into the active allowance for that target.
+
 For a playing MediaSource seek outside the buffer or a macOS MediaSource
 refill during continuous playback, allow at most twelve additional range
 requests across all parser workers, including up to two without observed
@@ -749,12 +756,15 @@ and release with the last reader. A stale saved path must never authorize a
 new read.
 
 Load the adapter on demand for visible Linux video and for macOS WebM
-or MP4 with a late or uncertain index. Allow one MP4 layout probe of at
+or MP4 with a front, trailing or uncertain index. Allow one MP4 layout probe of at
 most 4 KiB per macOS reader within the existing speculative budget. Never
 scan the payload to select a decoder. Compare the same tracks with the
 index at each end under sender throttling. Record the received chunk count
-at the first moving frames and after a distant seek. Verify playback
-before export and compare the saved digest. No idle work is needed.
+at the first moving frames and after a distant seek. Measure time to a
+target frame separately from the seek event. Compare the frame's media
+time with the playback clock during motion after the seek. Verify playback
+before export and compare the saved digest. Keep frame sampling in the
+test harness. No idle work is needed.
 For macOS WebM, check the full timeline and actual moving frames before
 completion, a distant seek and playback through the end. Each input has
 a 1 MiB source cache and rejects individual parser reads above 4 MiB.

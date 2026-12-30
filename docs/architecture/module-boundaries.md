@@ -245,11 +245,13 @@ on the reader across seeks.
 
 `ProgressiveMedia` owns the reader lifetime and the bounded macOS MP4
 [index check](attachment-transfer.md#preview-an-incomplete-attachment).
-For Linux video and macOS WebM or MP4 with a trailing index,
+For Linux video and macOS WebM or MP4 with either index placement,
 `mediaSourceVideo.ts` owns MediaSource updates and
 `mediaSourceVideoSegments.ts` adapts encoded packets. A MediaSource reader
 uses its own range recovery. Never reload its object URL through the direct
-macOS recovery path. For a stalled macOS MediaSource seek or refill during
+macOS recovery path. Before play, a macOS reader can retry a transient
+opening range within the [poster budget](../performance-requirements.md#outgoing-file-preparation)
+without waiting for a progress event. For a stalled macOS MediaSource seek or refill during
 playback, keep the unread range pending once for the file card's next
 progress or completion signal. Pause or release cancels that wait.
 An unbuffered seek replaces pending packet work. Discard both the data and

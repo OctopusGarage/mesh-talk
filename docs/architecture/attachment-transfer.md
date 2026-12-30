@@ -257,9 +257,10 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   and `cancellation_releases_only_its_own_readers` for these boundaries.
 - When MediaSource is available, Linux video and macOS WebM use binary
   ranges. On macOS, probe MP4 files larger than 4 KiB once through the
-  same reader. Walk top-level box headers in the first 4 KiB. Keep
-  direct playback when `moov` comes first. Use MediaSource when `mdat`
-  comes first, when padding obscures the index or when the probe fails.
+  same reader. Walk top-level box headers in the first 4 KiB. Use
+  MediaSource for both `moov`-first and `mdat`-first layouts, when
+  padding obscures the index or when the probe fails. Keep the direct
+  path for small files and malformed or open-ended boxes.
   The probe selects a decoder path and grants no access. The
   `read_video_range` command
   forwards the token and the invoking WebView label to the same range

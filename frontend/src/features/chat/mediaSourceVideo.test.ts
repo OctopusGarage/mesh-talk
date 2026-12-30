@@ -101,6 +101,73 @@ it.each([null, new ArrayBuffer(0)])(
   },
 );
 
+it("resumes the macOS opening fragment after a transient short-range failure before play", async () => {
+  serve();
+  readVideoRange
+    .mockResolvedValueOnce(Uint8Array.from(clip.subarray(0, 64)).buffer)
+    .mockRejectedValueOnce(Error("busy"));
+  const scheduled = vi
+    .spyOn(deadlines, "scheduleRefreshDeadline")
+    .mockImplementation((_, fire) => {
+      queueMicrotask(fire);
+      return () => {};
+    });
+  const { reader, failed, source } = start(async () => 1, true);
+  const target = Object.assign(new EventTarget(), {
+    buffered: { length: 0 },
+    appendBuffer: vi.fn(),
+  });
+  source.addSourceBuffer.mockReturnValue(target);
+  try {
+    await vi.waitFor(() => expect(target.appendBuffer).toHaveBeenCalledOnce());
+    expect(readVideoRange.mock.calls[1][1]).toBe(64);
+    expect(readVideoRange.mock.calls[2]).toEqual(readVideoRange.mock.calls[1]);
+    expect(scheduled).toHaveBeenCalledExactlyOnceWith(
+      500,
+      expect.any(Function),
+    );
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+  }
+});
+
+it.each(["busy", "unavailable", "closed"])(
+  "bounds macOS opening reads before playback (%s)",
+  async (state) => {
+    readVideoRange.mockRejectedValue(Error("read failed"));
+    const cancel = vi.fn();
+    const delays: number[] = [];
+    vi.spyOn(deadlines, "scheduleRefreshDeadline").mockImplementation(
+      (ms, fire) => {
+        delays.push(ms);
+        if (state !== "closed") queueMicrotask(fire);
+        return cancel;
+      },
+    );
+    let chunks = 0;
+    const { reader, failed } = start(
+      async () => (state === "unavailable" ? null : ++chunks),
+      true,
+    );
+    try {
+      if (state === "closed") {
+        await vi.waitFor(() => expect(delays).toEqual([500]));
+      } else {
+        await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("route"));
+        expect(delays).toEqual(state === "busy" ? [500, 1000] : []);
+      }
+    } finally {
+      reader.close();
+    }
+    expect(readVideoRange).toHaveBeenCalledTimes(state === "busy" ? 3 : 1);
+    if (state === "closed") {
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(failed).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("leaves unsupported formats to the manual save fallback", async () => {
   serve();
   const { reader, failed, source } = start();

@@ -11,20 +11,18 @@ import { readWithDeadline } from "@/lib/readDeadline";
 import { captureChatOwnership } from "@/store/chat";
 import { captureRuntimeOwner } from "@/store/ownership";
 
-// WKWebView probes individual MP4 fields with many tiny requests. When
-// mdat precedes moov these can repeatedly fetch the same remote tail chunk.
-// Inspect only top-level box headers in one bounded read on this reader.
+// Direct WKWebView playback can probe a remote tail index repeatedly. Even
+// with a front index it can advance the clock without presenting the sought
+// frames. Use keyframe-based segments for both layouts on the same reader.
 async function preferSegmentedMp4(token: string, size: number) {
   const limit = 4096;
   if (size <= limit) return false;
   const prefix = await chat.readVideoRange(token, 0, limit).catch(() => null);
-  // A cold read can fail before the first chunk arrives. Let the bounded
-  // segment parser handle uncertain placement rather than probing field by field.
+  // A cold read can fail before the first chunk arrives.
   if (!prefix) return true;
   const view = new DataView(new Uint8Array(prefix).buffer);
   for (let offset = 0; offset + 8 <= view.byteLength;) {
     const type = view.getUint32(offset + 4);
-    if (type === 0x6d6f6f76) return false; // moov
     let length = view.getUint32(offset);
     if (length === 1) {
       if (offset + 16 > view.byteLength) return false;
@@ -33,7 +31,7 @@ async function preferSegmentedMp4(token: string, size: number) {
     }
     // Zero extends to EOF. Leave malformed layouts to WebKit.
     if (length < 8 || length > size - offset - 8) return false;
-    if (type === 0x6d646174) return true; // mdat
+    if (type === 0x6d6f6f76 || type === 0x6d646174) return true; // moov or mdat
     offset += length;
   }
   // Padding can put the next box beyond the prefix.
