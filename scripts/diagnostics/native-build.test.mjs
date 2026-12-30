@@ -64,6 +64,27 @@ test("native build records clean source and the exact frontend and binaries afte
   assert.equal(f.git(["status", "--porcelain"]), "", "build manifest remains ignored");
 });
 
+test("shared CI frontend requires matching source and bytes before and after native compilation", async t => {
+  const f = await fixture(t);
+  const { sourceSha, artifacts } = await f.build();
+  const env = { GITHUB_ACTIONS: "true", GITHUB_SHA: sourceSha, NATIVE_FRONTEND_SHA256: artifacts.frontend.sha256 };
+  f.calls.length = 0;
+  for (const invalid of [{ GITHUB_ACTIONS: "false" }, { GITHUB_SHA: "1".repeat(40) }, { NATIVE_FRONTEND_SHA256: "" },
+    { NATIVE_FRONTEND_SHA256: "0".repeat(64) }])
+    await assert.rejects(f.build({ ciFrontend: true, env: { ...env, ...invalid } }), /frontend proof/u);
+  assert.equal(f.calls.length, 0);
+  for (const ciDriver of [true, false]) {
+    assert.deepEqual((await f.build({ env, ciFrontend: true, ciDriver })).artifacts, artifacts);
+    assert.equal((await f.verify()).buildVerified, true);
+  }
+  assert.deepEqual(f.calls.map(c => c.program), ["cargo", "cargo", "cargo", "cargo"]);
+  await assert.rejects(f.build({ env, ciFrontend: true, async run(...args) {
+    await writeFile(path.join(f.root, "frontend/dist/index.html"), "different");
+    return f.run(...args);
+  } }), /frontend changed/u);
+  assert.equal((await f.verify()).buildVerified, false);
+});
+
 test("only the Windows CI production build gets the cold release budget", async t => {
   const f = await fixture(t);
   for (const [runner, ciDriver, productionMs] of [

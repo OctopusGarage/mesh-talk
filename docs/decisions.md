@@ -13,6 +13,21 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Wait for a busy endpoint before sending a pairing proof
+
+A device can start a [pairing dial](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+while another local worker authenticates the same endpoint. Use the existing
+bounded RouteProgress wait before opening the pairing socket. Keep the
+original dial deadlines, Ordinary priority and one-time proof. Retrying an
+exchange after sending could reuse a consumed code.
+
+## Use RustSec for both Linux D-Bus dependency paths
+
+[RustSec now recognizes the zbus 5.x backport](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
+Retire the temporary exception and its paired version bans together. The
+advisory check covers both major versions and the plugin serializer during
+[Linux D-Bus dependency review](ci-maintenance.md#linux-d-bus-dependency-review).
+
 ## Separate draft feedback from merge evidence
 
 [PR admission](ci-maintenance.md#pull-request-admission-and-capacity) keeps
@@ -52,6 +67,10 @@ An ordinary dial can spend the full two-second capacity wait owning the
 endpoint. Use the existing [delivery admission budget](network-design-reference.md#session-reuse-contract)
 for direct live channel fanout so it can follow that owner. Keep the peer
 deadline, reservations and background repair policy unchanged.
+
+Use [receiver evidence](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
+to separate live deliveries in loopback tests. A second send after local
+acceptance can legitimately share a catch-up batch with the first.
 
 ## Replay existing fixtures without recording user sessions
 
@@ -94,6 +113,9 @@ The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
 The queued-source fixture keeps the latest comparison evidence per peer so
 one busy sibling cannot evict another sibling's proof of retirement.
+After local admission defers a selected request, its retry runs in a new
+child. Bind the foreground continuation to the child that validates the
+nonce-matched response before releasing the source intent.
 Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
 belongs at the shared receiver. A recent session rejection can route a
 certified sibling's next Wake directly over a fresh authenticated socket.
@@ -109,10 +131,19 @@ specific to each fixture, including the single-executor setup. Preserve
 production cooldowns and never retry a measured operation.
 
 In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
-with the external holder initially offline, the first source Wake follows
+with the external holder initially offline, observe each sibling's first
+terminal Control and Directory pages before the message competes for their
+sockets. Use the original channel setup budget. The first source Wake follows
 the signed report and the sibling's receipt of the message. Keep automatic
 propagation and explicit replay checks separate so background work cannot
 supply the result attributed to a manual pull.
+The simulated peer retains its profile across a pause. Its pooled sockets
+belong to the retiring reactor, including any returned during shutdown.
+
+A [document comparison](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+can have passed the changed domain before queuing its next page. Retain
+directed refresh demand through that gap using the same follow-up as an
+active comparison. Restarting a partial sweep could starve later domains.
 
 The [account session](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
 owns one bounded wait for a peer socket before the first Wake write. A
@@ -121,8 +152,9 @@ otherwise waits ten seconds for reconciliation.
 The publisher admits its startup snapshot on the first poll. Waiting for
 the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
-before an explicit fixture role pull. The periodic repair cadence and
-remote failure cooldown stay unchanged.
+before an explicit fixture role pull. When two requesters share an owner,
+[each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+The periodic repair cadence and remote failure cooldown stay unchanged.
 
 The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
 qualifies both executors before each admission. GroupControl can retire a
@@ -1578,6 +1610,18 @@ collector rejected the missing Host. For a confirmed macOS archive allocation
 failure, require a successful Host, an unexpanded skipped test matrix and
 only the collector rejecting the missing archive. Keep main and completed
 test failures outside this recovery path.
+
+## Run portable workspace assertions on Ubuntu
+
+Repeated platform allocations can block a merge long after Ubuntu has run
+the same assertions. [Choose the runner for each check](ci-maintenance.md#choose-the-runner-for-each-check)
+and justify each native step by the failure it can detect. Use the
+[native workspace selection](ci-maintenance.md#native-workspace-selection)
+for routine Rust CI, including main. Bind reviewed families to the complete Linux
+inventory and require actual platform behavior on the target OS. Consolidate
+Mac execution on the Host runner and retain the eight protected Windows
+partitions. Share source-verified frontend assets, keeping native executables
+local to their OS. Reserve complete cross-platform timing for explicit dispatch.
 
 ## Separate macOS dependency caches by compilation profile
 

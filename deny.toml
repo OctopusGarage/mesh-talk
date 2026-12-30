@@ -22,8 +22,6 @@ ignore = [
   # upgrade path yet. Revisit and remove when those crates ship quick-xml >= 0.41.
   "RUSTSEC-2026-0194",
   "RUSTSEC-2026-0195",
-  # Remove with the two zbus bans below once https://github.com/RustSec/advisory-db/pull/3841 lands.
-  { id = "RUSTSEC-2026-0724", reason = "Upstream 5.19.1 fixes both header fields and flags. The bans below reject all other versions below 6.9.0." },
 ]
 
 [licenses]
@@ -67,8 +65,6 @@ multiple-versions = "warn"
 wildcards = "allow"
 deny = [
   { name = "curve25519-dalek", version = "<5.1.0" },
-  { name = "zbus", version = "<5.19.1" },
-  { name = "zbus", version = ">5.19.1, <6.9.0" },
 ]
 
 [sources]

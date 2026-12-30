@@ -600,6 +600,74 @@ async fn sync_pool_does_not_reuse_for_one_shot_or_wrong_identity_and_drops_cance
 }
 
 #[tokio::test]
+async fn paused_peer_drops_channels_recycled_during_drain() {
+    use crate::node::test_support::IndependentPeerRuntime;
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, _) = node(&dir.path().join("bob"));
+    let expected = bob.identity.public();
+    let (addr, count, server) = counted_sync_peer(bob).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut owner = IndependentPeerRuntime::start_multithreaded_with(
+        alice.clone(),
+        listener,
+        |node, listener| node.run_inbound_connections_for_test(listener),
+    )
+    .await;
+    owner.launch();
+    let runtime = owner.runtime_handle();
+    async fn round(
+        client: &Node,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> SecureChannel<TcpStream> {
+        let mut channel = client.privacy_sync_dial(addr, expected).await.unwrap();
+        super::session::request_round(
+            &mut channel,
+            &client.sync_store(expected),
+            crate::eventlog::ConversationId::new([33; 32]),
+        )
+        .await
+        .unwrap();
+        channel
+    }
+    let peer = expected.clone();
+    let client = alice.clone();
+    let permit = alice.runtime_work.admit().unwrap();
+    let (ready, seeded) = tokio::sync::oneshot::channel();
+    let late = runtime.spawn(permit.track(async move {
+        let held = round(&client, addr, &peer).await;
+        let idle = round(&client, addr, &peer).await;
+        client.recycle_sync_channel(idle);
+        assert_eq!(client.sessions.test_capacity_snapshot().3, Some(1));
+        ready.send(()).unwrap();
+        // The first eviction marks the start of drain. An already admitted
+        // exchange can still return its own healthy connection at this point.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while client.sessions.test_capacity_snapshot().3 != Some(0) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("pause must release idle connections before waiting for admitted work");
+        client.recycle_sync_channel(held);
+        assert_eq!(client.sessions.test_capacity_snapshot().3, Some(1));
+    }));
+    seeded.await.unwrap();
+    owner.pause().await;
+    late.await.unwrap();
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(0));
+    assert!(!alice.runtime_work.is_closed());
+    drop(round(&alice, addr, &expected).await);
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        3,
+        "the next runtime must authenticate a fresh connection"
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn sync_pool_isolates_endpoint_and_privacy_generation() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = node(&dir.path().join("alice"));

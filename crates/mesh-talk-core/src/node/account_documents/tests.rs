@@ -2190,6 +2190,7 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         )
         .await
         .unwrap();
+    let setup_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     prepare_custody_channel(&a, &sibling, channel, Some(&bob)).await;
     let mut servers = Vec::new();
     let mut offline_wake = None;
@@ -2238,17 +2239,28 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let custody_trace_omitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let first_source_wake = std::sync::Arc::new(std::sync::OnceLock::new());
-    for (label, current, peer) in [
-        ("source", &a, sibling.identity.public()),
-        ("sibling", &sibling, a.identity.public()),
-        ("holder", &bob, a.identity.public()),
+    let (setup, mut startup) = tokio::sync::watch::channel(SiblingStartup::default());
+    for (label, current, peer, direction) in [
+        ("source", &a, sibling.identity.public(), Some(0)),
+        ("sibling", &sibling, a.identity.public(), Some(1)),
+        ("holder", &bob, a.identity.public(), None),
     ] {
+        let setup = direction
+            .filter(|_| !external_online)
+            .map(|i| (setup.clone(), i));
         let trace = custody_trace.clone();
         let omitted = custody_trace_omitted.clone();
         let important = custody_important.clone();
         let first_wake = first_source_wake.clone();
         *current.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |observed, phase| {
+                if observed == peer
+                    && phase.starts_with("page_end ")
+                    && let Some((setup, direction)) = &setup
+                    && !setup.is_closed()
+                {
+                    setup.send_if_modified(|state| state.observe(*direction, &phase));
+                }
                 if label == "source" && observed == peer && phase.starts_with("wake_send_begin ") {
                     let _ = first_wake.set(phase.clone());
                 }
@@ -2307,6 +2319,19 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         }
     }
     for server in servers.iter_mut().flatten() { server.launch(); }
+    drop(setup);
+    if !external_online {
+        // Initial mandatory pulls and the first fanout compete for the same
+        // sockets. Observe both directions before the message exists, without
+        // waiting for Optional or releasing the source's Wake publisher.
+        drop(
+            tokio::time::timeout_at(setup_deadline, startup.wait_for(SiblingStartup::documents_ready))
+                .await
+                .expect("both siblings must finish Control and Directory within channel setup")
+                .expect("both sibling observers must survive setup"),
+        );
+    }
+    drop(startup);
     a.trace_account_client(&sibling.identity.public(), || {
         "fixture_channel_setup_complete".into()
     });
@@ -5382,13 +5407,13 @@ async fn channel_custody_refreshes_holder_certificates_and_deduplicates_explicit
 }
 
 #[derive(Default, Debug)]
-struct InventorySetup {
+struct SiblingStartup {
     // Source and target each pull their own Control and Directory scopes.
     terminal: [crate::node::test_support::StartupDocumentPages; 2],
     source_ack: bool,
 }
 
-impl InventorySetup {
+impl SiblingStartup {
     fn documents_ready(&self) -> bool {
         self.terminal.iter().all(|pages| pages.ready())
     }
@@ -5402,8 +5427,34 @@ impl InventorySetup {
 }
 
 #[test]
+fn offline_custody_setup_requires_each_mandatory_page_before_fanout() {
+    let control =
+        "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+    let directory = "page_end outcome=ok scope=Directory completed=true pending=false after=false deferred=false";
+    for (last, page) in [(0, control), (0, directory), (1, control), (1, directory)] {
+        let mut setup = SiblingStartup::default();
+        for direction in 0..2 {
+            for phase in [control, directory] {
+                if (direction, phase) != (last, page) {
+                    setup.observe(direction, phase);
+                }
+            }
+        }
+        setup.observe(1 - last, page);
+        setup.observe(last, &page.replace("outcome=ok", "outcome=transport"));
+        setup.observe(last, &page.replace("completed=true", "completed=false"));
+        assert!(!setup.documents_ready());
+        assert!(setup.observe(last, page));
+        assert!(setup.documents_ready());
+        assert!(!setup.source_ack);
+        assert!(!setup.observe(last, &page.replace("pending=false", "pending=true")));
+        assert!(setup.documents_ready());
+    }
+}
+
+#[test]
 fn inventory_setup_requires_both_sibling_directions_before_the_source_wake() {
-    let mut setup = InventorySetup::default();
+    let mut setup = SiblingStartup::default();
     let control =
         "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
     let directory = "page_end outcome=ok scope=Directory completed=true pending=false after=false deferred=false";
@@ -5591,7 +5642,7 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     let peer_ends = Arc::new(AtomicUsize::new(0));
     let phases = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let started = std::time::Instant::now();
-    let (setup, mut startup) = tokio::sync::watch::channel(InventorySetup::default());
+    let (setup, mut startup) = tokio::sync::watch::channel(SiblingStartup::default());
     let wakes_during_hold = Arc::new(AtomicUsize::new(0));
     *target.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let setup = setup.clone();
@@ -5679,7 +5730,7 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
         tokio::time::timeout(Duration::from_secs(30), async {
             drop(
                 startup
-                    .wait_for(InventorySetup::documents_ready)
+                    .wait_for(SiblingStartup::documents_ready)
                     .await
                     .unwrap(),
             );

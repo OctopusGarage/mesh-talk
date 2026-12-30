@@ -46,7 +46,9 @@ jobs:
       profile: ${{ steps.scope.outputs.profile }}
       macos_source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
       macos_required: ${{ steps.scope.outputs.macos_required || 'true' }}
-      macos_remaining_required: ${{ steps.scope.outputs.macos_remaining_required || 'true' }}
+      native_profile: ${{ steps.scope.outputs.native_profile }}
+      # Only explicit full-workspace timing needs independent Mac archive measurements.
+      macos_remaining_required: ${{ inputs.diagnostic_timing && 'true' || steps.scope.outputs.macos_remaining_required || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -83,7 +85,9 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      linux_source: ${{ steps.linux_coverage.outcome == 'success' && steps.rust_evidence.outputs.linux || '' }}
+      linux_source: ${{ steps.linux_coverage.outcome == 'success' && steps.inventory.outcome == 'success' && steps.rust_evidence.outputs.linux || '' }}
+      inventory_id: ${{ steps.linux_coverage.outcome == 'success' && steps.inventory.outputs.artifact-id || '' }}
+      inventory_sha: ${{ steps.linux_coverage.outcome == 'success' && steps.inventory.outcome == 'success' && steps.rust_evidence.outputs.inventory || '' }}
       windows_source: ${{ steps.windows_coverage.outcome == 'success' && steps.rust_evidence.outputs.windows || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -98,10 +102,20 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
         run: node scripts/ci/verified-rust-coverage.mjs
+      - name: Preserve the verified Linux inventory for native selection
+        id: inventory
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.linux != '' && steps.rust_evidence.outputs.inventory != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-linux-inventory-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-linux-coverage/inventory-0.json
+          if-no-files-found: error
+          retention-days: 3
       - name: Publish verified Linux coverage on the main commit
         id: linux_coverage
         timeout-minutes: 3
-        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.linux != ''
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.linux != '' && steps.inventory.outcome == 'success'
         continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
@@ -738,9 +752,11 @@ jobs:
   macos-native:
     name: macOS native Host
     if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' }}
-    needs: [scope, frontend]
+    needs: [scope, frontend, verified-workspace, checks]
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      inline_result: ${{ steps.native_cases.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -776,7 +792,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         # These fixtures launch real Cargo/rustc processes and share this job's
         # package cache. Give each compiler contract exclusive execution.
-        run: node --test --test-concurrency=1 scripts/ci/backend-coverage.test.mjs scripts/ci/native-host-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/linux-crash-diagnostics.test.mjs scripts/ci/macos-remaining-cli.test.mjs scripts/ci/notification-native.test.mjs
+        run: node --test --test-concurrency=1 scripts/ci/macos-remaining-cli.test.mjs scripts/ci/notification-native.test.mjs
 
       - name: Require workspace frontend artifact ID
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -800,7 +816,14 @@ jobs:
         working-directory: src-tauri
         run: cargo check --workspace --locked
 
-      # Native Host coverage is independent of the remaining-workspace archive.
+      - name: Restore the Linux inventory for native tests
+        if: steps.scope.outputs.full == 'true' && !inputs.diagnostic_timing && (needs.checks.outputs.metadataId != '' || needs.verified-workspace.outputs.inventory_id != '')
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.checks.outputs.metadataId || needs.verified-workspace.outputs.inventory_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/linux-metadata
+      # Keep the same instrumented target for the notification control and report.
       - name: Test + coverage (macOS)
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri
@@ -808,8 +831,40 @@ jobs:
         env:
           RUST_TEST_THREADS: 4
           NEXTEST_TEST_THREADS: 4
+          CARGO_BUILD_JOBS: '2'
+          LINUX_PRODUCER_ATTEMPT: ${{ needs.checks.outputs.producerAttempt }}
+          LINUX_MANIFEST_SHA: ${{ needs.checks.outputs.manifestSha256 }}
+          VERIFIED_LINUX_INVENTORY_SHA: ${{ needs.verified-workspace.outputs.inventory_sha }}
         run: |
-          bash ../scripts/ci/workspace-coverage.sh macos-host
+          if [ "$MESH_TALK_TEST_TIMING" = 1 ]; then
+            bash ../scripts/ci/workspace-coverage.sh macos-host
+          else
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/llvm-cov-target"
+            export CARGO_LLVM_COV_TARGET_DIR="$CARGO_TARGET_DIR"
+            cargo llvm-cov clean --workspace
+            coverage_environment="$(cargo llvm-cov show-env --sh)"
+            eval "$coverage_environment"
+            node ../scripts/ci/native-workspace.mjs macos-host "$RUNNER_TEMP/linux-metadata" "$RUNNER_TEMP/macos-native-results/host"
+          fi
+      - name: Run native remaining cases alongside Host
+        id: native_cases
+        if: steps.scope.outputs.full == 'true' && steps.scope.outputs.macos_inline == 'true' && needs.scope.outputs.macos_remaining_required == 'false' && needs.scope.outputs.macos_source == ''
+        env:
+          LINUX_PRODUCER_ATTEMPT: ${{ needs.checks.outputs.producerAttempt }}
+          LINUX_MANIFEST_SHA: ${{ needs.checks.outputs.manifestSha256 }}
+          VERIFIED_LINUX_INVENTORY_SHA: ${{ needs.verified-workspace.outputs.inventory_sha }}
+          CARGO_BUILD_JOBS: '2'
+          CARGO_INCREMENTAL: '0'
+          RUST_TEST_THREADS: '4'
+        run: node scripts/ci/native-workspace.mjs macos "$RUNNER_TEMP/linux-metadata" "$RUNNER_TEMP/macos-native-results/remaining"
+      - name: Preserve native inventory and events
+        if: ${{ !cancelled() && !inputs.diagnostic_timing && steps.scope.outputs.full == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-native-results-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-native-results/
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Verify native notification submission without prompting
         id: notification_control
@@ -1019,11 +1074,18 @@ jobs:
       - name: Accept native-only macOS validation when remaining archive is unnecessary
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required != 'true' && needs.scope.outputs.macos_source == '' }}
         env:
+          INLINE_REQUIRED: ${{ steps.scope.outputs.macos_inline }}
+          INLINE_RESULT: ${{ needs.macos-native.outputs.inline_result }}
           NATIVE_RESULT: ${{ needs.macos-native.result }}
           PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
           CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
         run: |
           test "$NATIVE_RESULT" = success
+          case "$INLINE_REQUIRED" in
+            true) test "$INLINE_RESULT" = success ;;
+            false) test "$INLINE_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
           test "$PRODUCER_RESULT" = skipped
           test "$CONSUMERS_RESULT" = skipped
       - name: Require every actual macOS lane before collection
@@ -1124,13 +1186,17 @@ jobs:
 
   windows:
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
-    needs: [scope, verified-workspace, frontend]
+    needs: [scope, verified-workspace, frontend, checks]
     uses: ./.github/workflows/windows-workspace.yml
     with:
       max_parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').windows || 8 }}
       frontend_artifact: ${{ needs.frontend.outputs.artifact }}
       verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
-      full: ${{ needs.scope.outputs.full }}
+      full: ${{ needs.scope.outputs.native_profile == 'web' && 'windows-web' || needs.scope.outputs.full }}
+      linux_metadata: ${{ needs.checks.outputs.metadataId || needs.verified-workspace.outputs.inventory_id }}
+      verified_inventory: ${{ needs.verified-workspace.outputs.inventory_sha }}
+      linux_manifest: ${{ needs.checks.outputs.manifestSha256 }}
+      linux_attempt: ${{ needs.checks.outputs.producerAttempt }}
       upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
     secrets:

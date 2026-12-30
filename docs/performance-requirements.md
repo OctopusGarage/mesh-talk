@@ -45,6 +45,15 @@ header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
 
+For a directed sibling refresh during a queued document comparison, resume
+the saved page no earlier than its existing deadline and coalesce
+demand into at most one follow-up pass. Keep the same worker and queue entry.
+Completion, policy replacement or loss of certification retires the
+pending refresh.
+The [queued Wake regression](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs)
+checks three requests during one deferral, two completed passes and an
+empty queue without periodic repair.
+
 On the Optional cursor, a DM control cooldown still suppresses the custody
 probe for an unproven peer. For a device with authenticated GroupControl
 support, retain the ordinary custody page in that sweep. Keep the existing
@@ -86,6 +95,15 @@ certificate groups. Stop taking hosts on dialog close, directory replacement,
 lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
+
+For explicit device pairing, hold authentication admission for the exact
+endpoint past two seconds. The queued request must consume no TCP capacity
+or code attempt. Require one authenticated exchange after release. Under
+sustained contention the wait is bounded by the route's authentication
+budget plus two seconds, inside the existing 20-second dial and 25-second
+pairing limits. General calls and account negotiation keep their original
+wait. No work starts at launch or idle. Cancellation and timeout drop the
+waiter without scheduling a retry.
 
 For a sibling Wake, start the publisher between timer ticks with a reachable
 certified sibling. Require sender admission on the first poll and retirement

@@ -1985,8 +1985,10 @@ async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack(
     let alternate = reference_control_announcement(&source, 45002);
     assert!(alternate.verify() && alternate.tcp_port == 45002 && alternate.public() == peer.public);
 
+    let member = node(&dir.path().join("member"), &account);
+    let other = member.identity.public();
     let pair = ColdReferencePair::install(&target, &source);
-    let other = DeviceIdentity::generate().public();
+    let member_pair = ColdReferencePair::install(&member, &source);
     target.trace_account_client(&other, || "wake_send_ack revision=1".into());
     target.trace_account_client(&peer.public, || "wake_send_begin revision=1".into());
     target.trace_account_client(&peer.public, || "wake_received revision=1".into());
@@ -1995,7 +1997,11 @@ async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack(
     assert_eq!(pair.acknowledgements(), [false, false]);
     target.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
     assert_eq!(pair.acknowledgements(), [true, false]);
+    // A shared owner must qualify each requester independently.
     source.trace_account_client(&other, || "wake_send_ack revision=1".into());
+    assert_eq!(member_pair.acknowledgements(), [false, true]);
+    member.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
+    assert!(member_pair.ready());
     source.trace_account_client(&target.identity.public(), || {
         "wake_received revision=1".into()
     });

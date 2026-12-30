@@ -2,7 +2,8 @@
 // executed first-attempt lane before touching its data on the main runner.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { developmentEvidence, platformEvidence, githubReader, requireFirstExecution } from "./verified-main-results.mjs";
@@ -46,6 +47,9 @@ export function coverageArtifacts(platform, evidence, page) {
       "Upload sealed workspace archive");
     for (let shard = 1; shard <= 8; shard++) {
       const job = `windows / Windows workspace tests (${shard}/8)`;
+      assert.ok(!evidence.jobs.some(item => item.name === job && item.steps?.some(step =>
+        step.name === "Restore the Linux inventory for native tests" && step.conclusion !== "skipped")),
+      "native shard cannot replace full Windows coverage");
       prove(job, "Run validated serial shard and export partial coverage",
         "Preserve inventory, execution receipt and coverage", "Upload validated partial coverage to Codecov");
       add(`windows-workspace-results-${shard}-1`, shard, job);
@@ -79,6 +83,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         execFileSync("python3", ["-B", "scripts/ci/import-rust-coverage.py", join(process.env.RUNNER_TEMP, `verified-${platform}-coverage`)], {
           input: JSON.stringify({ repo, candidate: evidence.candidate, run: String(evidence.run.id), reports }), stdio: ["pipe", "inherit", "inherit"],
         });
+        if (platform === "linux" && REUSE_MODE !== "observe") {
+          const data = readFileSync(join(process.env.RUNNER_TEMP, "verified-linux-coverage", "inventory-0.json"));
+          appendFileSync(process.env.GITHUB_OUTPUT, "inventory=" + createHash("sha256").update(data).digest("hex") + "\n");
+        }
         if (REUSE_MODE !== "observe") appendFileSync(process.env.GITHUB_OUTPUT, `${platform}=${evidence.url}\n`);
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Validated ${reports.length} ${platform} Rust coverage reports from ${evidence.url}.\n`);
       } catch (error) {

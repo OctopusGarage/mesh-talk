@@ -749,9 +749,14 @@ the source's valid signed observation at the captured or newer order under the
 original custody deadline. Independent held document lanes stay held throughout.
 The custody scenario's independent eight-second assertions remain unchanged.
 
-When the external holder starts offline, keep the source's first Wake behind
-the exact outgoing History row on the sibling and the source's signed report
-for that sibling. Charge the report wait to the existing custody window.
+When the external holder starts offline, let both linked hosts finish their
+first successful terminal Control and Directory pages before sending the
+message. Observe the exact peer in each direction under the same thirty-second
+deadline as channel preparation. Keep the source's Wake publisher gated and
+let the other workers run normally. No message or custody report exists yet.
+Keep the first source Wake behind the exact outgoing History row on the
+sibling and the source's signed report for that sibling. Charge the report
+wait to the existing custody window.
 Require automatic import of that report or a newer signed head and zero
 external copies. Preserve both live hosts through the holder's return and
 positive confirmation. Then pause and join the sibling, withdraw its route
@@ -1263,6 +1268,16 @@ same ordering. In the simultaneous Text/Sticker and private-copy retry cases,
 observe both existing startup Wake acknowledgements between the requester
 and selected executor alongside both capabilities. Keep the held cold
 case's delayed publisher.
+
+For owner rename, cache the configured hosts' signed announcements and
+publish the owner's role before starting the four independent hosts. Neither
+sibling may have that signed row yet. Within cold setup, require the original
+owner and the reference device to negotiate Rename in both directions. Observe
+the startup Wake acknowledgements separately for each sibling and the owner
+before either explicit pull. Both three-second proofs retain their signed
+revision floors. Keep the original owner's single public effect, the private
+receipt and the reference device's lack of public membership as separate checks.
+
 `cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
 checks proof stability and rejects another peer's acknowledgement, a send
 attempt, a receiver notification and a one-way acknowledgement. The live
@@ -1928,17 +1943,19 @@ and its existing command/test watchdog; remove competing compiler work rather
 than extending deadlines when a contract waits for a sibling fixture's lock.
 Portable diagnostics and independent CI jobs retain their existing scheduling.
 
-Linux/macOS runs both the desktop Host and remaining complete workspace
-partitions with pinned Nextest, four concurrent case processes and no retries.
-Finish all selected cases within a partition, then return a failed Host's original
-status before admitting another expensive compilation. A passing Host still
-requires the complete remaining workspace; either failure prevents reporting.
-The timing-log path preserves the same nonzero result through its pipeline.
-Linux instruments both partitions and Windows instruments its full archive
-union. macOS instruments Host for desktop-specific branches, then executes all
-remaining default targets normally. Its report retains Host coverage without a
-second instrumented Core cohort; this does not claim full macOS Core line
-coverage. All platform test assertions remain required.
+Hosted Ubuntu runs the complete default and ignored workspace suites.
+Follow the [native selection and inventory rules](ci-maintenance.md#native-workspace-selection)
+for ordinary hosted macOS and Windows execution. Verify the inline Mac runner
+with `node --test scripts/ci/macos-remaining-cli.test.mjs` on Darwin. Linux
+and Windows instrument all selected cases. macOS instruments the Host and
+runs the remaining selected cases normally. Never count scoped reports as
+full coverage on main.
+
+Standalone full Linux and macOS coverage commands use pinned Nextest with
+four concurrent case processes and no retries. Finish the Host partition
+before starting the remaining workspace. Both must pass before reporting,
+including through the timing-log pipeline. An explicit hosted timing dispatch
+retains the complete archive and all native partitions.
 Both use the same repository default process-hang profile. Ordinary cases have
 a fifteen-minute termination limit, sized above measured multi-minute Windows
 stress cases; the registered metadata IPC and reconnect cases retain their

@@ -1054,6 +1054,85 @@ fn install_owner_group(owner: &Node, external: &Node, group: ConversationId) {
     }
 }
 
+// A selected child can be deferred before opening a socket. Only B's
+// nonce-matched response can offer a continuation, and only that child's
+// successful partial page can release the held source intent.
+#[derive(Default)]
+struct QueuedForeground {
+    offered: Option<(tokio::task::Id, crate::node::AccountDocumentKey)>,
+    validated: Option<crate::node::AccountDocumentKey>,
+}
+
+impl QueuedForeground {
+    fn offer(&mut self, task: tokio::task::Id, after: crate::node::AccountDocumentKey) -> bool {
+        if self.validated.is_some() {
+            return false;
+        }
+        self.offered = Some((task, after));
+        true
+    }
+
+    fn observe_end(&mut self, task: tokio::task::Id, phase: &str) -> bool {
+        let Some((_, after)) = self.offered.take_if(|(owner, _)| *owner == task) else {
+            return false;
+        };
+        if ![
+            "outcome=ok",
+            "scope=Control",
+            "completed=true",
+            "pending=true",
+            "after=true",
+            "deferred=false",
+        ]
+        .iter()
+        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+        {
+            return false;
+        }
+        self.validated = Some(after);
+        true
+    }
+}
+
+#[tokio::test]
+async fn queued_foreground_accepts_only_the_validated_retry_after_local_deferral() {
+    let first = tokio::spawn(async {});
+    let retry = tokio::spawn(async {});
+    let after = crate::node::AccountDocumentKey::GroupOperation {
+        channel: "03".repeat(32),
+        source_device: "04".repeat(32),
+    };
+    let busy = "page_end outcome=capacity_busy pending=false after=false deferred=true scope=Control completed=false";
+    let partial =
+        "page_end outcome=ok pending=true after=true deferred=false scope=Control completed=true";
+    let mut foreground = QueuedForeground::default();
+    assert!(!foreground.observe_end(first.id(), busy));
+    assert!(
+        !foreground.observe_end(first.id(), partial),
+        "no response yet"
+    );
+    assert!(foreground.offer(retry.id(), after.clone()));
+    assert!(!foreground.observe_end(first.id(), partial), "wrong child");
+    assert!(foreground.observe_end(retry.id(), partial));
+    assert!(
+        !foreground.observe_end(retry.id(), partial),
+        "already validated"
+    );
+    assert!(!foreground.offer(first.id(), after.clone()));
+    assert_eq!(foreground.validated.as_ref(), Some(&after));
+
+    // A response offered by the server can still fail on the requester.
+    let mut failed = QueuedForeground::default();
+    assert!(failed.offer(first.id(), after));
+    assert!(!failed.observe_end(first.id(), &partial.replace("outcome=ok", "outcome=error")));
+    assert!(
+        !failed.observe_end(first.id(), partial),
+        "failed offer expired"
+    );
+    first.await.unwrap();
+    retry.await.unwrap();
+}
+
 fn queued_background_resume(dispatch: ControlTestDispatch, paid_pair_resume: bool) -> bool {
     dispatch.resumed
         && !dispatch.replacement
@@ -1324,8 +1403,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));
     let demand_dispatch = Arc::new(Mutex::new(None));
     let b_readiness = Arc::new(Mutex::new(QueuedSetupComparison::default()));
-    let first_foreground = Arc::new(Mutex::new(None::<tokio::task::Id>));
-    let foreground_after = Arc::new(Mutex::new(None::<crate::node::AccountDocumentKey>));
+    let foreground = Arc::new(Mutex::new(QueuedForeground::default()));
     let release_intent = Arc::new(Semaphore::new(0));
     let _release_intent = ReleaseQueuedReads(release_intent.clone());
     let intent_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1481,7 +1559,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let recovery_changed = recovery_changed.clone();
         let trace = trace.clone();
         let admitted = admitted.clone();
-        let first_foreground = first_foreground.clone();
+        let foreground = foreground.clone();
         let release_intent = release_intent.clone();
         let terminal_published = terminal_published.clone();
         let intent_held = intent_held.clone();
@@ -1627,20 +1705,9 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 }
             }
             if gate_terminal && peer == peer_b {
-                if phase.starts_with("control_task ")
-                    && operation
-                        .lock()
-                        .unwrap()
-                        .is_some_and(|id| phase.contains(&format!("{id:?}")))
-                {
-                    let mut first = first_foreground.lock().unwrap();
-                    if first.is_none() {
-                        *first = tokio::task::try_id();
-                    }
-                }
-                if phase.starts_with("page_end")
-                    && phase.contains("pending=true after=true")
-                    && tokio::task::try_id() == *first_foreground.lock().unwrap()
+                if phase.starts_with("page_end ")
+                    && let Some(task) = tokio::task::try_id()
+                    && foreground.lock().unwrap().observe_end(task, &phase)
                 {
                     record_b_trace(
                         &trace,
@@ -1977,7 +2044,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let operation = operation.clone();
         let terminal_wake = terminal_wake.clone();
         let wake_changed = wake_changed.clone();
-        let foreground_after = foreground_after.clone();
+        let foreground = foreground.clone();
         let pages = pages.clone();
         let demand_dispatch = demand_dispatch.clone();
         let intent_entered = intent_entered.clone();
@@ -1996,7 +2063,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let operation = operation.clone();
             let terminal_wake = terminal_wake.clone();
             let wake_changed = wake_changed.clone();
-            let foreground_after = foreground_after.clone();
+            let foreground = foreground.clone();
             let pages = pages.clone();
             let demand_dispatch = demand_dispatch.clone();
             let intent_entered = intent_entered.clone();
@@ -2202,18 +2269,24 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                     if complete["domain"] == "group_control"
                         && let Some(page) = page
                     {
-                        let last = Some(effective_after(&page.request));
-                        if last == Some(None)
+                        let after = effective_after(&page.request);
+                        if after.is_none()
                             && !complete["next"].is_null()
-                            && foreground_after.lock().unwrap().is_none()
+                            && operation
+                                .lock()
+                                .unwrap()
+                                .is_some_and(|id| page.contains_demand(id))
+                            && pages.lock().unwrap().is_active(page.task)
+                            && foreground.lock().unwrap().offer(
+                                page.task,
+                                serde_json::from_value(complete["next"].clone()).unwrap(),
+                            )
                         {
-                            *foreground_after.lock().unwrap() =
-                                Some(serde_json::from_value(complete["next"].clone()).unwrap());
                             // Establish the intended interleaving with real
                             // frames, without depending on which route wins.
                             let _ = intent_entered.acquire().await;
                         }
-                        if last.is_some_and(|after| after.is_some())
+                        if after.is_some()
                             && complete["next"].is_null()
                             && !terminal_wake.load(std::sync::atomic::Ordering::Acquire)
                         {
@@ -2818,9 +2891,10 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             b_dispatches.lock().unwrap(),
             trace.lock().unwrap()
         );
-        let saved_foreground = foreground_after
+        let saved_foreground = foreground
             .lock()
             .unwrap()
+            .validated
             .clone()
             .expect("first fresh foreground has a real continuation");
         assert!(

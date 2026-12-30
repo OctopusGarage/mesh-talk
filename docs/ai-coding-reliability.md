@@ -1060,6 +1060,14 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+For [device pairing](../crates/mesh-talk-core/src/node/pairing_selection_tests.rs),
+exercise the real endpoint gate before the first request. Hold it past
+ordinary backpressure, verify that the invitation and TCP capacity remain
+untouched, then require one authenticated exchange. Also hold it through
+expiry and check the next waiter's admission. In the [desktop login tests](../src-tauri/src/shared_account_login/tests.rs),
+a login collision must reach the specific preflight rejection. A connection
+failure can leave local storage intact without testing any collision rule.
+
 Classify a disconnect consistently at request, receive and cursor recovery.
 The [GroupControl tests](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
 cover host-aborted sockets, retained page deadlines and rejection of malformed
@@ -1184,6 +1192,14 @@ changes through saturation and check the cumulative pacing with
 the original deadline and unrelated changes with
 `committed_preparation_releases_only_its_own_wait` and
 `local_preparation_wait_is_cleared_before_transport`.
+
+A queued page can be a continuation past the data that changed. When a
+certified sibling publishes a change, preserve one follow-up even if the
+worker has returned the unfinished comparison to the queue. Keep its
+page, digest and retry deadline. In
+[`queued_wake_revisits_an_earlier_document_after_local_deferral`](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs),
+publish an already compared draft, require a real Wake acknowledgement and
+verify the signed row after the queued pass without periodic repair.
 
 Separate participant continuity from current route evidence. Exercise short
 lease gaps with and without an intervening observation, a fresh directory
@@ -3909,6 +3925,14 @@ recovery assertions. Do not reject it solely because dispatch preceded publicati
 bookkeeping, or accept send attempts as received/validated bytes. Copy diagnostic mutex
 values before panicking so the first failure does not poison observation state.
 
+Local capacity can defer a selected Control request before it opens a socket.
+The retry carries the same demand in a new child. In the queued-control fixture,
+match the fresh response nonce to a live request for that demand. Hold the source
+intent until the same child validates the partial page, then preserve its exact
+continuation for replay. A deferred child, an unrelated completion or a failed
+read cannot release the hold. See
+`queued_foreground_accepts_only_the_validated_retry_after_local_deferral`.
+
 Scope fixture transformations and assertions to the owning configuration table,
 not globally unique text. Test the same valid value in an unrelated profile and
 verify that it stays unchanged. The [Nextest fixture owner](../scripts/diagnostics/test-fixtures/nextest.mjs)
@@ -4174,8 +4198,11 @@ were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
 When the [stage test](../scripts/diagnostics/validation-stage.test.mjs)
 calls a stage directly, isolate version probes in the process that performs
-them and restore the original spawn function after the test. Recovery must
-reclaim the same lease, execute the real child and retire the lease.
+them and restore the original spawn function after the test. Pass the
+fixture environment to any nested stage CLI that repeats those probes.
+Keep a real toolchain control and the cold-start deadline test independent.
+Recovery must reclaim the same lease, execute the real child and retire the
+lease.
 
 For a restart test that reopens persistent state, keep one executable for
 the lifetime of that profile. A concurrent Cargo build can replace a shared
@@ -4947,6 +4974,13 @@ freshness before using that same selection. A valid retained lease does not prov
 that its answer includes a newly accepted record. Cover both boundaries together:
 the original continuation stays valid, while a fresh custody query sees the append.
 
+For separate live channel arrivals, wait for the receiver's callback and
+match its event ID to stored history before sending the next message. Send
+completion only guarantees local acceptance. Two decryptable messages in
+one [receive preview](ARCHITECTURE.md#storage-replay-and-query-budgets) form
+a catch-up batch. Keep the paired preview and terminal assertions in
+`channel_checkpoint_budget_yield_preserves_live_and_catch_up_provenance`.
+
 When a test asserts that deletion cancels a pending retry, keep the original
 write failure active until deletion commits. Inject the fault at the operation
 being retried so the deletion can still write. Then restore writes and exercise
@@ -4975,13 +5009,25 @@ peers and corpus; invalidate it before an actual topology withdrawal, rather tha
 discarding a completed comparison after reannouncing the same routes.
 For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
 initially offline holder and withdraw its route from both linked observers
-before starting their workers. A local zero count can predate any signed
-report. Let the source publish its first Wake after observing its signed
-report for the exact event and sibling. Require automatic import within the
-original deadline. After the returning holder confirms, join the sibling's
-workers and withdraw its route before the explicit policy and replay checks.
+before starting their workers. Initial document requests can compete with
+the first message for the same sockets. Before sending, observe the first
+successful terminal Control and Directory pages in each linked direction
+within the channel setup deadline. Keep each completion even as another
+pass begins. A duplicate from one peer cannot qualify the other. A local
+zero count can predate any signed report. Let the source publish its first
+Wake after observing its signed report for the exact event and sibling.
+Require automatic import within the original deadline. After the returning
+holder confirms, join the sibling's workers and withdraw its route before
+the explicit policy and replay checks.
 Concurrent background pulls can consume the same peer sockets or import the
 asserted version on behalf of the explicit requester.
+When a [simulated peer](../crates/mesh-talk-core/src/node/test_support.rs)
+keeps its Node across a pause, release idle sockets before draining work.
+An admitted exchange can still return an authenticated socket during drain.
+Clear those returns after the old runtime exits and before handing the Node
+back. The [pool regression](../crates/mesh-talk-core/src/node/session_pool_tests.rs)
+holds a completed exchange across the first eviction and requires a new
+authenticated connection on the next runtime.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and

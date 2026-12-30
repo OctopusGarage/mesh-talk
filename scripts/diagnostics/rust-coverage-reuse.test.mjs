@@ -123,3 +123,12 @@ test("the Linux coverage proofs still exist in their producing workflow jobs", (
     for (const step of lane.steps) assert.ok(block.includes(`      - name: ${step.name}\n`), `${id} missing ${step.name}`);
   }
 });
+
+test("a scoped Windows PR run cannot be imported as complete main execution", () => {
+  const { evidence, page } = windowsEvidence();
+  const marker = { name: "Restore the Linux inventory for native tests", conclusion: "skipped" };
+  evidence.jobs.find(job => job.name.endsWith("(5/8)")).steps.push(marker);
+  assert.equal(coverageArtifacts("windows", evidence, page).length, 8);
+  marker.conclusion = "success";
+  assert.throws(() => coverageArtifacts("windows", evidence, page), /native shard/);
+});

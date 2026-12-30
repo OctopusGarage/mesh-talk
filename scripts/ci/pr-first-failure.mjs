@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 import {
-  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, unallocated,
+  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, macMatrix, unallocated,
 } from "./runner-recovery.mjs";
 
 const macShards = archiveProfile("macos-remaining").partitions;
@@ -60,8 +60,18 @@ function recoveryEvidence(run, job, jobs, other) {
   if (job.name === macArchive)
     return isolatedMacArchiveLoss(run, job, jobs, other) ? allocationMessage : undefined;
   if (job.name === "macOS native Host") {
-    if (unallocated(job) && unique("scope", "success") && other.length === 1 &&
-        isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    if (!unallocated(job) || !unique("scope", "success") || other.length !== 1) return;
+    if (isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    // The inline PR has no archive allocations. Only recover a lost Host,
+    // never a failed native command, a partial matrix or an absent producer.
+    const peers = jobs.filter(item => item.name.startsWith("macOS remaining "));
+    if (job.labels?.length === 1 && job.labels[0] === "macos-latest" &&
+        unique("Linux native archive producer", "success") && unique("Shared workspace frontend", "success") &&
+        peers.length === 2 && unique(macArchive, "skipped") && unique(macMatrix, "skipped") &&
+        peers.every(item => item.runner_id === null && item.runner_name === null && item.steps?.length === 0) &&
+        unique("checks (macos-latest)", "failure") &&
+        failedOnlyAt(other[0], "Accept native-only macOS validation when remaining archive is unnecessary"))
+      return allocationMessage;
     return;
   }
   if (job.name === "Linux native archive producer") {

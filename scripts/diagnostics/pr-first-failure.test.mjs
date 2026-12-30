@@ -364,3 +364,19 @@ test("macOS Host allocation loss requires all archive peers and only the upstrea
     [...jobs, { ...guard, id: 90, name: "Linux static quality checks" }],
   ]) assert.equal(inspect(invalid, notes).rerunJob, undefined);
 });
+
+test("a Host allocation loss with the PR-only native selection needs both skipped archive jobs and a clean Linux producer", () => {
+  const lost = { ...archive, name: "macOS native Host" };
+  const producer = { ...skippedMatrix, id: 62, name: "macOS remaining archive" };
+  const linux = { ...completed, id: 65, name: "Linux native archive producer" };
+  const frontend = { ...completed, id: 66, name: "Shared workspace frontend" };
+  const guard = { ...macGuard, steps: [{ name: "Accept native-only macOS validation when remaining archive is unnecessary", conclusion: "failure" }] };
+  const jobs = [lost, scope, producer, skippedMatrix, guard, linux, frontend];
+  assert.equal(inspect(jobs, [allocationFailure]).rerunJob, lost.id);
+  assert.equal(inspect(jobs, [capacityNotice]).rerunJob, undefined);
+  for (const change of [
+    { ...lost, runner_id: 42 }, { ...lost, steps: [{ name: "native tests", conclusion: "failure" }] },
+    { ...producer, runner_name: "hosted" }, { ...skippedMatrix, name: "macOS remaining tests (2/4)" },
+    { ...linux, conclusion: "skipped" }, { ...guard, steps: [{ name: "Publish", conclusion: "failure" }] },
+  ]) assert.equal(inspect(jobs.map(job => job.id === change.id ? change : job), [allocationFailure]).rerunJob, undefined);
+});

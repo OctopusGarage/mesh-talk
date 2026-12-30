@@ -1692,7 +1692,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         left.set_device_sync_category(SyncCategory::History, false)
             .unwrap();
     }
-    let mut servers = tokio::task::JoinSet::new();
     let mut addresses = Vec::new();
     let mut listeners = Vec::new();
     for (name, target) in [
@@ -1713,68 +1712,77 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             .zip(&addresses)
         {
             if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Rename peer", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+                advertise_configured_peer(left, right, *address);
             }
         }
+        left.cached_peer_snapshot_async().await.unwrap();
     }
-    // The first scheduler tick must see the real listening routes. This is
-    // setup, distinct from the action's unchanged eight-second deadline.
+    let source_proof = configured_announcement(&owner, addresses[0].port()).unwrap();
+    for requester in [&reference, &member] {
+        let cached = requester.historical_author(&source_proof.ed25519_pub);
+        assert!(
+            cached.as_ref() == Some(&source_proof),
+            "both role requests must discover the exact owner proof used by Noise"
+        );
+    }
+    // Publish before any host can serve its first Control response. Both
+    // requesters must learn this signed row over their real connections.
+    owner.publish_account_group_access(&mut None);
+    let role = crate::node::AccountDocumentKey::GroupControl {
+        channel: hex::encode(group.as_bytes()),
+        source_device: owner.user_id(),
+    };
+    assert!(
+        owner
+            .account_document_meta(&role)
+            .is_some_and(|meta| !meta.tombstone && meta.writer_device == owner.user_id())
+    );
+    assert!(reference.account_document_meta(&role).is_none());
+    assert!(member.account_document_meta(&role).is_none());
+
     let mut peer_runtimes = Vec::new();
-    let mut reference_launch = None;
     let mut external_runtime = None;
     for (target, listener) in [&owner, &member, &reference, &external]
         .into_iter()
         .zip(listeners)
     {
-        if target.user_id() != reference.user_id() {
-            let runtime = message_action_reference::ActionPeerRuntime::start_multithreaded(
-                target.clone(),
-                listener,
-            )
-            .await;
-            if target.user_id() == external.user_id() {
-                external_runtime = Some(runtime.runtime_handle());
-            }
-            peer_runtimes.push(runtime);
-        } else {
-            let (launch, launched) = tokio::sync::oneshot::channel();
-            let target = target.clone();
-            servers.spawn(async move {
-                launched.await.unwrap();
-                Box::pin(target.run_accept_loop(listener)).await;
-            });
-            reference_launch = Some(launch);
+        let runtime = message_action_reference::ActionPeerRuntime::start_multithreaded(
+            target.clone(),
+            listener,
+        )
+        .await;
+        if target.user_id() == external.user_id() {
+            external_runtime = Some(runtime.runtime_handle());
         }
-    }
-    for runtime in &mut peer_runtimes {
-        runtime.launch();
-    }
-    if let Some(launch) = reference_launch {
-        launch.send(()).unwrap();
+        peer_runtimes.push(runtime);
     }
     let external_runtime =
         external_runtime.expect("the external owner-rename peer owns its runtime");
-    owner.publish_account_group_access(&mut None);
-    cold_account_control_setup(
-        observe_account_fixture_condition(|| {
-            [
-                (&reference, &owner),
-                (&member, &owner),
-                (&owner, &reference),
-            ]
-            .into_iter()
-            .all(|(node, peer)| has_account_group_operation_support(node, peer, None))
-        }),
-        async {
-            pull_group_control(&reference, &owner, addresses[0], genesis.conversation_id).await;
-            pull_group_control(&member, &owner, addresses[0], genesis.conversation_id).await;
-        },
-    )
-    .await;
+    {
+        // Both role pulls use the owner. Let each pair finish its startup
+        // Wake exchanges before an explicit pull can occupy a peer socket.
+        let reference_pair =
+            message_action_reference::ColdReferencePair::install(&reference, &owner);
+        let member_pair = message_action_reference::ColdReferencePair::install(&member, &owner);
+        for runtime in &mut peer_runtimes {
+            runtime.launch();
+        }
+        cold_account_control_setup(
+            observe_account_fixture_condition(|| {
+                let rename = Some(AccountGroupOperationKind::Rename);
+                reference_pair.ready()
+                    && member_pair.ready()
+                    && has_account_group_operation_support(&reference, &owner, rename)
+                    && has_account_group_operation_support(&owner, &reference, rename)
+                    && has_account_group_operation_support(&member, &owner, None)
+            }),
+            async {
+                pull_group_control(&reference, &owner, addresses[0], group).await;
+                pull_group_control(&member, &owner, addresses[0], group).await;
+            },
+        )
+        .await;
+    }
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Owner
@@ -2092,11 +2100,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         reference.channel_members(group).is_empty(),
         "delegation cannot install a public membership grant"
     );
-    reference.runtime_work.close();
-    servers.abort_all();
-    while servers.join_next().await.is_some() {}
-    reference.sessions.clear();
-    reference.runtime_work.drain().await;
     for runtime in peer_runtimes {
         runtime.stop().await;
     }

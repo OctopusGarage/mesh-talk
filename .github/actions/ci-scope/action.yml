@@ -8,7 +8,7 @@ inputs:
     description: Read bounded PR scheduling hints only in matrix-owning scope jobs.
     default: 'false'
   full:
-    description: Expected selection; true conservatively runs everything, false must be independently proved, auto selects.
+    description: Use auto for selection. A reduced profile, including windows-web, requires independent validation.
     default: 'true'
   upstream_result:
     description: The selector must have succeeded; missing or failed selection never permits skipped work.
@@ -17,11 +17,17 @@ outputs:
   draft_prose:
     description: Unowned prose proven for draft feedback only.
     value: ${{ steps.scope.outputs.draft_prose }}
+  native_profile:
+    description: Workspace selection. Only a verified frontend PR may use the web profile.
+    value: ${{ steps.scope.outputs.native_profile }}
   macos_required:
     description: Whether the checked PR merge requires the native Host.
     value: ${{ steps.scope.outputs.macos_required }}
+  macos_inline:
+    description: Whether Host must also execute the remaining native selection.
+    value: ${{ steps.scope.outputs.macos_inline }}
   macos_remaining_required:
-    description: Whether the checked PR merge requires the remaining workspace.
+    description: Whether the checked PR merge requires the complete remaining archive.
     value: ${{ steps.scope.outputs.macos_remaining_required }}
   limits:
     description: Parallelism by matrix. Empty outside full PR execution.
