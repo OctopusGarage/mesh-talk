@@ -2265,9 +2265,19 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    open receive cache. After cleanup and the first exact confirmation, a
    repeat within the same source and TEMP progress generations adds zero
    database guards, even across eight successive checkpoint and wrapper
-   updates. Retire the set on change or overflow. Exercise nullable bindings
-   and a second run on the same connection in
-   `session_progress_rechecks_after_another_run_retires_the_same_key`.
+   updates. Retire the set on generation change. On overflow, admit the
+   distinct new comparisons. Rotate 16-slot groups without displacing any
+   binding on the current page. Use one slot byte per key, an occupancy
+   bitmap and one rotation counter after releasing the database guard.
+   Add no startup or periodic work. In
+   `session_progress_rotates_without_rechecking_the_entire_working_set`,
+   allow at most 0, 32, 180 and 192 read guards per warm singleton sweep of
+   128, 129, 230 and 256 exact bindings respectively. For eight-key pages
+   allow at most 4 of 17 pages and 24 of 32 to require another guard.
+   Check overlapping keys, duplicates, counter wrap, nullable bindings and a
+   second run on the same connection with `session_progress_` in the opaque
+   receive cache. These limits measure duplicate TEMP comparisons only.
+   Verify physical reads separately on the packaged desktop.
    For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page
    write stamp. TEMP session progress and zero-row updates must keep warm
    hits and misses. Clear both batches on a real MAIN change and bypass

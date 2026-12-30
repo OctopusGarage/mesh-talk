@@ -799,8 +799,10 @@ replacement by another run on the same connection. Keep a bounded set of
 successful comparisons per open receive cache. Invalidate it on ordinary
 source writes or changes to the two TEMP progress tables. Give these tables
 their own guarded write purpose so a durable cursor or wrapper save cannot
-clear the comparisons. They have no authority over receipt, consent,
-history or retransmission decisions.
+clear the comparisons. Retain the last validated page on overflow. Disperse
+replacements across successive sweeps so one extra key cannot restart
+the entire comparison pass. These hints have no authority over receipt,
+consent, history or retransmission decisions.
 
 ## Keep intermediate Profile scan progress local
 

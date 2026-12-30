@@ -81,6 +81,77 @@ impl RecordedHints {
     }
 }
 
+// Exact TEMP comparisons can rotate in singletons or pages. Each key owns one
+// slot, with no second copy of the keys or heap allocation for a victim list.
+#[derive(Default)]
+struct SessionComparisons {
+    stamp: Option<(u64, u64)>,
+    slots: HashMap<(ConversationId, EventId, Option<EventId>), u8>,
+    // A set bit names one live slot. Each group contains 16 consecutive slots.
+    occupied: u128,
+    rotation: u32,
+}
+
+impl SessionComparisons {
+    fn covers(
+        &mut self,
+        stamp: Option<(u64, u64)>,
+        mailbox: ConversationId,
+        page: &[(EventId, Option<EventId>)],
+    ) -> bool {
+        if self.stamp != stamp {
+            self.slots.clear();
+            self.occupied = 0;
+            self.rotation = 0;
+            self.stamp = stamp;
+        }
+        stamp.is_some()
+            && page
+                .iter()
+                .all(|&(outer, inner)| self.slots.contains_key(&(mailbox, outer, inner)))
+    }
+
+    fn admit(&mut self, mailbox: ConversationId, mut page: Vec<(EventId, Option<EventId>)>) {
+        const { assert!(SESSION_PAGE == u128::BITS as usize) };
+        let key = |(outer, inner)| (mailbox, outer, inner);
+        if self.slots.len() + page.len() > SESSION_PAGE {
+            // Count distinct new bindings. Never displace an existing hit
+            // needed by the just-validated page, even when the page overlaps.
+            page.sort_unstable();
+            page.dedup();
+            let mut protected = 0u128;
+            page.retain(|&pair| {
+                if let Some(&slot) = self.slots.get(&key(pair)) {
+                    protected |= 1 << slot;
+                    false
+                } else {
+                    true
+                }
+            });
+            if self.slots.len() + page.len() > SESSION_PAGE {
+                // Retire consecutive admissions together. Rotate the start as
+                // in RecordedHints to avoid evicting the next ordered page.
+                self.rotation = self.rotation.wrapping_add(0x9e37_79b9);
+                let start = ((self.rotation >> 29) ^ (self.rotation & 7)) * 16;
+                for offset in (0..u128::BITS).step_by(16) {
+                    let group = u128::from(u16::MAX).rotate_left(start + offset);
+                    self.occupied &= !(group & !protected);
+                    if self.occupied.count_zeros() as usize >= page.len() {
+                        break;
+                    }
+                }
+                self.slots
+                    .retain(|_, slot| self.occupied & (1 << *slot) != 0);
+            }
+        }
+        for pair in page {
+            let slot = self.occupied.trailing_ones() as u8;
+            let index = self.slots.entry(key(pair)).or_insert(slot);
+            self.occupied |= 1 << *index;
+        }
+    }
+}
+
 pub(super) struct OpaqueReceiveCache {
     profile: Option<Arc<ProfileStorage>>,
     source: Option<PublishedHistorySource>,
@@ -89,8 +160,7 @@ pub(super) struct OpaqueReceiveCache {
     session_cleaned: bool,
     // One open run. Only a successful exact TEMP read admits an entry.
     // Never used by seen(), delivery, consent, retention or HAVE selection.
-    progress_stamp: Option<(u64, u64)>,
-    confirmed_progress: HashSet<(ConversationId, EventId, Option<EventId>)>,
+    confirmed_progress: SessionComparisons,
     checkpoints_ready: bool,
     publication_reserve_ready: bool,
     publication_prefixes_ready: bool,
@@ -128,8 +198,7 @@ impl OpaqueReceiveCache {
             session,
             record_bytes: 0,
             session_cleaned: false,
-            progress_stamp: None,
-            confirmed_progress: HashSet::new(),
+            confirmed_progress: SessionComparisons::default(),
             checkpoints_ready: false,
             publication_reserve_ready: false,
             publication_prefixes_ready: false,
@@ -474,15 +543,7 @@ impl OpaqueReceiveCache {
                 // Capture before the read. A commit racing the read or its
                 // admission makes this stamp cold on the next call.
                 let stamp = profile.database().session_progress_stamp();
-                if stamp != self.progress_stamp {
-                    self.confirmed_progress.clear();
-                    self.progress_stamp = stamp;
-                }
-                if stamp.is_some()
-                    && page.iter().all(|&(outer, inner)| {
-                        self.confirmed_progress.contains(&(mailbox, outer, inner))
-                    })
-                {
+                if self.confirmed_progress.covers(stamp, mailbox, &page) {
                     continue;
                 }
                 let unchanged = profile.database().read(|c| {
@@ -496,13 +557,7 @@ impl OpaqueReceiveCache {
                 });
                 if matches!(unchanged, Ok(true)) {
                     if stamp.is_some() {
-                        if self.confirmed_progress.len() + page.len() > SESSION_PAGE {
-                            self.confirmed_progress.clear();
-                        }
-                        self.confirmed_progress.extend(
-                            page.into_iter()
-                                .map(|(outer, inner)| (mailbox, outer, inner)),
-                        );
+                        self.confirmed_progress.admit(mailbox, page);
                     }
                     continue;
                 }
@@ -740,6 +795,128 @@ mod tests {
     }
 
     #[test]
+    fn session_progress_rotates_without_rechecking_the_entire_working_set() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let ids: Vec<_> = (0..256).map(id).collect();
+        let mut counts = Vec::new();
+        for (n, width, budget) in [
+            (128, 1, 0),
+            (129, 1, 32),
+            (136, 8, 4),
+            (230, 1, 180),
+            (256, 1, 192),
+            (256, 8, 24),
+        ] {
+            let mailbox = ConversationId::new([counts.len() as u8; 32]);
+            let pages = &ids[..n];
+            // Finish the actual TEMP writes before measuring duplicate observations.
+            cache.remember_session(mailbox, pages);
+            let stamp = owner.database().session_progress_stamp().unwrap();
+            let mut sweep = || {
+                let before = READ_GUARDS.get();
+                for page in pages.chunks(width) {
+                    cache.remember_session(mailbox, page);
+                    assert!(cache.confirmed_progress.slots.len() <= SESSION_PAGE);
+                }
+                READ_GUARDS.get() - before
+            };
+            let _cold = sweep();
+            counts.push((n, width, budget, [sweep(), sweep(), sweep(), sweep()]));
+            assert_eq!(owner.database().session_progress_stamp(), Some(stamp));
+        }
+        assert!(
+            counts
+                .iter()
+                .all(|(_, _, budget, passes)| passes.iter().all(|n| n <= budget)),
+            "working set, page size, maximum read guards and observed sweeps: {counts:?}"
+        );
+    }
+
+    #[test]
+    fn session_progress_keeps_mixed_page_and_does_not_charge_duplicates() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner,
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let mailbox = ConversationId::new([9; 32]);
+        let ids: Vec<_> = (0..130).map(id).collect();
+        cache.remember_session(mailbox, &ids);
+        cache.remember_session(mailbox, &ids[..127]);
+        let mixed = [ids[0], ids[127], ids[127], ids[0]];
+        cache.remember_session(mailbox, &mixed);
+        assert_eq!(cache.confirmed_progress.slots.len(), SESSION_PAGE);
+        let before = READ_GUARDS.get();
+        cache.remember_session(mailbox, &ids[..128]);
+        assert_eq!(READ_GUARDS.get(), before);
+        for page in [&ids[1..129], &ids[2..130], &ids[..128]] {
+            cache.remember_session(mailbox, page);
+            let before = READ_GUARDS.get();
+            cache.remember_session(mailbox, page);
+            assert_eq!(READ_GUARDS.get(), before);
+            assert_eq!(cache.confirmed_progress.slots.len(), SESSION_PAGE);
+        }
+    }
+
+    #[test]
+    fn session_progress_rotation_keeps_exact_slots_across_partial_pages_and_wrap() {
+        let stamp = Some((3, 5));
+        let mut compared = SessionComparisons::default();
+        let first = ConversationId::new([1; 32]);
+        let second = ConversationId::new([2; 32]);
+        assert!(!compared.covers(stamp, first, &[(id(0), None)]));
+        compared.rotation = u32::MAX;
+        let mut seen = HashSet::new();
+        for (mailbox, start, length) in [
+            (first, 0, 113),
+            (second, 0, 32),
+            (first, 77, 127),
+            (first, 112, 64),
+            (second, 0, 128),
+            (second, 64, 128),
+        ] {
+            let page: Vec<_> = (start..start + length)
+                .map(|n| (id(n), (n % 2 == 0).then(|| id(n + 1))))
+                .collect();
+            seen.extend(page.iter().map(|&(outer, inner)| (mailbox, outer, inner)));
+            compared.admit(mailbox, page.clone());
+            assert!(compared.covers(stamp, mailbox, &page));
+            assert!(compared.slots.len() <= SESSION_PAGE);
+            assert!(compared.slots.keys().all(|k| seen.contains(k)));
+            let bits = compared
+                .slots
+                .values()
+                .fold(0u128, |mask, &slot| mask | (1 << slot));
+            assert_eq!(bits, compared.occupied);
+            assert_eq!(bits.count_ones() as usize, compared.slots.len());
+        }
+        assert!(!compared.covers(stamp, first, &[(id(65), None)]));
+        assert!(!compared.covers(stamp, second, &[(id(64), None)]));
+        assert!(compared.covers(stamp, second, &[(id(64), Some(id(65)))]));
+        assert!(!compared.covers(None, second, &[(id(64), Some(id(65)))]));
+        assert!(compared.slots.is_empty());
+        assert_eq!(compared.occupied, 0);
+    }
+
+    #[test]
     fn session_progress_rechecks_after_another_run_retires_the_same_key() {
         use crate::storage::database::observations::READ_GUARDS;
         let root = tempfile::tempdir().unwrap();
@@ -762,7 +939,7 @@ mod tests {
         let mut first = open();
         first.remember_session(mailbox, &ids);
         first.remember_session(mailbox, &ids);
-        assert_eq!(first.confirmed_progress.len(), SESSION_PAGE);
+        assert_eq!(first.confirmed_progress.slots.len(), SESSION_PAGE);
         for revision in 1..=8 {
             assert!(first.put_checkpoint(b"checkpoint", &[revision]).unwrap());
             assert!(first.put_wrapper_hint(b"wrapper", &[revision]).unwrap());

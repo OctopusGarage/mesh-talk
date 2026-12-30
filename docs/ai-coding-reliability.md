@@ -3816,6 +3816,9 @@ keys across many otherwise warm pages can still require a lookup on every
 page. Count affected pages as well as keys and keep a page of new admissions
 usable across replacement counter wrap. See
 `history_wrapper_replay_avoids_cyclic_page_misses_after_overflow`.
+Count distinct new keys when admitting a mixed page. Reread that page
+immediately and check reuse of unrelated keys that still fit, as in
+`session_progress_keeps_mixed_page_and_does_not_charge_duplicates`.
 
 When a page filters an ordered index, bound the candidate range before
 limiting the result. Count visits for empty domains beside a full unrelated
