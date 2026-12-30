@@ -3674,6 +3674,19 @@ stale authority and idle expiry retain their own categories. The phase
 identifies where the attempt ended. It cannot identify a remote peer,
 establish fault or confirm message delivery. No endpoint, error string,
 request contents or identifiers are captured by these counters.
+
+The sparse `drain_dial_fresh` and `drain_dial_reused` counters distinguish a
+successful new authentication from a successful mailbox pool checkout. A
+connection carried across peers in one batch adds neither. Replacement dials
+are counted separately.
+For background duplex turns, `drain_probe_closed_reused`,
+`drain_probe_closed_fresh` and `drain_probe_closed_replacement` count transport
+closures during the first capability probe by socket origin. A replacement
+dial contributes to `drain_probe_redial` on first poll. Only completion of
+the replacement peer turn contributes to `drain_probe_recovered`. These sparse
+counts may span reporting windows. The terminal transport total excludes
+recovered closures. Recovery alone gives no evidence of message delivery.
+
 The desktop appends nonzero `drain_` counters for gate deferrals, membership
 lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry

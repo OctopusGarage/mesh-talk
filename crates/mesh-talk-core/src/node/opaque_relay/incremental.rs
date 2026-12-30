@@ -3207,7 +3207,11 @@ impl Node {
         tokio::task::yield_now().await;
         if matches!(p.incremental, Mode::Unknown) {
             observe.phase(DrainPhase::Negotiate);
-            if !mailbox::negotiate(channel, p.mailbox.id()).await? {
+            let supported = mailbox::negotiate(channel, p.mailbox.id()).await?;
+            if let RoundObservation::Drain(budget, _) = observe {
+                budget.probe_answered.store(true, Ordering::Relaxed);
+            }
+            if !supported {
                 p.incremental = Mode::Legacy;
                 return Ok(None);
             }

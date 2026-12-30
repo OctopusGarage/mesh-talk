@@ -898,6 +898,17 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
+Two completed drains of the same signed accountless office inside the pool
+lifetime should use one authenticated connection under available common
+capacity. Require a fresh handshake if the signed role disappears and
+check isolation in `mailbox_pool_preserves_identity_role_and_account_pins`.
+A background batch of up to eight peers shares one replacement allowance
+for an interrupted opening capability probe on a reused connection. Keep
+the original peer deadline, cursor and mailbox admission. A successful turn
+needs no additional dial, database check or timer. Exercise
+`node::serving::post_office_drain_schedule_tests::mailbox_probe_` on loopback.
+Require one fresh connection for a reused close, zero for a fresh close,
+invalid reply, revocation or second mailbox, and no third socket across peers.
 Sibling history shares the local deadline checks with duplex receive
 and cannot renew its allowance. Require zero body GETs after local expiry,
 one import on recovery and no extension on success in

@@ -4717,7 +4717,17 @@ proofs, durable linked-device pins (including pins without cached announcements)
 and account or role transitions still reject the older identity-only channel.
 Endpoint, privacy generation, I/O admission and conversation scope checks remain
 mandatory, including for bare Noise reuse when no announcement or pin exists.
-These compatibility checks apply to generic sync only. Negotiated account-session
+These compatibility checks apply to generic sync only.
+
+The dedicated office listener sends device identity without in-band presence.
+A completed drain can lend its socket only to another drain. Require a current
+signed office announcement for that exact identity at checkout. An identity-only
+connection also requires an accountless office and no conflicting historical
+proof or sibling pin. A missing role announcement forces a fresh handshake.
+Mailbox and ordinary sync cannot check out each other's connections. They
+share the existing single idle slot per endpoint, expiry and socket budgets.
+
+Negotiated account-session
 reuse retains its existing independent certified-sibling admission and account
 scope checks; an identity-only generic session cannot substitute for that owner.
 An SDK peer without an in-band announcement may retain its already negotiated,
@@ -4799,8 +4809,15 @@ seconds without adding negative route evidence. A changed route or generation
 can proceed immediately.
 
 The Node's `SyncExchange` owns one fresh replacement allowance per direct
-reconciliation, channel control fanout peer or channel recovery peer. The
-business caller owns replay safety. A recovery peer may replace a reused
+reconciliation, channel control fanout peer, channel recovery peer or background
+mailbox drain batch. A drain can replace a reused stream only on closure while
+waiting for the first capability reply of the current peer. A legacy or modern
+reply ends eligibility for both mailbox generations. Drop the old socket,
+recheck receive and peer authority before and after fresh mailbox admission,
+and keep the original deadline and cursor. Sibling and foreground pulls keep
+their existing failure paths.
+
+The business caller owns replay safety. A recovery peer may replace a reused
 stream only if its opening fingerprint probe fails with a closed transport
 before receiving any reply or dispatching accepted data. Even a continuation
 without applied records closes that window. The old reception scope and

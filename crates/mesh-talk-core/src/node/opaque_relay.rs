@@ -505,6 +505,7 @@ pub(super) struct DrainBudget {
     allowance: std::time::Duration,
     idle: Mutex<tokio::time::Instant>,
     phase: Mutex<DrainPhase>,
+    probe_answered: std::sync::atomic::AtomicBool,
     hard: tokio::time::Instant,
 }
 
@@ -515,6 +516,7 @@ impl DrainBudget {
             allowance,
             idle: Mutex::new(now + allowance),
             phase: Mutex::new(DrainPhase::Gate),
+            probe_answered: std::sync::atomic::AtomicBool::new(false),
             hard: now + (allowance * 3).min(super::route_timing::MAX_CONTROL_DEADLINE),
         }
     }
@@ -527,6 +529,12 @@ impl DrainBudget {
 
     pub(super) fn phase(&self) -> DrainPhase {
         *self.phase.lock().expect("drain phase")
+    }
+
+    // Both mailbox generations negotiate. Even a legacy reply ends replay
+    // eligibility for the entire peer turn, regardless of imported row count.
+    pub(super) fn awaiting_first_probe(&self) -> bool {
+        self.phase() == DrainPhase::Negotiate && !self.probe_answered.load(Ordering::Relaxed)
     }
 
     fn begin_turn(&self) {

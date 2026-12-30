@@ -652,6 +652,13 @@ impl fmt::Display for Summary {
             (Activity::WatchRewind, "watch_rewind"),
             (Activity::WatchEpoch, "watch_epoch"),
             (Activity::WatchStore, "watch_store"),
+            (Activity::ProbeClosedReused, "probe_closed_reused"),
+            (Activity::ProbeClosedFresh, "probe_closed_fresh"),
+            (Activity::ProbeClosedReplacement, "probe_closed_replacement"),
+            (Activity::ProbeRedial, "probe_redial"),
+            (Activity::ProbeRecovered, "probe_recovered"),
+            (Activity::MailboxDialFresh, "dial_fresh"),
+            (Activity::MailboxDialReused, "dial_reused"),
             (Activity::TimeoutDial, "timeout_dial"),
             (Activity::TimeoutHistory, "timeout_history"),
             (Activity::TimeoutExchange, "timeout_exchange"),
@@ -1403,6 +1410,13 @@ pub(crate) enum Activity {
     WatchRewind,
     WatchEpoch,
     WatchStore,
+    ProbeClosedReused,
+    ProbeClosedFresh,
+    ProbeClosedReplacement,
+    ProbeRedial,
+    ProbeRecovered,
+    MailboxDialFresh,
+    MailboxDialReused,
     TimeoutDial,
     TimeoutHistory,
     TimeoutExchange,
@@ -2707,7 +2721,21 @@ mod tests {
         phases[DrainPhase::ControlHave as usize] = 3;
         w.phases[DrainFailure::Stall as usize][DrainPhase::Lease as usize] = 4;
         w.phases[DrainFailure::Resource as usize][DrainPhase::Entry as usize] = 5;
+        w.work[Activity::ProbeClosedReused as usize] = 1;
+        w.work[Activity::ProbeClosedFresh as usize] = 2;
+        w.work[Activity::ProbeClosedReplacement as usize] = 3;
+        w.work[Activity::ProbeRedial as usize] = 4;
+        w.work[Activity::ProbeRecovered as usize] = 5;
+        w.work[Activity::MailboxDialFresh as usize] = 6;
+        w.work[Activity::MailboxDialReused as usize] = 7;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" drain_probe_closed_reused=1 "));
+        assert!(text.contains(" drain_probe_closed_fresh=2 "));
+        assert!(text.contains(" drain_probe_closed_replacement=3 "));
+        assert!(text.contains(" drain_probe_redial=4 "));
+        assert!(text.contains(" drain_probe_recovered=5 "));
+        assert!(text.contains(" drain_dial_fresh=6 "));
+        assert!(text.contains(" drain_dial_reused=7 "));
         assert!(text.contains(" drain_transport=6 "));
         assert!(text.contains(" drain_transport_dial=1"));
         assert!(text.contains(" drain_transport_history=2"));
@@ -2720,6 +2748,7 @@ mod tests {
         let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
         assert!(text.contains(&format!(" drain_transport={}", u64::MAX)));
         assert!(!text.contains(" drain_transport_dial="));
+        assert!(!text.contains(" drain_probe_"));
     }
 
     #[test]

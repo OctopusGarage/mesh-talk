@@ -1683,7 +1683,15 @@ the existing retry scheduler authoritative.
 The receive owner captures one traversal order per pass. Shared cursors serve
 future attempts. A live transfer can yield its turn without reporting a relay
 failure or admitting a quiet watch. See the [network contract](network-design-reference.md)
-for progress evidence and limits.
+for progress evidence and limits. Keep completed drains in their own protocol
+class within the existing pool. The office authenticates its device without
+sending an in-band announcement. Recheck the signed office role at checkout
+and preserve all account and sibling pin checks.
+
+A reused connection can close after checkout.
+Allow one fresh connection per batch only for the unanswered first capability
+probe of a background peer turn. The first reply ends eligibility across both
+mailbox generations, even if no messages changed.
 
 ## Keep reclaimed media out of incremental mailbox replay
 

@@ -4280,6 +4280,125 @@ impl Node {
             == DrainBatchOutcome::Complete
     }
 
+    fn drain_peer_allowed(&self, peer: &DrainPeer) -> Result<bool, LogError> {
+        if peer.history_only || self.verified_dm_pull_peer(&peer.public.user_id()) {
+            return Ok(true);
+        }
+        self.group_member(&peer.public)
+    }
+
+    // An interrupted probe cannot carry old authority across a new handshake.
+    fn check_drain_replacement(
+        &self,
+        po: &PeerRecord,
+        peer: &DrainPeer,
+        generation: u64,
+    ) -> Result<(), SessionError> {
+        if self
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != generation
+            || !self.relay_receive_allowed(&po.public)
+            || !self.drain_peer_allowed(peer).map_err(SessionError::Store)?
+        {
+            return Err(SessionError::Store(LogError::StaleCursor));
+        }
+        Ok(())
+    }
+
+    async fn drain_peer_turn(
+        &self,
+        po: &PeerRecord,
+        peer: &DrainPeer,
+        mode: DrainMode<'_>,
+        channel: &mut Option<SecureChannel<TcpStream>>,
+        exchange: &mut super::session_pool::SyncExchange,
+        budget: &super::opaque_relay::DrainBudget,
+    ) -> Result<Result<(), SessionError>, super::opaque_relay::DrainExpiry> {
+        use super::session_pool::{SyncOrigin, retryable_sync_error};
+        use crate::storage::work_summary::{Activity, DrainPhase, activity};
+
+        // A supplied channel has already served a watch probe or an earlier peer.
+        let mut origin = SyncOrigin::Reused;
+        let mut replacing = None;
+        loop {
+            let attempt = async {
+                if channel.is_none() {
+                    budget.set_phase(DrainPhase::Dial);
+                    if replacing.is_some() {
+                        activity(Activity::ProbeRedial);
+                    }
+                    let (connected, source) = exchange
+                        .dial_mailbox(self, po)
+                        .await
+                        .map_err(SessionError::Transport)?;
+                    match source {
+                        SyncOrigin::Fresh => activity(Activity::MailboxDialFresh),
+                        SyncOrigin::Reused => activity(Activity::MailboxDialReused),
+                        SyncOrigin::Replacement => {}
+                    }
+                    *channel = Some(connected);
+                    origin = source;
+                }
+                if let Some(generation) = replacing {
+                    self.check_drain_replacement(po, peer, generation)?;
+                } else if !self.relay_receive_allowed(&po.public) {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                let connected = channel.as_mut().expect("authenticated drain");
+                if peer.history_only {
+                    budget.set_phase(DrainPhase::History);
+                    return self
+                        .receive_sibling_history(connected, &peer.public, budget)
+                        .await;
+                }
+                if let DrainMode::Background(covered) = mode {
+                    self.drain_opaque_relay(connected, &peer.public, budget, covered)
+                        .await
+                } else {
+                    budget.set_phase(DrainPhase::Foreground);
+                    self.opaque_relay_round(connected, &peer.public, None)
+                        .await
+                        .map(|_| ())
+                }
+            };
+            // Keep both original deadlines. An expired turn cannot poll a new dial.
+            let result = budget.run(attempt).await?;
+            let Err(error) = &result else {
+                if replacing.is_some() {
+                    activity(Activity::ProbeRecovered);
+                }
+                return Ok(result);
+            };
+            if peer.history_only
+                || !matches!(mode, DrainMode::Background(_))
+                || !budget.awaiting_first_probe()
+                || !retryable_sync_error(error)
+            {
+                return Ok(result);
+            }
+            activity(match origin {
+                SyncOrigin::Reused => Activity::ProbeClosedReused,
+                SyncOrigin::Fresh => Activity::ProbeClosedFresh,
+                SyncOrigin::Replacement => Activity::ProbeClosedReplacement,
+            });
+            let Some(generation) = channel.as_ref().and_then(|ch| ch.host_generation()) else {
+                return Ok(result);
+            };
+            if !exchange.retry_closed(origin, error) {
+                return Ok(result);
+            }
+            // Release the stale stream and its permits before checking live
+            // authority and requesting a single fresh mailbox admission.
+            *channel = None;
+            if let Err(error) = self.check_drain_replacement(po, peer, generation) {
+                return Ok(Err(error));
+            }
+            replacing = Some(generation);
+        }
+    }
+
     async fn drain_one_post_office_with_channel(
         &self,
         po: &PeerRecord,
@@ -4296,6 +4415,7 @@ impl Node {
         let relay_id = po.public.user_id();
         let mut success = true;
         let mut exchange_error = None;
+        let mut exchange = super::session_pool::SyncExchange::default();
         for turn in batch {
             let index = turn % peers.len();
             // Record the turn before awaiting. Neither a huge mailbox
@@ -4314,64 +4434,27 @@ impl Node {
                 cursors.insert(relay_id.clone(), index.wrapping_add(1));
             }
             let peer = &peers[index];
-            if !peer.history_only && !self.verified_dm_pull_peer(&peer.public.user_id()) {
-                match self.group_member(&peer.public) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(error) => {
-                        self.observe_mailbox_work(
-                            super::work_observation::reason::DRAIN_GROUP_LOOKUP_FAILED,
-                            None,
-                        );
-                        log::warn!("relay group membership lookup deferred: {error}");
-                        // Preserve local backpressure if authority changed after discovery.
-                        // A later transport failure still supersedes this local result.
-                        exchange_error = Some(super::session::SessionError::Store(error));
-                        success = false;
-                        continue;
-                    }
+            match self.drain_peer_allowed(peer) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::DRAIN_GROUP_LOOKUP_FAILED,
+                        None,
+                    );
+                    log::warn!("relay group membership lookup deferred: {error}");
+                    // Preserve local backpressure if authority changed after discovery.
+                    // A later transport failure still supersedes this local result.
+                    exchange_error = Some(super::session::SessionError::Store(error));
+                    success = false;
+                    continue;
                 }
             }
             let budget = DrainBudget::new(self.mailbox_exchange_budget(po));
             use crate::storage::work_summary::{DrainFailure, DrainPhase, drain_phase};
-            let attempt = async {
-                if channel.is_none() {
-                    channel = Some(
-                        self.privacy_sync_dial_with_admission(
-                            po.addr,
-                            &po.public,
-                            super::session_pool::AuthenticationAdmission::Mailbox,
-                        )
-                        .await
-                        .map(|(channel, _)| channel)
-                        .map_err(super::session::SessionError::Transport)?,
-                    );
-                }
-                if !self.relay_receive_allowed(&po.public) {
-                    return Err(super::session::SessionError::ResourceUnavailable);
-                }
-                if peer.history_only {
-                    budget.set_phase(DrainPhase::History);
-                    return self
-                        .receive_sibling_history(channel.as_mut().unwrap(), &peer.public, &budget)
-                        .await;
-                }
-                if let DrainMode::Background(covered) = mode {
-                    self.drain_opaque_relay(
-                        channel.as_mut().unwrap(),
-                        &peer.public,
-                        &budget,
-                        covered,
-                    )
-                    .await
-                } else {
-                    budget.set_phase(DrainPhase::Foreground);
-                    self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
-                        .await
-                        .map(|_| ())
-                }
-            };
-            let result = budget.run(attempt).await;
+            let result = self
+                .drain_peer_turn(po, peer, mode, &mut channel, &mut exchange, &budget)
+                .await;
             match &result {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
@@ -4429,7 +4512,7 @@ impl Node {
             }
         }
         if let Some(channel) = channel {
-            self.recycle_sync_channel(channel);
+            self.recycle_channel(super::session_pool::SessionProtocol::Mailbox, channel);
         }
         if self.record_relay_attempt_result(
             &po.public,
@@ -5031,6 +5114,185 @@ mod post_office_drain_schedule_tests {
             &peer,
         )
         .0
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum ProbeCase {
+        Pooled,
+        Recover,
+        Fresh,
+        Malformed,
+        Revoked,
+        SecondMailbox,
+        CloseAgain,
+        NextPeer,
+    }
+
+    #[tokio::test]
+    async fn mailbox_probe_reuses_completed_office_turns_on_one_socket() {
+        mailbox_probe_case(ProbeCase::Pooled, DrainBatchOutcome::Complete, 1, 2).await;
+    }
+
+    #[tokio::test]
+    async fn mailbox_probe_recovers_a_reused_close_after_checkout() {
+        mailbox_probe_case(ProbeCase::Recover, DrainBatchOutcome::Complete, 2, 2).await;
+    }
+
+    #[tokio::test]
+    async fn mailbox_probe_never_replays_a_later_generation_or_invalid_exchange() {
+        use ProbeCase::*;
+        for case in [Fresh, Malformed, Revoked, SecondMailbox] {
+            mailbox_probe_case(
+                case,
+                DrainBatchOutcome::Failed,
+                1,
+                if case == SecondMailbox { 2 } else { 1 },
+            )
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn mailbox_probe_replacement_is_bounded_across_the_batch() {
+        mailbox_probe_case(ProbeCase::CloseAgain, DrainBatchOutcome::Failed, 2, 2).await;
+        mailbox_probe_case(ProbeCase::NextPeer, DrainBatchOutcome::Failed, 2, 3).await;
+    }
+
+    async fn mailbox_probe_case(
+        case: ProbeCase,
+        expected: DrainBatchOutcome,
+        connections: usize,
+        probes: usize,
+    ) {
+        use crate::discovery::Announce;
+        use crate::node::session::{RemoteHaveBudget, mailbox};
+        use crate::postoffice::{IndexedPostOffice, mailbox_service, opaque::RelayMailbox};
+        use crate::storage::profile::ProfileStorageLease;
+        use mesh_talk_protocol::mailbox::service::probe_scope;
+
+        let dir = tempfile::tempdir().unwrap();
+        let rd = tempfile::tempdir().unwrap();
+        let client = node(dir.path());
+        client.set_bridge_discovery_enabled(case == ProbeCase::SecondMailbox);
+        let peers: Vec<_> = (0..if case == ProbeCase::NextPeer { 2 } else { 1 })
+            .map(|_| DrainPeer {
+                public: DeviceIdentity::generate().public(),
+                history_only: false,
+            })
+            .collect();
+        client.replace_verified_dm_pull_peers(peers.iter().map(|p| p.public.user_id()).collect());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = DeviceIdentity::generate();
+        let proof =
+            Announce::new_post_office(&relay, "Office", listener.local_addr().unwrap().port());
+        client.roster.lock().unwrap().update(
+            &proof,
+            "127.0.0.1".parse().unwrap(),
+            &client.user_id(),
+        );
+        let po = client.routing_peer(&proof.user_id).unwrap();
+        let office = std::sync::Mutex::new(
+            IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(rd.path()).unwrap(),
+                &rd.path().join("office.log"),
+                "pw",
+                &relay,
+            )
+            .unwrap(),
+        );
+        let budget = RemoteHaveBudget::default();
+        let warm = RelayMailbox::derive_id(
+            &client.identity,
+            &DeviceIdentity::generate().public(),
+            Some(&po.public),
+        )
+        .unwrap();
+        let mut accepted = 0;
+        let mut requested = Vec::new();
+        let server = async {
+            loop {
+                let (socket, _) = listener.accept().await.unwrap();
+                accepted += 1;
+                let mut channel = crate::node::transport::secure_accept(socket, &relay)
+                    .await
+                    .unwrap();
+                let mut authorized = None;
+                while let Ok(frame) = channel.recv().await {
+                    if let Some(scope) = probe_scope(&frame)
+                        && scope != warm
+                    {
+                        requested.push(scope);
+                        // Close only once the probe has crossed the checkout liveness check.
+                        let close = match case {
+                            ProbeCase::SecondMailbox => requested.len() == 2,
+                            ProbeCase::NextPeer => requested.len() != 2,
+                            ProbeCase::Pooled => false,
+                            ProbeCase::Recover => accepted == 1,
+                            ProbeCase::Malformed => {
+                                channel.send(b"invalid").await.unwrap();
+                                true
+                            }
+                            ProbeCase::Revoked => {
+                                client.replace_verified_dm_pull_peers(Vec::new());
+                                true
+                            }
+                            ProbeCase::Fresh | ProbeCase::CloseAgain => true,
+                        };
+                        if close {
+                            break;
+                        }
+                    }
+                    mailbox_service::serve(&mut channel, &office, &frame, &budget, &mut authorized)
+                        .await
+                        .unwrap();
+                }
+            }
+        };
+        let drain = async {
+            let run = |connection| {
+                client.drain_one_post_office_with_channel(
+                    &po,
+                    &peers,
+                    0..peers.len(),
+                    connection,
+                    DrainMode::Background(None),
+                )
+            };
+            let connection = match case {
+                ProbeCase::Pooled => {
+                    assert_eq!(run(None).await, DrainBatchOutcome::Complete);
+                    None
+                }
+                ProbeCase::Fresh => None,
+                _ => {
+                    // An already used stream can also arrive directly from a
+                    // legacy watch negotiation or a previous peer in the batch.
+                    let mut channel = client.privacy_sync_dial(po.addr, &po.public).await.unwrap();
+                    assert!(mailbox::negotiate(&mut channel, warm).await.unwrap());
+                    Some(channel)
+                }
+            };
+            run(connection).await
+        };
+        let outcome = tokio::select! {
+            _ = Box::pin(server) => unreachable!(),
+            result = tokio::time::timeout(Duration::from_secs(5), Box::pin(drain)) => result.unwrap(),
+        };
+        assert_eq!(outcome, expected, "{case:?}");
+        assert_eq!(
+            (accepted, requested.len()),
+            (connections, probes),
+            "{case:?}"
+        );
+        if connections == 2 {
+            assert_eq!(requested[0], requested[1], "replace only the failed scope");
+        }
+        if case == ProbeCase::SecondMailbox {
+            assert_ne!(requested[0], requested[1]);
+        }
+        if case == ProbeCase::NextPeer {
+            assert_ne!(requested[1], requested[2]);
+        }
     }
 
     #[tokio::test]

@@ -1486,6 +1486,10 @@ Keep the retry budget with the logical operation across checkouts. Prove a
 replay-safe protocol boundary before replacing a closed stream. An empty apply
 count alone cannot establish that the peer has done no work. Exercise closure
 after checkout in `group_recovery_reused_close_tries_one_fresh_exchange`.
+When a turn can negotiate twice, a phase label alone cannot establish replay
+safety. Retain the first reply across both scopes. Exercise the second probe
+and revoked access in
+`mailbox_probe_never_replays_a_later_generation_or_invalid_exchange`.
 Keep jitter within both retry bounds even at saturation, as checked by
 `capped_retry_spreads_keys_without_shortening_fixed_cooldowns`.
 Local admission timeouts can still trigger immediate duplicate work. Keep

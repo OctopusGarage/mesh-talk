@@ -89,6 +89,7 @@ pub(in crate::node) enum AuthenticationAdmission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum SessionProtocol {
     Directory(u64),
+    Mailbox,
     Sync,
     Account,
 }
@@ -1580,13 +1581,43 @@ impl SyncExchange {
         node: &Node,
         peer: &crate::discovery::roster::PeerRecord,
     ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        self.dial_for(
+            node,
+            peer,
+            SessionProtocol::Sync,
+            AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn dial_mailbox(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        self.dial_for(
+            node,
+            peer,
+            SessionProtocol::Mailbox,
+            AuthenticationAdmission::Mailbox,
+        )
+        .await
+    }
+
+    async fn dial_for(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+        protocol: SessionProtocol,
+        admission: AuthenticationAdmission,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
         if std::mem::take(&mut self.retry_pending) {
             return node
-                .privacy_dial(peer.addr, &peer.public)
+                .privacy_dial_with_admission(peer.addr, &peer.public, admission)
                 .await
                 .map(|ch| (ch, SyncOrigin::Replacement));
         }
-        node.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
+        node.privacy_dial_or_reuse(protocol, peer.addr, &peer.public, admission)
             .await
             .map(|(ch, reused)| {
                 (
@@ -1627,7 +1658,9 @@ impl Node {
         let certified = identity_only
             && !matches!(protocol, SessionProtocol::Directory(_))
             && self.certified_sibling(public);
-        if protocol == SessionProtocol::Sync && certified {
+        let generic_or_mailbox =
+            matches!(protocol, SessionProtocol::Sync | SessionProtocol::Mailbox);
+        if generic_or_mailbox && certified {
             return false;
         }
         let matches = |latest: &crate::discovery::Announce| {
@@ -1637,6 +1670,9 @@ impl Node {
                         && match protocol {
                             SessionProtocol::Directory(_) => {
                                 latest.post_office && latest.valid_presence()
+                            }
+                            SessionProtocol::Mailbox => {
+                                latest.post_office && latest.account_cert.is_none()
                             }
                             SessionProtocol::Sync => {
                                 !latest.post_office && latest.account_id().is_none()
@@ -1663,6 +1699,16 @@ impl Node {
             .expect("roster mutex not poisoned")
             .announcement(public)
             .cloned();
+        // The dedicated office listener authenticates only its device. A
+        // completed drain can keep that socket exclusively for another drain
+        // while the same signed office role is still present in the roster.
+        if protocol == SessionProtocol::Mailbox
+            && latest
+                .as_ref()
+                .is_none_or(|a| !a.post_office || !a.valid_presence())
+        {
+            return false;
+        }
         if latest.as_ref().is_some_and(|latest| !matches(latest)) {
             return false;
         }
@@ -1674,8 +1720,8 @@ impl Node {
         state.as_ref().is_none_or(|state| {
             // Generic identity-only Noise cannot stand in for a retained account pin,
             // including a pairing certificate with no cached announcement.
-            if protocol == SessionProtocol::Sync
-                && channel.peer_announcement().is_none()
+            if generic_or_mailbox
+                && identity_only
                 && (state.proofs.account_for(public).is_some()
                     || latest
                         .as_ref()
@@ -1745,8 +1791,19 @@ impl Node {
         expected: &PublicIdentity,
         admission: AuthenticationAdmission,
     ) -> Result<(SecureChannel<TcpStream>, bool), TransportError> {
+        self.privacy_dial_or_reuse(SessionProtocol::Sync, addr, expected, admission)
+            .await
+    }
+
+    async fn privacy_dial_or_reuse(
+        &self,
+        protocol: SessionProtocol,
+        addr: SocketAddr,
+        expected: &PublicIdentity,
+        admission: AuthenticationAdmission,
+    ) -> Result<(SecureChannel<TcpStream>, bool), TransportError> {
         if let Some(channel) = self
-            .checkout_reusable_channel(SessionProtocol::Sync, addr, expected)
+            .checkout_reusable_channel(protocol, addr, expected)
             .await?
         {
             return Ok((channel, true));
@@ -1906,7 +1963,15 @@ impl Node {
             return;
         }
         idle.retain(|entry| {
-            !(entry.protocol == protocol
+            // Sync and mailbox callers have distinct admission evidence but
+            // share one idle socket slot per route.
+            let same_slot = entry.protocol == protocol
+                || matches!(
+                    (entry.protocol, protocol),
+                    (SessionProtocol::Sync, SessionProtocol::Mailbox)
+                        | (SessionProtocol::Mailbox, SessionProtocol::Sync)
+                );
+            !(same_slot
                 && entry.address == address
                 && entry.channel.peer_identity() == channel.peer_identity())
         });
