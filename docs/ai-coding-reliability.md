@@ -2171,6 +2171,13 @@ For downloads, hold valid signed chunks across withdrawal. Check both batch
 and single admission, then exercise a fresh queue scan. A denied preview
 alone cannot demonstrate that the background transfer stopped.
 
+For interrupted video, a successful seek, a running clock and a complete
+download can coexist with a frozen picture. Exercise a source outage in the
+native player with a moving test clip. Check fresh frames and changing
+pixels near the target after reconnect. Cover the false end of playback
+and user cancellation in the
+[reader tests](../frontend/src/features/chat/ProgressiveMedia.test.ts).
+
 Check whether a streaming request still owns its target on rejection as
 well as success. A late range error can tear down the reader serving a newer
 seek. Hold the previous read open, seek more than once, reject the read and

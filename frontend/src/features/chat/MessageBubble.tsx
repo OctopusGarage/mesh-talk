@@ -697,7 +697,8 @@ function FileBubble({
               fileConv={file.fileConv}
               video={video}
               videoSize={file.size}
-              receivingVideo={(status?.done ?? 0) > 0}
+              receivedChunks={status?.done}
+              available={available}
               onPlaying={(playing) =>
                 setPlaybackFile(playing ? file.fileConv : undefined)
               }
@@ -759,7 +760,8 @@ function FileBubble({
           fileConv={file.fileConv}
           video={video}
           videoSize={file.size}
-          receivingVideo={(status?.done ?? 0) > 0}
+          receivedChunks={status?.done}
+          available={available}
           onPlaying={(playing) => {
             if (playing && !file.media) setPlaybackFile(file.fileConv);
           }}

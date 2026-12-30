@@ -704,6 +704,19 @@ Record seek-to-playing time and completed chunk count together. Repeat with
 a burst of superseded seeks and with a shallow sender queue. Compare the
 same clip and network settings, including queue depth and delay.
 
+On macOS, compare frame counts during existing playback events for
+incomplete videos. Allow two seconds of advancing playback at the selected
+rate without new frames before holding the clock. Wait for the same file's
+download to advance or finish. Allow one corrective seek per reload if
+the clock advances two seconds before the first frame. If the decoder
+still has zero frames after that seek, reserve the last reload for file
+completion. Limit automatic reloads to two per reader, then offer manual
+retry. Reuse the reader and its range limits. Add no
+timer, status request, pixel capture or idle work. Test a distant seek
+during a source interruption, including a seek four seconds from the end.
+Verify moving frames near the target without a click, then seek again
+and compare the final export to the source.
+
 For one playing Linux seek outside the buffer, allow at most twelve additional
 range requests across all parser workers, including up to two without observed
 download progress. On each rejection within that allowance, sample only the

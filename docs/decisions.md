@@ -2951,6 +2951,10 @@ and provider. Each reader checks its own authority and decrypts independently.
 Linux WebKitGTK feeds MediaSource from the existing window-bound reader over
 binary IPC because the native decoder cannot open the custom URI. Repackage
 encoded packets in memory without an HTTP listener or a temporary media file.
+On macOS, recover a silent decoder stall through the same authorized
+resource. WKWebView can keep advancing the clock after a failed range and
+seeking again can leave the picture frozen. Require renewed file progress
+before reloading an actively playing clip.
 An active attachment reader can follow a verified export through chunk
 reclamation. Keep a handle to the same file and verify each requested chunk
 against the export stream. A path remembered by the UI conveys no read access.

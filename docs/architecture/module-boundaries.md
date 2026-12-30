@@ -233,6 +233,16 @@ A failed open or network error on a visible video can reopen the reader
 on a same-owner roster event, network restoration or the first received
 chunk. Coalesce simultaneous hints and allow at most two automatic attempts
 before manual retry. Decoder and activation errors keep manual fallback.
+
+On macOS, `macVideoRecovery.ts` watches the active reader's frame count
+through existing media events. WKWebView can report a completed seek while
+only its clock advances. Hold the clock before it reaches a false end and
+use fresh file progress or export to reload the same authorized resource
+at the last frame position. Only continue an active play request. Pause,
+another seek and reader release cancel pending recovery. Keep the
+[reload limit](../performance-requirements.md#outgoing-file-preparation)
+on the reader across seeks.
+
 `ProgressiveMedia` owns the reader lifetime. On Linux, `linuxVideo.ts`
 owns MediaSource updates and `linuxVideoSegments.ts` adapts encoded packets.
 An unbuffered seek replaces pending packet work. Discard both the data and

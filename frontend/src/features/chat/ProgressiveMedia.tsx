@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { requestEarlyThumbnail } from "./earlyThumbnail";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
-import { isLinuxDesktop } from "@/lib/platform";
+import { macVideoRecovery } from "./macVideoRecovery";
+import { isLinuxDesktop, isMacOverlay } from "@/lib/platform";
 import type { linuxVideo } from "./linuxVideo";
 import { chat } from "@/lib/api";
 import { readWithDeadline } from "@/lib/readDeadline";
@@ -18,14 +19,16 @@ export function ProgressiveMedia({
   children,
   onPlaying,
   inlineThumbnail,
-  receivingVideo = false,
+  receivedChunks = 0,
+  available = false,
 }: {
   fileConv: string;
   video: boolean;
   videoSize?: number;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
-  receivingVideo?: boolean;
+  receivedChunks?: number;
+  available?: boolean;
   inlineThumbnail?: {
     request: boolean;
     receiving?: boolean;
@@ -41,6 +44,9 @@ export function ProgressiveMedia({
     onPlayingRef.current = onPlaying;
   }, [onPlaying]);
   const linux = useRef<ReturnType<typeof linuxVideo> | undefined>(undefined);
+  const mac = useRef<ReturnType<typeof macVideoRecovery> | undefined>(
+    undefined,
+  );
   const reader = useRef<string | undefined>(undefined);
   // A paused row can outlive its reader. Keep just the playhead for this
   // mounted offer, never a URL, media bytes or an old reader capability.
@@ -82,6 +88,13 @@ export function ProgressiveMedia({
     if (Number.isFinite(seconds) && (seconds > 0 || sought))
       point.seconds = seconds;
   }
+  function checkPlayback(clip: HTMLVideoElement) {
+    const point = resume.current;
+    if (point) mac.current?.observe(clip, point, receivedChunks, available);
+  }
+  useEffect(() => {
+    mac.current?.progress(receivedChunks, available);
+  }, [receivedChunks, available]);
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(
     typeof IntersectionObserver === "undefined",
@@ -89,6 +102,7 @@ export function ProgressiveMedia({
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState<"route" | "manual">();
   const attempts = useRef(0);
+  const receivingVideo = receivedChunks > 0;
   const wasReceivingVideo = useRef(receivingVideo);
   useEffect(() => {
     const started = receivingVideo && !wasReceivingVideo.current;
@@ -161,11 +175,21 @@ export function ProgressiveMedia({
       release = () => {
         stream?.close();
         if (linux.current === stream) linux.current = undefined;
-        if (reader.current === token) reader.current = undefined;
+        if (reader.current === token) {
+          reader.current = undefined;
+          mac.current?.reset();
+          mac.current = undefined;
+        }
         void chat.closeVideoReader(token).catch(() => {});
       };
       reader.current = token;
       const url = convertFileSrc(token, "meshvideo");
+      if (isMacOverlay() && url.startsWith("meshvideo:"))
+        mac.current = macVideoRecovery(lease.current, () => {
+          setPlaying(false);
+          setFailed("manual");
+          onPlayingRef.current?.(false);
+        });
       const bridge =
         videoSize &&
         isLinuxDesktop() &&
@@ -265,18 +289,25 @@ export function ProgressiveMedia({
                     onPlaying?.(false);
                   });
             }}
-            onSeeking={({ currentTarget: clip }) =>
-              linux.current?.advance(clip, true)
-            }
+            onSeeking={({ currentTarget: clip }) => {
+              mac.current?.reset(clip.currentTime);
+              linux.current?.advance(clip, true);
+            }}
             onTimeUpdate={({ currentTarget: clip }) => {
               rememberPosition(clip);
+              checkPlayback(clip);
               linux.current?.advance(clip);
             }}
-            onSeeked={({ currentTarget: clip }) => rememberPosition(clip, true)}
+            onSeeked={({ currentTarget: clip }) => {
+              rememberPosition(clip, true);
+              mac.current?.reset(clip.currentTime);
+              checkPlayback(clip);
+            }}
             onEnded={() => {
               resume.current = null;
             }}
             onPause={({ currentTarget: clip }) => {
+              mac.current?.reset();
               linux.current?.advance(clip);
               rememberPosition(clip);
               setPlaying(false);

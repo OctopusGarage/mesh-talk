@@ -438,7 +438,7 @@ it("wakes a failed visible reader on the first chunk and never polls for more", 
         createElement(ProgressiveMedia, {
           fileConv: "movie",
           video: true,
-          receivingVideo,
+          receivedChunks: receivingVideo ? 1 : 0,
         }),
       );
     });
@@ -488,4 +488,178 @@ it("waits for a decoded Linux frame before resuming and never seeks for the init
   } finally {
     await close();
   }
+});
+
+async function macPlayback(mac = true) {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("navigator", { userAgent: mac ? "Macintosh" : "Windows NT" });
+  mocks.openVideoReader.mockResolvedValueOnce("mac-reader");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const progress = (receivedChunks: number, available = false) =>
+    act(async () => {
+      root.render(
+        createElement(ProgressiveMedia, {
+          fileConv: "movie",
+          video: true,
+          receivedChunks,
+          available,
+        }),
+      );
+    });
+  await progress(64);
+  const clip = host.querySelector("video")!;
+  const playback = { paused: false, totalVideoFrames: 68 };
+  Object.defineProperty(clip, "paused", { get: () => playback.paused });
+  const play = vi.fn(async () => {});
+  clip.play = play;
+  clip.load = vi.fn();
+  clip.playbackRate = 1.25;
+  Object.assign(clip, { getVideoPlaybackQuality: () => playback });
+  const event = (type: string, seconds: number) =>
+    act(async () => {
+      clip.currentTime = seconds;
+      clip.dispatchEvent(new Event(type));
+    });
+  await event("play", 1);
+  await event("seeking", 83);
+  await event("seeked", 83);
+  return {
+    clip,
+    playback,
+    progress,
+    event,
+    play,
+    host,
+    close: () => act(async () => root.unmount()),
+  };
+}
+
+it.each(["chunks", "export"])(
+  "recovers a frozen Mac picture on %s without following the drifting clock",
+  async (signal) => {
+    const { clip, progress, event, close } = await macPlayback();
+    await event("timeupdate", 86);
+    expect(clip.load).not.toHaveBeenCalled();
+    await progress(signal === "chunks" ? 65 : 0, signal === "export");
+    expect(clip.load).toHaveBeenCalledTimes(1);
+    expect(clip.currentTime).toBe(83);
+    expect(clip.playbackRate).toBe(1.25);
+    expect(clip.play).toHaveBeenCalledTimes(1);
+    expect(mocks.openVideoReader).toHaveBeenCalledTimes(1);
+    expect(mocks.closeVideoReader).not.toHaveBeenCalled();
+    await close();
+  },
+);
+
+it.each(["paused", "new seek", "frames", "owner", "runtime", "windows"])(
+  "leaves stalled recovery inactive for %s",
+  async (reason) => {
+    const { clip, playback, progress, event, close } = await macPlayback(
+      reason !== "windows",
+    );
+    try {
+      await event("timeupdate", 86);
+      if (reason === "paused") playback.paused = true;
+      if (reason === "frames") playback.totalVideoFrames++;
+      if (reason === "owner") mocks.current.mockReturnValue(false);
+      if (reason === "runtime") mocks.epoch++;
+      if (reason === "new seek") {
+        await event("seeking", 96);
+        await event("seeked", 96);
+      }
+      await progress(70);
+      await event("timeupdate", reason === "new seek" ? 96.5 : 93);
+      expect(clip.load).not.toHaveBeenCalled();
+      expect(clip.play).not.toHaveBeenCalled();
+    } finally {
+      mocks.current.mockReturnValue(true);
+      await close();
+    }
+  },
+);
+
+it("holds the clock before a frozen seek can falsely end the clip and wakes on progress alone", async () => {
+  const { clip, progress, event, close } = await macPlayback();
+  Object.defineProperty(clip, "duration", { value: 110 });
+  await event("seeking", 106);
+  await event("seeked", 106);
+  await event("timeupdate", 109);
+  expect(clip.playbackRate).toBe(0);
+  await progress(80);
+  expect(clip.currentTime).toBe(106);
+  expect(clip.playbackRate).toBe(1.25);
+  expect(clip.play).toHaveBeenCalledTimes(1);
+  await close();
+});
+
+it("stops automatic reloads at two per reader and keeps manual retry", async () => {
+  const { clip, progress, event, close, host } = await macPlayback();
+  for (const chunks of [71, 82, 93]) {
+    await event("seeked", 83);
+    await event("timeupdate", 86);
+    await progress(chunks);
+  }
+  expect(clip.load).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("button")).not.toBeNull();
+  expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("mac-reader");
+  await close();
+});
+
+it("returns control to the user if WebKit rejects playback on reload", async () => {
+  const { play, progress, event, close, host } = await macPlayback();
+  play.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
+  await event("timeupdate", 86);
+  await progress(80);
+  expect(host.querySelector("button")).not.toBeNull();
+  await close();
+});
+
+it("corrects an empty decoder clock once after reconnection without overriding a new seek", async () => {
+  const { clip, playback, progress, event, close } = await macPlayback();
+  await event("timeupdate", 86);
+  await progress(70);
+  playback.totalVideoFrames = 0;
+  await event("seeking", 83);
+  await event("seeked", 83);
+  await event("timeupdate", 86);
+  expect(clip.currentTime).toBe(83);
+  expect(clip.load).toHaveBeenCalledTimes(1);
+  await event("seeking", 15);
+  await event("seeked", 15);
+  await event("timeupdate", 18);
+  expect(clip.currentTime).toBe(18);
+  await close();
+});
+
+it("leaves a slow frame counter alone during uninterrupted download", async () => {
+  const { clip, progress, event, close } = await macPlayback();
+  for (let i = 1; i <= 8; i++) {
+    await progress(64 + i);
+    await event("timeupdate", 83 + i / 2);
+  }
+  expect(clip.playbackRate).toBe(1.25);
+  expect(clip.load).not.toHaveBeenCalled();
+  await close();
+});
+
+it("preserves the target if a second outage interrupts the first frame after reload", async () => {
+  const { clip, playback, progress, event, close } = await macPlayback();
+  await event("timeupdate", 86);
+  await progress(70);
+  playback.totalVideoFrames = 0;
+  await event("seeked", 83);
+  await event("timeupdate", 86);
+  await event("seeked", 83);
+  await event("timeupdate", 86);
+  expect(clip.playbackRate).toBe(0);
+  expect(clip.load).toHaveBeenCalledTimes(1);
+  await progress(121);
+  await progress(200);
+  expect(clip.load).toHaveBeenCalledTimes(1);
+  await progress(0, true);
+  expect(clip.currentTime).toBe(83);
+  expect(clip.playbackRate).toBe(1.25);
+  expect(clip.load).toHaveBeenCalledTimes(2);
+  await close();
 });
