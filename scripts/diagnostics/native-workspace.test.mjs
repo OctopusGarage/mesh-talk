@@ -7,6 +7,19 @@ import test from "node:test";
 import { nativeSelection, linuxCoverage } from "../ci/native-workspace.mjs";
 
 const row = (id, ignored = false) => ({ id, eventName: "event$" + id.slice(id.indexOf("::") + 2), ignored, selected: !ignored });
+test("native Host discovery, execution and the notification control share the Core-only test override", async () => {
+  const { macHostBuildArgs } = await import("../ci/native-workspace.mjs");
+  const host = ["--locked", "-p", "mesh-talk"];
+  assert.deepEqual(macHostBuildArgs(false), [...host, "--config", "profile.test.package.mesh-talk-core.opt-level=0"]);
+  assert.deepEqual(macHostBuildArgs(true), host, "manual timing keeps the workspace-coverage profile");
+  const source = file => readFileSync(new URL("../ci/" + file, import.meta.url), "utf8");
+  const native = source("native-workspace.mjs");
+  assert.match(native, /host \? macHostBuildArgs\(false\) : profile.buildArgs/u);
+  for (const command of ["list", "run"])
+    assert.ok(native.includes(`["nextest", "${command}", ...options`));
+  assert.match(source("notification-native.mjs"), /"list", \.\.\.macHostBuildArgs\(env\.MESH_TALK_TEST_TIMING === "1"\), "--lib"/u);
+});
+
 const cases = [
   "mesh-talk-protocol::account::tests::canonical_bytes",
   "mesh-talk-core::node::account_documents::tests::merge_versions",
