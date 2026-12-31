@@ -1403,6 +1403,54 @@ fn discovery_snapshot_classifies_only_committed_proof_writes() {
 }
 
 #[test]
+fn discovery_snapshot_keeps_direct_display_durable_across_relay_refreshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("alice");
+    let (alice, _) = node(&root);
+    let (bob, _) = node(&dir.path().join("bob"));
+    alice
+        .configure_privacy(
+            &root,
+            "pw",
+            &alice.signed_announce("Alice", 1234),
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+    let path = root.join("peer-proofs");
+    let lan = "127.0.0.2".parse().unwrap();
+    let relay = "127.0.0.3:7777".parse().unwrap();
+    let direct = bob.signed_announce("Live", 4321);
+    let forwarded = bob.signed_announce("Copy", 4321);
+    let refresh = |proof: &Announce, via_relay| {
+        let mut roster = alice.roster.lock().unwrap();
+        if via_relay {
+            roster
+                .stage_relayed(proof, relay, &alice.user_id())
+                .unwrap();
+        } else {
+            roster.update(proof, lan, &alice.user_id());
+        }
+        drop(roster);
+        alice.cached_peer_snapshot().unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let initial = refresh(&direct, false);
+    let mut rewrites = 0;
+    let mut previous = initial.clone();
+    for _ in 0..8 {
+        for next in [refresh(&forwarded, true), refresh(&direct, false)] {
+            rewrites += usize::from(previous != next);
+            previous = next;
+        }
+    }
+    assert_eq!(rewrites, 0);
+    let renamed = bob.signed_announce("Next", 4321);
+    assert_ne!(refresh(&renamed, false), initial);
+    let reopened = PeerDirectory::open(&path, "pw").unwrap();
+    assert_eq!(reopened.by_id(&renamed.user_id), Some(&renamed));
+}
+
+#[test]
 fn discovery_snapshot_caches_both_verified_addresses() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = node(&dir.path().join("alice"));

@@ -63,7 +63,7 @@ struct RecordedHints {
 
 impl RecordedHints {
     fn insert(&mut self, mailbox: ConversationId, outer: EventId) {
-        // The caller supplies distinct keys that were cold at page entry.
+        // The caller supplies a confirmed key currently absent from the set.
         if self.keys.len() == RECORDED_LIMIT {
             // FIFO can evict exactly the next page on every sweep. Advance
             // by the golden ratio and fold high and low bits so the victim
@@ -494,10 +494,20 @@ impl OpaqueReceiveCache {
                             return Ok(false);
                         }
                     }
-                    // Admit only the deduplicated preflight keys after
-                    // success. Hits and duplicates consume no new slots.
+                    // Only a complete page can supply new confirmations.
+                    let overflow = self.recorded.keys.len() + ids.len() > RECORDED_LIMIT;
                     for outer in ids {
                         self.recorded.insert(mailbox, EventId::new(*outer));
+                    }
+                    if overflow {
+                        // Rotation can evict hits or the just-admitted prefix.
+                        // It frees one full page, so restoring this page's
+                        // missing keys cannot trigger a second rotation.
+                        for &(outer, _) in page {
+                            if !self.recorded.keys.contains_key(&(mailbox, outer)) {
+                                self.recorded.insert(mailbox, outer);
+                            }
+                        }
                     }
                 }
                 Ok(true)
@@ -1451,6 +1461,41 @@ mod tests {
             assert!(reads < 64 && keys < 8192);
         }
         assert_eq!(count(), 8192);
+    }
+
+    #[test]
+    fn retained_hint_rotation_keeps_the_just_confirmed_mixed_page_warm() {
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner,
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let mailbox = ConversationId::new([1; 32]);
+        let bindings: Vec<_> = (0..=RECORDED_LIMIT as u64)
+            .map(|n| (id(n), id(n + 1)))
+            .collect();
+        let (warm, new) = bindings.split_at(RECORDED_LIMIT - 1);
+        cache.remember(mailbox, warm);
+        assert_eq!(cache.recorded.keys.len(), RECORDED_LIMIT - 1);
+
+        // Cover every possible victim group. Two new keys cross the boundary
+        // mid-page, and a repeated key must not consume another slot.
+        let mut page: Vec<_> = warm.iter().step_by(RETAINED_PAGE).copied().collect();
+        page.extend_from_slice(new);
+        page.push(new[0]);
+        let keys = cache.retained_preflight_keys;
+        cache.remember(mailbox, &page);
+        assert_eq!(cache.retained_preflight_keys - keys, 2);
+        assert!(cache.recorded.keys.len() <= RECORDED_LIMIT);
+        let reads = cache.retained_preflights;
+        cache.remember(mailbox, &page);
+        assert_eq!(cache.retained_preflights, reads);
     }
 
     #[test]

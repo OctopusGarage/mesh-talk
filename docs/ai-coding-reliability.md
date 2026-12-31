@@ -4234,7 +4234,11 @@ as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
 in the incremental mailbox control owner. For batched SQL, count both
 preflight calls and distinct keys when alternating owners exceed capacity
 by one page, as in `retained_hint_rotation_keeps_alternating_mailboxes_warm` in
-the opaque receive cache. For paged lookups, spreading individual cold
+the opaque receive cache. Cross the limit in the middle of a mixed page
+and immediately replay it. A replacement must account for earlier hits
+evicted by the same admission. See
+`retained_hint_rotation_keeps_the_just_confirmed_mixed_page_warm`.
+For paged lookups, spreading individual cold
 keys across many otherwise warm pages can still require a lookup on every
 page. Count affected pages as well as keys and keep a page of new admissions
 usable across replacement counter wrap. See
@@ -4710,6 +4714,11 @@ intrinsic memo may still reuse the deterministic signature fact. The
 [roster regressions](../crates/mesh-talk-core/src/discovery/roster.rs) distinguish
 verification requests from certificate math and exercise tampering, renamed
 proofs, binding transitions and live-proof retirement.
+When two verified announcements disagree on display, tie any source
+preference to the exact winning proof and its own live endpoint. Recheck
+expiry without extending it on relay or socket activity. Exercise changed
+ports and a returning previously used port in
+`relayed_display_yields_only_to_the_current_fresh_direct_proof`.
 
 For a rotating owner pool with a bounded queue of reusable hints, decide
 admission before taking the incoming hint and take it before publishing

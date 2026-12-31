@@ -530,6 +530,16 @@ cross-network peer remains Online under the bounded tolerance. Shell, group
 counts, member headers and diagnostics consume the same account projection.
 Known names and signed avatars persist independently of these observation leases.
 
+For an ordinary participant, prefer the live signed name from direct
+discovery or authenticated public presence over a conflicting directory
+copy while that exact source and endpoint still have fresh public evidence.
+This requires the same device keys, account certificate and nonzero advertised
+port. Validate both proofs and keep the chosen announcement intact. A
+directory still updates its own route and lease. Transport success alone
+cannot extend the preference. Once the observation expires or is removed,
+the next valid directory name can replace it. Direct renames and changes
+to the binding, role or port still take their ordinary admission path.
+
 A gateway hint contains a port on the responding office's host. Combine it
 with the authenticated socket IP only when the exact winning endpoint has direct
 route evidence. Another direct address for the same office is insufficient.

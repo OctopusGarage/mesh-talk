@@ -525,6 +525,7 @@ impl Node {
         };
         let own_id = self.user_id();
         let mut changed_route = false;
+        let mut kept_direct_names = 0;
         let snapshot = {
             let mut roster = self.roster.lock().expect("roster lock not poisoned");
             let mut gateway_peer = None;
@@ -561,6 +562,7 @@ impl Node {
                 });
                 if let Some(undo) = roster.stage_relayed(&proof, relay.addr, &own_id) {
                     changed_route |= !known;
+                    kept_direct_names += u64::from(undo.kept_direct_name);
                     staged.rollback.push(undo);
                     staged.peers.insert(proof.user_id, received);
                 }
@@ -576,6 +578,10 @@ impl Node {
                 })
                 .unzip()
         };
+        if kept_direct_names != 0 {
+            use crate::storage::work_summary::{Activity, activity_count};
+            activity_count(Activity::RelayDirectNameKept, kept_direct_names);
+        }
         self.persist_captured_peers_async(snapshot).await.ok()?;
         let mut bridge_peers = self
             .bridge_dm_pull_peers

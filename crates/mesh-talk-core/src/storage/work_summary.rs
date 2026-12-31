@@ -1069,6 +1069,10 @@ impl fmt::Display for Summary {
                 "history_directory_refresh",
                 w.work[Activity::HistoryDirectoryRefresh as usize],
             ),
+            (
+                "relay_direct_name_kept",
+                w.work[Activity::RelayDirectNameKept as usize],
+            ),
             ("view_reused", w.work[Activity::ViewReused as usize]),
             ("view_not_cached", w.work[Activity::ViewNotCached as usize]),
             ("view_changed", w.work[Activity::ViewChanged as usize]),
@@ -1773,6 +1777,7 @@ pub(crate) enum Activity {
     ViewDirectoryRefresh,
     MetaDirectoryRefresh,
     HistoryDirectoryRefresh,
+    RelayDirectNameKept,
     ViewReused,
     ViewNotCached,
     ViewChanged,
@@ -3399,6 +3404,7 @@ mod tests {
         w.record_activity(Activity::ViewDirectoryRefresh, 3);
         w.record_activity(Activity::MetaDirectoryRefresh, 4);
         w.record_activity(Activity::HistoryDirectoryRefresh, 5);
+        w.record_activity(Activity::RelayDirectNameKept, 6);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(
             text.contains(" view_reject_policy=1 view_changed_files=1 view_changed_controls=2")
@@ -3411,6 +3417,8 @@ mod tests {
         let next = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!next.contains("view_changed_") && !next.contains("view_reject_"));
         assert!(!next.contains("directory_refresh="));
+        assert!(text.contains(" relay_direct_name_kept=6"));
+        assert!(!next.contains("relay_direct_name_kept="));
     }
 
     #[test]

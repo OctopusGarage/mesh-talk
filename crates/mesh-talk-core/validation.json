@@ -2610,7 +2610,7 @@
             "reference": "docs/network/routed-network-discovery.md#network-changes-and-recovery"
           },
           {
-            "name": "Exact complete successful announcement proofs, including both signatures, may reuse intrinsic verification in a process-local 128-entry, 256-KiB metadata owner. Invalid results are not retained; changed fields reverify. Oversized inputs, contention, poison and eviction preserve original verification semantics without waiting or crypto under a guard. Current presence, account binding, revocation, visibility, discovery challenges and Noise authorization remain fresh; wire, SDK and storage formats are unchanged. Relayed name-only updates publish the existing roster observation while same-name route renewals remain quiet; descriptive-name invalidation grants no presence or account authority.",
+            "name": "Exact complete successful announcement proofs, including both signatures, may reuse intrinsic verification in a process-local 128-entry, 256-KiB metadata owner. Invalid results are not retained; changed fields reverify. Oversized inputs, contention, poison and eviction preserve original verification semantics without waiting or crypto under a guard. Current presence, account binding, revocation, visibility, discovery challenges and Noise authorization remain fresh; wire, SDK and storage formats are unchanged. A conflicting directory name yields to the current direct proof only for the same certified endpoint while its exact source is fresh. Other relayed name-only changes publish the roster observation while same-name route renewals remain quiet; descriptive-name invalidation grants no presence or account authority.",
             "reference": "docs/ai-coding-reliability.md#r08-durable-state-and-failure-semantics"
           }
         ]
@@ -4499,7 +4499,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "After the publication barrier, retained hint preflights check only distinct unconfirmed mailbox and outer ID pairs. Preserve the ordered prefix that fits and charge new bindings once per transaction. For a shared log, stop reading mappings at the first missing inner event under one guard. Separate log owners still verify retention independently. Overflow retires one group of 128 from at most 4096 confirmed keys. Repeated alternating mailbox sweeps retain useful hits without granting retention or delivery.",
+            "name": "After the publication barrier, retained hint preflights check only distinct unconfirmed mailbox and outer ID pairs. Preserve the ordered prefix that fits and charge new bindings once per transaction. For a shared log, stop reading mappings at the first missing inner event under one guard. Separate log owners still verify retention independently. Overflow retires one group of 128 from at most 4096 confirmed keys and preserves the entire just-confirmed page, including its previous hits. Repeated alternating mailbox sweeps retain useful hits without granting retention or delivery.",
             "reference": "docs/performance-requirements.md"
           },
           {

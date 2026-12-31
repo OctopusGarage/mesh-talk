@@ -131,6 +131,12 @@ Recheck the original history inputs and remote floors. Never carry this
 scheduling decision into explicit confirmation, profile credit or a new
 completion. A cold receipt uses the full directory revision.
 
+A relay can carry a different signed name from the one currently observed
+directly. Prefer the complete direct proof for the same certified endpoint
+during its public observation lease. Resolve the conflict in the roster
+before persistence so an alternating directory copy cannot repeatedly
+rewrite the encrypted proof file. Preserve durable commits for real changes.
+
 ## Pace historical checks by acknowledged uploads
 
 Account and channel recovery use separate bounded sliding windows. Start
@@ -1463,7 +1469,8 @@ stamp still matches. See the [writer rules](network-design-reference.md#incremen
 Retire one dispersed group of 128 keys when the open profile reaches
 4,096 retained hint confirmations and another key arrives. Clearing the
 set or retiring the next page in scan order can force every mailbox to
-repeat SQL preflights. Only successful preflights or committed writes
+repeat SQL preflights. If a mixed page crosses the limit, retain its
+previously confirmed keys through that rotation as well. Only successful preflights or committed writes
 admit keys. Charge a retained page once inside its write transaction.
 Keep input order for the prefix that fits and charge only successful new
 bindings. Publication barriers and inner retention checks still apply.

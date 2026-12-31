@@ -422,6 +422,7 @@ const counters = [
   "proof_snapshot_display",
   "proof_snapshot_port",
   "proof_snapshot_other",
+  "relay_direct_name_kept",
   "replay_full_startup",
   "replay_full_repair",
   "replay_full_network",

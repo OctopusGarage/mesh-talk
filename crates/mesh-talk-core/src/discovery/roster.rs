@@ -295,12 +295,46 @@ pub(crate) struct RelayedRollback {
     public: PublicIdentity,
     previous: Vec<(usize, PeerEndpoint)>,
     staged: PeerEndpoint,
+    pub(crate) kept_direct_name: bool,
+}
+
+// Only the signed proof contributes to exported metadata. The most recent
+// endpoint to supply it directly can resolve a display conflict while fresh.
+struct LiveAnnouncement {
+    proof: Announce,
+    direct: Option<(SocketAddr, RouteSource)>,
+}
+
+impl LiveAnnouncement {
+    fn prefers_direct_display(
+        &self,
+        incoming: &Announce,
+        routes: &[PeerEndpoint],
+        now: Instant,
+    ) -> bool {
+        let Some((addr, source)) = self.direct else {
+            return false;
+        };
+        // update_relayed has already verified the incoming proof and both keys.
+        !self.proof.post_office
+            && self.proof.account_cert == incoming.account_cert
+            && self.proof.tcp_port != 0
+            && self.proof.tcp_port == incoming.tcp_port
+            && routes.iter().any(|route| {
+                route.addr == addr
+                    && route.source == source
+                    && route.is_direct()
+                    && route
+                        .public_presence_deadline()
+                        .is_some_and(|deadline| deadline > now)
+            })
+    }
 }
 
 /// The known-peers map.
 pub struct Roster {
     peers: HashMap<UserId, PeerRecord>,
-    announcements: HashMap<UserId, Announce>,
+    announcements: HashMap<UserId, LiveAnnouncement>,
     historical: BTreeMap<UserId, Announce>,
     conflicting_history: HashSet<UserId>,
     linked_bindings: HashMap<UserId, (PublicIdentity, crate::identity::account::DeviceCertificate)>,
@@ -399,7 +433,11 @@ impl Roster {
             .filter(|(id, _)| !self.conflicting_history.contains(*id))
             .map(|(_, proof)| proof)
             .collect();
-        let mut live: Vec<_> = self.announcements.values().collect();
+        let mut live: Vec<_> = self
+            .announcements
+            .values()
+            .map(|live| &live.proof)
+            .collect();
         live.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         let bytes = bincode::serialize(&(historical, live))
             .map_err(|error| crate::eventlog::LogError::Serialization(error.to_string()))?;
@@ -408,12 +446,24 @@ impl Roster {
         Ok(digest)
     }
 
-    fn store_live(&mut self, announce: &Announce) {
-        if self.announcements.get(&announce.user_id) != Some(announce) {
-            self.invalidate_metadata();
-            self.announcements
-                .insert(announce.user_id.clone(), announce.clone());
+    fn store_live(&mut self, announce: &Announce, direct: Option<(SocketAddr, RouteSource)>) {
+        if let Some(live) = self.announcements.get_mut(&announce.user_id)
+            && live.proof == *announce
+        {
+            // An identical relay copy neither grants nor erases direct evidence.
+            if direct.is_some() {
+                live.direct = direct;
+            }
+            return;
         }
+        self.invalidate_metadata();
+        self.announcements.insert(
+            announce.user_id.clone(),
+            LiveAnnouncement {
+                proof: announce.clone(),
+                direct,
+            },
+        );
     }
 
     fn remove_live(&mut self, id: &str) {
@@ -593,6 +643,7 @@ impl Roster {
         let changed = self
             .announcements
             .get(&id)
+            .map(|live| &live.proof)
             .into_iter()
             .chain(self.historical.get(&id))
             .any(|old| old.public() != *public || old.account_cert.as_ref() != Some(certificate))
@@ -623,7 +674,7 @@ impl Roster {
     fn valid_announcement(&self, announce: &Announce) -> bool {
         self.announcements
             .get(&announce.user_id)
-            .is_some_and(|verified| verified == announce)
+            .is_some_and(|live| live.proof == *announce)
             || announce.valid_presence()
     }
 
@@ -978,10 +1029,23 @@ impl Roster {
             self.peers.remove(&oldest);
             self.remove_live(&oldest);
         }
-        if self.historical.len() < MAX_PEERS || self.historical.contains_key(&announce.user_id) {
-            self.store_history(announce);
-        }
-        self.store_live(announce);
+        // A relay can refresh its own route without replacing a fresh direct
+        // name. Keep the entire signed proof together, including across staging.
+        let preferred = self
+            .announcements
+            .get(&announce.user_id)
+            .filter(|live| name_changed && live.prefers_direct_display(announce, &routes, now));
+        let name_changed = name_changed && preferred.is_none();
+        let name = if let Some(live) = preferred {
+            live.proof.name.clone()
+        } else {
+            if self.historical.len() < MAX_PEERS || self.historical.contains_key(&announce.user_id)
+            {
+                self.store_history(announce);
+            }
+            self.store_live(announce, None);
+            announce.name.clone()
+        };
         let direct = preferred_route(&routes).map(|route| route.addr);
         self.peers.insert(
             announce.user_id.clone(),
@@ -989,7 +1053,7 @@ impl Roster {
                 public: announce.public(),
                 addr: direct.unwrap_or(relay),
                 routes,
-                name: announce.name.clone(),
+                name,
                 post_office: false,
                 account_id: announce.account_id(),
                 last_seen: now,
@@ -1026,16 +1090,15 @@ impl Roster {
         if self.update_relayed(announce, relay, self_user_id) == UpdateOutcome::Rejected {
             return None;
         }
-        let staged = self
-            .peers
-            .get(&announce.user_id)?
+        let accepted = self.peers.get(&announce.user_id)?;
+        let staged = accepted
             .routes
             .iter()
             .find(|route| route.addr == relay && route.source == RouteSource::PostOffice)?
             .clone();
         // Retain only records this update changed. Restoring the entire old
         // snapshot would resurrect routes independently removed while awaiting IO.
-        let current = &self.peers.get(&announce.user_id)?.routes;
+        let current = &accepted.routes;
         let previous = previous
             .into_iter()
             .enumerate()
@@ -1053,6 +1116,7 @@ impl Roster {
             public: announce.public(),
             previous,
             staged,
+            kept_direct_name: accepted.name != announce.name,
         })
     }
 
@@ -1205,7 +1269,7 @@ impl Roster {
             self.peers.remove(&oldest);
             self.remove_live(&oldest);
         }
-        self.store_live(announce);
+        self.store_live(announce, Some((addr, source)));
         self.peers.insert(
             announce.user_id.clone(),
             PeerRecord {
@@ -1298,11 +1362,15 @@ impl Roster {
     pub fn announcement(&self, public: &PublicIdentity) -> Option<&Announce> {
         self.announcements
             .get(&public.user_id())
+            .map(|live| &live.proof)
             .filter(|a| a.public() == *public)
     }
 
     pub fn announcements(&self) -> Vec<Announce> {
-        self.announcements.values().cloned().collect()
+        self.announcements
+            .values()
+            .map(|live| live.proof.clone())
+            .collect()
     }
 
     /// Bounded signed identity history; never implies online presence or permission.
@@ -1977,6 +2045,60 @@ mod routed_tests {
         );
         roster.update(&proof, relay.ip(), "self");
         assert!(roster.take_online_peers().is_empty());
+    }
+
+    #[test]
+    fn relayed_display_yields_only_to_the_current_fresh_direct_proof() {
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let mut roster = Roster::default();
+        let relay = "127.0.0.1:47479".parse().unwrap();
+        let lan = "127.0.0.2".parse().unwrap();
+        let proof = |name, port| Announce::new_with_account(&device, &account, name, port);
+        let direct = proof("Direct", 1234);
+        let other = proof("Forwarded", 1234);
+        let id = &direct.user_id;
+        roster.update(&direct, lan, "self");
+        let mut changed = roster.subscribe_changes();
+        let epoch = roster.metadata_epoch();
+        let mut invalid = other.clone();
+        invalid.sig.clear();
+        assert_eq!(
+            roster.update_relayed(&invalid, relay, "self"),
+            UpdateOutcome::Rejected
+        );
+        assert!(!changed.has_changed().unwrap());
+        let undo = roster.stage_relayed(&other, relay, "self").unwrap();
+        assert!(undo.kept_direct_name);
+        assert!(changed.has_changed().unwrap(), "the relay route is new");
+        assert_eq!(roster.get(id).unwrap().routes.len(), 2);
+        assert_eq!(roster.get(id).unwrap().name, direct.name);
+        assert_eq!(roster.announcement(&device.public()), Some(&direct));
+        assert_eq!(roster.historical_by_id(id), Some(&direct));
+        assert_eq!(roster.metadata_epoch(), epoch);
+        roster.rollback_relayed(undo, true);
+        assert_eq!(roster.get(id).unwrap().routes.len(), 1);
+
+        roster.update_relayed(&direct, relay, "self");
+        changed.borrow_and_update();
+        roster.update_relayed(&other, relay, "self");
+        assert!(!changed.has_changed().unwrap());
+        let route = &mut roster.peers.get_mut(id).unwrap().routes[0];
+        assert_eq!(route.source, RouteSource::Lan);
+        route.last_seen = Instant::now() - PUBLIC_PRESENCE_TTL;
+        roster.update_relayed(&other, relay, "self");
+        assert!(changed.has_changed().unwrap());
+        assert_eq!(roster.announcement(&device.public()), Some(&other));
+
+        // An older direct endpoint for a recycled port must not pin a relay-only name.
+        roster.update(&direct, lan, "self");
+        let moved = proof("Moved", 4322);
+        roster.update_relayed(&moved, relay, "self");
+        assert_eq!(roster.announcement(&device.public()), Some(&moved));
+        roster.update_relayed(&other, relay, "self");
+        let revised = proof("Revised", 1234);
+        roster.update_relayed(&revised, relay, "self");
+        assert_eq!(roster.announcement(&device.public()), Some(&revised));
     }
 
     #[test]

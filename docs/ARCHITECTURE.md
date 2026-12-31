@@ -3279,6 +3279,12 @@ presence. They never include names, keys or endpoints. Aggregate per
 writer guard and report after release. Multiple writes can share a wake.
 A write and the resulting scheduling decision can fall in different windows.
 
+The sparse `relay_direct_name_kept` counter records accepted directory
+introductions that retained a different fresh direct display proof during
+staging. Report one aggregate after releasing the roster guard. This single
+saturating counter contains no identifiers or names. Staging can roll back,
+so this count proves neither a committed introduction nor a saved write.
+
 The sparse `replay_paced` counts office or sibling changes deferred by
 the history limit or endpoint cooldown. A member route in the same
 observation can still trigger a scoped sweep. A broader invalidation

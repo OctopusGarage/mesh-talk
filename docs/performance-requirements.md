@@ -981,6 +981,15 @@ require quiet maintenance for redundant sources and persistence for a
 signed rename, changed port or additional address. Measure the share of
 each trigger on the installed app separately using the profile owner counts.
 
+In `discovery_snapshot_keeps_direct_display_durable_across_relay_refreshes`,
+eight alternating relay and direct observations of conflicting names at the
+same certified endpoint must cause zero further proof file replacements
+after the initial direct save. Require a subsequent direct rename to survive
+reopen. Keep at most one source and socket address alongside each live
+announcement, discarded with it. No timer or stored address is added.
+Exercise expiry, invalid input, route rollback and port reuse in
+`relayed_display_yields_only_to_the_current_fresh_direct_proof`.
+
 Apply the same two rolling limits independently to the runtime profile
 publisher. The two concurrent attempts share capacity across peers and
 retries. A refusal keeps the current revision pending until the actual
@@ -2893,7 +2902,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    outside the SQL guard. In
    `retained_hint_rotation_keeps_alternating_mailboxes_warm`, require zero
    repeat preflights at 32 pages, at most three per replay across the next
-   four 33-page sweeps and some reuse at 64 pages. Verify a different mailbox still queries
+   four 33-page sweeps and some reuse at 64 pages. In
+   `retained_hint_rotation_keeps_the_just_confirmed_mixed_page_warm`,
+   start with 4,095 keys and confirm two more among hits and duplicates.
+   Immediate replay requires zero SQL preflights even for hits displaced
+   by this admission. Verify a different mailbox still queries
    storage, and recheck inner retention on reads. Compare completed history
    skips with missing, unknown and changed stamps before attributing probes
    to idle retries. Count local admission pressure separately from group
