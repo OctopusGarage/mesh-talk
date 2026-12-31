@@ -462,6 +462,7 @@ const counters = [
   "view_invalid", "view_reject_repository", "view_reject_policy",
   "view_changed_destructive", "view_changed_roster", "view_changed_proofs",
   "view_changed_files", "view_changed_controls", "view_changed_receipts",
+  "view_directory_refresh", "meta_directory_refresh",
   "view_changed_members", "view_reused", "view_not_cached", "view_changed",
   "view_ineligible", "view_resume_miss", "view_resumed", "view_pressure",
   "view_displaced", "view_source_kept", "view_retained",

@@ -384,6 +384,26 @@ old views. Exercise
 Count view rejections separately from directory writes and empty group
 pages. One update can affect multiple views.
 
+Keep the directory revision paired with its exact stamp on the existing
+64 prepared selections and 128 scalar cache entries. A finite view with
+a known stamp owns one boxed pair and updates it in place. Scalar entries
+keep it inline. This requires no independent timer, stored index or extra
+database observation. On a changed
+stamp, check at most 32 committed proof changes and compare the entire
+original stamp with only its directory revision restored. A gap, either
+endpoint, new binding, role change, policy edit or append cannot qualify
+as an unrelated refresh. An exclusive ready checkout may adopt the new
+stamp before its usual live checks. Never promote a partial selection.
+For a scalar probe, copy the candidate before validation and advance only
+the same entry without replacing newer metadata or changing FIFO order.
+Exercise `participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`
+over 35 successive updates with two reads and zero commits per hit. An
+unobserved 33-update gap requires a miss. In the signed availability
+loopback alternate populated and empty windows across eight name or
+port updates. Keep the unchanged 12-read budget and zero write commits
+for each warm reply. These are connection visits, independent of the
+desktop physical read budget.
+
 For export reuse, first check for an actual prepared answer. An absent
 answer needs one live validation and zero metadata stamps. A candidate
 needs one exact stamp with two source observations followed by one live

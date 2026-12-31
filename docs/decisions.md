@@ -183,6 +183,17 @@ removes one database visit without carrying a permission across network
 I/O. See [publication limits](performance-requirements.md) and the
 [network contract](network-design-reference.md).
 
+## Preserve local preparation across unrelated device refreshes
+
+Keep the full directory revision in the history stamp. A parked ready
+ordinary selection or a scoped fingerprint can survive a refresh of
+another known device when the complete proof journal excludes both
+endpoints and reconstructing the old stamp matches every other input.
+Keep the new exact stamp with its observed revision. A publication also
+excludes its relay and keeps its own completion rules. Never infer
+authorization, chunk presence or delivery from this comparison.
+See the [local reuse limits](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
 ## Qualify a ready file export during exclusive checkout
 
 The final exact history stamp on an independent checkout also qualifies the

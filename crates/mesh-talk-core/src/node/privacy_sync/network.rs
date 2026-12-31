@@ -57,6 +57,50 @@ pub(in crate::node) struct HistorySyncStamp {
     pub(super) fingerprint: [u8; 32],
 }
 
+/// A process-local selection and the directory revision used to build
+/// its exact stamp. Nothing here is serialized as completion evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::node) struct SelectionStamp {
+    pub(in crate::node) exact: HistorySyncStamp,
+    directory: Option<u64>,
+}
+
+impl From<HistorySyncStamp> for SelectionStamp {
+    fn from(exact: HistorySyncStamp) -> Self {
+        // A resumed history cut has no paired directory observation.
+        Self {
+            exact,
+            directory: None,
+        }
+    }
+}
+
+impl From<HistoryObservation> for SelectionStamp {
+    fn from(current: HistoryObservation) -> Self {
+        Self {
+            exact: current.stamp,
+            directory: current.directory_revision,
+        }
+    }
+}
+
+impl SelectionStamp {
+    fn baseline(&self) -> Option<HistoryBaseline<'_>> {
+        Some(HistoryBaseline {
+            stamp: &self.exact,
+            directory: HistoryDirectory::new(self.directory?),
+            relay: None,
+        })
+    }
+}
+
+struct HistoryBaseline<'a> {
+    stamp: &'a HistorySyncStamp,
+    directory: HistoryDirectory,
+    // A publication depends on a third principal in addition to both peers.
+    relay: Option<&'a PublicIdentity>,
+}
+
 /// Only a warm, settled replay can advance the journal cursor. The original
 /// directory revision stays bound to the unmodified completion stamp.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,8 +118,8 @@ impl HistoryDirectory {
     }
 }
 
-/// A fresh V3 observation. The route comparison is for scheduling only.
-/// Neither the previous directory revision nor a comparison can certify a send.
+/// A fresh V3 observation. A proven unrelated refresh can preserve local
+/// preparation or a replay deadline. It cannot certify a send or a grant.
 pub(in crate::node) struct HistoryObservation {
     pub(in crate::node) stamp: HistorySyncStamp,
     pub(in crate::node) directory_revision: Option<u64>,
@@ -103,7 +147,7 @@ impl HistoryUpload {
         stamp: &HistorySyncStamp,
     ) -> Option<[u8; 16]> {
         if !self.cache_eligible
-            || self.view.metadata_stamp.as_ref() != Some(stamp)
+            || self.view.exact_stamp() != Some(stamp)
             || !*self.export_ready.try_lock().ok()?
         {
             return None;
@@ -237,12 +281,26 @@ pub(in crate::node) struct ParticipantView {
     range_receiver: Mutex<crate::eventlog::sync::range::RangeBuild<ParticipantHaveCursor>>,
     range: Mutex<crate::eventlog::sync::range::RangeBuild<i64>>,
     sibling_closure: bool,
-    metadata_stamp: Option<HistorySyncStamp>,
+    // Finite views travel through nested futures. Keep the paired stamp
+    // off their stacks and reuse the allocation on a warm checkout.
+    metadata_stamp: Option<Box<SelectionStamp>>,
     // Keep only active finite cuts stable against physical Profile reclamation.
     // Parked derived indexes must release this count-only maintenance lease.
     compaction_lease: Option<super::super::node::ProfileCompactionLease>,
 }
 impl ParticipantView {
+    fn replace_stamp(&mut self, stamp: SelectionStamp) {
+        if let Some(previous) = self.metadata_stamp.as_deref_mut() {
+            *previous = stamp;
+        } else {
+            self.metadata_stamp = Some(Box::new(stamp));
+        }
+    }
+
+    fn exact_stamp(&self) -> Option<&HistorySyncStamp> {
+        self.metadata_stamp.as_ref().map(|s| &s.exact)
+    }
+
     /// An owned continuation resumes its captured prefix. A completed
     /// independent answer instead needs an exact current history stamp.
     fn continues_range(&mut self) -> bool {
@@ -388,7 +446,7 @@ impl GuardedSyncStore<'_> {
             let Some(stamp) = self.history_sync_stamp(&view.conversation)? else {
                 return Ok(Some(view));
             };
-            if Some(&stamp) != view.metadata_stamp.as_ref() {
+            if Some(&stamp) != view.metadata_stamp.as_ref().map(|s| &s.exact) {
                 return Ok(Some(view));
             }
             Some(stamp)
@@ -745,7 +803,7 @@ impl GuardedSyncStore<'_> {
                 Some(stamp) => Some(stamp),
                 None => self.history_sync_stamp(conversation)?,
             };
-            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
+            if current.is_none() || current.as_ref() != view.exact_stamp() {
                 self.node
                     .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
                 return Ok(None);
@@ -757,8 +815,7 @@ impl GuardedSyncStore<'_> {
                 // selection. Observe again after live validation to reject
                 // an append during that check, even for a valid finite cut.
                 if independent
-                    && self.history_sync_stamp(conversation)?.as_ref()
-                        != view.metadata_stamp.as_ref()
+                    && self.history_sync_stamp(conversation)?.as_ref() != view.exact_stamp()
                 {
                     self.node
                         .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
@@ -890,20 +947,47 @@ impl GuardedSyncStore<'_> {
                 }
                 Some(stamp) => stamp,
                 None if value.view.continues_range() => return Ok(Some(unchecked(value))),
-                None => match self.history_sync_stamp(conversation)? {
-                    Some(stamp) if value.view.metadata_stamp.as_ref() == Some(&stamp) => {
-                        // Ordinary checkout observed this exact cut after activation.
-                        // Fallback stamps and resumed cuts still need a fresh check.
-                        return Ok(Some(CheckedOutSelection {
-                            retained: value,
-                            exact: Some(stamp),
-                        }));
+                None => {
+                    // Only a ready ordinary selection can carry work across a
+                    // proven third-party refresh. Never advance a partial cut.
+                    let baseline = if value
+                        .view
+                        .preparation
+                        .get_mut()
+                        .expect("owned preparation")
+                        .ready()
+                    {
+                        value
+                            .view
+                            .metadata_stamp
+                            .as_deref()
+                            .and_then(SelectionStamp::baseline)
+                    } else {
+                        None
+                    };
+                    match self.observe_history_at(conversation, None, baseline)? {
+                        Some(current)
+                            if current.unrelated_refresh.is_some()
+                                || value.view.exact_stamp() == Some(&current.stamp) =>
+                        {
+                            let exact = current.stamp.clone();
+                            if current.unrelated_refresh.is_some() {
+                                // The caller still checks the live participant and
+                                // independent requests take another exact stamp.
+                                value.view.replace_stamp(current.into());
+                                activity(Activity::ViewDirectoryRefresh);
+                            }
+                            return Ok(Some(CheckedOutSelection {
+                                retained: value,
+                                exact: Some(exact),
+                            }));
+                        }
+                        Some(current) => current.stamp,
+                        None => self.range_live_stamp(conversation)?,
                     }
-                    Some(stamp) => stamp,
-                    None => self.range_live_stamp(conversation)?,
-                },
+                }
             };
-            if value.view.metadata_stamp.as_ref() != Some(&stamp) {
+            if value.view.exact_stamp() != Some(&stamp) {
                 activity(Activity::ViewChanged);
                 let old_count = value
                     .view
@@ -1004,7 +1088,7 @@ impl GuardedSyncStore<'_> {
                 }
                 *upload.view.range_checkpoint.get_mut().expect("checkpoint") = None;
                 upload.view.recent_ready.store(false, Ordering::Release);
-                upload.view.metadata_stamp = Some(stamp);
+                upload.view.replace_stamp(stamp.into());
                 value.view = upload.view;
             }
             Ok(Some(unchecked(value)))
@@ -1069,7 +1153,7 @@ impl GuardedSyncStore<'_> {
             return Ok(Some(view));
         }
         let scope = self.prepared_scope(view.conversation, purpose);
-        let stamp = view.metadata_stamp.clone().ok_or(LogError::StaleCursor)?;
+        let stamp = view.exact_stamp().cloned().ok_or(LogError::StaleCursor)?;
         let (retired, compaction_lease) = {
             let mut cache = self
                 .node
@@ -1323,7 +1407,7 @@ impl GuardedSyncStore<'_> {
                     Ok(()) => {
                         // Only a live view of this exact cut may use the new
                         // full stamp. A completion still needs a fresh check.
-                        upload.view.metadata_stamp = Some(before);
+                        upload.view.replace_stamp(before.into());
                         self.node
                             .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
                         return Ok(upload);
@@ -1406,7 +1490,7 @@ impl GuardedSyncStore<'_> {
         // A live interrupted selection can outlast an unrelated rename.
         // Ordinary history plans still require the original full stamp.
         if upload.view.metadata_stamp.is_none()
-            || (resume.is_none() && upload.view.metadata_stamp.as_ref() != Some(&current))
+            || (resume.is_none() && upload.view.exact_stamp() != Some(&current))
         {
             return Ok(());
         }
@@ -1680,7 +1764,15 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
         previous: Option<(&HistorySyncStamp, HistoryDirectory, &PublicIdentity)>,
     ) -> Result<Option<HistoryObservation>, LogError> {
-        self.observe_history_at(conversation, None, previous)
+        self.observe_history_at(
+            conversation,
+            None,
+            previous.map(|(stamp, directory, relay)| HistoryBaseline {
+                stamp,
+                directory,
+                relay: Some(relay),
+            }),
+        )
     }
 
     #[track_caller]
@@ -1688,7 +1780,7 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
         expected: Option<&HistorySyncBinding>,
-        previous: Option<(&HistorySyncStamp, HistoryDirectory, &PublicIdentity)>,
+        previous: Option<HistoryBaseline<'_>>,
     ) -> Result<Option<HistoryObservation>, LogError> {
         use sha2::{Digest, Sha256};
         #[cfg(test)]
@@ -1747,7 +1839,11 @@ impl GuardedSyncStore<'_> {
 
         let stamp = fingerprint(&observation)?;
         let directory_revision = observation.proofs;
-        let unrelated_refresh = if let Some((old, directory, relay)) = previous
+        let unrelated_refresh = if let Some(HistoryBaseline {
+            stamp: old,
+            directory,
+            relay,
+        }) = previous
             && old != &stamp
             && let Some(now) = directory_revision
             && directory.issued < now
@@ -1766,7 +1862,8 @@ impl GuardedSyncStore<'_> {
                         && state.proofs.selection_revision() <= directory.issued
                         && state.proofs.changes().since(directory.checked).is_some_and(
                             |mut changes| {
-                                changes.all(|id| id != &self.peer && id != &own && id != relay)
+                                changes
+                                    .all(|id| id != &self.peer && id != &own && Some(id) != relay)
                             },
                         )
                 }) {
@@ -2199,7 +2296,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let Some((_, stamp)) = self.pull_comparison_scope(&view.conversation)? else {
             return Ok(None);
         };
-        if view.metadata_stamp.as_ref() != Some(&stamp) {
+        if view.exact_stamp() != Some(&stamp) {
             return Ok(None);
         }
         self.validate_view(view)?;
@@ -2249,12 +2346,20 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .observe_mailbox_work(query_reason::QUERY_META_MISS, None);
             return Ok(None);
         };
-        let Some(stamp) = self.history_sync_stamp(conversation)? else {
+        let Some(current) = self.observe_history_at(conversation, None, stored.baseline())? else {
             self.node
                 .observe_mailbox_work(query_reason::QUERY_STAMP_UNKNOWN, None);
             return Ok(None);
         };
-        let metadata = (stored == stamp).then_some(value);
+        let refreshed = current.unrelated_refresh.is_some();
+        let metadata = (stored.exact == current.stamp || refreshed).then_some(value);
+        if refreshed {
+            activity(Activity::MetaDirectoryRefresh);
+            // Preserve FIFO order. Losing a race here costs a future miss only.
+            if let Ok(mut cache) = self.node.channel_projection_cache.try_lock() {
+                cache.refresh_paged(&scope, &stored, current.into());
+            }
+        }
         self.node.observe_mailbox_work(
             if metadata.is_some() {
                 query_reason::QUERY_META_HIT
@@ -2273,7 +2378,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let compaction_lease = self.node.acquire_profile_compaction_lease()?;
         // Capture BEFORE the finite repository cutoff. A later append must
         // never label this older view with its newer exact history stamp.
-        let metadata_stamp = self.history_sync_stamp(conversation)?;
+        let metadata_stamp = self
+            .observe_history_at(conversation, None, None)?
+            .map(|observed| Box::new(SelectionStamp::from(observed)));
         let policy = self.network_policy(conversation)?;
         let observed = self.network_observation(conversation)?;
         let repository = NetworkSyncStore::open_view(
@@ -2318,7 +2425,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         {
             return Ok(false);
         }
-        let Some(stamp) = &view.metadata_stamp else {
+        let Some(stamp) = view.exact_stamp() else {
             return Ok(false);
         };
         if self.history_sync_stamp(&view.conversation)?.as_ref() != Some(stamp) {
@@ -2386,7 +2493,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                     match self.validate_view(&retained.view) {
                         Ok(()) => {
                             let current = self.history_sync_stamp(conversation)?;
-                            if current.is_some() && current == retained.view.metadata_stamp {
+                            if current.is_some() && current.as_ref() == retained.view.exact_stamp()
+                            {
                                 return Ok(Some(retained.view));
                             }
                         }
@@ -2449,7 +2557,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 return Ok(Some(view));
             }
             self.validate_view(&view)?;
-            if let Some(stamp) = &view.metadata_stamp
+            if let Some(stamp) = view.exact_stamp()
                 && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
             {
                 if self.use_node_preparation {
@@ -2586,8 +2694,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         drop(preparation);
         #[cfg(test)]
         {
-            let stamp_matches = self.history_sync_stamp(&view.conversation)?.as_ref()
-                == view.metadata_stamp.as_ref();
+            let stamp_matches =
+                self.history_sync_stamp(&view.conversation)?.as_ref() == view.exact_stamp();
             let live_count = self
                 .node
                 .log
@@ -2604,7 +2712,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         });
         }
         if metadata.fingerprint.is_some()
-            && let Some(stamp) = &view.metadata_stamp
+            && let Some(stamp) = view.metadata_stamp.as_deref()
         {
             // Only skip a redundant insertion. Return the validated finite
             // view's own metadata, never the cache's answer. An eviction
@@ -2614,10 +2722,10 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .channel_projection_cache
                 .lock()
                 .expect("projection cache lock not poisoned")
-                .get_paged(stamp)
+                .get_paged(&stamp.exact)
                 .is_some();
             if already_cached
-                || self.history_sync_stamp(&view.conversation)?.as_ref() != Some(stamp)
+                || self.history_sync_stamp(&view.conversation)?.as_ref() != Some(&stamp.exact)
             {
                 return Ok(metadata);
             }
@@ -2657,7 +2765,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let has_plan = view.export_have.lock().expect("view export lock").is_some();
         if !has_plan
             || view.metadata_stamp.is_none()
-            || self.history_sync_stamp(&view.conversation)?.as_ref() != view.metadata_stamp.as_ref()
+            || self.history_sync_stamp(&view.conversation)?.as_ref() != view.exact_stamp()
             || !view
                 .preparation
                 .lock()
@@ -5007,12 +5115,28 @@ mod tests {
         let local = node.identity.public();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let other = DeviceIdentity::generate();
+        let other_account = Account::generate();
+        let announce = |name: &str, port| {
+            let proof = Announce::new_with_account(&other, &other_account, name, port);
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        announce("before", 7);
+        let starts = [0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
         let server = async {
             let (socket, _) = listener.accept().await.unwrap();
             let mut channel = SecureChannel::accept(socket, &node.identity).await.unwrap();
-            for turn in 0..4 {
+            let mut costs = Vec::new();
+            for turn in 0..starts.len() {
+                if turn >= 4 {
+                    // A known third device changes its name or port between
+                    // requests. No frame or prepared bitmap may be replayed.
+                    announce(&format!("device {}", turn / 2), 7 + (turn % 2) as u16);
+                }
                 let owner = node.serve_sync_store(&remote);
                 let before = READ_GUARDS.get();
+                let commits = node.storage.database().successful_write_commits();
                 let (stamps, checks) = owner.lock().unwrap().qualification_counts();
                 assert!(matches!(
                     serve_one_paged(&mut channel, &owner).await.unwrap(),
@@ -5020,24 +5144,26 @@ mod tests {
                 ));
                 if turn >= 2 {
                     let (after, validated) = owner.lock().unwrap().qualification_counts();
-                    assert_eq!(
-                        (
-                            after - stamps,
-                            validated - checks,
-                            READ_GUARDS.get() - before
-                        ),
-                        (2, 5, 12),
-                        "keep both checkout stamps and all live checks, including after send"
-                    );
+                    costs.push((
+                        after - stamps,
+                        validated - checks,
+                        READ_GUARDS.get() - before,
+                        node.storage.database().successful_write_commits() - commits,
+                    ));
                 }
             }
+            assert_eq!(
+                costs,
+                vec![(2, 5, 12, 0); starts.len() - 2],
+                "both stamps, all live checks and no rebuild across unrelated refreshes"
+            );
         };
         let client = async {
             let socket = tokio::net::TcpStream::connect(address).await.unwrap();
             let mut channel = SecureChannel::connect(socket, &peer, Some(&local))
                 .await
                 .unwrap();
-            for start in [0, 1, 1, 0] {
+            for start in starts {
                 assert_eq!(
                     request_signed_chunk_availability(&mut channel, file, author, start, 2)
                         .await
@@ -5047,6 +5173,106 @@ mod tests {
             }
         };
         tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn participant_probe_metadata_rechecks_only_proven_unrelated_refreshes() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, peer_account, _, _) =
+            dependent_file_authorization_fixture().await;
+        let conversation = super::super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let other = DeviceIdentity::generate();
+        let account = Account::generate();
+        let record = |proof: Announce| {
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        let refresh = |i| {
+            record(Announce::new_with_account(
+                &other,
+                &account,
+                format!("device {i}"),
+                7,
+            ));
+        };
+        refresh(0);
+        let append = |seq| {
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                vec![],
+                seq,
+                0,
+                EventKind::Message,
+                vec![7; 128],
+            );
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        };
+        for seq in 1..=64 {
+            append(seq);
+        }
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        let warm = || {
+            drop(open_prepared(&store, &conversation));
+            let view = open_prepared(&store, &conversation);
+            let value = NetworkSyncStore::metadata(&*store, &view).unwrap();
+            assert!(value.fingerprint.is_some());
+            assert!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .is_some()
+            );
+            value.fingerprint
+        };
+        let probe = || NetworkSyncStore::probe_metadata(&*store, &conversation).unwrap();
+        let expected = warm();
+        // Observe more changes than fit in the journal. Each successful hit
+        // must stand on a fresh pair of observations without touching SQL state.
+        let mut previous = store.history_sync_stamp(&conversation).unwrap().unwrap();
+        for i in 1..=35 {
+            refresh(i);
+            let stamp = store.history_sync_stamp(&conversation).unwrap().unwrap();
+            assert_ne!(previous, stamp);
+            previous = stamp;
+            let reads = READ_GUARDS.get();
+            let commits = node.storage.database().successful_write_commits();
+            assert_eq!(probe().and_then(|value| value.fingerprint), expected);
+            assert_eq!(READ_GUARDS.get() - reads, 2);
+            assert_eq!(node.storage.database().successful_write_commits(), commits);
+        }
+        for i in 36..=68 {
+            refresh(i);
+        }
+        assert!(probe().is_none(), "an unobserved journal gap must miss");
+        warm();
+        record(Announce::new_with_account(
+            &peer,
+            &peer_account,
+            "renamed",
+            9,
+        ));
+        assert!(probe().is_none(), "the requesting device is not unrelated");
+        warm();
+        record(Announce::new_post_office_with_account(
+            &other, &account, "office", 8,
+        ));
+        refresh(69);
+        assert!(probe().is_none(), "a reverted role change must miss");
+        warm();
+        refresh(70);
+        append(65);
+        assert!(probe().is_none(), "a rename cannot hide a new event");
+        assert_ne!(warm(), expected);
+        refresh(71);
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(probe().is_none(), "a rename cannot hide a policy change");
     }
 
     #[tokio::test]
@@ -5062,6 +5288,14 @@ mod tests {
             view
         };
         drop(prepare(&store)); // Complete any first-use metadata preparation.
+        let other = DeviceIdentity::generate();
+        let account = Account::generate();
+        let announce = |name: &str| {
+            let proof = Announce::new_with_account(&other, &account, name, 7);
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        announce("before");
         let old = prepare(&store);
         let late = prepare(&store);
         assert_eq!(
@@ -5069,6 +5303,8 @@ mod tests {
             Some(vec![false])
         );
         // A new signed row arrives while two independent replies are in flight.
+        // A simultaneous unrelated refresh must not requalify that older cut.
+        announce("after");
         node.log
             .lock()
             .unwrap()
@@ -7013,6 +7249,14 @@ mod control_publication_tests {
         assert!(cache.get_paged(&stamp(0)).is_some());
         assert!(cache.get_paged(&stamp(1)).is_none());
         assert!(cache.get_paged(&stamp(200)).is_some());
+        // A probe can wait for live authority while a concurrent publisher
+        // replaces the same scope. Refresh may not roll that publisher back.
+        let (previous, _) = cache.paged_candidate(&scope(false)).unwrap();
+        cache.insert_paged(Some(scope(false)), stamp(201), metadata);
+        cache.refresh_paged(&scope(false), &previous, stamp(202).into());
+        assert!(cache.get_paged(&stamp(201)).is_some());
+        assert!(cache.get_paged(&stamp(202)).is_none());
+        assert_eq!(cache.len(), 2);
     }
 
     /// Exercise fresh store wrappers on both sides of an authenticated equal-FP

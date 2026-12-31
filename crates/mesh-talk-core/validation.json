@@ -5261,6 +5261,10 @@
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
+            "name": "A ready ordinary selection and scalar probe may retain work across proven unrelated device refreshes only. Reconstruct the complete prior stamp, keep live authority checks and reject a journal gap, endpoint refresh, new event, role change or policy edit. A late probe cannot replace newer metadata.",
+            "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
+          },
+          {
             "name": "A mailbox capability probe observes current role availability once without opening a finite view. First arrival cannot invalidate the capability and each later data request checks its own authority and retention.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },

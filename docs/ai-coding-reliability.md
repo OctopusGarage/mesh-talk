@@ -3757,6 +3757,13 @@ its reversal must invalidate earlier views. The peer directory regression
 `participant_network_proof_rehome_invalidates_without_source_mutation`
 also checks that a live selection can survive a rename while the persisted
 history stamp still observes the complete directory revision.
+Test the same refresh after returning the selection to its owner and
+after caching a scalar result. Revalidate the complete source before
+advancing a paired directory revision. A stale observer cannot overwrite
+a replacement or hide a concurrent append. Exercise
+`participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`,
+`participant_probe_metadata_replaces_superseded_scoped_revisions` and
+`returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
 Keep any narrower replay decision separate from the flag that credits
 a profile or certifies a quiet round. Determine whether an explicit target
 was requested before choosing a transport priority. An ordinary mailbox

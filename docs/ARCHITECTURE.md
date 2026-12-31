@@ -3460,6 +3460,11 @@ same-scope replacement. `source_kept` counts late recent or unfinished
 returns that preserve a parked source for the same cut. This counts admission
 decisions, without predicting later reuse or bytes saved. `pressure` counts
 explicit pressure eviction batches.
+`view_directory_refresh` counts ready ordinary checkouts whose changed
+exact stamp differs only by a verified unrelated device refresh. This
+precedes live validation. `meta_directory_refresh` counts scalar hits with
+the same proof even when a competing writer prevents cache advancement.
+These sparse counts do not establish a successful exchange or delivery.
 Live participant validation can also fail independently of checkout.
 `view_reject_repository` counts errors reading or qualifying the repository
 and `view_reject_policy` counts a failed live policy check. When the observed
