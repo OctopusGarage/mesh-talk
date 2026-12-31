@@ -1151,6 +1151,16 @@ account index and request another page only when a successor exists.
 Keep membership changes authoritative without retaining a permission cache
 across calls. See the [query budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
 
+## Let the owner of missing input release a receive retry
+
+Several quiet mailboxes can revisit the same retained DM page. Keep bounded
+negative hints with the local session owner. Release them on either relevant
+chain commit, recheck the peer binding and retain every pending event until
+normal acceptance. For a confirmed empty attachment source, cap the delay at
+the receiver's idle repair interval. Keep explicit demand and changed sources
+immediately eligible. See [receive budgets](performance-requirements.md)
+and the [worker schedule](architecture/scheduled-work.md).
+
 ## Check receiver queues before starting empty transactions
 
 For a fresh group message callback, use [indexed queue checks](performance-requirements.md#attachment-receive-discovery)

@@ -450,6 +450,7 @@ const counters = [
   "view_displaced", "view_source_kept", "view_retained",
   "receive_due", "receive_signal", "receive_network", "receive_available",
   "receive_channel", "receive_route", "receive_repair",
+  "dm_loaded", "dm_unresolved", "dm_held", "dm_receipt", "dm_unopened",
   "custody_live_changes", "custody_migration_pages",
   "custody_gap_pages", "custody_repair_pages",
   ...backgroundCounters,

@@ -3341,6 +3341,16 @@ Network interruptions during pulls count as network wakes. A notification
 may represent progress or demand. These counts exclude the independent
 group file sender and do not establish which item caused a wake.
 
+The desktop reports aggregate retained receive work only. On a completed
+message page, `dm_loaded` counts verified bodies read, including receipts.
+`dm_unresolved` counts loaded bodies without an available author, and
+`dm_held` counts body reads skipped while the same session is waiting.
+At retained admission, `dm_receipt` counts the receipt branch and
+`dm_unopened` counts unsuccessful opens after any eligible sibling fallback.
+These are attempts and skips. They may cross window boundaries and do not
+measure distinct events, message loss or failed sends. Retain no event,
+peer, account or session identifiers.
+
 The sparse desktop counter `custody_live_changes` counts changed journal
 rows after signed online publication. `custody_migration_pages`,
 `custody_gap_pages` and `custody_repair_pages` count nonempty pages that

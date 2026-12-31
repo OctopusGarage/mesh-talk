@@ -1186,6 +1186,7 @@ impl Node {
         proof: Option<&crate::discovery::Announce>,
         store: &mut DeliveryStore,
     ) -> Result<Option<()>, LogError> {
+        use crate::storage::work_summary::{Activity, activity};
         let event = retained.event();
         let peer = public.clone();
         let sibling = self.certified_sibling(&peer);
@@ -1196,6 +1197,7 @@ impl Node {
         }
         let own = self.identity.public();
         if event.conversation_id == super::delivery_receipt::delivery_conversation_id(&own, &peer) {
+            activity(Activity::DmReceipt);
             if let Some(proof) = proof {
                 self.process_delivery_control(ReceiptSource::Retained(retained), proof, store);
             }
@@ -1229,19 +1231,22 @@ impl Node {
         }
         store.check_capacity(1, event.ciphertext.len() as u64)?;
         let (plain, prepared, crossed) = {
-            let ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
-            match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
-                Ok((plain, prepared)) => (plain, prepared, false),
-                Err(_) if sibling => {
-                    let Ok((plain, prepared)) =
-                        ratchet.prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
-                    else {
-                        return Ok(None);
-                    };
-                    (plain, prepared, true)
-                }
-                Err(_) => return Ok(None),
-            }
+            let mut ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
+            let opened = match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
+                Ok(pair) => Some((pair, false)),
+                Err(_) if sibling => ratchet
+                    .prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
+                    .ok()
+                    .map(|pair| (pair, true)),
+                Err(_) => None,
+            };
+            let Some(((plain, prepared), crossed)) = opened else {
+                ratchet.defer_receive(event.conversation_id, event.id, &peer, sibling);
+                drop(ratchet);
+                activity(Activity::DmUnopened);
+                return Ok(None);
+            };
+            (plain, prepared, crossed)
         };
         if plain.len() > 256 * 1024 {
             return Ok(None);
@@ -5142,6 +5147,228 @@ mod diagnostic_tests {
         server.abort();
         let _ = server.await;
     }
+    #[tokio::test]
+    async fn quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change() {
+        use crate::{
+            discovery::Announce,
+            eventlog::{Event, EventKind},
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = Announce::new_with_account(&remote, &account, "Peer", 9);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            account,
+            &peer,
+        );
+        node.set_bridge_discovery_enabled(false);
+        node.replace_verified_dm_pull_peers(vec![peer.user_id.clone()]);
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let receipts = super::super::delivery_receipt::delivery_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        node.account_devices
+            .lock()
+            .unwrap()
+            .insert(super::super::account_devices::AccountDevice {
+                public: peer.public(),
+                certificate: node.account.certify(&peer.public().ed25519_pub),
+            })
+            .unwrap();
+        assert!(node.certified_sibling(&peer.public()));
+        // The already consumed packet cannot open again. Each signed event
+        // must remain queued without changing the established session.
+        let mut sender = super::super::DmRatchet::new(
+            super::super::ratchet_sessions::RatchetSessions::open(
+                &dir.path().join("peer-sessions"),
+                "pw",
+            )
+            .unwrap(),
+        );
+        let packet = sender
+            .encrypt(&remote, &node.identity.public(), b"previous")
+            .unwrap();
+        node.dm_ratchet
+            .lock()
+            .unwrap()
+            .decrypt(&node.identity, &peer.public(), &packet)
+            .unwrap();
+        let mut pending = Vec::new();
+        for seq in 1..=57 {
+            let event = Event::new(
+                &remote,
+                dm,
+                seq,
+                vec![],
+                seq,
+                seq,
+                EventKind::Message,
+                packet.clone(),
+            );
+            pending.push(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        let check_pending = || {
+            let log = node.log.lock().unwrap();
+            assert_eq!(
+                log.repository()
+                    .unwrap()
+                    .pending_receive_ids(dm, 128, 8 * 1024 * 1024)
+                    .unwrap(),
+                pending
+            );
+        };
+        check_pending();
+        let mut servers = tokio::task::JoinSet::new();
+        for i in 0..3 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let office = DeviceIdentity::generate();
+            let relay = Announce::new_post_office(&office, "Office", addr.port());
+            node.roster
+                .lock()
+                .unwrap()
+                .update(&relay, addr.ip(), &node.user_id());
+            let keys = office.secret_bytes();
+            let store = crate::postoffice::PostOffice::open(
+                &dir.path().join(format!("relay-{i}")),
+                "pw",
+                office,
+            )
+            .unwrap();
+            servers.spawn(super::super::postbox::run_relay_accept_loop(
+                DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+                listener,
+                Arc::new(Mutex::new(store)),
+            ));
+        }
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+                .0
+        };
+        let before = reads();
+        node.emit_new_messages(dm);
+        assert_eq!(reads() - before, pending.len());
+        check_pending();
+        for _ in 0..2 {
+            let before = reads();
+            assert_eq!(
+                Box::pin(node.pull_delivery_scope(&peer, dm, Some(receipts))).await,
+                super::Reconciliation::Quiet
+            );
+            check_pending();
+            assert_eq!(
+                reads() - before,
+                0,
+                "quiet offices must not reload blocked sibling ciphertext"
+            );
+        }
+        let advance = sender
+            .encrypt(&remote, &node.identity.public(), b"next")
+            .unwrap();
+        assert_eq!(
+            node.dm_ratchet
+                .lock()
+                .unwrap()
+                .decrypt(&node.identity, &peer.public(), &advance)
+                .unwrap(),
+            b"next"
+        );
+        let before = reads();
+        node.emit_new_messages(dm);
+        assert_eq!(
+            reads() - before,
+            pending.len(),
+            "recheck after a real session commit"
+        );
+        check_pending();
+        servers.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed() {
+        use crate::{
+            discovery::Announce,
+            eventlog::{Event, EventKind},
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = Announce::new_with_account(&remote, &account, "Peer", 9);
+        let (node, mut incoming, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let mut partner = super::super::DmRatchet::new(
+            super::super::ratchet_sessions::RatchetSessions::open(
+                &dir.path().join("partner"),
+                "pw",
+            )
+            .unwrap(),
+        );
+        // Simulate an interrupted install of the sender's durable transaction.
+        let (first, pending) = node
+            .dm_ratchet
+            .lock()
+            .unwrap()
+            .prepare_encrypt(&node.identity, &peer.public(), b"first")
+            .unwrap();
+        partner
+            .decrypt(&remote, &node.identity.public(), &first)
+            .unwrap();
+        let reply = partner
+            .encrypt(&remote, &node.identity.public(), b"reply")
+            .unwrap();
+        let event = Event::new(&remote, dm, 1, vec![], 1, 1, EventKind::Message, reply);
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(event.clone())
+            .unwrap();
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+                .0
+        };
+        node.emit_new_messages(dm);
+        assert!(incoming.try_recv().is_err());
+        let before = reads();
+        for _ in 0..8 {
+            node.emit_new_messages(dm);
+        }
+        assert_eq!(reads(), before, "unchanged receive input must stay parked");
+        node.dm_ratchet
+            .lock()
+            .unwrap()
+            .commit_prepared(&pending)
+            .unwrap();
+        node.emit_new_messages(dm);
+        assert_eq!(incoming.try_recv().unwrap().text, b"reply");
+        node.emit_new_messages(dm);
+        assert!(incoming.try_recv().is_err());
+        assert!(node.received.lock().unwrap().processed(event.id).unwrap());
+    }
+
     #[tokio::test]
     async fn delivery_pull_local_socket_pressure_keeps_relay_eligible_until_remote_failure() {
         use crate::discovery::Announce;

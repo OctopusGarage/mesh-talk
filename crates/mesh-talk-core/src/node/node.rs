@@ -1569,7 +1569,13 @@ impl Node {
             group_file_notify: tokio::sync::Notify::new(),
             file_pull_cursor: std::sync::atomic::AtomicUsize::new(0),
             file_pull_gate: tokio::sync::Mutex::new(()),
-            file_source_retries: Mutex::default(),
+            file_source_retries: Mutex::new(
+                super::serving::FileSourceRetries::with_failure_ceiling(
+                    std::time::Duration::from_secs(
+                        super::participant_runtime::FILE_REPAIR_INTERVAL_SECS,
+                    ),
+                ),
+            ),
             file_download_slots: tokio::sync::Semaphore::new(super::serving::DOWNLOAD_SLOTS),
             file_download_demand: tokio::sync::watch::channel(Default::default()).0,
             group_file_delivery: Default::default(),

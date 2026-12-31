@@ -2916,6 +2916,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "ratchet::",
+            "quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change",
+            "deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed",
             "dm_messages_are_forward_secret_over_the_ratchet"
           ]
         }

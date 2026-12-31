@@ -2324,6 +2324,14 @@ terminal deletion. The complete-page and partial-page regression in the
 checks fairness and SQL/commit/body-read costs together. The settled ordinary and
 control callback regression in [node tests](../crates/mesh-talk-core/src/node/node_tests.rs)
 checks SQL mutations, committed writes and body reads together.
+
+Reusing a pending ID page can still reopen every body once per relay. When
+a verified event cannot open, tie any retry hint to the exact immutable ID,
+public binding, eligible receive paths and the session commit owner. Check
+both ordinary and sibling commits, expiry, eviction and restart. Count reads
+across several quiet offices, then install missing state and require one
+real delivery. See the [receive budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+and `deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed`.
 When both the scoped queue and its undiscovered commit suffix are empty, check
 the current owner and return through indexed reads. On the next wake, an append
 must enter bounded discovery even when the preceding poll found nothing.
@@ -3696,7 +3704,8 @@ Scope a negative availability result to the exact source and requested
 window. Validate the reply and finish any required fallback before pacing
 the next attempt. An unavailable extension, unclaimed lane, timeout or
 cancelled pull cannot establish absence. Exercise continuous unrelated
-wakes past several deadlines and the cap. The receiver may lengthen a
+wakes through the full idle interval. A shorter shared send cap can
+multiply empty attempts while a different transfer is active. The receiver may lengthen a
 local wait only after another confirmed empty round. Check that this does
 not penalize the peer or move the deadline on a skip in
 `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.

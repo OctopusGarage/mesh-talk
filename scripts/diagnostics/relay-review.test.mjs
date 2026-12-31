@@ -397,6 +397,20 @@ test("client separates account and replay progress from cursor admissions", () =
   assert.equal(totals.budget_replay_private, undefined);
 });
 
+test("client distinguishes retained DM attempts from skips without including event IDs", () => {
+  const { totals } = client([
+    desktop("12:00:30", "dm_loaded=57 dm_unresolved=1 dm_receipt=2 dm_unopened=54 dm_id=999"),
+    desktop("12:01:00", "dm_held=171"),
+    desktop("12:01:30", "probes=1"),
+  ]);
+  assert.equal(totals.dm_loaded, 57);
+  assert.equal(totals.dm_unresolved, 1);
+  assert.equal(totals.dm_receipt, 2);
+  assert.equal(totals.dm_unopened, 54);
+  assert.equal(totals.dm_held, 171);
+  assert.equal(totals.dm_id, undefined);
+});
+
 test("client keeps earlier DM probes out of totals and records only aggregate chunk replies", () => {
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=1 drain_timeout=0 ${details}`;

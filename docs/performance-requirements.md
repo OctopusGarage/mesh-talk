@@ -3101,11 +3101,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    custody and range repair. Scope a confirmed empty result to one source.
    Leave the first 500 ms repair available. Eight unrelated wakes in the next
    three seconds must add zero admissions for that peer. On consecutive
-   empty rounds, use the existing per-source schedule to back off from 3 to
-   6, 12 and 15 seconds without recording peer failures. In 600 simulated
-   wakes 100 ms apart, admit seven attempts instead of 21. Ordinary wakes
-   can be less frequent. This hint can add up to 12 seconds of ineligibility
-   after a silent source change. Explicit pull, fresh demand, progress and
+   empty rounds, double the 3-second per-source delay up to the receiver's
+   300-second idle repair interval without recording peer failures. In 9,000
+   simulated wakes 100 ms apart, admit ten attempts (63 at the previous
+   15-second cap). Ordinary wakes can be less frequent. Silent availability
+   changes can wait up to 285 seconds longer for eligibility at the cap. Explicit pull, fresh demand, progress and
    route recovery bypass it. Selection of a new revision, author or retained
    count must require zero database reads from the pacing check. Exercise
    `empty_signed_window_paces_only_the_unchanged_background_source` and
@@ -4247,6 +4247,24 @@ Bindings for those members and a known custody holder
 use exact identity lookups, preserving conflict and role checks as unrelated
 discovery history grows. Mailbox watch setup derives only the locator; file
 custody confirmation uses the ID of the exchange that supplied the outer event.
+
+After failed DM opens, keep at most eight volatile receive scopes of 128
+immutable event IDs per node. Each scope records one peer's public identity,
+sibling eligibility and a fixed 30-minute recheck deadline. On existing
+receive wakes, skip a repeat only while these inputs and both session chains
+are unchanged. A durable session advance, including a recovered send or a
+sibling copy, releases that peer's hints. A new event bypasses the wait.
+Eviction, expiration and restart return to ordinary admission. Never defer
+on a storage error or infer processing, permission or delivery from a hint.
+
+In `quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change`,
+after the initial 57 reads, three quiet offices must add zero body reads
+per turn (previously 171). Keep all 57 pending and recheck on session change.
+In `deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed`,
+eight unchanged retries add zero reads and the first retry after commit
+delivers the response once. Queue selection and control projection still run.
+Measure actual host reads separately using the
+[aggregate receive counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
 An opened retained receipt whose original is absent can retain its three immutable
 IDs in the profile delivery owner (at most 128 entries). Receive turns consult

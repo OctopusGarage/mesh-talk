@@ -4635,6 +4635,24 @@ impl Node {
         }
     }
 
+    // Only suppress a repeated attempt. A new identity or new eligibility for
+    // the sibling fallback must run normal admission. Drop the session guard
+    // before consulting the directory and privacy owners.
+    fn receive_waits_for_session(&self, conv: ConversationId, id: EventId) -> bool {
+        let deferred = self
+            .dm_ratchet
+            .lock()
+            .expect("ratchet lock not poisoned")
+            .deferred_receive(conv, id);
+        let Some((peer, sibling)) = deferred else {
+            return false;
+        };
+        self.certified_sibling(&peer) == sibling
+            && self
+                .historical_author(&peer.ed25519_pub)
+                .map_or(sibling, |proof| proof.public() == peer)
+    }
+
     /// Decrypt (via the Double Ratchet) and emit any not-yet-emitted, non-self
     /// `Message` events in `conv`. A message is marked emitted ONLY after it
     /// successfully decrypts and is recorded — so a transiently-undecryptable one
@@ -4652,8 +4670,14 @@ impl Node {
                 log.repository()?
                     .pending_receive_ids(conv, 128, 8 * 1024 * 1024)?
             };
+            use crate::storage::work_summary::{Activity, activity_count};
+            let (mut loaded, mut unresolved, mut held) = (0, 0, 0);
             for id in candidates {
                 if delivery.receipt_waits_for_original(id) {
+                    continue;
+                }
+                if self.receive_waits_for_session(conv, id) {
+                    held += 1;
                     continue;
                 }
                 let Some(event) = self
@@ -4664,6 +4688,7 @@ impl Node {
                 else {
                     continue;
                 };
+                loaded += 1;
                 let author = event.event().author.ed25519_pub();
                 if let Some(proof) = self.historical_author(author) {
                     let _ = self.accept_dm_event(&event, &proof, &mut delivery)?;
@@ -4678,9 +4703,20 @@ impl Node {
                         None,
                         &mut delivery,
                     )?;
+                } else {
+                    unresolved += 1;
                 }
             }
             drop(delivery);
+            for (activity, count) in [
+                (Activity::DmLoaded, loaded),
+                (Activity::DmUnresolved, unresolved),
+                (Activity::DmHeld, held),
+            ] {
+                if count > 0 {
+                    activity_count(activity, count);
+                }
+            }
             if let Err(error) = self.project_private_dm_controls(conv) {
                 log::warn!("private DM controls await durable projection: {error}");
             }
@@ -5849,14 +5885,22 @@ mod file_recovery_tests {
         advanced.confirmed_empty = true;
         record(advanced, 0, 1);
         let mut admitted = Vec::new();
-        for ms in (0..60_000).step_by(100) {
+        // An unrelated queue keeps waking the receiver at 10 Hz. Exercise
+        // the full idle repair interval, not just the initial publication.
+        for ms in (0..900_000).step_by(100) {
             if let Some(mut turn) = select(ms, work, input) {
                 admitted.push(ms);
                 turn.confirmed_empty = true;
                 record(turn, ms, 0);
             }
         }
-        assert_eq!(admitted, [0, 500, 3500, 9500, 21_500, 36_500, 51_500]);
+        assert_eq!(
+            admitted,
+            [
+                0, 500, 3500, 9500, 21_500, 45_500, 93_500, 189_500, 381_500, 681_500
+            ],
+            "only confirmed empty rounds advance this source to sparse repair"
+        );
         let newer = crate::node::filebook::FileDownload {
             revision: 8,
             ..work
@@ -5865,7 +5909,9 @@ mod file_recovery_tests {
             author: super::Author::from_ed25519([23; 32]),
             ..input
         };
-        let edge = 66_499;
+        // Silent availability must still get another attempt after five
+        // minutes, even when no notification can identify the file.
+        let edge = 981_499;
         assert!(select(edge, newer, input).is_some());
         assert!(select(edge, work, another).is_some());
         assert!(

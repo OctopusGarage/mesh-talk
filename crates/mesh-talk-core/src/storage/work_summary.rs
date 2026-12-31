@@ -1104,6 +1104,11 @@ impl fmt::Display for Summary {
             ("receive_channel", w.work[Activity::ReceiveChannel as usize]),
             ("receive_route", w.work[Activity::ReceiveRoute as usize]),
             ("receive_repair", w.work[Activity::ReceiveRepair as usize]),
+            ("dm_loaded", w.work[Activity::DmLoaded as usize]),
+            ("dm_unresolved", w.work[Activity::DmUnresolved as usize]),
+            ("dm_held", w.work[Activity::DmHeld as usize]),
+            ("dm_receipt", w.work[Activity::DmReceipt as usize]),
+            ("dm_unopened", w.work[Activity::DmUnopened as usize]),
             (
                 "custody_live_changes",
                 w.work[Activity::CustodyLiveChange as usize],
@@ -1637,6 +1642,11 @@ pub(crate) enum Activity {
     ReceiveChannel,
     ReceiveRoute,
     ReceiveRepair,
+    DmLoaded,
+    DmUnresolved,
+    DmHeld,
+    DmReceipt,
+    DmUnopened,
     CustodyLiveChange,
     CustodyMigrationPage,
     CustodyGapPage,
@@ -2337,6 +2347,27 @@ mod tests {
             quiet.len() + 1068 + extra.len() + paced.len()
         );
         assert!(saturated.len() < 1536);
+    }
+
+    #[test]
+    fn retained_dm_counters_are_sparse_and_reset_with_the_window() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        for (activity, n) in [
+            (Activity::DmLoaded, 57),
+            (Activity::DmUnresolved, 1),
+            (Activity::DmHeld, 171),
+            (Activity::DmReceipt, 2),
+            (Activity::DmUnopened, 54),
+        ] {
+            window.record_activity(activity, n);
+        }
+        let text = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(
+            text.contains(" dm_loaded=57 dm_unresolved=1 dm_held=171 dm_receipt=2 dm_unopened=54")
+        );
+        let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(!quiet.contains(" dm_"));
     }
 
     #[test]
