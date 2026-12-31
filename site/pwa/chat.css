@@ -1529,6 +1529,9 @@ main[data-view="choose"] #title {
   padding: 12px;
   border-radius: 12px;
 }
+#office-delivery {
+  display: contents;
+}
 #details #use-backup,
 #details #office-form button {
   color: var(--paper);

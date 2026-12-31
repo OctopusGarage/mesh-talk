@@ -345,6 +345,7 @@ function $(
   id: "pair" | "compose" | "office-form",
 ): HTMLElementTagNameMap["form"];
 function $(id: "brand"): HTMLElementTagNameMap["img"];
+function $(id: "office-delivery"): HTMLFieldSetElement;
 function $(id: string): HTMLElement;
 function $(id: string) {
   const node = document.getElementById(id);
@@ -455,7 +456,7 @@ let recipient: Contact | undefined,
   screen: string,
   timer: number | undefined,
   reading = false,
-  sending = false,
+  sending: { committing: boolean } | undefined,
   officeRoute: Endpoint,
   backups: Office[] = [],
   backupOffice: Endpoint,
@@ -528,7 +529,7 @@ const navigation = chatNavigation(
   () =>
     screen === "chat" &&
     !wide.matches &&
-    !sending &&
+    !sending?.committing &&
     $("lookup").hidden &&
     !document.hidden &&
     !document.querySelector("dialog[open]"),
@@ -1474,7 +1475,7 @@ function openDetails(
   opener?: HTMLElement,
   page = screen === "chat" ? "chat" : screen === "link" ? "link" : "nodes",
 ) {
-  if (dialog.open || sending) return;
+  if (dialog.open) return;
   resetEdge();
   tools.dismissShortcut();
   clearTimeout(timer);
@@ -1535,7 +1536,11 @@ window.addEventListener("popstate", () => {
     history.pushState({ view: "chat" }, "");
     return;
   }
-  if (sending && screen === "chat") {
+  if (
+    sending?.committing &&
+    screen === "chat" &&
+    history.state?.view !== "chat"
+  ) {
     history.pushState({ view: "chat" }, "");
     return;
   }
@@ -1572,12 +1577,13 @@ $("return").onclick = () => {
 };
 let unopenedRecent: Contact | undefined;
 $("recent").onclick = async () => {
-  if (sending) return;
+  if (sending?.committing) return;
   const target = recipient;
   if (!target) return;
   if (unopenedRecent === target)
     return withRecipientSelection(() => openChat(target, true));
   show("chat");
+  if (sending) return;
   clearTimeout(timer);
   try {
     await restoreRetry(target);
@@ -2675,7 +2681,7 @@ async function selectRecipient(id: string, expected?: Contact) {
 
 // Live and cached contacts share one editor and one pending recipient.
 async function withRecipientSelection(open: () => Promise<void>, local = false) {
-  if (sending || contactList.inert) return;
+  if (sending?.committing || contactList.inert) return;
   const info = $("recipient-status");
   info.textContent = local ? "" : t("Opening chat…", "正在打开对话…");
   contactList.inert = true;
@@ -3105,6 +3111,10 @@ function previewFor(peer: Contact) {
 // a changed route and queued sends bypass this short UI-only window.
 let lastRead: { key: string; epoch: number; at: number } | undefined;
 async function openChat(peer: Contact, restore = false, home = false) {
+  if (sending && recipient && chatKey(recipient) === chatKey(peer)) {
+    if (screen !== "chat") show("chat");
+    return;
+  }
   await loadRecents();
   const rows = home ? null : await openHistory(peer);
   let work: Awaited<ReturnType<typeof pendingWork>>;
@@ -3116,6 +3126,9 @@ async function openChat(peer: Contact, restore = false, home = false) {
     const hints = await localPreference<Suggestion[]>(hintKey());
     work = await pendingWork(peer, choice?.office);
     await restoreEditor(peer);
+    // The outbox still owns delivery for the previous recipient, but its
+    // eventual response must not change this editor or its selected route.
+    if (sending) releaseSendControls();
     longPoll.reset();
     dirty.clear();
     voice.reset();
@@ -3457,8 +3470,6 @@ function setupPrompt() {
       !$("hosted-office").childElementCount);
 }
 $("setup-offices").onclick = () => {
-  if (sending) return;
-
   $("office-settings").open = true;
   const connect = $("hosted-office").querySelector("button");
   (connect ?? $("suggested-offices")).scrollIntoView({ block: "center" });
@@ -4886,7 +4897,8 @@ async function check(now = false) {
     }
     delay = 30000;
   } finally {
-    reading = refresh.disabled = false;
+    reading = false;
+    refresh.disabled = !!sending;
     refresh.removeAttribute("data-automatic");
     finishChatWork();
   }
@@ -5074,7 +5086,7 @@ function resize() {
   const pinned = $("lookup").hidden && tools.nearEnd();
   field.style.height = "auto";
   field.style.height = field.scrollHeight + 2 + "px";
-  $("send").disabled = !field.value.trim() || sending;
+  $("send").disabled = !field.value.trim() || !!sending;
   if (pinned) $("history").scrollTop = $("history").scrollHeight;
   tools.update();
 }
@@ -5115,17 +5127,30 @@ field.onkeydown = (event) => {
     if (!$("send").disabled) $("compose").requestSubmit();
   }
 };
+function releaseSendControls() {
+  sending = undefined;
+  $("send").removeAttribute("aria-busy");
+  $("return").disabled = $("chat").inert;
+  $("relink").disabled = $("office-delivery").disabled = false;
+  refresh.disabled = reading;
+  field.readOnly = $("discard").disabled = $("quote-message").disabled = false;
+  resize();
+}
 async function send(text?: string, automatic = false) {
-  if (sending || !recipient) return;
+  if (sending || !recipient || contactList.inert) return;
   resetEdge();
   if (!automatic) recoveryStep = 0;
   let waitingForNetwork = false;
   const target = recipient;
   clearTimeout(timer);
-  sending =
-    $("return").disabled =
-    $("send").disabled =
-    $("settings").disabled =
+  // A reconnect may retry for several network deadlines. Protect only
+  // conflicting operations. Both panes still need local settings and help.
+  const turn = (sending = { committing: !!text });
+  $("return").disabled = turn.committing;
+  $("send").disabled =
+    refresh.disabled =
+    $("relink").disabled =
+    $("office-delivery").disabled =
       true;
   retry.hidden = true;
   chatStatus("");
@@ -5192,6 +5217,7 @@ async function send(text?: string, automatic = false) {
           false;
       resize();
       paint(await replies(target, false), true);
+      turn.committing = $("return").disabled = false;
     }
     if (
       !officeRoute &&
@@ -5200,6 +5226,7 @@ async function send(text?: string, automatic = false) {
       !navigator.onLine
     )
       await useBackup();
+    if (sending !== turn) return;
     if (!navigator.onLine) {
       waitingForNetwork = true;
       throw Error(
@@ -5218,7 +5245,7 @@ async function send(text?: string, automatic = false) {
               await gatewayChallenge(activeDesktop(required(linked)), 3000);
               return true;
             } catch (error) {
-              if (!(await failover(error))) throw error;
+              if (sending !== turn || !(await failover(error))) throw error;
               return false;
             }
           }
@@ -5226,10 +5253,12 @@ async function send(text?: string, automatic = false) {
     await panel.watch(via, () =>
       deliverPending(via, target, { explicitRetry, probe }),
     );
+    if (sending !== turn) return;
     if (probe && officeRoute)
       await panel.watch(officeRoute, () =>
         deliverPending(officeRoute, target, { explicitRetry }),
       );
+    if (sending !== turn) return;
     if (await pendingWork(target, officeRoute))
       throw Error(
         t(
@@ -5237,8 +5266,9 @@ async function send(text?: string, automatic = false) {
           "消息已保存，请在聊天详情中检查连接后重试。",
         ),
       );
-    delay = 5000;
+    if (sending === turn) delay = 5000;
   } catch (error) {
+    if (sending !== turn) return;
     chatStatus(chatProblem(error, queued));
     if (!queued) rejectedEdit = status.textContent;
     retry.hidden = !queued;
@@ -5253,21 +5283,18 @@ async function send(text?: string, automatic = false) {
         t("Reconnecting… Your message is saved.", "正在重连，消息已保存。"),
       );
   } finally {
-    $("send").removeAttribute("aria-busy");
-    sending = $("return").disabled = $("settings").disabled = false;
-    field.readOnly =
-      $("discard").disabled =
-      $("quote-message").disabled =
-        false;
-    if (editor?.pendingRefresh) void refreshDraft();
-    resize();
-    try {
-      await renderReplies(target, false);
-    } catch (error) {
-      chatStatus(describe(error, !!officeRoute));
+    if (sending === turn) {
+      releaseSendControls();
+      if (editor?.pendingRefresh) void refreshDraft();
+      try {
+        await renderReplies(target, false);
+      } catch (error) {
+        if (recipient === target && !sending)
+          chatStatus(describe(error, !!officeRoute));
+      }
+      finishChatWork();
+      consumeNotification();
     }
-    finishChatWork();
-    consumeNotification();
   }
 }
 $("send").onpointerdown = (event) => {

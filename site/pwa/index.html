@@ -139,7 +139,7 @@
       <p>
         <span lang="en">Opening chats…</span>
         <span lang="zh-Hans">正在打开聊天…</span>
-        <a href="./recover.html">
+        <a href="./recover.html?manual">
           <span lang="en">Trouble opening? Repair online</span>
           <span lang="zh-Hans">无法打开？联网修复</span>
         </a>
@@ -1087,66 +1087,68 @@
         </button>
         <details id="office-settings" hidden>
           <summary data-zh="邮局设置">Post-office access</summary>
-          <div id="hosted-office"></div>
-          <p id="route-status" role="status"></p>
-
-          <button
-            type="button"
-            id="refresh-offices"
-            data-zh="从我的电脑更新邮局列表"
-          >
-            Refresh offices from my PC
-          </button>
-          <p id="hint-status" role="status" hidden></p>
-          <div id="suggested-offices" hidden>
-            <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
-            <p
-              data-zh="已授权的邮局自动接入，电脑恢复并通过验证后可自动切回。首次连接请核对证书。仅在前台共享在线状态。"
-            >
-              Offices that trust your account connect automatically across
-              chats. Follow certificate setup for LAN offices. Restricted
-              offices can be connected separately. Connected offices receive
-              your presence while the app is open. This device can automatically
-              switch back to the computer once it is reachable and verified.
-            </p>
-            <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
-              Verify all listed offices and route automatically
-            </button>
-            <p id="setup-result" role="status" hidden></p>
-            <div id="office-options"></div>
-          </div>
-
-          <label id="office-picker" hidden
-            ><span data-zh="已保存的邮局">Saved post office</span>
-            <select id="offices"></select>
-          </label>
-          <div id="office-actions" hidden>
-            <h3 data-zh="自动选路">Automatic routing</h3>
-            <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
-              Authorized nodes connect automatically. Each message uses one
-              sending route.
-            </p>
+          <fieldset id="office-delivery">
+            <div id="hosted-office"></div>
+            <p id="route-status" role="status"></p>
 
             <button
-              id="use-backup"
-              hidden
               type="button"
-              data-zh="将此邮局加入自动选路"
+              id="refresh-offices"
+              data-zh="从我的电脑更新邮局列表"
             >
-              Add this office to automatic routing
+              Refresh offices from my PC
             </button>
+            <p id="hint-status" role="status" hidden></p>
+            <div id="suggested-offices" hidden>
+              <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
+              <p
+                data-zh="已授权的邮局自动接入，电脑恢复并通过验证后可自动切回。首次连接请核对证书。仅在前台共享在线状态。"
+              >
+                Offices that trust your account connect automatically across
+                chats. Follow certificate setup for LAN offices. Restricted
+                offices can be connected separately. Connected offices receive
+                your presence while the app is open. This device can automatically
+                switch back to the computer once it is reachable and verified.
+              </p>
+              <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
+                Verify all listed offices and route automatically
+              </button>
+              <p id="setup-result" role="status" hidden></p>
+              <div id="office-options"></div>
+            </div>
 
-            <details id="manual-transfer">
-              <summary data-zh="手动收发">Manual transfer</summary>
-              <small id="transfer-host"></small>
-              <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
-                Deposit pending messages
+            <label id="office-picker" hidden
+              ><span data-zh="已保存的邮局">Saved post office</span>
+              <select id="offices"></select>
+            </label>
+            <div id="office-actions" hidden>
+              <h3 data-zh="自动选路">Automatic routing</h3>
+              <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
+                Authorized nodes connect automatically. Each message uses one
+                sending route.
+              </p>
+
+              <button
+                id="use-backup"
+                hidden
+                type="button"
+                data-zh="将此邮局加入自动选路"
+              >
+                Add this office to automatic routing
               </button>
-              <button id="pull-mail" data-zh="检查邮局回复" type="button">
-                Check post-office replies
-              </button>
-            </details>
-          </div>
+
+              <details id="manual-transfer">
+                <summary data-zh="手动收发">Manual transfer</summary>
+                <small id="transfer-host"></small>
+                <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+                  Deposit pending messages
+                </button>
+                <button id="pull-mail" data-zh="检查邮局回复" type="button">
+                  Check post-office replies
+                </button>
+              </details>
+            </div>
+          </fieldset>
           <details id="alerts">
             <summary data-zh="公网邮局提醒与通行密钥">
               Public office alerts and passkeys

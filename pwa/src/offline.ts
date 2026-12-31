@@ -56,7 +56,17 @@ export async function prepareOfflineLaunch(
   try {
     const register = () =>
       navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
-    let registration = await register();
+    // WebKit can leave register() pending across a network change even
+    // when the installed worker is responding. Read that worker locally.
+    const current = navigator.serviceWorker.controller;
+    const installed = current && (await navigator.serviceWorker.getRegistration());
+    let registration =
+      installed?.scope === new URL("./", location.href).href &&
+      installed.active === current &&
+      current?.scriptURL === new URL("./sw.js", location.href).href &&
+      installed.updateViaCache === "none"
+        ? installed
+        : await register();
     const apply = $("apply-update"),
       checkUpdate = $("check-update");
     const banner = $("update-banner"),
@@ -249,7 +259,7 @@ export async function prepareOfflineLaunch(
     repair.onclick = () =>
       registration.active ? check(true) : checkUpdate.click();
     $("details").addEventListener("check-offline", () => check());
-    observe(await navigator.serviceWorker.ready);
+    if (!registration.active) observe(await navigator.serviceWorker.ready);
     if (!registration.active) return fail();
     const build = await ask(registration.active, "build");
     if (typeof build === "string")

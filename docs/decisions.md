@@ -2133,8 +2133,17 @@ pinches and double taps. Give form fields at least 16 CSS pixels to avoid
 focus zoom. Leave browser tabs, the independent repair page, keyboard
 shortcuts and system magnification under user control. Respect larger text
 without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
-editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
-Never clear identity or outbox data to repair offline launch.
+editing, diagnostic values and message text in the action sheet selectable.
+
+Read the installed version locally on reconnect. Keep settings and chat
+navigation usable during delivery retries. Protect the editor through its
+local commit and scope later UI changes to the current submission.
+
+Repair missing or invalid public files against the active revision. If that
+revision cannot be restored, verify the replacement and apply the normal
+single-window guard. Return automatically only after the new worker controls
+the repair page and its files pass verification. Never clear identity, draft
+or outbox data to repair offline launch.
 
 Apple Home Screen windows reserve one opaque, full-width edge outside the
 animated panes. Add 24 CSS pixels below the reported top inset, including

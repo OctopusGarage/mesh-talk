@@ -849,6 +849,55 @@ export async function verifyTablet(page, home, worker) {
     await checkChat("River", "");
   }
   assert.equal(await page.evaluate(() => window.probes), 0);
+  // A saved send can outlive the old chat across a network change.
+  // Hold the submission lock while switching to an existing local draft.
+  await field.fill("River's pending send");
+  await page.locator("#send").click();
+  await page.locator("#deliver:visible").waitFor();
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    navigator.locks.request("mesh-talk-pwa/submission", () =>
+      new Promise(release => {
+        window.releaseQueue = release;
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+        dispatchEvent(new Event("online"));
+        resolve();
+      })).catch(reject);
+  }));
+  try {
+    await page.locator("#send[aria-busy]").waitFor();
+    await page.locator("#prefs-tab").click();
+    for (const detail of ["device-settings", "notifications", "app-updates", "public-link", "nodes"]) {
+      await page.locator('[data-detail="' + detail + '"]').click();
+      await page.locator("#details[open]").waitFor({ timeout: 2000 });
+      const section = detail === "nodes" ? "connections" : detail;
+      assert.ok(await page.locator("#" + section).isVisible());
+      assert.ok(await page.locator("#relink").isDisabled());
+      assert.ok(await page.locator("#deposit").isDisabled());
+      await page.locator("#close").click();
+      await page.waitForFunction(() => history.state?.view === "chat");
+    }
+    await page.locator("#settings").click();
+    await page.locator("#chat-info").waitFor();
+    await page.locator("#close").click();
+    await page.waitForFunction(() => history.state?.view === "chat");
+    assert.ok(await page.locator("#send[aria-busy]").isVisible());
+    await page.locator("#reply-list li.own").filter({ hasText: "River's pending send" }).waitFor();
+    console.log("Passed all five settings pages and chat details during a held reconnect submission.");
+    await page.locator("#people-tab").click();
+    await page.locator("#contacts button").filter({ hasText: "Valley" }).click();
+    await checkChat("Valley", "Valley's unsent text");
+    assert.ok(await page.locator("#send").isEnabled());
+  } finally {
+    await page.evaluate(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+      dispatchEvent(new Event("offline"));
+      window.releaseQueue();
+      await navigator.locks.request("mesh-talk-pwa/submission", () => {});
+    });
+  }
+  await checkChat("Valley", "Valley's unsent text");
+  assert.ok(await page.locator("#deliver").isHidden());
+  assert.equal(await page.locator("#send-status").textContent(), "");
   await page.goto("about:blank");
   await page.goto(home + "#alert=" + token);
   await checkChat("River", "");

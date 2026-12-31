@@ -3193,6 +3193,16 @@ worker. In the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs), serve
 a mismatched asset, verify no partial cache survives, and reconnect twice.
 Check one new registration, the same live document and a verified offline
 launch. Also exercise failed updates with a usable prior version.
+An update request can finish while a replacement is waiting for the repair
+window itself. Remove the old homepage across versions, hold a second editor
+open, reject an incomplete update and require verified control and a
+same-device offline restart after closing only the other window.
+
+Keep navigation independent of network submission. In the
+[tablet fixture](../scripts/validation/pwa-shell.mjs), hold the submission
+lock through reconnect, open the settings pages, switch editors and release
+the lock. Only the current submission may change its editor, route or status.
+Keep the queued send under its existing delivery owner.
 
 In a transient action sheet, bind asynchronous results to the opening and
 the specific action. Capture an explicit text selection at activation. A

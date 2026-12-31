@@ -705,7 +705,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         window.fetch = (url, ...args) => {
           if (
             String(url).endsWith("/v1/challenge") &&
-            document.querySelector("#settings").disabled &&
+            document.querySelector("#send").hasAttribute("aria-busy") &&
             document.querySelector("#reply-list li.own:last-child button")
               ?.textContent === "Offline custody via public office"
           ) {

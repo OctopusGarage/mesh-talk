@@ -86,7 +86,7 @@
             "reference": "docs/decisions.md#keep-the-installed-phone-layout-stable-during-touch-gestures"
           },
           {
-            "name": "Phone launch paints before external dependencies. Both channels keep installed touch scale steady, allow browser zoom and fit the offline budget. Verified rows, search and unread filters remain usable during refresh. Unchanged permissions preserve pending presence results. Updates fetch only changed, missing or invalid core assets and keep the active version intact until activation.",
+            "name": "Phone launch paints before external dependencies. Both channels keep installed touch scale steady, allow browser zoom and fit the offline budget. Verified rows, search and unread filters remain usable during refresh. Unchanged permissions preserve pending presence results. Updates fetch only changed, missing or invalid core assets and keep the active version intact until activation. Repair across revisions preserves other editors and verifies control before offline restart. Settings and chat navigation remain usable while reconnect submission waits, and late completion preserves the current draft.",
             "reference": "docs/performance-requirements.md#phone-launch-and-offline-updates"
           },
           {

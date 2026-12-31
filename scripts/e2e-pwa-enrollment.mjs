@@ -194,10 +194,12 @@ try {
   const currentStyle = await readFile(join(dir, "site/pwa/chat.css"), "utf8");
   const previousStyle = currentStyle + "\n:root { --previous-revision: 1; }";
   const changedStyle = currentStyle + "\n/* new revision */";
+  const changedHome = await readFile(join(dir, "site/pwa/index.html"), "utf8") +
+    "\n<!-- new revision -->";
   const updateReads = [];
   let workerRequests = 0;
   async function serveInstallation(req, res) {
-    const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
+    const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url.split("?")[0]);
     if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
     if (match[1] === "index.html") {
       return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
@@ -217,6 +219,7 @@ try {
     };
     try {
       const body =
+        nextBuild && name === "index.html" ? changedHome :
         name === "chat.css" && (nextBuild || staleStyle)
           ? (nextBuild ? changedStyle : previousStyle)
           : await readFile(join(dir, "site", "pwa", name));
@@ -228,6 +231,8 @@ try {
                 .toString()
                 .replace(/"chat.css":"[a-f0-9]{64}"/, '"chat.css":"' +
                   createHash("sha256").update(changedStyle).digest("hex") + '"')
+                .replace(/"\.\/":"[a-f0-9]{64}"/, '"./":"' +
+                  createHash("sha256").update(changedHome).digest("hex") + '"')
                 .replace(
                   'const cacheName = prefix + "',
                   'const cacheName = prefix + "next-',
@@ -299,9 +304,19 @@ try {
       }),
       "The published protocol binding must be available offline",
     );
+    // Re-registering a working installation can stall during a Wi-Fi
+    // handoff. Its version and offline checks must still be available.
+    await page.addInitScript(() => {
+      if (navigator.serviceWorker.controller)
+        navigator.serviceWorker.register = () => new Promise(() => {});
+    });
     await page.reload();
     await page.locator("#scan").waitFor();
     const warm = await launch();
+    await page.waitForFunction(() =>
+      document.querySelector("#app-build").textContent &&
+      document.querySelector("#offline-status").textContent.includes("Ready"),
+    undefined, { timeout: 5000 });
     assert.ok(cold.shellBytes <= 1024 * 1024, "Offline shell exceeded 1 MiB");
     assert.ok(
       cold.usableMs < 2000 && warm.usableMs < 500,
@@ -386,7 +401,7 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.locator("#update-banner").waitFor();
     await page.locator("#apply-update").waitFor();
-    assert.deepEqual(updateReads.sort(), ["chat.css", "icon-192.png", "icon-512.png"]);
+    assert.deepEqual(updateReads.sort(), ["chat.css", "icon-192.png", "icon-512.png", "index.html"]);
     assert.notEqual(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
     console.log("Incremental upgrade requests", updateReads);
     await page.locator("#apply-update").click();
@@ -407,7 +422,6 @@ try {
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
     assert.equal(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
     console.log("Passed guarded multi-window upgrade and retained device.");
-    nextBuild = false;
     await rollout.setOffline(true);
     await page.reload();
     await page.locator("#scan").waitFor();
@@ -415,6 +429,45 @@ try {
     console.log(
       "Passed offline asset repair, offline restart and device identity recovery.",
     );
+
+    // Evict the active homepage just as the server changes revisions.
+    // The recovery page itself keeps the old worker alive. A successful
+    // update check alone cannot release it or prove a complete install.
+    await rollout.setOffline(false);
+    const editor = await rollout.newPage();
+    await editor.goto(origin + "/mesh-talk/pwa/");
+    await editor.locator("#scan").waitFor();
+    await editor.locator("#invitation").evaluate((el) => (el.value = "editing"));
+    const previous = await page.evaluate(async () => {
+      const [name] = await caches.keys();
+      if (!(await (await caches.open(name)).delete("./")))
+        throw Error("Missing cached homepage");
+      return name;
+    });
+    nextBuild = false;
+    staleStyle = true;
+    await page.reload();
+    await page.getByText(/Couldn.t download a complete version/).waitFor();
+    assert.deepEqual(await page.evaluate(() => caches.keys()), [previous]);
+    staleStyle = false;
+    await page.locator("#restore").click();
+    await page.getByText(/Close other Mesh Talk tabs/).waitFor();
+    assert.equal(await editor.locator("#invitation").inputValue(), "editing");
+    assert.equal(await page.evaluate(async () =>
+      (await navigator.serviceWorker.ready).waiting?.state), "installed");
+    await editor.close();
+    await page.locator("#restore").click();
+    await page.locator("#scan").waitFor();
+    assert.equal(page.url(), origin + "/mesh-talk/pwa/");
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    await page.waitForFunction(() =>
+      document.querySelector("#offline-status").textContent.includes("Ready"));
+    assert.equal(await page.evaluate(async (old) => (await caches.keys()).includes(old), previous), false);
+    await rollout.setOffline(true);
+    await page.reload();
+    await page.locator("#scan").waitFor();
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    console.log("Passed failed rollout, guarded recovery activation and same-device offline restart.");
   } finally {
     await rollout.close();
   }
@@ -1855,7 +1908,7 @@ try {
     await tab.getByRole("button", { name: "Send", exact: true }).click();
     await tab.locator("#reply-list li.own").filter({ hasText: text }).waitFor();
     await tab.waitForFunction(
-      () => !document.querySelector("#settings").disabled,
+      () => !document.querySelector("#send").hasAttribute("aria-busy"),
     );
   }
   async function pending() {
@@ -2052,7 +2105,7 @@ try {
     await page.getByText(/Sending paused/).waitFor();
     assert.deepEqual(await pending(), second);
     await page.waitForFunction(
-      () => !document.querySelector("#settings").disabled,
+      () => !document.querySelector("#send").hasAttribute("aria-busy"),
     );
     assert.ok(
       await page.evaluate(() => {
@@ -2060,7 +2113,7 @@ try {
         document.dispatchEvent(new Event("visibilitychange"));
         return (
           !document.querySelector("#deliver").hidden &&
-          !document.querySelector("#settings").disabled
+          !document.querySelector("#send").hasAttribute("aria-busy")
         );
       }),
       "a rejected proof or authorization must not be retried on resume",

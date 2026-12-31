@@ -286,11 +286,13 @@ Open **Settings → Updates and offline access** to check manually.
 Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
 This checks the app files and preserves the device link. If startup stops at **Opening chats**, reconnect and tap **Repair online**.
-The independent `recover.html` page beside the app checks the active version
-and replaces missing or damaged files. Return to the app after verification.
-If that version is no longer available, close all windows and reopen online.
-Use the original installation to keep your local data. Finish drafts before closing all windows for
-an update. Offline launch alone does not guarantee message delivery.
+The repair page replaces missing or damaged files. If the installed version
+is unavailable, it checks for a complete update and reopens Mesh Talk.
+If prompted, finish edits in other Mesh Talk tabs or windows for the same
+site, close those windows and choose **Try again** on the repair page.
+Keep using the original browser profile or installed app. Clearing site
+data can remove your device link, drafts and messages. Offline launch alone
+does not guarantee message delivery.
 
 ### If the phone cannot connect
 
