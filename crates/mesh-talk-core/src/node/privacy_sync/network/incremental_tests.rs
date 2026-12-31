@@ -283,7 +283,7 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     }
     let owner = node.sync_store(&peer.public());
     let store = owner.lock().unwrap();
-    let upload = store.open_history_upload(&conversation).unwrap();
+    let mut upload = store.open_history_upload(&conversation).unwrap();
     assert!(!upload.view.preparation.lock().unwrap().ready());
     let before = super::VIEW_CHECKS.get();
     let first = store
@@ -331,6 +331,19 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
         .repository()
         .unwrap()
         .body_read_counts();
+    // A changed delivery stamp can request a resume even when this
+    // conversation has no new rows. Keep the live check on every call.
+    let reads = READ_GUARDS.get();
+    let checks = super::VIEW_CHECKS.get();
+    for _ in 0..32 {
+        assert!(store.resume_history_upload(&mut upload).unwrap());
+    }
+    assert_eq!(super::VIEW_CHECKS.get() - checks, 32);
+    assert_eq!(
+        READ_GUARDS.get() - reads,
+        64,
+        "one live validation and one binding check per unchanged resume"
+    );
     let mut rank = -1;
     let mut actual = Vec::new();
     for _ in 0..8 {

@@ -1006,7 +1006,11 @@ An exact reuse result already verifies readiness, current authority and the
 source cut. Return that view directly from the session helper. Preserve the
 separate checks before export and after any wait. On an exact history
 checkout, the upload check includes the participant and the captured
-logical order. Construct the local owner before that check.
+logical order. Construct the local owner before that check. A resumed
+upload uses the repository view's own binding. Compare it after live
+validation and before rebuilding the cutoff, capabilities or fingerprint.
+Read the replacement and its current order together on change. Keep the
+existing check after restoring a changed selection.
 File availability reads
 one bounded window against outgoing membership and the captured cutoff.
 Keep the result local to the request. Validate retention in fixed pages

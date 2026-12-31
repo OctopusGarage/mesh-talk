@@ -397,25 +397,52 @@ impl EventRepository {
         c: &Connection,
         conv: &ConversationId,
     ) -> Result<NetworkView, LogError> {
+        self.open_bound_view_on(c, self.history_sync_binding_on(c, conv)?)
+    }
+
+    /// After live participant validation, compare the retained source before
+    /// rebuilding its view. One connection guard covers any replacement and
+    /// the corresponding published logical order.
+    pub(crate) fn changed_history_view(
+        &self,
+        previous: &NetworkView,
+    ) -> Result<Option<(NetworkView, Option<order::OrderGeneration>)>, LogError> {
+        let conv = &previous.binding.conversation;
+        self.database.read(|c| {
+            let binding = self.cached_history_binding_on(c, conv, self.committed_source_on(c)?)?;
+            if binding == previous.history_binding {
+                return Ok(None);
+            }
+            let view = self.open_bound_view_on(c, binding)?;
+            let generation = self.current_order_on(c, conv, order::CausalOrder::Logical)?;
+            Ok(Some((view, generation)))
+        })
+    }
+
+    fn open_bound_view_on(
+        &self,
+        c: &Connection,
+        history_binding: HistorySyncBinding,
+    ) -> Result<NetworkView, LogError> {
+        let conv = history_binding.conversation;
         let cutoff = nonnegative(
             c.prepare_cached("SELECT next_commit FROM event_domains WHERE domain=?1")?
                 .query_row([self.domain.0.as_slice()], |r| r.get(0))?,
         )?;
-        let history_binding = self.history_sync_binding_on(c, conv)?;
         let epoch = match history_binding.scope {
             Some((_, _, 1)) => return Err(LogError::ConversationRetiring),
             Some((_, epoch, _)) => epoch,
             None => 0,
         };
         let mut captured = SyncMetadata::default();
-        if let Some((m, channel_v5)) = self.network_capabilities_on(c, conv)? {
+        if let Some((m, channel_v5)) = self.network_capabilities_on(c, &conv)? {
             captured = SyncMetadata {
                 count: m.count,
                 channel_v2: m.channel_v2,
                 channel_v3: m.channel_v3,
                 channel_v4: m.channel_v4,
                 channel_v5,
-                fingerprint: self.cached_fingerprint_on(c, conv, m.revision)?,
+                fingerprint: self.cached_fingerprint_on(c, &conv, m.revision)?,
             };
         }
         Ok(NetworkView {
@@ -423,7 +450,7 @@ impl EventRepository {
             binding: Binding {
                 store_uuid: self.store_uuid,
                 domain: self.domain,
-                conversation: *conv,
+                conversation: conv,
                 cutoff,
                 epoch,
             },

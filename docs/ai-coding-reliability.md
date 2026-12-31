@@ -4743,6 +4743,11 @@ zero commits/body reads and rejection after authority changes. A no-op SQL UPDAT
 is insufficient when installing its guard invalidates unrelated read plans.
 Count connection acquisitions even when all SQL lookups hit revision caches.
 The same regression requires 32 reads for 32 ready history validations.
+When a broader wake can leave a narrower source unchanged, validate live
+authority before comparing that source. Defer replacement work until the
+comparison misses. Count both early returns and changed-source reads.
+Exercise retirement and broken retirement metadata in
+`history_stamp_reuses_only_current_conversation_binding`.
 Count authority observations as well as view checks inside a preparation
 step. A final view check can duplicate a standalone observation even when
 the view check count is correct. Require both order checks and exercise

@@ -620,12 +620,15 @@ fn first_capability_append_invalidates_captured_network_view() {
 
 #[test]
 fn history_stamp_reuses_only_current_conversation_binding() {
+    use crate::storage::database::observations::READ_GUARDS;
     use std::sync::atomic::Ordering;
     let (_dir, repo) = repo();
     let signer = DeviceIdentity::generate();
     let root = event(&signer, 1, vec![], 1, EventKind::Message);
     let conv = root.conversation_id;
+    let empty = repo.open_view(&conv).unwrap();
     let absent = repo.history_sync_binding(&conv).unwrap();
+    assert!(repo.changed_history_view(&empty).unwrap().is_none());
     repo.append(&root).unwrap();
     let before = repo.scope_queries.load(Ordering::Relaxed);
     let active = repo.history_sync_binding(&conv).unwrap();
@@ -638,6 +641,15 @@ fn history_stamp_reuses_only_current_conversation_binding() {
         1,
         "unchanged history stamp repeatedly queried retirement metadata"
     );
+    let reads = READ_GUARDS.get();
+    let (view, _) = repo.changed_history_view(&empty).unwrap().unwrap();
+    assert_eq!(READ_GUARDS.get() - reads, 1);
+    assert_eq!(view.history_binding, active);
+    let before = repo.scope_queries.load(Ordering::Relaxed);
+    for _ in 0..16 {
+        assert!(repo.changed_history_view(&view).unwrap().is_none());
+    }
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), before);
     assert_ne!(
         repo.history_sync_binding(&ConversationId::new([8; 32]))
             .unwrap(),
@@ -646,12 +658,20 @@ fn history_stamp_reuses_only_current_conversation_binding() {
     repo.begin_retirement(&conv).unwrap();
     let retiring = repo.history_sync_binding(&conv).unwrap();
     assert_ne!(retiring, active);
+    assert!(matches!(
+        repo.changed_history_view(&view),
+        Err(LogError::ConversationRetiring)
+    ));
     repo.database
         .transaction(|c| {
             c.execute("DELETE FROM event_retirement_jobs", [])?;
             Ok(())
         })
         .unwrap();
+    assert!(matches!(
+        repo.changed_history_view(&view),
+        Err(LogError::CorruptFile(_))
+    ));
     assert!(matches!(
         repo.history_sync_binding(&conv),
         Err(LogError::CorruptFile(_))

@@ -263,6 +263,11 @@ Exercise `history_preparation_checks_authority_twice_after_control_backfill`.
 
 Each validation of a ready history upload should acquire the shared database connection once
 for the view, published order, network authority and file scope revisions.
+A delivery stamp can change without changing that conversation. For 32
+unchanged upload resumptions, require 32 live validations and 32 additional
+connection reads to compare the finite view's source binding (formerly 128
+reads in total). Only a changed binding requires opening a replacement
+view and reading its logical order. Capture both under that comparison guard.
 For an already prepared history page, use three shared connection reads.
 Check the participant before and after reading the export cursor and ranks
 together. A missing or unfinished cursor must prevent publication. The

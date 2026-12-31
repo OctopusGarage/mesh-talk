@@ -86,7 +86,6 @@ pub(in crate::node) struct HistoryObservation {
 /// lease stay owned until this entry is evicted; no guard crosses an await.
 pub(in crate::node) struct HistoryUpload {
     view: ParticipantView,
-    binding: crate::eventlog::repository::network::HistorySyncBinding,
     peer: PublicIdentity,
     denied: bool,
     cache_eligible: bool,
@@ -957,7 +956,6 @@ impl GuardedSyncStore<'_> {
                 }
                 let old_have_end = value.view.repository.have_end_cursor();
                 let mut upload = HistoryUpload {
-                    binding: value.view.repository.history_binding.clone(),
                     view: value.view,
                     peer: self.peer.clone(),
                     denied: self.denied,
@@ -1312,7 +1310,6 @@ impl GuardedSyncStore<'_> {
                     == Some(&before)
             {
                 let mut upload = HistoryUpload {
-                    binding: view.repository.history_binding.clone(),
                     view,
                     peer: self.peer.clone(),
                     denied: self.denied,
@@ -1346,14 +1343,12 @@ impl GuardedSyncStore<'_> {
         if !view.pending.is_empty() {
             return Err(LogError::StaleCursor);
         }
-        let binding = view.repository.history_binding.clone();
         view.preparation
             .lock()
             .expect("view preparation lock")
             .enable_history_upload();
         let upload = HistoryUpload {
             view,
-            binding,
             peer: self.peer.clone(),
             denied: self.denied,
             cache_eligible: !self.denied && self.pending_channels.is_empty(),
@@ -1401,8 +1396,10 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         }
         self.validate_history_upload(&upload)?;
-        let Some(current) =
-            self.history_stamp_at(&upload.view.conversation, Some(&upload.binding))?
+        let Some(current) = self.history_stamp_at(
+            &upload.view.conversation,
+            Some(&upload.view.repository.history_binding),
+        )?
         else {
             return Ok(());
         };
@@ -1576,22 +1573,14 @@ impl GuardedSyncStore<'_> {
             Err(LogError::StaleCursor | LogError::ConversationRetiring) => return Ok(false),
             Err(error) => return Err(error),
         }
-        let conversation = upload.view.conversation;
-        let (repository, binding, generation) = {
+        let changed = {
             let log = self.node.log.lock().expect("log lock");
-            let source = log.repository()?;
-            (
-                NetworkSyncStore::open_view(source, &conversation)?,
-                source.history_sync_binding(&conversation)?,
-                source.order_generation(
-                    &conversation,
-                    crate::eventlog::repository::order::CausalOrder::Logical,
-                )?,
-            )
+            log.repository()?
+                .changed_history_view(&upload.view.repository)?
         };
-        if binding == upload.binding {
+        let Some((repository, generation)) = changed else {
             return Ok(true);
-        }
+        };
         {
             let mut preparation = upload
                 .view
@@ -1610,7 +1599,6 @@ impl GuardedSyncStore<'_> {
             }
         }
         upload.view.repository = repository;
-        upload.binding = binding;
         *upload.export_ready.lock().expect("upload export lock") = false;
         self.validate_history_upload(upload)?;
         upload
