@@ -3269,6 +3269,16 @@ first reason. Counts describe the scheduling decision and carry no routes
 or identities. Older builds lack this breakdown. Bound its eleven
 saturating counters to 88 bytes per window and 512 extra serialized bytes.
 
+Count committed proof writes separately. The `proof_peer_*` fields cover
+remembering a peer during a connection. The `proof_snapshot_*` fields
+cover persisting a discovery snapshot. Each write contributes once to
+`display` (same certified route), `port` (changed port, possibly also a
+name) or `other` (new or reclassified binding). These six sparse counts
+exclude unchanged proofs, failed writes and other writers such as local
+presence. They never include names, keys or endpoints. Aggregate per
+writer guard and report after release. Multiple writes can share a wake.
+A write and the resulting scheduling decision can fall in different windows.
+
 The sparse `replay_paced` counts office or sibling changes deferred by
 the history limit or endpoint cooldown. A member route in the same
 observation can still trigger a scoped sweep. A broader invalidation

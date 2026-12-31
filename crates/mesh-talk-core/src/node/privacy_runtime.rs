@@ -9,6 +9,7 @@ use super::*;
 use crate::discovery::{Announce, visibility::DiscoveryVisibility};
 use crate::eventlog::LogError;
 use crate::identity::device::PublicIdentity;
+use crate::storage::work_summary::{ProofWriter, ProofWrites};
 use crate::transport::{SecureChannel, TransportError, VerifiedPeer};
 use std::{
     io,
@@ -38,7 +39,31 @@ impl Drop for ProfilePolicyWake<'_> {
 
 struct ProfileFactWake {
     changed: bool,
+    writer: ProofWriter,
+    proofs: ProofWrites,
     wake: Option<crate::storage::database::MaintenanceWake>,
+}
+impl ProfileFactWake {
+    fn record(&mut self, directory: &mut PeerDirectory, proof: &Announce) -> io::Result<()> {
+        use super::privacy_routes::RouteChange;
+        let before = directory.revision();
+        directory.record(proof)?;
+        if directory.revision() != before {
+            self.changed = true;
+            // Under the same writer guard only this commit can have advanced
+            // the journal. A role or binding transition deliberately leaves a gap.
+            match directory
+                .changes()
+                .changes_since(before)
+                .and_then(|mut changes| changes.next().map(|(_, kind)| *kind))
+            {
+                Some(RouteChange::Display) => self.proofs.display += 1,
+                Some(RouteChange::Port) => self.proofs.port += 1,
+                Some(RouteChange::NewRoute) | None => self.proofs.other += 1,
+            }
+        }
+        Ok(())
+    }
 }
 impl Drop for ProfileFactWake {
     fn drop(&mut self) {
@@ -47,6 +72,7 @@ impl Drop for ProfileFactWake {
         {
             wake.notify();
         }
+        self.proofs.observe(self.writer);
     }
 }
 
@@ -1314,6 +1340,8 @@ impl Node {
         // failure wakes retry work only after those guards have retired.
         let mut proof_wake = ProfileFactWake {
             changed: false,
+            writer: ProofWriter::Peer,
+            proofs: ProofWrites::default(),
             wake: Some(self.storage.database().maintenance_waker()),
         };
         loop {
@@ -1334,12 +1362,9 @@ impl Node {
                 continue;
             }
             if announce.account_id().is_some() {
-                let revision = state.proofs.revision();
-                state
-                    .proofs
-                    .record(announce)
+                proof_wake
+                    .record(&mut state.proofs, announce)
                     .map_err(|_| TransportError::AdmissionDenied)?;
-                proof_wake.changed |= state.proofs.revision() != revision;
             }
             if direct || group_member.unwrap_or(false) {
                 let known_route = state.routes.contains(public, ip);
@@ -1423,6 +1448,8 @@ impl Node {
     ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
         let mut dependency = ProfileFactWake {
             changed: false,
+            writer: ProofWriter::Snapshot,
+            proofs: ProofWrites::default(),
             wake: privacy
                 ._storage
                 .as_ref()
@@ -1458,10 +1485,7 @@ impl Node {
                 }
                 continue;
             }
-            let before = state.proofs.revision();
-            let recorded = state.proofs.record(&proof);
-            dependency.changed |= state.proofs.revision() != before;
-            if let Err(error) = recorded {
+            if let Err(error) = dependency.record(&mut state.proofs, &proof) {
                 // Rejected bindings are ineligible peers; failed persistence is
                 // an unavailable snapshot, never a successful empty roster.
                 if error.kind() != io::ErrorKind::InvalidData {

@@ -614,6 +614,8 @@ test("control replay distinguishes changed inputs, coalescing, sweeps and outcom
     replay_maintenance: 5, replay_paced: 6, replay_complete: 7, replay_more: 8,
     replay_limited: 9, replay_deferred: 10, replay_full: 11, replay_quiet: 12,
     replay_retry: 13, replay_scoped: 14,
+    proof_peer_display: 2, proof_peer_port: 3, proof_peer_other: 5,
+    proof_snapshot_display: 7, proof_snapshot_port: 11, proof_snapshot_other: 13,
     replay_full_startup: 1, replay_full_repair: 1, replay_full_network: 1,
     replay_full_metadata: 1, replay_full_authority: 1, replay_full_directory: 1,
     replay_full_sibling: 1, replay_full_office: 1, replay_full_coalesced: 1,
@@ -628,6 +630,7 @@ test("control replay distinguishes changed inputs, coalescing, sweeps and outcom
   assert.equal(legacy.totals.replay_paced, 0);
   assert.equal(legacy.totals.replay_full, 3);
   assert.equal(legacy.totals.replay_full_directory, 0);
+  assert.equal(legacy.totals.proof_snapshot_port, 0);
 });
 
 test("desktop group continuations retain measured phases without inferring older samples", () => {

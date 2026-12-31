@@ -4181,6 +4181,14 @@ observes each route change. A signed role change must reopen repair. Exercise
 `direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.
+Use the same journal to count writes under the existing guard. Retain
+three counters per writer batch and six per summary window. Report at
+most once per changed batch after releasing the guards, with no extra
+storage reads. Verify duplicate and rejected proofs in
+`discovery_snapshot_classifies_only_committed_proof_writes` and the
+288-byte limit for all six fields in
+`proof_writes_are_sparse_and_independent_of_sweep_admission`.
+
 In `direct_control_routes_ignore_signed_renames_but_keep_simultaneous_endpoint_changes`,
 eight rounds of sibling, member and office renames must yield 24 visible
 directory revisions, no control work and no deadline. A simultaneous

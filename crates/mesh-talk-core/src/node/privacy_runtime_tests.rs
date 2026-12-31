@@ -1365,6 +1365,44 @@ async fn discovery_snapshot_legacy_current_policy_and_route_failure_recovery() {
 }
 
 #[test]
+fn discovery_snapshot_classifies_only_committed_proof_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bob, _) = node(&dir.path().join("bob"));
+    let mut directory = PeerDirectory::open(&dir.path().join("proofs"), "pw").unwrap();
+    let mut batch = ProfileFactWake {
+        changed: false,
+        writer: ProofWriter::Snapshot,
+        proofs: ProofWrites::default(),
+        wake: None,
+    };
+    let original = bob.signed_announce("Bob", 1234);
+    batch.record(&mut directory, &original).unwrap();
+    assert!(batch.changed);
+    batch.changed = false;
+    batch.record(&mut directory, &original).unwrap();
+    assert!(!batch.changed);
+    batch
+        .record(&mut directory, &bob.signed_announce("Ben", 1234))
+        .unwrap();
+    batch
+        .record(&mut directory, &bob.signed_announce("Bob", 1235))
+        .unwrap();
+    let mut invalid = original;
+    invalid.sig.clear();
+    batch.changed = false;
+    assert!(batch.record(&mut directory, &invalid).is_err());
+    assert!(!batch.changed);
+    assert_eq!(
+        batch.proofs,
+        ProofWrites {
+            display: 1,
+            port: 1,
+            other: 1
+        }
+    );
+}
+
+#[test]
 fn discovery_snapshot_caches_both_verified_addresses() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = node(&dir.path().join("alice"));

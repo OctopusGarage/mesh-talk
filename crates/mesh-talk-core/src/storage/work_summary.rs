@@ -346,6 +346,7 @@ struct Window {
     overflow: u64,
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
+    proof_writes: [ProofWrites; PROOF_WRITERS.len()],
     full_replays: [u64; FULL_REPLAY_LABELS.len()],
     publication_rejections: [u64; REJECTION_LABELS.len()],
     phases: [[u64; PHASE_COUNT]; FAILURE_COUNT],
@@ -364,6 +365,7 @@ impl Window {
             overflow: 0,
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
+            proof_writes: Default::default(),
             full_replays: Default::default(),
             publication_rejections: Default::default(),
             phases: [[0; PHASE_COUNT]; FAILURE_COUNT],
@@ -1277,6 +1279,17 @@ impl fmt::Display for Summary {
                 write!(f, " {label}={count}")?;
             }
         }
+        for (writer, counts) in PROOF_WRITERS.iter().zip(w.proof_writes) {
+            for (kind, count) in [
+                ("display", counts.display),
+                ("port", counts.port),
+                ("other", counts.other),
+            ] {
+                if count != 0 {
+                    write!(f, " proof_{writer}_{kind}={count}")?;
+                }
+            }
+        }
         for (label, count) in FULL_REPLAY_LABELS.iter().zip(w.full_replays) {
             if count != 0 {
                 write!(f, " replay_full_{label}={count}")?;
@@ -1415,6 +1428,36 @@ pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
             let count = &mut w.phases[failure as usize][phase as usize];
             *count = count.saturating_add(1);
         });
+    }
+}
+
+/// One batch per writer guard. The caller releases the guard before
+/// reporting, even when a later route write fails.
+#[derive(Clone, Copy)]
+pub(crate) enum ProofWriter {
+    Peer,
+    Snapshot,
+}
+const PROOF_WRITERS: [&str; ProofWriter::Snapshot as usize + 1] = ["peer", "snapshot"];
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct ProofWrites {
+    pub(crate) display: u64,
+    pub(crate) port: u64,
+    pub(crate) other: u64,
+}
+impl ProofWrites {
+    fn add(&mut self, writes: Self) {
+        self.display = self.display.saturating_add(writes.display);
+        self.port = self.port.saturating_add(writes.port);
+        self.other = self.other.saturating_add(writes.other);
+    }
+    pub(crate) fn observe(self, writer: ProofWriter) {
+        if self != Self::default()
+            && let Some(collector) = COLLECTOR.get()
+        {
+            collector.update(|w| w.proof_writes[writer as usize].add(self));
+        }
     }
 }
 
@@ -2346,6 +2389,46 @@ mod tests {
         assert!(!summary.pager_details().contains("slow_hits"));
         let text = summary.to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn proof_writes_are_sparse_and_independent_of_sweep_admission() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        let peer = &mut window.proof_writes[ProofWriter::Peer as usize];
+        peer.add(ProofWrites {
+            port: 3,
+            ..Default::default()
+        });
+        peer.add(ProofWrites {
+            port: 5,
+            ..Default::default()
+        });
+        window.proof_writes[ProofWriter::Snapshot as usize].add(ProofWrites {
+            display: 2,
+            other: 1,
+            ..Default::default()
+        });
+        let summary = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(
+            summary.contains(" proof_peer_port=8 proof_snapshot_display=2 proof_snapshot_other=1")
+        );
+        assert!(!summary.contains("proof_peer_display=") && !summary.contains("replay_full"));
+        let quiet = window.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains(" proof_"));
+        let all = ProofWrites {
+            display: u64::MAX,
+            port: u64::MAX,
+            other: u64::MAX,
+        };
+        for writes in &mut window.proof_writes {
+            writes.add(all);
+            writes.add(all);
+            assert_eq!(*writes, all);
+        }
+        let saturated = window.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert_eq!(saturated.matches(" proof_").count(), 6);
+        assert!(saturated.len() - quiet.len() <= 288);
     }
 
     #[test]
