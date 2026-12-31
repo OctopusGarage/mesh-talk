@@ -1383,9 +1383,12 @@ cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operati
 ## Share the raw source of group control selections
 
 Compute the conversation revision, event kind revisions, logical order and
-destructive revision together. The open event repository may keep one
-fully published observation for the same conversation and committed database
-source. Directory and authorization readers choose their own control kinds.
+destructive revision together. Group access and directory publication visit
+the same sorted slice in separate passes. A single slot evicts every group
+before the second pass can reuse it. Keep up to 16 complete observations
+for one committed database source per open repository. Select each view's
+own control kinds and read its receipt under the same guard when the two
+owners share a connection. Release separate connections in sequence.
 Keep the existing fallback key for incomplete orders or indexes, and check
 the current source again before publication. The node can remember a
 successfully validated authorization schema until the SQLite schema version

@@ -1,7 +1,7 @@
 //! Bounded directory observations reuse the retained raw-control selector and
 //! runtime-owned ancestry marks. Incomplete observations cannot be published.
 use super::*;
-use crate::eventlog::repository::{AncestorSelection, EventRepository};
+use crate::eventlog::repository::AncestorSelection;
 use std::collections::VecDeque;
 
 const SELECTOR: i64 = 1;
@@ -143,54 +143,64 @@ fn relevant(tag: i64) -> bool {
         )
 }
 
+enum DirectoryLookup {
+    Hit(DirectoryView),
+    Miss(Vec<u8>),
+}
 fn cached(
     node: &Node,
     repository: &EventRepository,
     group: ConversationId,
-    source: &[u8],
-) -> Result<Option<DirectoryView>, crate::eventlog::LogError> {
+) -> Result<DirectoryLookup, crate::eventlog::LogError> {
     use crate::node::account_documents::MAX_LOCAL_FRONTIER;
     // Read the receipt and its bounded frontier together. Release storage
     // before encoding controls and checking the source a second time.
-    let cached = node.storage.database().read(|c| {
-        let row: Option<StoredDirectory> = c.prepare_cached(
+    let (source, cached) = repository.read_with_ordered_selection(
+        node.storage.database(),
+        group,
+        |c, revision, selection| {
+            let source = super::selection_key(revision, selection, &DIRECTORY_KINDS);
+            let row: Option<StoredDirectory> = c.prepare_cached(
             "SELECT fingerprint,event_count,frontier_count,controls FROM group_raw_selected_views
              WHERE selector=?1 AND channel=?2 AND source_key=?3",
         )?.query_row(params![SELECTOR,group.as_bytes().as_slice(),source], |r| {
             Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
         }).optional()?;
-        let Some(row) = row else { return Ok(None) };
-        let count = usize::try_from(row.2).map_err(|_| invalid())?;
-        if count > MAX_LOCAL_FRONTIER {
-            return Err(invalid());
-        }
-        let required = count
-            .checked_mul(32)
-            .and_then(|n| n.checked_add(WIRE_IDS * 64))
-            .ok_or_else(invalid)?;
-        if required > BYTES {
-            return Err(crate::eventlog::LogError::PageBudgetTooSmall { required });
-        }
-        let mut q = c.prepare_cached(
-            "SELECT event FROM group_raw_selected_frontiers
+            let Some(row) = row else {
+                return Ok((source, None));
+            };
+            let count = usize::try_from(row.2).map_err(|_| invalid())?;
+            if count > MAX_LOCAL_FRONTIER {
+                return Err(invalid());
+            }
+            let required = count
+                .checked_mul(32)
+                .and_then(|n| n.checked_add(WIRE_IDS * 64))
+                .ok_or_else(invalid)?;
+            if required > BYTES {
+                return Err(crate::eventlog::LogError::PageBudgetTooSmall { required });
+            }
+            let mut q = c.prepare_cached(
+                "SELECT event FROM group_raw_selected_frontiers
              WHERE selector=?1 AND channel=?2 ORDER BY event LIMIT ?3",
-        )?;
-        let mut rows = q.query(params![
-            SELECTOR,
-            group.as_bytes().as_slice(),
-            MAX_LOCAL_FRONTIER as i64
-        ])?;
-        let mut frontier = Vec::with_capacity(count);
-        while let Some(row) = rows.next()? {
-            frontier.push(id(row.get(0)?)?);
-        }
-        if frontier.len() != count {
-            return Err(invalid());
-        }
-        Ok(Some((row, frontier)))
-    })?;
+            )?;
+            let mut rows = q.query(params![
+                SELECTOR,
+                group.as_bytes().as_slice(),
+                MAX_LOCAL_FRONTIER as i64
+            ])?;
+            let mut frontier = Vec::with_capacity(count);
+            while let Some(row) = rows.next()? {
+                frontier.push(id(row.get(0)?)?);
+            }
+            if frontier.len() != count {
+                return Err(invalid());
+            }
+            Ok((source, Some((row, frontier))))
+        },
+    )?;
     let Some(((fingerprint, count, frontier_count, control_bytes), frontier)) = cached else {
-        return Ok(None);
+        return Ok(DirectoryLookup::Miss(source));
     };
     let (chunks, remainder) = control_bytes.as_chunks::<32>();
     if !remainder.is_empty()
@@ -206,10 +216,10 @@ fn cached(
         controls,
         frontier,
         group,
-        source: source.to_vec(),
+        source,
     };
     view.check(repository)?;
-    Ok(Some(view))
+    Ok(DirectoryLookup::Hit(view))
 }
 pub(in crate::node::account_group) fn read(
     node: &Node,
@@ -217,7 +227,6 @@ pub(in crate::node::account_group) fn read(
     group: ConversationId,
 ) -> Result<DirectoryView, crate::eventlog::LogError> {
     let repository = log.repository()?;
-    let source = source_key(repository, group)?;
     let mut cache = node
         .raw_group_views
         .lock()
@@ -226,9 +235,10 @@ pub(in crate::node::account_group) fn read(
         initialize(node)?;
         cache.initialized = true;
     }
-    if let Some(view) = cached(node, repository, group, &source)? {
-        return Ok(view);
-    }
+    let source = match cached(node, repository, group)? {
+        DirectoryLookup::Hit(view) => return Ok(view),
+        DirectoryLookup::Miss(source) => source,
+    };
     if let Some(index) = cache
         .active
         .iter()
@@ -272,7 +282,11 @@ pub(in crate::node::account_group) fn read(
     };
     let mut preparation = cache.active.remove(index).expect("selected preparation");
     match preparation.step(node, repository) {
-        Ok(true) => cached(node, repository, group, &source)?.ok_or_else(invalid),
+        Ok(true) => match cached(node, repository, group)? {
+            DirectoryLookup::Hit(view) if view.source == source => Ok(view),
+            DirectoryLookup::Miss(current) if current == source => Err(invalid()),
+            _ => Err(crate::eventlog::LogError::StaleCursor),
+        },
         Ok(false) => {
             cache.active.push_back(preparation);
             Err(pending())

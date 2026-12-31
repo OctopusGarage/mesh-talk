@@ -125,10 +125,12 @@ pub(crate) struct OrderedSelection {
     pub(crate) destructive: i64,
 }
 
-struct SelectionObservation {
+// One local publication slice. Control and directory consumers walk it
+// separately in the same order. Retain no event bodies or access decisions.
+const SELECTION_PAGE_SIZE: usize = 16;
+struct SelectionPage {
     source: CommittedSource,
-    conversation: ConversationId,
-    selection: OrderedSelection,
+    entries: std::collections::VecDeque<(ConversationId, OrderedSelection)>,
 }
 
 pub(crate) struct EventRepository {
@@ -149,7 +151,7 @@ pub(crate) struct EventRepository {
     last_active_event: std::sync::Mutex<Option<(CommittedSource, EventId, ConversationId)>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
-    last_selection: std::sync::Mutex<Option<SelectionObservation>>,
+    selection_page: std::sync::Mutex<Option<SelectionPage>>,
     rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
     receive_owner: std::sync::OnceLock<receiving::ReceiveOwner>,
     #[cfg(test)]
@@ -267,7 +269,7 @@ impl EventRepository {
             last_active_event: Default::default(),
             history_binding: Default::default(),
             published_order: Default::default(),
-            last_selection: Default::default(),
+            selection_page: Default::default(),
             rank_headers: Default::default(),
             receive_owner: Default::default(),
             #[cfg(test)]

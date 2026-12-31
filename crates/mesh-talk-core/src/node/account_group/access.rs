@@ -1669,7 +1669,7 @@ mod raw_view_tests {
             authorization_view(&node, &log, group),
             Err(LogError::ConversationRetiring)
         ));
-        assert_eq!((directory_guards, authorization_guards), (8 * 4, 8 * 2));
+        assert_eq!((directory_guards, authorization_guards), (8 * 3, 8));
     }
 
     #[test]

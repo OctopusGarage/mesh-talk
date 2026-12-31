@@ -3,6 +3,7 @@
 //! observation; one disk mark set replaces history-sized ancestry collections.
 use super::*;
 use crate::eventlog::repository::order::{CausalOrder, OrderReadiness, OrderWorkBudget};
+use crate::eventlog::repository::{EventRepository, OrderedSelection};
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
 #[path = "view/directory.rs"]
@@ -10,6 +11,11 @@ mod directory;
 pub(super) use directory::read as directory_view;
 pub(in crate::node) use directory::{DirectoryView, RawViewCache};
 type CachedAuthorization = (Vec<u8>, i64, Vec<u8>);
+
+struct AuthorizationRead {
+    revision: i64,
+    hit: Option<(Vec<u8>, CachedAuthorization)>,
+}
 
 #[cfg(test)]
 thread_local! { static COLD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -65,7 +71,7 @@ const CONTROL_KINDS: [EventKind; 7] = [
 /// frontier of retained controls. The tag prevents fallback revision values from
 /// ever colliding with the optimized key (including installed older caches).
 fn cache_key(
-    repository: &crate::eventlog::repository::EventRepository,
+    repository: &EventRepository,
     group: ConversationId,
     scoped: bool,
 ) -> Result<(i64, Option<Vec<u8>>), crate::eventlog::LogError> {
@@ -76,11 +82,18 @@ fn cache_key(
     Ok((revision, Some(key)))
 }
 fn selected_cache_key(
-    repository: &crate::eventlog::repository::EventRepository,
+    repository: &EventRepository,
     group: ConversationId,
     kinds: &[EventKind],
 ) -> Result<(i64, Vec<u8>), crate::eventlog::LogError> {
     let (revision, selection) = repository.ordered_selection_source(group)?;
+    Ok((revision, selection_key(revision, selection, kinds)))
+}
+fn selection_key(
+    revision: i64,
+    selection: Option<OrderedSelection>,
+    kinds: &[EventKind],
+) -> Vec<u8> {
     if let Some(selection) = selection {
         let control = kinds
             .iter()
@@ -92,12 +105,12 @@ fn selected_cache_key(
         key.extend_from_slice(&selection.generation.job);
         key.extend_from_slice(&control.to_be_bytes());
         key.extend_from_slice(&selection.destructive.to_be_bytes());
-        return Ok((revision, key));
+        return key;
     }
     let mut key = Vec::with_capacity(9);
     key.push(0);
     key.extend_from_slice(&revision.to_be_bytes());
-    Ok((revision, key))
+    key
 }
 
 fn invalid() -> crate::eventlog::LogError {
@@ -118,43 +131,69 @@ fn clear_marks(node: &Node) -> Result<(), crate::eventlog::LogError> {
 // Never hold the directory work mutex while acquiring the connection.
 fn cached_authorization(
     node: &Node,
+    repository: &EventRepository,
     group: ConversationId,
-    key: Option<&[u8]>,
-) -> Result<Option<CachedAuthorization>, crate::eventlog::LogError> {
+    scoped: bool,
+) -> Result<AuthorizationRead, crate::eventlog::LogError> {
     use crate::eventlog::LogError;
     use rusqlite::Connection;
     let schema_version = |c: &Connection| -> Result<i64, LogError> {
         Ok(c.prepare_cached("PRAGMA main.schema_version")?
             .query_row([], |r| r.get(0))?)
     };
-    let lookup = |c: &Connection| -> Result<Option<CachedAuthorization>, LogError> {
-        let Some(key) = key else { return Ok(None) };
-        Ok(c.prepare_cached(
-            "SELECT v.fingerprint,v.event_count,v.frontier FROM group_raw_control_views v
+    let lookup =
+        |c: &Connection, key: Option<&[u8]>| -> Result<Option<CachedAuthorization>, LogError> {
+            let Some(key) = key else { return Ok(None) };
+            Ok(c.prepare_cached(
+                "SELECT v.fingerprint,v.event_count,v.frontier FROM group_raw_control_views v
              JOIN group_raw_control_inputs i ON i.channel=v.channel
              WHERE v.channel=?1 AND i.source_key=?2",
-        )?
-        .query_row(params![group.as_bytes().as_slice(), key], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
-        .optional()?)
-    };
+            )?
+            .query_row(params![group.as_bytes().as_slice(), key], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?)
+        };
     let db = node.storage.database();
     let known = node
         .raw_group_views
         .lock()
         .expect("raw group view work mutex")
         .authorization_schema;
-    if let Some(version) = known
-        && let Some(hit) = db.read(|c| {
-            if schema_version(c)? != version {
-                return Ok(None);
-            }
-            lookup(c).map(Some)
-        })?
+    let (revision, key) = if let Some(version) = known
+        && !scoped
     {
-        return Ok(hit);
-    }
+        let (revision, key, checked) =
+            repository.read_with_ordered_selection(db, group, |c, revision, selection| {
+                let key = selection_key(revision, selection, &CONTROL_KINDS);
+                let checked = if schema_version(c)? == version {
+                    Some(lookup(c, Some(&key))?)
+                } else {
+                    None
+                };
+                Ok((revision, key, checked))
+            })?;
+        if let Some(cached) = checked {
+            return Ok(AuthorizationRead {
+                revision,
+                hit: cached.map(|row| (key, row)),
+            });
+        }
+        (revision, Some(key))
+    } else {
+        // Scoped projections always walk their own controls. They share the
+        // scratch tables, but must never consume an unscoped receipt.
+        let (revision, key) = cache_key(repository, group, scoped)?;
+        if let Some(version) = known
+            && db.read(|c| Ok(schema_version(c)? == version))?
+        {
+            return Ok(AuthorizationRead {
+                revision,
+                hit: None,
+            });
+        }
+        (revision, key)
+    };
     let (version, cached) = db.transaction(|c| {
         #[cfg(test)]
         SCHEMA_CHECKS.set(SCHEMA_CHECKS.get() + 1);
@@ -185,13 +224,16 @@ fn cached_authorization(
             c.execute_batch(RECEIPT_SCHEMA)?;
         }
         crate::storage::profile::manifest::validate_ddl(c, RECEIPT_SCHEMA)?;
-        Ok((schema_version(c)?, lookup(c)?))
+        Ok((schema_version(c)?, lookup(c, key.as_deref())?))
     })?;
     node.raw_group_views
         .lock()
         .expect("raw group view work mutex")
         .authorization_schema = Some(version);
-    Ok(cached)
+    Ok(AuthorizationRead {
+        revision,
+        hit: key.zip(cached),
+    })
 }
 
 pub(super) fn read(
@@ -201,9 +243,9 @@ pub(super) fn read(
     scope: Option<&crate::node::channel::ChannelMembershipProjection>,
 ) -> Result<RawAuthorizationView, crate::eventlog::LogError> {
     let repository = log.repository()?;
-    let (revision, source_key) = cache_key(repository, group, scope.is_some())?;
-    let cached = cached_authorization(node, group, source_key.as_deref())?;
-    if let (Some(source_key), Some((fingerprint, count, bytes))) = (source_key, cached) {
+    let AuthorizationRead { revision, hit } =
+        cached_authorization(node, repository, group, scope.is_some())?;
+    if let Some((source_key, (fingerprint, count, bytes))) = hit {
         if bytes.len() % 32 != 0 || bytes.len() / 32 > MAX_ACCESS_FRONTIER + 1 {
             return Err(invalid());
         }

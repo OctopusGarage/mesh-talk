@@ -293,52 +293,83 @@ impl EventRepository {
         &self,
         conversation: ConversationId,
     ) -> Result<(i64, Option<OrderedSelection>), LogError> {
-        self.database.read(|c| {
-            let committed = self.committed_source_on(c)?;
-            if let Some(source) = committed
-                && let Ok(last) = self.last_selection.try_lock()
-                && let Some(last) = last.as_ref()
-                && last.source == source
-                && last.conversation == conversation
-            {
-                return Ok((
-                    last.selection.generation.source_revision,
-                    Some(last.selection),
-                ));
-            }
-            let metadata = self.metadata_on(c, &conversation)?;
-            let Some(kinds) = self.raw_kind_revisions_on(c, conversation)? else {
-                return Ok((metadata.map_or(0, |m| m.revision), None));
-            };
-            let Some(metadata) = metadata else {
-                return Ok((0, None));
-            };
-            let Some(generation) = self.published_order_on(
-                c,
-                &conversation,
-                order::CausalOrder::Logical,
-                committed,
-                Some(metadata),
-            )?
-            else {
-                return Ok((metadata.revision, None));
-            };
-            let selection = OrderedSelection {
-                generation,
-                kinds,
-                destructive: self.destructive_policy_revision_on(c)?,
-            };
-            if let Some(source) = committed
-                && let Ok(mut last) = self.last_selection.try_lock()
-            {
-                *last = Some(SelectionObservation {
-                    source,
-                    conversation,
-                    selection,
-                });
-            }
-            Ok((metadata.revision, Some(selection)))
+        self.database
+            .read(|c| self.ordered_selection_source_on(c, conversation))
+    }
+
+    /// Read a derived row alongside its source when they share one lease.
+    /// For separate owners, release the repository before taking the other
+    /// connection. The callback must only use the supplied connection.
+    #[track_caller]
+    pub(crate) fn read_with_ordered_selection<T>(
+        &self,
+        database: &EncryptedDatabase,
+        conversation: ConversationId,
+        read: impl FnOnce(&Connection, i64, Option<OrderedSelection>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        if !self.uses_database(database) {
+            let (revision, selection) = self.ordered_selection_source(conversation)?;
+            return database.read(|c| read(c, revision, selection));
+        }
+        database.read(|c| {
+            let (revision, selection) = self.ordered_selection_source_on(c, conversation)?;
+            read(c, revision, selection)
         })
+    }
+
+    fn ordered_selection_source_on(
+        &self,
+        c: &Connection,
+        conversation: ConversationId,
+    ) -> Result<(i64, Option<OrderedSelection>), LogError> {
+        let committed = self.committed_source_on(c)?;
+        if let Some(source) = committed
+            && let Ok(page) = self.selection_page.try_lock()
+            && let Some(page) = page.as_ref()
+            && page.source == source
+            && let Some((_, selection)) = page.entries.iter().find(|(id, _)| *id == conversation)
+        {
+            return Ok((selection.generation.source_revision, Some(*selection)));
+        }
+        let metadata = self.metadata_on(c, &conversation)?;
+        let Some(kinds) = self.raw_kind_revisions_on(c, conversation)? else {
+            return Ok((metadata.map_or(0, |m| m.revision), None));
+        };
+        let Some(metadata) = metadata else {
+            return Ok((0, None));
+        };
+        let Some(generation) = self.published_order_on(
+            c,
+            &conversation,
+            order::CausalOrder::Logical,
+            committed,
+            Some(metadata),
+        )?
+        else {
+            return Ok((metadata.revision, None));
+        };
+        let selection = OrderedSelection {
+            generation,
+            kinds,
+            destructive: self.destructive_policy_revision_on(c)?,
+        };
+        if let Some(source) = committed
+            && let Ok(mut slot) = self.selection_page.try_lock()
+        {
+            let page = slot.get_or_insert_with(|| SelectionPage {
+                source,
+                entries: std::collections::VecDeque::with_capacity(SELECTION_PAGE_SIZE),
+            });
+            if page.source != source {
+                page.entries.clear();
+                page.source = source;
+            }
+            if page.entries.len() == SELECTION_PAGE_SIZE {
+                page.entries.pop_front();
+            }
+            page.entries.push_back((conversation, selection));
+        }
+        Ok((metadata.revision, Some(selection)))
     }
     // Explicit BLOB expressions keep STAT4 from recompiling these fixed lookups
     // when the statement cache clears and rebinds the same typed domain.

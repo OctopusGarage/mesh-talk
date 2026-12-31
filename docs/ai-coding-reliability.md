@@ -4359,9 +4359,14 @@ Include schema validation and fallback receipt reads in warm measurements.
 Within an open profile, recheck the schema version under the same guard as
 the lookup. Exercise a missing companion table and retry after repair.
 For selectors with different control sets, share only the raw observations
-and recheck the committed source at each use. Exercise
-`warm_group_views_check_each_source_once_and_refuse_stale_publication` and
-`published_generation_observes_committed_source_and_retirement`.
+and recheck the committed source at each use. Replay the actual order of
+keys across consecutive passes. Repeated reads of one key can hide complete
+eviction on the next pass. Measure a full page, one extra key and a write
+between passes. When sharing a connection guard, prove owner identity
+beforehand and exercise distinct owners without nesting their locks. Use
+`warm_group_views_check_each_source_once_and_refuse_stale_publication`,
+`group_selection_reuses_one_publication_page_without_hiding_source_changes`
+and `published_generation_observes_committed_source_and_retirement`.
 When a consumer advances only through a consecutive prefix, stop dependent
 lookups at its first gap. A sequence of one-item advances can reread every
 suffix of an eagerly loaded page. Count executions across the entire sequence

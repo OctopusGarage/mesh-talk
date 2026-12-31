@@ -303,6 +303,106 @@ fn published_generation_observes_committed_source_and_retirement() {
 }
 
 #[test]
+fn group_selection_reuses_one_publication_page_without_hiding_source_changes() {
+    use rusqlite::StatementStatus::Run;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
+    let signer = DeviceIdentity::generate();
+    let groups: Vec<_> = (1..=17).map(|n| ConversationId::new([n; 32])).collect();
+    for &group in &groups {
+        let control = Event::new(
+            &signer,
+            group,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::ChannelLeave,
+            vec![],
+        );
+        repo.append(&control).unwrap();
+        finish(&repo, &group, CausalOrder::Logical);
+    }
+    let runs = || {
+        repo.database
+            .read(|c| {
+                let sql = format!(
+                    "SELECT {} FROM event_conversations WHERE domain=?1 AND conversation=?2",
+                    metadata::METADATA_COLUMNS
+                );
+                Ok(c.prepare_cached(&sql)?.reset_status(Run))
+            })
+            .unwrap()
+    };
+    let selected = |group| {
+        let (revision, selection) = repo.ordered_selection_source(group).unwrap();
+        let selection = selection.expect("complete logical order");
+        assert_eq!(selection.generation.source_revision, revision);
+        selection.generation
+    };
+    let before = repo.body_read_counts();
+    // Local maintenance walks the same sorted slice first for group control,
+    // then for directory publication. A one-entry cache misses every group.
+    let page = &groups[..16];
+    runs();
+    let expected: Vec<_> = page.iter().copied().map(selected).collect();
+    let cold = runs();
+    for (&group, generation) in page.iter().zip(&expected) {
+        assert_eq!(selected(group), *generation);
+    }
+    let warm = runs();
+    selected(groups[16]);
+    for (&group, generation) in page[1..].iter().zip(&expected[1..]) {
+        assert_eq!(selected(group), *generation);
+    }
+    let displaced = runs();
+    assert_eq!(selected(groups[0]), expected[0]);
+    let evicted = runs();
+    assert_eq!(repo.body_read_counts(), before);
+    assert_eq!((cold, warm, displaced, evicted), (16, 0, 1, 1));
+    {
+        let slot = repo.selection_page.lock().unwrap();
+        let page = slot.as_ref().unwrap();
+        assert_eq!(page.entries.len(), 16);
+        let bytes = std::mem::size_of_val(page)
+            + page.entries.capacity() * std::mem::size_of::<(ConversationId, OrderedSelection)>();
+        assert!(bytes <= 8192, "selection page uses {bytes} bytes");
+    }
+
+    // A derived table may have a separate owner. Read the source on the
+    // repository connection and the row on its own connection, in that order.
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = database(&other_dir);
+    other
+        .transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE local_receipt(value INTEGER); INSERT INTO local_receipt VALUES(7)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let value: i64 = repo
+        .read_with_ordered_selection(&other, groups[0], |c, revision, selection| {
+            assert_eq!(revision, expected[0].source_revision);
+            assert_eq!(selection.unwrap().generation, expected[0]);
+            Ok(c.query_row("SELECT value FROM local_receipt", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(value, 7);
+
+    // A source write invalidates all old observations. Relearning one group
+    // must not accidentally advance the other fifteen to the new source.
+    repo.begin_retirement(&groups[7]).unwrap();
+    assert_eq!(selected(groups[1]), expected[1]);
+    assert!(matches!(
+        repo.ordered_selection_source(groups[7]),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(selected(groups[2]), expected[2]);
+}
+
+#[test]
 fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::storage::database::observations::READ_GUARDS;

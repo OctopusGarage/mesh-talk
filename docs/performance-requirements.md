@@ -4625,17 +4625,24 @@ This bounds binding lookups only. It does not cap the number of history refreshe
 ### Group evidence and direct offer reads
 
 Use one read guard for the revision, kind index, published order and
-destructive revision of a raw group selection. Keep at most one complete
-observation per open repository, bound to the exact conversation, writer
-epoch and MAIN version. Replace it on another complete observation and
-release it with the repository. Unavailable evidence requires fresh reads.
+destructive revision of a raw group selection and its derived receipt when
+they share one connection. Release a separate source connection before
+reading the receipt. On demand retain one page of up to 16 complete raw
+observations per open repository (at most 8 KiB for the page and entries).
+Check the exact conversation, writer epoch and MAIN version at every use.
+Evict the oldest entry at capacity, clear the page before admitting a new
+source and release it with the repository. Unavailable evidence requires
+fresh reads. For the two ordered passes over 16 unchanged groups, require
+16 then zero conversation metadata queries. One additional group must
+evict only the oldest. Check retirement and independent owners in
+`group_selection_reuses_one_publication_page_without_hiding_source_changes`.
 Retain one schema version per open node after successful validation.
 No startup scan, timer, persisted record or authorization decision is needed.
 
 In `warm_group_views_check_each_source_once_and_refuse_stale_publication`,
 eight warm directory reads including the final inventory checks must use
-32 read guards (formerly 112). Eight authorization views with an inline
-frontier must use 16 (formerly 48) with no schema validation transactions
+24 read guards. Eight authorization views with an inline
+frontier must use eight with no schema validation transactions
 or event body reads. Check [SQLite's schema version](https://www.sqlite.org/pragma.html#pragma_schema_version)
 alongside the lookup. A missing companion table must still fail the read.
 Preserve the separate receipt lookup for wide frontiers. Test a changed
