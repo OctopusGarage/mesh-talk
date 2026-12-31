@@ -1817,6 +1817,58 @@ mod tests {
         );
     }
 
+    #[derive(Debug, Default)]
+    struct LateKeyPreparation {
+        source: crate::node::test_support::StartupDocumentPages,
+        target: crate::node::test_support::StartupDocumentPages,
+        record_applied: bool,
+        sweep_committed: bool,
+    }
+
+    impl LateKeyPreparation {
+        fn observe_target(&mut self, event: &str, record: &str, sweep: &str) {
+            self.target.observe(event);
+            if event == record {
+                self.record_applied = true;
+            } else if self.record_applied && event == sweep {
+                self.sweep_committed = true;
+            }
+        }
+
+        fn ready(&self) -> bool {
+            self.source.ready() && self.target.ready() && self.sweep_committed
+        }
+    }
+
+    #[test]
+    fn late_keys_require_both_startup_directions_and_the_matching_history_sweep() {
+        let mut setup = LateKeyPreparation::default();
+        let control = "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+        let directory = control.replace("Control", "Directory");
+        let record = "history_channel_committed revision=2 channel=a event=b";
+        let sweep = "history_sweep_committed revision=2";
+        for phase in [
+            control,
+            &directory,
+            sweep,
+            record,
+            "history_sweep_committed revision=1",
+        ] {
+            setup.observe_target(phase, record, sweep);
+        }
+        setup.source.observe(control);
+        setup.source.observe(&directory);
+        assert!(
+            !setup.ready(),
+            "an early or stale sweep cannot cover the record"
+        );
+        setup.observe_target(sweep, record, sweep);
+        assert!(setup.ready());
+        setup.source = Default::default();
+        setup.observe_target(control, record, sweep);
+        assert!(!setup.ready(), "target pages cannot qualify the source");
+    }
+
     #[tokio::test]
     async fn late_initial_receive_keys_repair_an_already_present_message_through_history() {
         use bincode::Options;
@@ -1926,12 +1978,31 @@ mod tests {
         assert!(absent);
         // This is the ordinary account history worker, without channel recovery:
         // the source's first ReceiveKeys publication remains deliberately pending.
+        let old_message = source
+            .channel_history(channel, 20)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.text == b"before inheritance")
+            .unwrap()
+            .id;
+        let revision = target.device_sync_policy_snapshot().1;
+        let initial_record = format!(
+            "history_channel_committed revision={revision} channel={channel_id} event={}",
+            old_message.to_hex()
+        );
+        let initial_sweep = format!("history_sweep_committed revision={revision}");
+        let preparation = Arc::new(Mutex::new(LateKeyPreparation::default()));
+        let source_startup = preparation.clone();
+        let target_startup = preparation.clone();
         let wake_ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed_wake = Arc::clone(&wake_ready);
         let sibling = target.identity.public();
         let trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let source_trace = Arc::clone(&trace);
         *source.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sibling {
+                source_startup.lock().unwrap().source.observe(&event);
+            }
             if peer == sibling && event.starts_with("wake_send_ack revision=") {
                 observed_wake.store(true, Ordering::Release);
             }
@@ -1945,7 +2016,15 @@ mod tests {
             trace.push_back(format!("source {event}"));
         }));
         let target_trace = Arc::clone(&trace);
-        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, event| {
+        let sender = source.identity.public();
+        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sender {
+                target_startup.lock().unwrap().observe_target(
+                    &event,
+                    &initial_record,
+                    &initial_sweep,
+                );
+            }
             if !event.starts_with("history_") && !event.starts_with("wake_") {
                 return;
             }
@@ -1980,11 +2059,15 @@ mod tests {
         .expect("the real source hint owner must complete its first authenticated sweep");
         let old_history = tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                if target
-                    .channel_history(channel, 20)
-                    .unwrap()
-                    .iter()
-                    .any(|row| row.text == b"before inheritance")
+                // Plaintext becomes visible during import. Wait for the same
+                // sweep and both mandatory document passes to finish before
+                // a second publication competes for the cold peer sockets.
+                if preparation.lock().unwrap().ready()
+                    && target
+                        .channel_history(channel, 20)
+                        .unwrap()
+                        .iter()
+                        .any(|row| row.id == old_message && row.text == b"before inheritance")
                 {
                     break;
                 }
@@ -2005,15 +2088,11 @@ mod tests {
                     .await
                     .expect("history fixture owners must retire after abort");
             }
-            panic!("initial real history must arrive");
+            panic!(
+                "initial real history must settle: {:?}",
+                preparation.lock().unwrap()
+            );
         }
-        let old_message = source
-            .channel_history(channel, 20)
-            .unwrap()
-            .into_iter()
-            .find(|row| row.text == b"before inheritance")
-            .unwrap()
-            .id;
         let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let held_hook = Arc::clone(&held);

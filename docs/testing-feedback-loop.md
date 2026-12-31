@@ -1222,9 +1222,14 @@ budget. Only then create the new group. One local notification must still
 deliver its signed inventory and archived presentation within eight seconds.
 
 In the single-executor partial Control scenarios only, start the requester's
-Wake publisher inside the eight-second operation budget. The owner publishes
-the tail through the existing authenticated setup path. Keep both live
-checkpoints and the original cancellation, receipt and recovery assertions.
+Wake publisher inside the eight-second operation budget. The ordinary case
+starts it at admission. In the interrupted-preparation regression, ignore
+earlier pair retirements and wait for the scheduler to retire both comparisons
+after the live hold. A partial page still needs that peer's socket for the
+next turn. Reject failed pages even if a retry succeeds, and require the owner
+to receive the real Wake within that same budget. Preserve status polling
+from admission, the authenticated tail, both checkpoints, cancellation,
+private receipt and post-release recovery.
 
 The modern Leave Noise-fault fixture has an explicit preparation boundary: finish
 both genuine mandatory Directory passes inside cold setup before admitting its
@@ -1308,6 +1313,18 @@ of the same revision, including when a batch covers the publication. Retire
 the post-receipt setup work before requesting the natural read. The held
 replacement must be a live paired child dispatched after B receives the
 second Wake. Keep B intent absent throughout this control.
+In the separate paid-pair test, hold only A's outgoing Wake publisher until
+the initial corpus and active passes are ready. Verify B received A's first
+Wake within cold setup. Apply the same acknowledgement rule for A's new tail
+while B holds the original read. Keep the protected partial prefix, exact
+resume and incoming requester handoff under their existing deadlines.
+
+For late receive-key repair, keep both History workers and the source Wake
+publisher live. The first message's exact import, the matching policy
+revision's subsequent sweep commit and both peers' terminal Control and
+Directory pages must fit the existing initial History window. Then require
+real ciphertext delivery and a later signed key snapshot while the new
+History header is held. Plaintext must remain absent until release.
 
 In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for

@@ -122,15 +122,19 @@ certified sibling's next Wake directly over a fresh authenticated socket.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
-Its pair-retirement control uses the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
-for both setup and replacement. A direct duplicate can finish while that
-publisher still owes the same revision.
+The pair-retirement and paid-pair controls use the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+for replacement. A direct duplicate can finish while that publisher still
+owes the same revision. The late receive-key control waits for the worker
+to commit the first History sweep because plaintext is visible during import.
 An unsuccessful startup Wake can also leave the same route cooling down
 across a later measurement. The held-History custody and held-peer inventory
 fixtures share the same startup rule. Both directions must finish their
 mandatory pages before the first source Wake. Custody also requires its
 own signed report. Keep the [publisher ordering](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
-specific to each fixture, including the single-executor setup. Preserve
+specific to each fixture. In the single-executor interruption control, the
+requester starts its publisher after the scheduler retires the pair. A
+successful partial page can still have a continuation competing for that
+socket. The ordinary case retains concurrent startup at admission. Preserve
 production cooldowns and never retry a measured operation.
 
 In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)

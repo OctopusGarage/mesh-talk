@@ -1011,7 +1011,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Same-source prefix preparation requires exact current signed metadata and normally verified consumed-input hashes on every node, current directional capabilities and retired comparison-pair debt. Finish active Directory and Optional passes before role bootstrap without waiting for deferred retries. No redundant reverse full-scope digest equality, synthetic completions or cache marks qualify readiness. Queued publication retirement still requires current settlement. The five same-source Noise scenarios share the prepared partial corpus. Retain the lower-key receipt, both exact comparison checkpoints, live original child at admission, eight-second receipt, one owned cancellation and post-release recovery. Do not add a duplicate empty-corpus whole-host scenario whose setup assumes an earlier natural read survives unrelated bootstrap publication.",
+            "name": "Same-source prefix preparation requires exact current signed metadata and normally verified consumed-input hashes on every node, current directional capabilities and retired comparison-pair debt. Finish active Directory and Optional passes before role bootstrap without waiting for deferred retries. No redundant reverse full-scope digest equality, synthetic completions or cache marks qualify readiness. Queued publication retirement still requires current settlement. The five same-source Noise scenarios share the prepared partial corpus. The paid-pair source starts its publisher after initial passes, verifies startup Wake reception before role bootstrap and requires the executor's matching Wake receipt and acknowledgement before releasing the partial prefix. The ordinary single-executor case starts requester Wake at admission. Interrupted preparation requires fresh pair retirement without failed pages before starting requester Wake and verifies receipt of that Wake within the same operation budget. Retain the lower-key receipt, both exact comparison checkpoints, live original child at admission, eight-second receipt, one owned cancellation and post-release recovery. Do not add a duplicate empty-corpus whole-host scenario whose setup assumes an earlier natural read survives unrelated bootstrap publication.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -2061,6 +2061,10 @@
           {
             "name": "Migration between invitation preparation and commit rejects the stale device invitation without a grant. A fresh verified account invitation creates one pending grant.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
+          {
+            "name": "Late receive-key repair requires the exact first History import and its subsequent sweep commit at the same policy revision plus both directions' terminal Control and Directory pages. The second ciphertext must remain unreadable through a later signed key snapshot until the held History header is released.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
             "name": "Account maintenance does not recreate a completed reception lane after actual drain: existing account/source/generation/presentation qualification runs under the same log guard before preparation, while exhausted initial budgets and changed sources retain durable retry demand.",

@@ -4591,6 +4591,11 @@ within the existing observation window.
 For the paid pair, arm the requester observer before sending Wake and require
 both the authenticated acknowledgement and scheduler readiness while the
 resume is held. Acknowledgement alone can coexist with a retry deadline.
+In that control only, start the source publisher after the initial passes
+and verify its first Wake reached the executor before role bootstrap.
+Let the normal Wake publisher advertise the source's changed tail once.
+Match the executor's receipt with that publisher's acknowledgement before
+releasing the protected prefix.
 In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
 start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
@@ -4632,10 +4637,19 @@ cold History work can compete for its socket. Keep the acknowledgement and
 initial convergence inside one setup budget. Verify the subsequent publication
 under its own five-second deadline without periodic repair. See
 `idle_publication_pair_receives_startup_wake_before_cold_history`.
-Both single-executor partial-page cases keep the real owner Wake. Check that
-no requester Wake reached the owner during prefix setup, then start that
-publisher at admission within the original receipt budget. Multi-executor
-cases keep simultaneous startup.
+Both single-executor partial-page cases keep the real owner Wake and exclude
+requester Wake during prefix setup. The ordinary case starts the requester
+publisher at admission. In the interrupted-preparation case, a completed
+prefix can still owe a resume and suffix on the same peer socket. Use the
+scheduler's pair retirement after the live hold to release the publisher.
+Preserve failures of either comparison and require actual Wake reception
+and the exact private receipt within the original eight seconds from
+admission. Multi-executor cases keep concurrent requester startup.
+For [late receive keys](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs),
+plaintext can become visible before the History worker commits its sweep.
+Match the first record by sibling, channel, event and policy revision.
+Require a subsequent sweep commit at that revision and both directions'
+mandatory pages before publishing the ciphertext that needs repair.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.
