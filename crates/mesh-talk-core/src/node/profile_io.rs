@@ -5,7 +5,7 @@
 //! one-shot push. Split out of `node.rs` (one `impl Node` block per domain).
 
 use super::*;
-use crate::discovery::roster::PeerRecord;
+use crate::discovery::roster::{PeerRecord, RouteSource, SchedulingEndpoints};
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::eventlog::{LogError, PersistentEventLog};
 use crate::identity::device::PublicIdentity;
@@ -25,6 +25,38 @@ pub(super) enum ProfilePublicationLookup {
 const PROFILE_COMPACTION_INTERVAL: Duration = Duration::from_secs(3);
 
 const PROFILE_REPAIR_INTERVAL: Duration = Duration::from_secs(300);
+
+/// Inputs shared by profile publication and the discovery cache observer.
+/// A directory introduction changes relay preference, not the participant's
+/// listening sockets. The office itself has an independent eligibility owner.
+#[derive(PartialEq, Eq)]
+pub(super) enum ProfileRoutes {
+    Office(SchedulingEndpoints),
+    Participant(Vec<std::net::SocketAddr>),
+}
+
+impl ProfileRoutes {
+    pub(super) fn observe(peer: &PeerRecord) -> Self {
+        let (routes, fallback) = peer.scheduling_endpoints();
+        if peer.post_office {
+            return Self::Office((routes, fallback));
+        }
+        // Use the canonical addresses from the roster. Multiple observations
+        // of a socket (including our own handshake) describe one destination.
+        let mut direct: Vec<_> = routes
+            .into_iter()
+            .filter_map(|(addr, source)| (source != RouteSource::PostOffice as u8).then_some(addr))
+            .chain(fallback)
+            .collect();
+        // The roster already orders by address then source.
+        if fallback.is_some() {
+            direct.sort_unstable();
+        }
+        direct.dedup();
+        Self::Participant(direct)
+    }
+}
+
 struct ProfileRetrySweep {
     upper: Option<(i64, EventId)>,
     after: (i64, EventId),
@@ -795,24 +827,17 @@ impl Node {
         &self,
     ) -> (
         Vec<crate::discovery::Announce>,
-        Vec<(
-            PublicIdentity,
-            crate::discovery::roster::SchedulingEndpoints,
-        )>,
+        Vec<(PublicIdentity, ProfileRoutes)>,
         u64,
     ) {
         // Capture the complete cache input under one short in-memory guard.
-        // Signed facts and canonical endpoints exclude lease/preference churn.
+        // Keep full signed facts, including renames and signed port changes.
         let roster = self.roster.lock().expect("roster lock");
         let mut announcements = roster.announcements();
         announcements.sort_by_key(|proof| (proof.ed25519_pub, proof.x25519_pub));
         let mut routes: Vec<_> = roster
-            .peers()
-            .into_iter()
-            .map(|peer| {
-                let endpoints = peer.scheduling_endpoints();
-                (peer.public, endpoints)
-            })
+            .peer_records()
+            .map(|peer| (peer.public.clone(), ProfileRoutes::observe(peer)))
             .collect();
         routes.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         let generation = self
@@ -1857,12 +1882,25 @@ mod compaction_lease_tests {
         let initial = settle_owner(&mut idle).await;
         let before = turns.load(Ordering::SeqCst);
         let mut observed = true;
-        for ip in ["127.0.0.1", "127.0.0.2"] {
+        for step in 0..5 {
             let prior = seen.load(Ordering::SeqCst);
-            node.roster
-                .lock()
-                .unwrap()
-                .update(&proof, ip.parse().unwrap(), &node.user_id());
+            {
+                let mut roster = node.roster.lock().unwrap();
+                let own = node.user_id();
+                match step {
+                    0 | 1 => {
+                        let ip = std::net::Ipv4Addr::new(127, 0, 0, step + 1);
+                        roster.update(&proof, ip.into(), &own);
+                    }
+                    2 => {
+                        roster.update_authenticated(&proof, "127.0.0.1".parse().unwrap(), &own);
+                    }
+                    3 => {
+                        roster.update_relayed(&proof, "127.0.0.4:21213".parse().unwrap(), &own);
+                    }
+                    _ => roster.forget_relayed(&proof.user_id),
+                }
+            }
             let until = std::time::Instant::now() + Duration::from_secs(5);
             while seen.load(Ordering::SeqCst) == prior && std::time::Instant::now() < until {
                 tokio::task::yield_now().await;

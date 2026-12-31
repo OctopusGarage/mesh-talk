@@ -501,6 +501,8 @@ const counters = [
   "profile_reused", "profile_appended",
   "profile_relay_wakes",
   "profile_direct_kept",
+  "profile_start", "profile_revision", "profile_binding", "profile_policy",
+  "profile_revived", "profile_endpoint", "profile_relay", "profile_pair_kept",
   "file_history_cleared",
   ...clearCauses,
   "file_clear_kept",

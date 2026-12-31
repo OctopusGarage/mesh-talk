@@ -770,6 +770,23 @@ impl fmt::Display for Summary {
                 "profile_direct_kept",
                 w.work[Activity::ProfileDirectKept as usize],
             ),
+            ("profile_start", w.work[Activity::ProfileStart as usize]),
+            (
+                "profile_revision",
+                w.work[Activity::ProfileRevision as usize],
+            ),
+            ("profile_binding", w.work[Activity::ProfileBinding as usize]),
+            ("profile_policy", w.work[Activity::ProfilePolicy as usize]),
+            ("profile_revived", w.work[Activity::ProfileRevived as usize]),
+            (
+                "profile_endpoint",
+                w.work[Activity::ProfileEndpoint as usize],
+            ),
+            ("profile_relay", w.work[Activity::ProfileRelay as usize]),
+            (
+                "profile_pair_kept",
+                w.work[Activity::ProfilePairKept as usize],
+            ),
             (
                 "profile_appended",
                 w.work[Activity::ProfileAppended as usize],
@@ -1664,6 +1681,14 @@ pub(crate) enum Activity {
     ProfileReused,
     ProfileRelayWakes,
     ProfileDirectKept,
+    ProfileStart,
+    ProfileRevision,
+    ProfileBinding,
+    ProfilePolicy,
+    ProfileRevived,
+    ProfileEndpoint,
+    ProfileRelay,
+    ProfilePairKept,
     ProfileAppended,
     ProfileNoHint,
     ProfileOriginalMissing,
@@ -3420,6 +3445,21 @@ mod tests {
         w.work[Activity::ProfileAppended as usize] = 9;
         w.record_activity(Activity::ProfileRelayWakes, 1);
         w.record_activity(Activity::ProfileDirectKept, 16);
+        let causes = [
+            (Activity::ProfileStart, "profile_start"),
+            (Activity::ProfileRevision, "profile_revision"),
+            (Activity::ProfileBinding, "profile_binding"),
+            (Activity::ProfilePolicy, "profile_policy"),
+            (Activity::ProfileRevived, "profile_revived"),
+            (Activity::ProfileEndpoint, "profile_endpoint"),
+            (Activity::ProfileRelay, "profile_relay"),
+            (Activity::ProfilePairKept, "profile_pair_kept"),
+        ];
+        let mut labels = Vec::new();
+        for (index, (cause, name)) in causes.into_iter().enumerate() {
+            w.record_activity(cause, (index + 1) as u64);
+            labels.push(name);
+        }
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("profile_no_hint=2 profile_original_missing=3 profile_mismatch=4"));
         assert!(text.contains("profile_appended=9"));
@@ -3428,6 +3468,10 @@ mod tests {
         assert!(text.len() < 1536);
         let quiet = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains("profile_relay_wakes") && !quiet.contains("profile_direct_kept"));
+        for (index, name) in labels.iter().enumerate() {
+            assert!(text.contains(&format!(" {name}={}", index + 1)));
+            assert!(!quiet.contains(&format!(" {name}=")));
+        }
     }
 
     #[test]

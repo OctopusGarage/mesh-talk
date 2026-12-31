@@ -3703,6 +3703,19 @@ roster changed. `profile_direct_kept` counts live recipient states retained
 on a relay change because the same revision completed directly. Other
 recipients may also change on that wake. Neither counter measures SQL
 statements, distinct contacts or delivery receipts.
+
+The desktop counts a profile publication owner created for one recipient
+under its first applicable cause. In priority order these are a first
+observation (`profile_start`), a local revision change (`profile_revision`),
+a different key or account (`profile_binding`), policy or network invalidation
+(`profile_policy`), return after lease expiry (`profile_revived`), changed
+participant sockets (`profile_endpoint`) or a changed eligible office set
+or route (`profile_relay`). A removed peer can contribute another start.
+`profile_pair_kept` counts admissions using a card and avatar pair prepared
+before the current delivery owner. A retry can reuse it again. These sparse
+window counts cover scheduling only. No address, account, revision value or
+event ID is logged.
+
 `probes` is the saturating sum of `probe_duplex`, `probe_publication` and
 `probe_file`. Count each history wrapper HAVE attempt once by mailbox intent
 before awaiting the relay. Omit zero components. A segmented wrapper can

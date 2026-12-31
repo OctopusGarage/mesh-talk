@@ -440,6 +440,13 @@ An operation can generate its own recovery event. Exercise the first
 connection with a queued wake as well as a warm connection. Cover only
 the evidence used by that request and retain changes during the response
 wait. See `empty_signed_window_paces_only_the_unchanged_background_source`.
+Compare the inputs each observer can actually use. For a participant with
+an unchanged listener, test another report of that same socket and the
+addition and withdrawal of a directory introduction. Exercise both the
+initial wake decision and a later selection after a confirmed exchange.
+Keep relay eligibility, binding changes, real address changes and expired
+leases independent. See `profile_publisher_direct_delivery_survives_redundant_routes`
+and `profile_owner_dependency_cache_inputs_persist_without_heartbeat_work`.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
 earlier deadline across interruptions. Advance only the next deadline when

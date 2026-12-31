@@ -966,6 +966,21 @@ recipient and expired evidence. See
 `profile_publisher_relay_replacement_rechecks_status_history_and_queued_age`.
 These counts exclude delivery, maintenance and operating-system reads.
 
+After verified direct delivery, replay a heartbeat, authentication of the
+same socket and four cycles of office introduction and withdrawal in
+`profile_publisher_direct_delivery_survives_redundant_routes`. Require zero
+revision refreshes, repeat targets and synchronous database read guards
+across those ten observations (formerly nine, nine and 81). Adding a real
+listener must admit work immediately. In
+`profile_publisher_new_listener_retries_without_rereading_the_contact_pair`,
+eight signed port changes must replace the attempt eight times with zero
+extra body fetches or decodes during preparation (formerly 24 of each).
+Keep the original five-minute limit. In
+`profile_owner_dependency_cache_inputs_persist_without_heartbeat_work`,
+require quiet maintenance for redundant sources and persistence for a
+signed rename, changed port or additional address. Measure the share of
+each trigger on the installed app separately using the profile owner counts.
+
 Apply the same two rolling limits independently to the runtime profile
 publisher. The two concurrent attempts share capacity across peers and
 retries. A refusal keeps the current revision pending until the actual

@@ -312,6 +312,28 @@ test("distinguishes local control work from custody probes and uploads", () => {
   assert.equal(totals.drain_stall_control_upload, 0);
 });
 
+test("client separates profile scheduling causes from retained payload counts", () => {
+  const row = (time, counters) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=0 drain_timeout=0 ${counters}`;
+  const { totals, windows } = client([
+    row("12:00:30", "profile_start=2 profile_revision=3 profile_binding=4 profile_policy=5 profile_reused=6"),
+    row("12:01:00", "profile_revived=7 profile_endpoint=8 profile_relay=9 profile_pair_kept=10 profile_unknown=99"),
+    row("12:01:30", "profile_endpoint=1 profile_relay_wakes=2"),
+  ]);
+  assert.equal(windows, 3);
+  assert.equal(totals.profile_start, 2);
+  assert.equal(totals.profile_revision, 3);
+  assert.equal(totals.profile_binding, 4);
+  assert.equal(totals.profile_policy, 5);
+  assert.equal(totals.profile_reused, 6);
+  assert.equal(totals.profile_revived, 7);
+  assert.equal(totals.profile_endpoint, 9);
+  assert.equal(totals.profile_relay, 9);
+  assert.equal(totals.profile_pair_kept, 10);
+  assert.equal(totals.profile_relay_wakes, 2);
+  assert.equal(totals.profile_unknown, undefined);
+});
+
 test("client keeps only the documented inbound and consent removal counters", () => {
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=1 drain_success=2 drain_timeout=0 ${details}`;

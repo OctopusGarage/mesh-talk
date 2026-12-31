@@ -377,6 +377,11 @@ Retire both paths with their recipient and policy owner. Carry the prepared
 contact record IDs through retries so a relay can check current membership
 and publish them without replaying a long DM. An explicit status clear
 is part of the publication. Only the history owner may advance DM ranks.
+Compare participant listening sockets independently of the office that
+introduced the device. A second observation of the same socket preserves
+delivery and retry state. A changed socket gets a fresh attempt owner.
+Only the unchanged contact pair can cross this change within the original
+preparation deadline.
 See the [relay contract](network-design-reference.md).
 See [scheduled work](architecture/scheduled-work.md).
 

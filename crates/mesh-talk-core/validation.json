@@ -3266,6 +3266,10 @@
             "reference": "docs/features/peer-trust.md"
           },
           {
+            "name": "Unchanged participant listening addresses retain direct profile completion across duplicate route sources and office introductions. A changed listener or eligible relay can reuse only the unexpired status-free contact pair under the same revision, recipient, presence and policy. Each replacement fences late completions.",
+            "reference": "docs/architecture/scheduled-work.md"
+          },
+          {
             "name": "Large signed avatars converge across child-first opaque pages while same-mailbox messages and authenticated receipts remain deliverable",
             "reference": "docs/features/peer-trust.md"
           },

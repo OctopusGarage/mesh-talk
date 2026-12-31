@@ -3,7 +3,9 @@
 //! holds the handles. Tauri-agnostic — inbound DMs are delivered via an injected
 //! `on_dm` callback, so this is unit-testable without a GUI.
 
-use super::profile_io::{PreparedProfile, ProfileCompletion, ProfilePublicationOutcome};
+use super::profile_io::{
+    PreparedProfile, ProfileCompletion, ProfilePublicationOutcome, ProfileRoutes,
+};
 use super::{ParticipantConfig, ParticipantRuntime, PreparedParticipant};
 use crate::discovery::candidates::CandidateSource;
 use crate::discovery::{PeerRecord, Roster};
@@ -56,21 +58,28 @@ struct ProfilePublication {
     retry_at: Option<std::time::Instant>,
 }
 
-// The local preparation contains event IDs only. A relay change always
-// replaces the attempt owner, even when the same pair can be sent again.
+// Changing a delivery route replaces the attempt owner. Only the exact
+// status-free card and avatar IDs may cross that boundary.
 #[derive(Clone, Copy)]
 struct ProfilePreparation {
     ready: PreparedProfile,
     at: std::time::Instant,
-    relay_revision: u64,
+    carried: bool,
 }
 
 impl ProfilePreparation {
-    fn reusable(self, relay_revision: u64, now: std::time::Instant) -> bool {
-        self.relay_revision == relay_revision
-            || (self.ready.contact.is_some_and(|ids| ids.status.is_none())
-                && now.saturating_duration_since(self.at)
-                    < Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS))
+    fn carry_pair(self) -> Option<Self> {
+        self.ready.contact.filter(|ids| ids.status.is_none())?;
+        Some(Self {
+            carried: true,
+            ..self
+        })
+    }
+
+    fn reusable(self, now: std::time::Instant) -> bool {
+        !self.carried
+            || now.saturating_duration_since(self.at)
+                < Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS)
     }
 }
 
@@ -78,8 +87,7 @@ impl ProfilePreparation {
 struct ProfilePublicationTarget {
     public: PublicIdentity,
     account: Option<String>,
-    post_office: bool,
-    routes: crate::discovery::roster::SchedulingEndpoints,
+    routes: ProfileRoutes,
 }
 
 impl ProfilePublicationTarget {
@@ -87,8 +95,7 @@ impl ProfilePublicationTarget {
         Self {
             public: peer.public.clone(),
             account: peer.account_id.clone(),
-            post_office: peer.post_office,
-            routes: peer.scheduling_endpoints(),
+            routes: ProfileRoutes::observe(peer),
         }
     }
 }
@@ -258,19 +265,37 @@ fn profile_republish_targets<'a>(
         let uid = p.public.user_id();
         let target = ProfilePublicationTarget::observe(p);
         let presence_until = p.scheduling_deadline(now);
-        let same_recipient = published.get(&uid).filter(|previous| {
-            let revived = previous.presence_until.is_none_or(|at| at <= now)
-                && presence_until.is_some_and(|at| at > now);
-            previous.revision == revision
-                && previous.scope.same_policy(scope)
-                && previous.target == target
-                && !revived
-        });
-        if same_recipient.is_none_or(|previous| {
-            previous.scope.relay_revision != scope.relay_revision
-                && previous.completed != Some(ProfileCompletion::Direct)
-        }) {
-            let prepared = same_recipient.and_then(|previous| previous.prepared);
+        // Check all invalidations before handing an immutable pair to a new
+        // route. Neither completion nor a retry deadline moves between owners.
+        let replacement = match published.get(&uid) {
+            None => Some((Activity::ProfileStart, None)),
+            Some(old) if old.revision != revision => Some((Activity::ProfileRevision, None)),
+            Some(old)
+                if old.target.public != target.public || old.target.account != target.account =>
+            {
+                Some((Activity::ProfileBinding, None))
+            }
+            Some(old) if !old.scope.same_policy(scope) => Some((Activity::ProfilePolicy, None)),
+            Some(old)
+                if old.presence_until.is_none_or(|at| at <= now)
+                    && presence_until.is_some_and(|at| at > now) =>
+            {
+                Some((Activity::ProfileRevived, None))
+            }
+            Some(old) if old.target.routes != target.routes => {
+                Some((Activity::ProfileEndpoint, old.prepared))
+            }
+            Some(old)
+                if old.scope.relay_revision != scope.relay_revision
+                    && old.completed != Some(ProfileCompletion::Direct) =>
+            {
+                Some((Activity::ProfileRelay, old.prepared))
+            }
+            Some(_) => None,
+        };
+        if let Some((cause, previous)) = replacement {
+            work_summary::activity(cause);
+            let prepared = previous.and_then(ProfilePreparation::carry_pair);
             published.insert(
                 uid.clone(),
                 ProfilePublication {
@@ -353,11 +378,13 @@ fn prepare_profile_publication(
 ) -> Result<Option<PreparedProfile>, NodeError> {
     publication.last_attempt = Some(now);
     // Check age at admission. A queued peer may have waited behind an
-    // earlier attempt, and a relay wake cannot extend the original bound.
-    let relay_revision = publication.scope.relay_revision;
+    // earlier attempt, and another wake cannot extend the original bound.
     if let Some(saved) = publication.prepared
-        && saved.reusable(relay_revision, now)
+        && saved.reusable(now)
     {
+        if saved.carried {
+            work_summary::activity(Activity::ProfilePairKept);
+        }
         return Ok(Some(saved.ready));
     }
     publication.prepared = None;
@@ -365,7 +392,7 @@ fn prepare_profile_publication(
     publication.prepared = ready.map(|ready| ProfilePreparation {
         ready,
         at: now,
-        relay_revision,
+        carried: false,
     });
     Ok(ready)
 }
