@@ -133,10 +133,14 @@ production cooldowns and never retry a measured operation.
 In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
 with the external holder initially offline, observe each sibling's first
 terminal Control and Directory pages before the message competes for their
-sockets. Use the original channel setup budget. The first source Wake follows
-the signed report and the sibling's receipt of the message. Keep automatic
-propagation and explicit replay checks separate so background work cannot
-supply the result attributed to a manual pull.
+sockets. Use the original channel setup budget. Let the sibling's first
+automatic History pull open its connection only once the exact outgoing
+event is readable at the source. An earlier pull can finish against an
+empty history, and live fanout only promises a best-effort attempt.
+The first source Wake follows the signed report and the sibling's receipt
+of the message. Keep automatic propagation and explicit replay checks
+separate so background work cannot supply the result attributed to a
+manual pull.
 The simulated peer retains its profile across a pause. Its pooled sockets
 belong to the retiring reactor, including any returned during shutdown.
 

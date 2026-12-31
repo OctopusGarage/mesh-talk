@@ -3672,9 +3672,21 @@ impl Node {
                 let availability_scope = node.sibling_availability_scope();
                 let task = history.spawn(permit.track(async move {
                     #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        format!("history_begin after={}", state.next.is_some())
-                    });
+                    {
+                        // Park only this peer's first automatic pull. The child owns
+                        // the wait before opening a socket or starting the I/O clock.
+                        let gate = node
+                            .account_history_start_gate
+                            .lock()
+                            .unwrap()
+                            .take_if(|(expected, _)| *expected == peer.public);
+                        if let Some((_, start)) = gate {
+                            let _ = start.await;
+                        }
+                        node.trace_account_client(&peer.public, || {
+                            format!("history_begin after={}", state.next.is_some())
+                        });
+                    }
                     let result = tokio::time::timeout(
                         Duration::from_secs(20),
                         node.pull_account_history_page(&peer, state.next, state.known_digest),

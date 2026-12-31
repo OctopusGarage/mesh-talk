@@ -752,8 +752,11 @@ The custody scenario's independent eight-second assertions remain unchanged.
 When the external holder starts offline, let both linked hosts finish their
 first successful terminal Control and Directory pages before sending the
 message. Observe the exact peer in each direction under the same thirty-second
-deadline as channel preparation. Keep the source's Wake publisher gated and
-let the other workers run normally. No message or custody report exists yet.
+deadline as channel preparation. Keep the source's Wake publisher gated.
+Park only the sibling's first automatic History pull from the source before
+socket admission. Release it when the source can read the exact outgoing
+row, inside the same eight seconds allowed for sibling delivery. Leave both
+hosts' document and recovery workers running. Never add a pull or resend.
 Keep the first source Wake behind the exact outgoing History row on the
 sibling and the source's signed report for that sibling. Charge the report
 wait to the existing custody window.

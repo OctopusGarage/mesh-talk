@@ -353,6 +353,9 @@ pub struct Node {
     pub(in crate::node) account_control_dispatch_test_hook:
         Mutex<Option<Arc<super::account_session::AccountControlDispatchTestHook>>>,
     #[cfg(test)]
+    pub(in crate::node) account_history_start_gate:
+        Mutex<Option<(PublicIdentity, tokio::sync::oneshot::Receiver<()>)>>,
+    #[cfg(test)]
     pub(in crate::node) account_client_test_hook:
         Mutex<Option<Arc<super::account_session::AccountClientTestHook>>>,
     #[cfg(test)]
@@ -1465,6 +1468,8 @@ impl Node {
             account_session_test_hook: Mutex::new(None),
             #[cfg(test)]
             account_control_dispatch_test_hook: Mutex::new(None),
+            #[cfg(test)]
+            account_history_start_gate: Mutex::new(None),
             #[cfg(test)]
             account_client_test_hook: Mutex::new(None),
             #[cfg(test)]

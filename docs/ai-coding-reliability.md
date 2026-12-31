@@ -5034,9 +5034,15 @@ before starting their workers. Initial document requests can compete with
 the first message for the same sockets. Before sending, observe the first
 successful terminal Control and Directory pages in each linked direction
 within the channel setup deadline. Keep each completion even as another
-pass begins. A duplicate from one peer cannot qualify the other. A local
-zero count can predate any signed report. Let the source publish its first
-Wake after observing its signed report for the exact event and sibling.
+pass begins. A duplicate from one peer cannot qualify the other. When a
+fixture withholds the source Wake until the receiver imports the message,
+the receiver can finish its initial History pull before the message exists.
+Hold that peer's first automatic History request before socket admission
+until the exact outgoing row is readable at the source. Include this read
+in the original delivery deadline and keep the linked document workers
+live. A local zero count can predate any signed report. Let the source
+publish its first Wake after observing its signed report for the exact
+event and sibling.
 Require automatic import within the original deadline. After the returning
 holder confirms, join the sibling's workers and withdraw its route before
 the explicit policy and replay checks.
