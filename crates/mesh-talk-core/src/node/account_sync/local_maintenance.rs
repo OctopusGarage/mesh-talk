@@ -1406,6 +1406,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn private_device_and_personal_changes_leave_group_publication_asleep() {
+        use crate::node::account_documents::AccountDocumentDomain as Domain;
+        let (_directory, source, _sibling) = super::super::selection_tests::sibling_nodes();
+        for index in 0..3 {
+            source
+                .create_channel(&format!("Local group {index}"), vec![])
+                .await
+                .unwrap();
+        }
+        let mut state = settle_publication(&source, LocalMaintenance::default()).await;
+        let repair = state.publication_repair_at;
+        let bodies = || source.account_documents.lock().unwrap().body_read_count();
+        let mut extra = Vec::new();
+        for domain in [
+            Domain::DeviceHostname,
+            Domain::DeviceInfo,
+            Domain::CallHistory,
+            Domain::RecallAgreement,
+            Domain::CustomizationPack,
+            Domain::AvatarOverride,
+        ] {
+            let updates = *source.account_document_updates.borrow();
+            if domain == Domain::DeviceHostname {
+                source.set_device_hostname(Some("Local desktop")).unwrap();
+            } else {
+                source.documents_changed_domain(Some(domain));
+            }
+            assert_ne!(updates, *source.account_document_updates.borrow());
+            let before = bodies();
+            let turn = state.run(source.clone(), 0, false);
+            extra.push(bodies() - before);
+            assert!(!turn.more_inventory);
+            state = turn.state;
+        }
+        eprintln!("private document changes, extra group body reads={extra:?}");
+        assert_eq!(extra, [0; 6]);
+        assert_eq!(state.publication_repair_at, repair);
+
+        // Unknown document changes still require a full publication check.
+        source.documents_changed_domain(None);
+        let before = bodies();
+        state = settle_publication(&source, state).await;
+        assert!(bodies() > before);
+        state.publication_repair_at = Some(std::time::Instant::now());
+        let before = bodies();
+        let _ = state.run(source.clone(), 0, false);
+        assert!(bodies() > before);
+    }
+
+    #[tokio::test]
     async fn unchanged_local_publication_reads_no_document_bodies_after_settle() {
         let (_directory, source, _receiver) = super::super::selection_tests::sibling_nodes();
         for index in 0..3 {
@@ -1451,7 +1501,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_publication_tracks_profiles_proofs_documents_policy_and_newer_dirty_work() {
-        use crate::node::account_documents::GroupInventoryReference;
+        use crate::node::account_documents::{AccountDocumentDomain, GroupInventoryReference};
         let (_directory, source, sibling) = super::super::selection_tests::sibling_nodes();
         let group = source
             .create_channel("Publication inputs", vec![])
@@ -1503,9 +1553,7 @@ mod tests {
             before
         );
 
-        source
-            .set_device_hostname(Some("Changed document input"))
-            .unwrap();
+        source.documents_changed_domain(Some(AccountDocumentDomain::GroupControl));
         let before = source.account_documents.lock().unwrap().body_read_count();
         state = settle_publication(&source, state).await;
         assert!(source.account_documents.lock().unwrap().body_read_count() > before);
@@ -1518,14 +1566,12 @@ mod tests {
 
         // Hold the actual inventory profile read after input selection. A newer
         // durable commit inside the turn must retain a follow-up without a tick.
-        source
-            .set_device_hostname(Some("Start a selected turn"))
-            .unwrap();
+        source.documents_changed_domain(Some(AccountDocumentDomain::GroupInventory));
         *source.profile_read_hook.lock().unwrap() = Some(Box::new({
             let source = source.clone();
             move || {
                 source
-                    .set_device_hostname(Some("Committed during selected turn"))
+                    .set_profile_display_name("Committed during selected turn")
                     .unwrap();
             }
         }));
@@ -1629,7 +1675,7 @@ mod tests {
         }
         let state = settle_publication(&source, LocalMaintenance::default()).await;
         source
-            .set_device_hostname(Some("Start a bounded publication cycle"))
+            .set_profile_display_name("Start a bounded publication cycle")
             .unwrap();
         let selected = PublicationInput::capture(&source).ok();
         let first = state.run(source.clone(), 0, false);

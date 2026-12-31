@@ -69,7 +69,10 @@ A signed holder report wakes live message custody and display observers.
 It leaves the account channel membership and local directory publication
 inputs unchanged. Both early and due membership checks use the same
 document revision. Keep the independently scheduled repair and the
-current visibility check for imported groups.
+current visibility check for imported groups. A private device or personal
+document change wakes its sync and UI readers without reopening settled
+group access or inventory. The publication owner still checks group and
+public profile changes, unknown changes and its own repair deadline.
 
 For an incomplete local rotation, retain only the ordered IDs and scheduling
 input for at most one pass or 30 seconds, whichever comes first. Skip retention

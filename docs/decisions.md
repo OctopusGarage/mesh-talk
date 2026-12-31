@@ -838,10 +838,13 @@ invalidates live readers. Only changes lacking a signed publication can
 restart migration. A holder report cannot fill a missing historical scope.
 A holder report also leaves group membership, access publication and
 directory contents unchanged. Track their scheduling inputs separately
-from the live custody and display revisions. A read receipt, draft or
-private note still notifies document sync and its interface readers.
-It leaves settled group access and directory publication alone. Unknown
-document changes still wake all affected owners.
+from the live custody and display revisions. Group publication and
+membership share the same document revision. Private device labels,
+device information, calls, recall agreements, appearance preferences,
+receipts, drafts and notes notify sync and interface readers without
+reopening settled group documents. Public profile revisions, live device
+proofs, policy and deadlines remain independent publication inputs.
+Unknown document changes still wake all affected owners.
 See [performance requirements](performance-requirements.md).
 
 ## Keep document locator batches private to account open

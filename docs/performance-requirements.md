@@ -3331,10 +3331,19 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Exercise the actual turn in
    `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Display reads and subsequent repair pages check the stored bytes again.
-   After settling, read receipts, drafts and private notes alone must cause
-   zero additional group publication body reads and leave the repair deadline
-   unchanged. Exercise `unchanged_local_publication_reads_no_document_bodies_after_settle`
+   After settling, read receipts, drafts, private notes, device labels and
+   information, call history, recall agreements, customization packs and
+   avatar overrides alone must cause zero extra group publication body reads.
+   Keep sync and UI notifications and the original repair deadline. Share
+   the membership document revision without retaining documents, starting a
+   timer or adding startup work. Require a fresh check on an unknown change,
+   a public profile edit, a group control update or a due repair. Exercise
+   `unchanged_local_publication_reads_no_document_bodies_after_settle`,
+   `private_device_and_personal_changes_leave_group_publication_asleep`
    and `read_receipt_publication_only_invalidates_receipt_observers`.
+   With three settled groups, a device rename and five private change
+   notifications previously reopened nine bodies each. Require zero
+   on each turn. Count physical file reads separately.
    An identical local publication still checks its durable bytes
    and repairs a missing or unreadable payload. A group access publication
    reads its unchanged local control document once per turn. Keep the signed

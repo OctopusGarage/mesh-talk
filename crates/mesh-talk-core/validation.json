@@ -1351,6 +1351,10 @@
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {
+            "name": "Settled group publication ignores private device and personal edits while sync and UI notifications continue. Group changes, public profiles, unknown changes and due repairs remain observable.",
+            "reference": "docs/performance-requirements.md"
+          },
+          {
             "name": "Each group inventory publication looks up distinct account names in indexed pages of at most 64 keys after releasing the channel and log guards. Do not hydrate avatars or reuse names across publications. A missing row permits a device fallback while a failed page defers publication.",
             "reference": "docs/performance-requirements.md"
           },

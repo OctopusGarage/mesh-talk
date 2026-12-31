@@ -658,12 +658,11 @@ impl Node {
         let policy = self.device_sync_policy_snapshot().1;
         let documents = match scope {
             ProjectionScope::Display => *self.account_document_updates.borrow(),
-            ProjectionScope::Publication => self
-                .group_publication_document_revision
-                .load(Ordering::Acquire),
-            // Early wakes and the full turn must agree about which documents
-            // affect membership. A due turn still rechecks current storage.
-            ProjectionScope::AccountChannelMaintenance
+            // Only the document contribution is shared. Publication still
+            // tracks display profiles above and rechecks current storage on
+            // repair, independently of the membership schedule.
+            ProjectionScope::Publication
+            | ProjectionScope::AccountChannelMaintenance
             | ProjectionScope::AccountChannelWake
             | ProjectionScope::FileAuthority
             | ProjectionScope::CustodyMigration => self

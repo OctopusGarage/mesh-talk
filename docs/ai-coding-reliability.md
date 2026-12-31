@@ -1825,6 +1825,13 @@ checking the actual member name and lock boundary. Count connection guards
 and SQL executions too. A header-only lookup per device can still repeat the
 same account query. Test duplicate devices, missing rows, a later name change
 and a failed page before considering an account projection settled.
+When publishers use the same document inputs, share the invalidation rule
+and keep independent non-document inputs and repair deadlines. In scheduler
+tests, change an input the publisher actually consumes. Also commit a
+private edit and assert both continued sync notification and zero unrelated
+body reads. See `private_device_and_personal_changes_leave_group_publication_asleep`
+and `local_publication_tracks_profiles_proofs_documents_policy_and_newer_dirty_work`.
+
 Within a publication, count body reads across the initial check, merge and
 dependent projections. Reuse the check only for the exact complete head
 under the owner lock. Preserve repair of missing side records and test
