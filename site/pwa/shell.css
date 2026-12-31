@@ -4,6 +4,12 @@ html[data-standalone],
   overflow: hidden;
   overscroll-behavior: none;
 }
+/* The keyboard can pan the visual viewport down inside the layout viewport.
+   Keep the body's clipping edge below the shifted composer. */
+html[data-standalone] body {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
 [data-standalone]
   :is(
     body,

@@ -2779,6 +2779,42 @@ try {
           .locator("#title")
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       );
+      // A shifted composer can report the correct rectangle while its
+      // ancestor clips the actual touch target below the visible history.
+      await translated.evaluate(async () => {
+        const root = document.documentElement;
+        const view = visualViewport;
+        const installed = root.hasAttribute("data-standalone");
+        const resize = async () => {
+          view.dispatchEvent(new Event("resize"));
+          await new Promise(requestAnimationFrame);
+        };
+        root.dataset.standalone = "";
+        try {
+          Object.defineProperties(view, {
+            offsetTop: { configurable: true, value: 64 },
+            height: { configurable: true, value: 340 },
+          });
+          await resize();
+          const main = document.querySelector("main").getBoundingClientRect();
+          if (main.top !== 64 || main.bottom !== 404)
+            throw Error("The chat must follow the panned visual viewport");
+          for (const id of ["return", "message-text", "send"]) {
+            const control = document.getElementById(id);
+            const box = control.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              box.left + box.width / 2, box.top + box.height / 2,
+            );
+            if (!control.contains(hit))
+              throw Error("Keyboard panning clipped " + id);
+          }
+        } finally {
+          delete view.offsetTop;
+          delete view.height;
+          if (!installed) delete root.dataset.standalone;
+          await resize();
+        }
+      });
     });
     await capturePhone(translated, "chat-zh");
     await checkRuntime("MT-PWA-029", "browser_runtime", async () => {
