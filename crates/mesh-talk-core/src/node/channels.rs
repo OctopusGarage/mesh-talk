@@ -771,6 +771,11 @@ const CHANNEL_CUSTODY_SCAN_PER_TICK: usize = 128;
 const CHANNEL_CUSTODY_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
 const CHANNEL_CUSTODY_QUIET_INTERVAL: Duration = Duration::from_secs(300);
 
+enum CustodyProbe {
+    Recheck,
+    MissingSiblingReport,
+}
+
 #[derive(Default)]
 struct CustodyRetryProgress {
     quiet_complete: bool,
@@ -1841,8 +1846,13 @@ impl Node {
                     )
                     .await
                 {
-                    self.recheck_channel_custody_peer(channel, event, &peer)
-                        .await;
+                    self.probe_channel_custody_peer(
+                        channel,
+                        event,
+                        &peer,
+                        CustodyProbe::MissingSiblingReport,
+                    )
+                    .await;
                 }
                 custody_cursor = custody_cursor.wrapping_add(1);
                 // A captured pre-work input cannot acknowledge a concurrent or
@@ -4877,10 +4887,54 @@ impl Node {
         event_id: EventId,
         peer: &PeerRecord,
     ) {
+        self.probe_channel_custody_peer(channel, event_id, peer, CustodyProbe::Recheck)
+            .await;
+    }
+
+    fn sibling_custody_route(&self, public: &PublicIdentity, account: &str) -> Option<PeerRecord> {
+        self.routing_peer(&public.user_id()).filter(|peer| {
+            peer.public == *public
+                && !peer.post_office
+                && peer.account_id.as_deref() == Some(account)
+        })
+    }
+
+    async fn probe_channel_custody_peer(
+        &self,
+        channel: ConversationId,
+        event_id: EventId,
+        peer: &PeerRecord,
+        probe: CustodyProbe,
+    ) {
         let check = async {
+            let mut dial = self.privacy_sync_dial(peer.addr, &peer.public).await;
+            // History can occupy all sibling sockets while the first report is
+            // missing. The denied dial released its permits and sent no query.
+            // A release only allows one fresh admission under this turn's deadline.
+            if matches!(probe, CustodyProbe::MissingSiblingReport)
+                && dial
+                    .as_ref()
+                    .is_err_and(super::session_pool::DialFailure::peer_busy)
+            {
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || "custody_probe_peer_capacity".into());
+                if !self.sessions.wait_for_peer_socket(&peer.public).await
+                    || self.runtime_work.is_closed()
+                    || !self.certified_sibling(&peer.public)
+                    || self
+                        .sibling_custody_route(&peer.public, &self.account_id())
+                        .is_none_or(|current| current.addr != peer.addr)
+                    || !self
+                        .channel_custody_observations(channel, event_id)
+                        .is_empty()
+                {
+                    return None;
+                }
+                dial = self.privacy_sync_dial(peer.addr, &peer.public).await;
+            }
             // Exact custody uses the responder's qualified prepared-view entry
             // point independently of any range continuation on this session.
-            let mut conn = match self.privacy_sync_dial(peer.addr, &peer.public).await {
+            let mut conn = match dial {
                 Ok(conn) => conn,
                 Err(_error) => {
                     #[cfg(test)]
@@ -5071,13 +5125,7 @@ impl Node {
                             == self.account.public().ed25519_pub
                         && device.certificate.device_ed25519_pub == device.public.ed25519_pub
                 })
-                .filter_map(|device| {
-                    self.routing_peer(&device.public.user_id()).filter(|peer| {
-                        peer.public == device.public
-                            && !peer.post_office
-                            && peer.account_id.as_deref() == Some(own_account.as_str())
-                    })
-                })
+                .filter_map(|device| self.sibling_custody_route(&device.public, &own_account))
                 .collect();
             // This page only schedules work. Route changes wake the owner and a
             // selected transfer still resolves its exact member route below.
@@ -10087,6 +10135,118 @@ mod fanout_tests {
             node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn missing_sibling_custody_report_reclaims_capacity_in_the_same_turn() {
+        sibling_report_under_pressure(false).await;
+    }
+
+    #[tokio::test]
+    async fn missing_sibling_custody_report_drops_a_replaced_route_after_waiting() {
+        sibling_report_under_pressure(true).await;
+    }
+
+    async fn sibling_report_under_pressure(replace_route: bool) {
+        use crate::{
+            identity::account::Account,
+            node::{account_devices::AccountDevice, account_documents::tests::node, session},
+            transport::SecureChannel,
+        };
+        use futures_util::FutureExt;
+        use tokio::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let source = node(&dir.path().join("source"), &account);
+        let sibling = DeviceIdentity::generate();
+        let public = sibling.public();
+        source
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: public.clone(),
+                certificate: account.certify(&public.ed25519_pub),
+            })
+            .unwrap();
+        let group = source
+            .create_channel("report", vec![public.clone()])
+            .await
+            .unwrap();
+        source
+            .send_channel_message(group, b"missing report")
+            .await
+            .unwrap();
+        let event = source.channel_history(group, 10).unwrap()[0].id;
+        let advertise = |listener: &TcpListener| {
+            let address = listener.local_addr().unwrap();
+            source.roster.lock().unwrap().update(
+                &Announce::new_with_account(&sibling, &account, "sibling", address.port()),
+                address.ip(),
+                &source.user_id(),
+            );
+            assert_eq!(
+                source.routing_peer(&public.user_id()).unwrap().addr,
+                address
+            );
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        advertise(&listener);
+        let mut occupied: Vec<_> = (0..4)
+            .map(|_| source.sessions.peer_socket(&public, false).unwrap())
+            .collect();
+        let before = source.sessions.test_capacity_snapshot();
+        let (phases, mut events) = tokio::sync::mpsc::channel(2);
+        *source.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+            if matches!(
+                phase.as_str(),
+                "custody_probe_peer_capacity" | "channel_recovery_custody_done"
+            ) {
+                phases.try_send(phase).unwrap();
+            }
+        }));
+        let exercise = async {
+            assert_eq!(events.recv().await.unwrap(), "custody_probe_peer_capacity");
+            assert_eq!(source.sessions.test_capacity_snapshot(), before);
+            assert!(source.channel_custody_observations(group, event).is_empty());
+            if replace_route {
+                let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                advertise(&other);
+                drop(occupied.pop());
+                assert_eq!(
+                    events.recv().await.unwrap(),
+                    "channel_recovery_custody_done"
+                );
+                assert!(listener.accept().now_or_never().is_none());
+                assert!(other.accept().now_or_never().is_none());
+                return;
+            }
+            drop(occupied.pop());
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut conn = SecureChannel::accept(stream, &sibling).await.unwrap();
+            assert_eq!(conn.peer_identity(), &source.identity.public());
+            let bytes = conn.recv().await.unwrap();
+            assert_eq!(
+                session::durable_have_query_for_test(&bytes),
+                Some((group, event))
+            );
+            // A remote close after the query must end this turn without a replay
+            // or a manufactured negative report.
+            drop(conn);
+            assert_eq!(
+                events.recv().await.unwrap(),
+                "channel_recovery_custody_done"
+            );
+        };
+        tokio::select! {
+            biased;
+            result = tokio::time::timeout(Duration::from_secs(8), exercise) => result.unwrap(),
+            _ = Box::pin(source.clone().run_channel_custody_recovery_loop(true)) => panic!("custody owner exited"),
+        }
+        assert!(source.channel_custody_observations(group, event).is_empty());
+        source.runtime_work.close();
+        source.runtime_work.drain().await;
     }
 
     #[tokio::test]

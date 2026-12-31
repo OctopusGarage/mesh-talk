@@ -199,6 +199,11 @@ the [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-c
 
 ## Preserve local admission deadlines during group recovery
 
+A busy sibling can delay the first signed custody report for several
+group backoff cycles even after History arrives. Use the session pool's
+[bounded wait before the exact query](network-design-reference.md#d-group-creation-distribution-and-member-recovery)
+so an available slot can serve the same turn without another exchange.
+
 A peer deferred for local capacity can become eligible before an unrelated
 failed-group sweep. Keep the earlier deadline on the existing recovery
 worker and retain the member's own backoff. See the

@@ -1060,6 +1060,14 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+For a read-only probe that waits on local socket pressure, fill the peer's
+slots and observe rejection before releasing one. Check that the same turn
+can send the exact query. Replace the route during the wait and require
+the old turn to retire. Close the connection after reading the query to
+check that no reply is inferred or query replayed. See
+`missing_sibling_custody_report_` in the
+[channel recovery tests](../crates/mesh-talk-core/src/node/channels.rs).
+
 For [device pairing](../crates/mesh-talk-core/src/node/pairing_selection_tests.rs),
 exercise the real endpoint gate before the first request. Hold it past
 ordinary backpressure, verify that the invitation and TCP capacity remain
