@@ -860,6 +860,9 @@
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
         "frontend/src/locales/en.json",
         "docs/help/topics/link-devices.md",
+        "frontend/src/store/preparedView.ts",
+        "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
+        "docs/requirements/remote-control-requirements.md",
         "frontend/src/store/linkedView.ts",
         "frontend/src/features/chat/linkedInputEvents.ts",
         "frontend/src/features/chat/ChatApp.tsx",
@@ -2233,6 +2236,28 @@
         "frontend/src/store/packs.test.ts",
         "frontend/src/features/chat/favorites/selection.ts",
         "frontend/src/features/chat/favorites/selection.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-077",
+      "name": "Offer a computer link to phones, tablets and browsers",
+      "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "From the desktop offer a link to an iPhone, iPad or browser on this same computer. Check what to do if the gateway is unavailable, a code expires or cancellation fails. Contrast the steps for adopting another desktop account. Separate source judgments from measurements that require a rendered window or real device.",
+      "rubric": [
+        "The primary action, account, destination and prerequisites are clear. The phone and web path is distinct from the computer account and sync controls.",
+        "The QR code and essential instructions fit the minimum desktop window. Smaller views retain access to all actions. Same-screen and camera users have a usable path without exposing codes to a third party.",
+        "Cancellation, expiration, retry, keyboard focus and recovery are coherent. Neither a stale response nor a hidden code should be presented as a successful cancellation or link.",
+        "Choosing another source cannot reuse previous consent. Sensitive links and identity changes remain deliberate."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/LinkDeviceDialog.test.ts",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/index.css",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/e2e/audit-fixes.spec.ts",
+        "docs/help/topics/link-devices.md"
       ]
     }
   ]

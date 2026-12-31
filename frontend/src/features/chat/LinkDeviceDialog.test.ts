@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   chat,
   type DeviceSyncPolicy,
@@ -22,6 +23,8 @@ import {
 } from "@/lib/syncInvalidation";
 import { useChat } from "@/store/chat";
 import { PairingFeedbackProvider, LinkDeviceDialog } from "./LinkDeviceDialog";
+
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 vi.mock("@/lib/api/accountDocuments", async (original) => ({
   ...(await original<typeof import("@/lib/api/accountDocuments")>()),
@@ -125,22 +128,28 @@ afterEach(async () => {
 });
 const dialog = () =>
   document.querySelector<HTMLElement>('[data-testid="link-device-dialog"]');
-async function render() {
+async function render(phoneGrant?: string) {
   await act(async () =>
     root.render(
       createElement(PairingFeedbackProvider, {
-        children: createElement(LinkDeviceDialog),
+        children: createElement(LinkDeviceDialog, { phoneGrant }),
       }),
     ),
   );
 }
-async function open() {
+async function open(pane: "web" | "computer" | "sync" = "computer") {
   const trigger = host.querySelector<HTMLButtonElement>(
     '[data-testid="sidebar-action-link"]',
   );
   expect(trigger).not.toBeNull();
   await act(async () => trigger!.click());
   expect(dialog()).not.toBeNull();
+  if (pane !== "web")
+    await act(async () =>
+      dialog()!
+        .querySelector<HTMLButtonElement>("#link-view-" + pane)!
+        .click(),
+    );
 }
 function historySwitch() {
   const button = dialog()?.querySelector<HTMLButtonElement>(
@@ -149,7 +158,11 @@ function historySwitch() {
   expect(button).not.toBeNull();
   return button!;
 }
-async function replaceSession(owner: string, generation: number) {
+async function replaceSession(
+  owner: string,
+  generation: number,
+  pane: "computer" | "sync" = "computer",
+) {
   await act(async () =>
     useAuth.setState({
       user: { id: owner } as NonNullable<
@@ -159,7 +172,7 @@ async function replaceSession(owner: string, generation: number) {
     }),
   );
   expect(dialog()).toBeNull();
-  await open();
+  await open(pane);
 }
 async function showCode() {
   const button = dialog()?.querySelector<HTMLButtonElement>(
@@ -221,7 +234,10 @@ it("explains which account is kept and requires confirmation before replacing th
   vi.spyOn(chat, "linkDevice").mockResolvedValue("linked-account");
   await render();
   await open();
+  const input = dialog()!.querySelector<HTMLInputElement>("#link-device-code")!;
+  expect(input.disabled).toBe(true);
   await enterPairing(undefined, false);
+  expect(input.disabled).toBe(false);
   expect(dialog()!.textContent).toContain("Keep this device’s account");
   expect(dialog()!.textContent).toContain(
     "Switch this device to another account",
@@ -276,6 +292,35 @@ it("previews the kept account login separately from its nickname and confirms sh
   expect(linkButton().disabled).toBe(true);
 });
 
+it("preserves unfinished input within the dialog but clears it for another computer", async () => {
+  pairingPeer(true);
+  const first = useChat.getState().peers[0];
+  useChat.setState({
+    peers: [first, { ...first, user_id: "second-pc", name: "Second" }],
+  });
+  await render();
+  await open();
+  await enterPairing();
+  const code = dialog()!.querySelector<HTMLInputElement>("#link-device-code")!;
+  const entered = code.value;
+  expect(entered).not.toBe("");
+  for (const id of ["sync", "computer"])
+    await act(async () =>
+      dialog()!
+        .querySelector<HTMLButtonElement>("#link-view-" + id)!
+        .click(),
+    );
+  expect(code.value).toBe(entered);
+  expect(linkButton().disabled).toBe(true);
+  const select =
+    dialog()!.querySelector<HTMLSelectElement>("#link-device-peer")!;
+  await act(async () => {
+    select.value = "second-pc";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(code.value).toBe("");
+  expect(linkButton().disabled).toBe(true);
+});
 it("requires both apps to upgrade for shared credentials without offering a history fallback", async () => {
   pairingPeer(true);
   vi.spyOn(chat, "linkDevice").mockRejectedValue({
@@ -366,14 +411,20 @@ it("authenticates source sync expansion before publishing snapshots", async () =
   );
   vi.mocked(chat.stopLinking).mockRejectedValueOnce(new Error("offline"));
   await act(async () => cancel!.click());
-  expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeTruthy();
-  expect(
-    dialog()!.querySelector('[role="alert"]:not([inert] *)')?.textContent,
-  ).toContain("Could not cancel");
-  await act(async () => cancel!.click());
+  expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeNull();
+  expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
+    "Could not cancel",
+  );
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((b) => b.textContent === i18n.t("contactVisibility.retry"))!
+      .click(),
+  );
   expect(chat.stopLinking).toHaveBeenCalledTimes(2);
   expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeNull();
-  expect(sync.disabled).toBe(false);
+  expect(
+    dialog()!.querySelector<HTMLInputElement>("#link-sync-all")!.disabled,
+  ).toBe(false);
   expect(document.activeElement).toBe(
     dialog()!.querySelector('[data-testid="link-show-code"]'),
   );
@@ -717,12 +768,12 @@ it.each([
     vi.mocked(chat.getDeviceSyncPolicy).mockReturnValueOnce(oldPolicy.promise);
     vi.mocked(chat.getDeviceSyncStatus).mockReturnValueOnce(oldStatus.promise);
     await render();
-    await open();
+    await open("sync");
     expect(historySwitch().disabled).toBe(true);
     expect(chat.getDeviceSyncPolicy).toHaveBeenLastCalledWith("owner-a");
     expect(chat.getDeviceSyncStatus).toHaveBeenLastCalledWith("owner-a");
 
-    await replaceSession(owner, generation);
+    await replaceSession(owner, generation, "sync");
     expect(historySwitch().getAttribute("aria-checked")).toBe("false");
     expect(chat.getDeviceSyncPolicy).toHaveBeenLastCalledWith(owner);
     expect(chat.getDeviceSyncStatus).toHaveBeenLastCalledWith(owner);
@@ -900,7 +951,7 @@ it("distinguishes a pending account login from message history already being up 
     ],
   });
   await render();
-  await open();
+  await open("sync");
   const login = dialog()!.querySelector(
     '[data-testid="account-login-sync-status"]',
   )!;
@@ -922,7 +973,7 @@ it("does not claim up to date while account documents are still catching up", as
     },
   ]);
   await render();
-  await open();
+  await open("sync");
   const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
     (element) => element.textContent === "new-devi",
   )?.parentElement;
@@ -940,7 +991,7 @@ it("keeps account document progress visible while file bytes are waiting", async
     },
   ]);
   await render();
-  await open();
+  await open("sync");
   const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
     (element) => element.textContent === "new-devi",
   )?.parentElement;
@@ -959,7 +1010,7 @@ it("explains waiting file bytes without claiming messages or settings are blocke
     },
   ]);
   await render();
-  await open();
+  await open("sync");
   const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
     (element) => element.textContent === "new-devi",
   )?.parentElement;
@@ -998,7 +1049,7 @@ it.each<[Partial<DeviceSyncStatus>, string, string]>([
       },
     ]);
     await render();
-    await open();
+    await open("sync");
     const device = Array.from(
       dialog()!.querySelectorAll("span.font-mono"),
     ).find((element) => element.textContent === "new-devi")?.parentElement;
@@ -1019,7 +1070,7 @@ it("keeps waiting files readable when older status responses omit document field
     },
   ]);
   await render();
-  await open();
+  await open("sync");
   expect(dialog()!.textContent).toContain("Waiting for files");
   expect(dialog()!.textContent).toContain(
     "Messages and settings can still sync",
@@ -1057,7 +1108,7 @@ it.each<[Partial<DeviceSyncStatus>, string, string]>([
       { ...status("new-device"), ...change },
     ]);
     await render();
-    await open();
+    await open("sync");
     const device = Array.from(
       dialog()!.querySelectorAll("span.font-mono"),
     ).find((element) => element.textContent === "new-devi")?.parentElement;
@@ -1076,7 +1127,7 @@ it("retains ordinary offline status while documents have not settled", async () 
     },
   ]);
   await render();
-  await open();
+  await open("sync");
   const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
     (element) => element.textContent === "new-devi",
   )?.parentElement;
@@ -1092,7 +1143,7 @@ it("shows applied shared sign-in only when its available and applied revisions m
     devices: [],
   });
   await render();
-  await open();
+  await open("sync");
   expect(
     dialog()!.querySelector('[data-testid="account-login-sync-status"]')
       ?.textContent,
@@ -1116,7 +1167,7 @@ it("requires an upgrade for an unsupported login source without claiming history
     ],
   });
   await render();
-  await open();
+  await open("sync");
   expect(
     dialog()!.querySelector('[data-testid="account-login-sync-status"]')
       ?.textContent,
@@ -1135,8 +1186,8 @@ it("discards an old account-login status response after the authenticated sessio
       devices: [],
     });
   await render();
-  await open();
-  await replaceSession("owner-b", 2);
+  await open("sync");
+  await replaceSession("owner-b", 2, "sync");
   expect(
     dialog()!.querySelector('[data-testid="account-login-sync-status"]')
       ?.textContent,
@@ -1158,7 +1209,7 @@ it("discards an old account-login status response after the authenticated sessio
 it("keeps unavailable login progress actionable when an older host returns no status record", async () => {
   vi.mocked(chat.getAccountLoginSyncStatus).mockResolvedValue(null as never);
   await render();
-  await open();
+  await open("sync");
   expect(
     dialog()!.querySelector('[data-testid="account-login-sync-status"]')
       ?.textContent,
@@ -1196,7 +1247,7 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   setPushStateSupport("owner-a");
   await render();
-  await open();
+  await open("sync");
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(1);
   await act(async () => {
     notifySyncInvalidation({
@@ -1243,7 +1294,7 @@ it("does not issue a phone invitation after changing sessions during QR loading"
   const pending = deferred<void>();
   vi.spyOn(QRCodeSVG, "warm").mockReturnValueOnce(pending.promise);
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
@@ -1260,7 +1311,7 @@ it("keeps phone linking retryable without issuing a code when QR loading fails",
   vi.spyOn(QRCodeSVG, "warm").mockResolvedValueOnce(undefined);
   vi.spyOn(QRCodeSVG, "loaded").mockReturnValueOnce(false);
   await render();
-  await open();
+  await open("web");
   const button = dialog()!.querySelector<HTMLButtonElement>(
     '[data-testid="link-phone"]',
   )!;
@@ -1281,7 +1332,7 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
         ".privateDER",
     );
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
@@ -1296,10 +1347,110 @@ it("issues only a phone certificate invitation and cancels it on back", async ()
   expect(dialog()!.textContent).not.toContain("privateDER");
   expect(dialog()!.textContent).not.toContain("#link=");
   await act(async () =>
-    dialog()!.querySelector<HTMLButtonElement>("section button")!.click(),
+    dialog()!.querySelector<HTMLButtonElement>("[data-cancel-phone]")!.click(),
   );
   expect(chat.stopLinking).toHaveBeenCalledOnce();
   expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
+});
+
+it.each([55000, 120001])(
+  "counts %i ms of native issuance against the phone deadline",
+  async (elapsed) => {
+    await QRCodeSVG.warm();
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const pending = deferred<string>();
+    vi.spyOn(chat, "startPhoneLinking").mockReturnValueOnce(pending.promise);
+    await render();
+    await open("web");
+    await act(async () =>
+      dialog()!
+        .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+        .click(),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(elapsed));
+    await act(async () => pending.resolve("https://app.test/#link=private"));
+    const qr = () => dialog()!.querySelector('[data-testid="phone-qr"]');
+    if (elapsed < 120000) {
+      expect(qr()).toBeTruthy();
+      expect(dialog()!.querySelector('[role="timer"]')?.textContent).toBe(
+        "1:05",
+      );
+      expect(dialog()!.textContent).toContain("app.test");
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await act(async () => vi.advanceTimersByTimeAsync(55000));
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(dialog()!.querySelector('[role="timer"]')?.textContent).toBe(
+        "0:10",
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(10000));
+    } else expect(chat.stopLinking).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(
+      dialog()!.querySelector('[data-testid="link-phone"]'),
+    );
+    expect(qr()).toBeNull();
+    expect(dialog()!.textContent).toContain(i18n.t("linkDevice.phoneExpired"));
+  },
+);
+
+it("forgets stale LAN status and rejects a previous visit's delayed response", async () => {
+  const stopped = {
+    enabled: false,
+    running: false,
+    host: "pc.local",
+    origin: "",
+  };
+  const pending = deferred<typeof stopped>();
+  const read = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(stopped)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ ...stopped, enabled: true, running: true });
+  const expand = () =>
+    act(async () => {
+      const panel = dialog()!.querySelector<HTMLDetailsElement>(
+        '[data-testid="phone-gateway"]',
+      )!;
+      panel.open = true;
+      panel.dispatchEvent(new Event("toggle"));
+    });
+  const issue = () =>
+    dialog()!.querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!;
+  await render();
+  await open("web");
+  await expand();
+  expect(issue().disabled).toBe(true);
+  await closePairing();
+  await open("web");
+  expect(dialog()!.querySelector("[data-gateway-status]")).toBeNull();
+  await expand();
+  await closePairing();
+  await open("web");
+  await expand();
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => pending.resolve(stopped));
+  expect(issue().disabled).toBe(false);
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewayReady"));
+});
+
+it("keeps an unsaved draft on the current account without blaming the invitation", async () => {
+  vi.spyOn(chat, "linkDevice").mockResolvedValue("other-account");
+  pairingPeer(true);
+  const save = vi
+    .spyOn(useDrafts.getState(), "flush")
+    .mockRejectedValueOnce(new Error("write failed"));
+  try {
+    await render();
+    await open();
+    await enterPairing();
+    await act(async () => linkButton().click());
+    expect(chat.linkDevice).not.toHaveBeenCalled();
+    expect(dialog()!.textContent).toContain(i18n.t("drafts.saveFailed"));
+  } finally {
+    save.mockRestore();
+  }
 });
 
 it("retains only the public root fingerprint after the phone code expires", async () => {
@@ -1311,7 +1462,7 @@ it("retains only the public root fingerprint after the phone code expires", asyn
       ".publicDER",
   );
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
@@ -1323,7 +1474,48 @@ it("retains only the public root fingerprint after the phone code expires", asyn
   expect(
     dialog()!.querySelector('[data-testid="phone-root"]')?.textContent,
   ).toContain("ABABABAB");
-  expect(dialog()!.querySelector('[data-testid="link-phone"]')).not.toBeNull();
+  expect(document.activeElement).toBe(
+    dialog()!.querySelector('[data-testid="link-phone"]'),
+  );
+});
+
+it("refreshes a stale ready status even when the gateway disclosure is open", async () => {
+  await QRCodeSVG.warm();
+  vi.spyOn(chat, "startPhoneLinking").mockRejectedValue({
+    kind: "invalid-input",
+    message:
+      "Phone gateway unavailable. Configure the desktop HTTPS gateway first.",
+  });
+  const ready = {
+    enabled: true,
+    running: true,
+    host: "desk.local",
+    origin: "https://example.test",
+  };
+  const read = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(ready)
+    .mockResolvedValue({ ...ready, running: false, restartRequired: true });
+  await render();
+  await open("web");
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    "[data-testid=phone-gateway]",
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  const button = dialog()!.querySelector<HTMLButtonElement>(
+    "[data-testid=link-phone]",
+  )!;
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(button.disabled).toBe(true);
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewayRestart"));
+  expect(dialog()!.textContent).not.toContain(
+    i18n.t("linkDevice.gatewayReady"),
+  );
 });
 
 it("guides a new user to the gateway when the host cannot issue an invitation", async () => {
@@ -1340,7 +1532,7 @@ it("guides a new user to the gateway when the host cannot issue an invitation", 
     origin: "",
   });
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
@@ -1358,6 +1550,7 @@ it("guides a new user to the gateway when the host cannot issue an invitation", 
 });
 
 it("offers only the active hosts for a single QR and keeps the original expiry", async () => {
+  vi.mocked(openUrl).mockReset().mockResolvedValue();
   await QRCodeSVG.warm();
   vi.useFakeTimers();
   const origins = ["https://app.test", "https://preview.test"];
@@ -1366,7 +1559,7 @@ it("offers only the active hosts for a single QR and keeps the original expiry",
     origins,
   });
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
@@ -1376,6 +1569,10 @@ it("offers only the active hosts for a single QR and keeps the original expiry",
   expect([...site.options].map((o) => o.value)).toEqual(origins);
   const qr = () => dialog()!.querySelector("[data-testid=phone-qr]")?.outerHTML;
   const original = qr();
+  const openSite = () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-open-pwa]")!.click();
+  await act(async () => openSite());
+  expect(openUrl).toHaveBeenLastCalledWith(origins[0] + "/mesh-talk/pwa/");
   act(() => {
     vi.advanceTimersByTime(60000);
   });
@@ -1385,12 +1582,197 @@ it("offers only the active hosts for a single QR and keeps the original expiry",
   });
   expect(qr()).toBeDefined();
   expect(qr()).not.toBe(original);
+  await act(async () => openSite());
+  expect(openUrl).toHaveBeenLastCalledWith(origins[1] + "/mesh-talk/pwa/");
+  expect(openUrl).toHaveBeenCalledTimes(2);
+  const first = deferred<void>();
+  vi.mocked(openUrl).mockReturnValueOnce(first.promise);
+  await act(async () => openSite());
+  await act(async () => openSite());
+  await act(async () => first.reject(new Error("earlier attempt")));
+  expect(dialog()!.textContent).not.toContain(i18n.t("about.sourceFailed"));
+  vi.mocked(openUrl).mockRejectedValueOnce(new Error("unavailable"));
+  await act(async () => openSite());
+  expect(dialog()!.textContent).toContain(i18n.t("about.sourceFailed"));
   expect(issue).toHaveBeenCalledOnce();
   expect(dialog()!.textContent).not.toContain("#link=");
+  site.focus();
   act(() => {
     vi.advanceTimersByTime(60001);
   });
   expect(qr()).toBeUndefined();
+  expect(document.activeElement?.textContent).toBe(
+    i18n.t("linkDevice.phoneExpired"),
+  );
+});
+
+it("never renders the old grant inventory while returning from a QR or awaiting a new read", async () => {
+  await QRCodeSVG.warm();
+  const snapshot = {
+    enabled: true,
+    running: true,
+    host: "desk.local",
+    origin: "https://app.test",
+    phones: ["b".repeat(64)],
+  };
+  const next = deferred<typeof snapshot>();
+  const read = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(snapshot)
+    .mockReturnValueOnce(next.promise);
+  vi.spyOn(chat, "startPhoneLinking").mockResolvedValue(
+    "https://app.test/mesh-talk/pwa/#link=private",
+  );
+  await render();
+  await open("web");
+  const expand = () =>
+    act(async () => {
+      const panel = dialog()!.querySelector<HTMLDetailsElement>(
+        "[data-testid=phone-gateway]",
+      )!;
+      panel.open = true;
+      panel.dispatchEvent(new Event("toggle"));
+    });
+  await expand();
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewayReady"));
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  await act(async () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-cancel-phone]")!.click(),
+  );
+  expect(dialog()!.textContent).not.toContain(
+    i18n.t("linkDevice.gatewayReady"),
+  );
+  await expand();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(dialog()!.textContent).not.toContain(
+    i18n.t("linkDevice.gatewayReady"),
+  );
+  expect(dialog()!.textContent).not.toContain("bbbbbbbb");
+  await act(async () => next.resolve({ ...snapshot, phones: [] }));
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewayReady"));
+});
+
+it("retires an inventory read started during issuance before returning from the QR", async () => {
+  await QRCodeSVG.warm();
+  const issuance = deferred<string>();
+  const inventory =
+    deferred<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
+  const read = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockReturnValueOnce(inventory.promise);
+  vi.spyOn(chat, "startPhoneLinking").mockReturnValueOnce(issuance.promise);
+  await render();
+  await open("web");
+  const trigger = () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-testid=link-phone]")!;
+  await act(async () => trigger().click());
+  await act(async () => {
+    const panel = dialog()!.querySelector<HTMLDetailsElement>(
+      "[data-testid=phone-gateway]",
+    )!;
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  expect(read).toHaveBeenCalledOnce();
+  await act(async () =>
+    issuance.resolve("https://app.test/mesh-talk/pwa/#link=private"),
+  );
+  await act(async () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-cancel-phone]")!.click(),
+  );
+  expect(trigger().disabled).toBe(false);
+  await act(async () =>
+    inventory.resolve({
+      enabled: true,
+      running: true,
+      host: "old.local",
+      origin: "https://app.test",
+      phones: ["b".repeat(64)],
+    }),
+  );
+  expect(dialog()!.textContent).not.toContain(
+    i18n.t("linkDevice.gatewayReady"),
+  );
+  expect(dialog()!.textContent).not.toContain("bbbbbbbb");
+});
+
+it("shares a pending cancellation across replacement launchers", async () => {
+  await QRCodeSVG.warm();
+  const stop = deferred<void>();
+  vi.mocked(chat.stopLinking).mockReturnValueOnce(stop.promise);
+  vi.spyOn(chat, "startPhoneLinking").mockResolvedValue(
+    "https://app.test/#link=private",
+  );
+  const mount = async (key: string) =>
+    act(async () =>
+      root.render(
+        createElement(PairingFeedbackProvider, {
+          children: createElement(LinkDeviceDialog, { key }),
+        }),
+      ),
+    );
+  await mount("sidebar");
+  await open("web");
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  await act(async () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-cancel-phone]")!.click(),
+  );
+  await mount("devices");
+  await open("computer");
+  const button = dialog()!.querySelector<HTMLButtonElement>(
+    "[data-testid=link-show-code]",
+  )!;
+  expect(button.disabled).toBe(true);
+  expect(chat.startLinking).not.toHaveBeenCalled();
+  await act(async () => stop.resolve());
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(chat.startLinking).toHaveBeenCalledOnce();
+});
+
+it("does not queue another code behind a lost stop response after expiry", async () => {
+  await QRCodeSVG.warm();
+  vi.useFakeTimers();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const stop = deferred<void>();
+  vi.mocked(chat.stopLinking).mockReturnValueOnce(stop.promise);
+  const issue = vi
+    .spyOn(chat, "startPhoneLinking")
+    .mockResolvedValue("https://app.test/#link=private");
+  await render();
+  await open("web");
+  const trigger = () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-testid=link-phone]")!;
+  await act(async () => trigger().click());
+  await act(async () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-cancel-phone]")!.click(),
+  );
+  expect(dialog()!.querySelector('[role="timer"]')?.textContent).toBe("2:00");
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.stopPending"));
+  await act(async () => vi.advanceTimersByTimeAsync(120001));
+  expect(dialog()!.textContent).not.toContain(
+    i18n.t("linkDevice.phoneExpired"),
+  );
+  expect(trigger().disabled).toBe(true);
+  expect(trigger().getAttribute("aria-busy")).toBe("false");
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.stopPending"));
+  await act(async () => trigger().click());
+  const notice = document.activeElement;
+  expect(notice?.textContent).toBe(i18n.t("linkDevice.stopPending"));
+  await act(async () => stop.resolve());
+  expect(document.activeElement).toBe(notice);
+  expect(notice?.textContent).toBe(i18n.t("linkDevice.phoneExpired"));
+  expect(issue).toHaveBeenCalledOnce();
+  expect(trigger().disabled).toBe(false);
+  expect(dialog()!.textContent).not.toContain(i18n.t("linkDevice.stopPending"));
 });
 
 it("offers production first, adds preview explicitly and keeps restart visible after collapsing", async () => {
@@ -1408,7 +1790,7 @@ it("offers production first, adds preview explicitly and keeps restart visible a
       restartRequired: true,
     });
   await render();
-  await open();
+  await open("web");
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     '[data-testid="phone-gateway"]',
   )!;
@@ -1471,7 +1853,7 @@ it("normalizes trusted installation URLs and rejects duplicate, ambiguous or pri
       restartRequired: true,
     });
   await render();
-  await open();
+  await open("web");
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     '[data-testid="phone-gateway"]',
   )!;
@@ -1518,6 +1900,70 @@ it("normalizes trusted installation URLs and rejects duplicate, ambiguous or pri
   ).toContain(i18n.t("linkDevice.gatewayRestart"));
 });
 
+it("keeps mobile, computer and sync tasks separate and starts sync reads only on demand", async () => {
+  await render();
+  await open("web");
+  const pane = (id: string) =>
+    dialog()!.querySelector<HTMLElement>("#link-pane-" + id)!;
+  expect(pane("web").hidden).toBe(false);
+  expect(pane("computer").hidden).toBe(true);
+  expect(pane("sync").hidden).toBe(true);
+  expect(chat.getDeviceSyncStatus).not.toHaveBeenCalled();
+  const switchTo = async (id: string) =>
+    act(async () =>
+      dialog()!
+        .querySelector<HTMLButtonElement>("#link-view-" + id)!
+        .click(),
+    );
+  await switchTo("computer");
+  expect(pane("web").hidden).toBe(true);
+  expect(pane("computer").hidden).toBe(false);
+  expect(chat.getAccountLoginSyncStatus).not.toHaveBeenCalled();
+  await switchTo("sync");
+  expect(pane("sync").hidden).toBe(false);
+  expect(pane("computer").hidden).toBe(true);
+  expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(1);
+  expect(chat.getAccountLoginSyncStatus).toHaveBeenCalledTimes(1);
+});
+it("hides stale phone access after a failed refresh and offers retry", async () => {
+  const saved = {
+    managed: true,
+    phones: ["ac".repeat(16)],
+    host: "",
+    origin: "",
+    enabled: true,
+    running: true,
+  };
+  vi.spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(saved)
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue(saved);
+  await render();
+  await open("web");
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  const refresh = async () =>
+    act(async () =>
+      Array.from(panel.querySelectorAll("button"))
+        .find((b) => b.textContent === i18n.t("contactVisibility.retry"))!
+        .click(),
+    );
+  expect(panel.querySelector("[data-revoke-device]")).not.toBeNull();
+  for (const open of [false, true])
+    await act(async () => {
+      panel.open = open;
+      panel.dispatchEvent(new Event("toggle"));
+    });
+  expect(panel.querySelector("[data-revoke-device]")).toBeNull();
+  await refresh();
+  expect(panel.querySelector("[data-revoke-device]")).not.toBeNull();
+});
+
 it("loads LAN access on demand and disables only this owner's listener on restart", async () => {
   const saved = {
     managed: false,
@@ -1531,7 +1977,7 @@ it("loads LAN access on demand and disables only this owner's listener on restar
     .mockResolvedValueOnce(saved)
     .mockResolvedValueOnce({ ...saved, enabled: false, origin: "" });
   await render();
-  await open();
+  await open("web");
   expect(settings).not.toHaveBeenCalled();
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     '[data-testid="phone-gateway"]',
@@ -1550,13 +1996,49 @@ it("loads LAN access on demand and disables only this owner's listener on restar
   const disable = buttons.find(
     (button) => button.textContent === i18n.t("linkDevice.gatewayOff"),
   )!;
+  await act(async () =>
+    panel.querySelector<HTMLButtonElement>("[data-add-preview]")!.click(),
+  );
+  const siteCount = panel.querySelectorAll("input").length;
   await act(async () => disable.click());
+  expect(panel.querySelectorAll("input")).toHaveLength(siteCount);
   expect(settings).toHaveBeenLastCalledWith("owner-a", ["", ""]);
   expect(
     dialog()!.querySelector("[data-gateway-status]")!.textContent,
   ).toContain(i18n.t("linkDevice.gatewayRestart"));
 });
 
+it("opens the requested phone's current grant without acting on a similarly named device", async () => {
+  const device = "ad".repeat(16);
+  vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+    managed: true,
+    enabled: true,
+    running: true,
+    host: "",
+    origin: "",
+    phones: ["aa".repeat(16), device],
+  });
+  const revoke = vi.spyOn(chat, "revokePhoneAccess").mockResolvedValue(true);
+  await render(device);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="phone-access-link"]')!
+      .click(),
+  );
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  expect(panel.open).toBe(true);
+  await act(async () => {
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  expect(
+    panel
+      .querySelector("[data-cancel-revoke]")!
+      .parentElement!.querySelector("code")!.textContent,
+  ).toBe(device);
+  expect(revoke).not.toHaveBeenCalled();
+});
 it("requires confirmation before revoking a launcher-managed phone", async () => {
   const device = "ac".repeat(16);
   const inventory = vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
@@ -1569,7 +2051,7 @@ it("requires confirmation before revoking a launcher-managed phone", async () =>
   });
   const revoke = vi.spyOn(chat, "revokePhoneAccess").mockResolvedValue(true);
   await render();
-  await open();
+  await open("web");
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     '[data-testid="phone-gateway"]',
   )!;
@@ -1631,7 +2113,7 @@ it("recovers a failed phone inventory and saves the normalized endpoint only on 
     .spyOn(chat, "revokePhoneAccess")
     .mockRejectedValueOnce(new Error("revoke failed"));
   await render();
-  await open();
+  await open("web");
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     '[data-testid="phone-gateway"]',
   )!;
@@ -1695,11 +2177,11 @@ it("reloads category policy when a write completes after reopening and clears a 
   );
   vi.mocked(chat.setDeviceSyncCategory).mockReturnValueOnce(save.promise);
   await render();
-  await open();
+  await open("sync");
   expect(dialog()!.textContent).toContain("status offline");
   await act(async () => historySwitch().click());
   await closePairing();
-  await open();
+  await open("sync");
   expect(dialog()!.textContent).not.toContain("status offline");
   vi.mocked(chat.getDeviceSyncPolicy).mockResolvedValueOnce(policy(true));
   await act(async () => save.resolve(policy(true)));
@@ -1716,7 +2198,7 @@ it("clears a phone contact that leaves the roster and reports cancellation failu
   );
   vi.mocked(chat.stopLinking).mockRejectedValueOnce(new Error("cancel failed"));
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
@@ -1733,9 +2215,24 @@ it("clears a phone contact that leaves the roster and reports cancellation failu
   expect(dialog()!.querySelector("select")).toBeNull();
   await act(async () => useChat.setState({ peers: [peer] }));
   expect(dialog()!.querySelector("select")!.value).toBe("");
-  await closePairing();
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((b) => b.textContent === "Close")!
+      .click(),
+  );
   expect(chat.stopLinking).toHaveBeenCalledOnce();
   expect(useChat.getState().error).toContain("cancel failed");
+  expect(dialog()!.querySelector('[data-testid="phone-qr"]')).toBeNull();
+  expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
+    i18n.t("linkDevice.cancelFailed"),
+  );
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((b) => b.textContent === i18n.t("contactVisibility.retry"))!
+      .click(),
+  );
+  expect(chat.stopLinking).toHaveBeenCalledTimes(2);
+  expect(dialog()).toBeNull();
 });
 
 it("requires a feedback provider only for an authenticated pairing host", async () => {
@@ -1783,26 +2280,46 @@ it("allows copies only before the deadline even if the expiry timer is delayed",
   vi.setSystemTime(Date.now() + 120001);
   await act(async () => button.click());
   expect(copy).toHaveBeenCalledOnce();
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(dialog()!.querySelector("[data-testid=pairing-code]")).toBeNull();
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.codeExpired"));
 });
 
 it.each(["canceled", "rejected"] as const)(
-  "does not alter a reopened dialog after a prior cancellation is %s",
+  "conceals a computer invitation until cancellation is %s and allows a clean reopen",
   async (outcome) => {
     await render();
     await open();
     await showCode();
     const stop = deferred<void>();
     vi.mocked(chat.stopLinking).mockReturnValueOnce(stop.promise);
-    const cancel = [...dialog()!.querySelectorAll("button")].find(
-      (b) => b.textContent === i18n.t("linkDevice.cancelCode"),
+    const close = [...dialog()!.querySelectorAll("button")].find(
+      (b) => b.textContent === "Close",
     )!;
-    await act(async () => cancel.click());
-    await closePairing();
-    await open();
+    await act(async () => close.click());
+    expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeNull();
+    expect(dialog()!.querySelector('[role="status"]')).toBeTruthy();
     await act(async () => {
-      if (outcome === "rejected") stop.reject(new Error("obsolete"));
+      if (outcome === "rejected") stop.reject(new Error("offline"));
       else stop.resolve();
     });
+    if (outcome === "rejected") {
+      expect(dialog()!.textContent).toContain(
+        i18n.t("linkDevice.cancelFailed"),
+      );
+      expect(
+        dialog()!.querySelector('[data-testid="pairing-code"]'),
+      ).toBeNull();
+      await act(async () =>
+        [...dialog()!.querySelectorAll("button")]
+          .find((b) => b.textContent === i18n.t("contactVisibility.retry"))!
+          .click(),
+      );
+    }
+    expect(dialog()).toBeNull();
+    await open();
     expect(dialog()!.textContent).not.toContain(
       i18n.t("linkDevice.cancelFailed"),
     );
@@ -1840,7 +2357,7 @@ it("stops an issued phone code if the dialog closes while waiting for the host",
     .spyOn(chat, "startPhoneLinking")
     .mockReturnValueOnce(pending.promise);
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
@@ -1874,7 +2391,7 @@ it("keeps phone revocation retryable after a canceled challenge, then reports a 
     .mockRejectedValueOnce(cancel)
     .mockRejectedValueOnce(new Error("host unavailable"));
   await render();
-  await open();
+  await open("web");
   const panel = dialog()!.querySelector<HTMLDetailsElement>(
     "[data-testid=phone-gateway]",
   )!;
@@ -1922,7 +2439,7 @@ it("clears an expired phone invitation without retaining an absent fingerprint",
     "https://app.test/#link=private",
   );
   await render();
-  await open();
+  await open("web");
   await act(async () =>
     dialog()!
       .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!

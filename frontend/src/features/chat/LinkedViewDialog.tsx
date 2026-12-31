@@ -53,6 +53,7 @@ export function LinkedViewDialog({
       stream,
       route,
       control,
+      controlPending,
       requested,
       canChangeDisplay,
       endReason,
@@ -206,7 +207,9 @@ export function LinkedViewDialog({
         <DialogTitle className="flex flex-wrap items-center gap-2">
           {t(
             requestInput &&
-              (phase === "viewing" ? control : lastControl.current !== false)
+              (phase === "viewing"
+                ? control || controlPending
+                : lastControl.current !== false)
               ? "linkedView.control"
               : host
                 ? "linkedView.host"
@@ -219,21 +222,23 @@ export function LinkedViewDialog({
           {peer}
         </DialogDescription>
         <p role="status">
-          {t(
-            recovering
-              ? "linkedView.reconnectingVisit"
-              : control
-                ? "linkedView.controlActive"
-                : requested && supportsLinkedInputHost()
-                  ? "linkedView.request"
-                  : phase === "viewing" && requestInput
-                    ? "linkedView.readOnly"
-                    : phase === "waiting" && supportsLinkedInputHost()
-                      ? "linkedView.waitingControl"
-                      : phase === "connecting"
-                        ? "call.connecting"
-                        : `linkedView.${videoFailure ?? endReason ?? phase}`,
-          )}
+          {controlPending && !recovering
+            ? t("linkedView.control") + " · " + t("call.connecting")
+            : t(
+                recovering
+                  ? "linkedView.reconnectingVisit"
+                  : control
+                    ? "linkedView.controlActive"
+                    : requested && supportsLinkedInputHost()
+                      ? "linkedView.request"
+                      : phase === "viewing" && requestInput
+                        ? "linkedView.readOnly"
+                        : phase === "waiting" && supportsLinkedInputHost()
+                          ? "linkedView.waitingControl"
+                          : phase === "connecting"
+                            ? "call.connecting"
+                            : `linkedView.${videoFailure ?? endReason ?? phase}`,
+              )}
           {route && (
             <>
               {" "}
@@ -255,6 +260,7 @@ export function LinkedViewDialog({
         {((requested && supportsLinkedInputHost()) ||
           phase === "verify" ||
           (requestInput &&
+            lastControl.current !== false &&
             phase === "failed" &&
             !endReason &&
             !videoFailure)) && <p>{t("linkedView.inputDetail")}</p>}
@@ -309,8 +315,13 @@ export function LinkedViewDialog({
             videoFailure !== "playerUnsupported" &&
             allowed &&
             !revoked.current && (
-              <Button onClick={() => setAttempt((previous) => previous + 1)}>
-                {t("common.retry")}
+              <Button
+                onClick={() => {
+                  cancelPending.current();
+                  setAttempt((previous) => previous + 1);
+                }}
+              >
+                {t(recovering ? "linkedView.retryNow" : "common.retry")}
               </Button>
             )}
           {phase === "verify" && (
@@ -359,7 +370,7 @@ export function LinkedViewDialog({
           {unchanged && host && phase === "sharing" && (
             <p role="status">{t("linkedView.unchanged")}</p>
           )}
-          {control && host && (
+          {(control || controlPending) && host && (
             <Button
               variant="outline"
               onClick={() => session.current?.pauseInput()}

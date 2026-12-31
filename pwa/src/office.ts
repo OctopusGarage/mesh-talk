@@ -219,6 +219,13 @@ export function officeListener(
     link.live = false;
     link.retry?.clear();
   }
+  function disconnectOffice(id: string) {
+    for (const [route, link] of links) {
+      if (link.office?.key !== id) continue;
+      stop(link);
+      links.delete(route);
+    }
+  }
   function reset() {
     for (const link of links.values()) stop(link);
     links.clear();
@@ -631,6 +638,7 @@ export function officeListener(
     desktopId: () => desktop()?.desktopId,
     projection: () => desktop()?.projection,
     desktopStates,
+    disconnectOffice,
     sync,
     reset,
     ready,

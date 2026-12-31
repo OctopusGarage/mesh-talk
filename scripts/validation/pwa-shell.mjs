@@ -181,6 +181,9 @@ async function verifyDesktopCode(browser, options, home) {
     });
     await page.goto(home);
     await page.locator("#choose-qr").waitFor();
+    assert.match(await page.locator("#paste-key").innerText(), /(?:⌘|Ctrl).*V/);
+    assert.ok(await page.locator("#qr-drop").isVisible());
+    assert.ok(await page.locator("#install-tip").isVisible());
     const instructions = await page.evaluate(async () => {
       const { rootSetup } = await import("./root-setup.js");
       const host = document.createElement("div");
@@ -221,6 +224,26 @@ async function verifyDesktopCode(browser, options, home) {
     await verify();
     await page.locator("#rescan").click();
     await page.locator("#choose-qr").waitFor();
+    // Dropping a screenshot shares the paste decoder and never navigates or
+    // submits a code. A URL drop cannot replace the current invitation.
+    const drop = bytes => page.locator("#qr-drop").evaluate((target, bytes) => {
+      const transfer = new DataTransfer();
+      if (bytes) transfer.items.add(new File([new Uint8Array(bytes)], "crop.png", { type: "image/png" }));
+      else transfer.setData("text/uri-list", "https://example.invalid/");
+      for (const type of ["dragover", "drop"]) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "dataTransfer", { value: transfer });
+        target.dispatchEvent(event);
+        if (!event.defaultPrevented) throw Error("Unprotected QR drop");
+      }
+    }, bytes);
+    await drop(null);
+    assert.ok(await page.locator("#scan-host").isHidden());
+    await drop([...image]);
+    await verify();
+    assert.ok(await page.locator("#install-tip").isHidden());
+    assert.equal(await page.evaluate(() => document.activeElement.id), "scan-host");
+    await page.locator("#rescan").click();
     await page.evaluate(bytes => {
       const event = new Event("paste", { bubbles: true, cancelable: true });
       const image = new File([new Uint8Array(bytes)], "clipboard.png", { type: "image/png" });

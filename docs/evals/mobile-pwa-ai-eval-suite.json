@@ -7,6 +7,8 @@
       "subject_file": "site/pwa/index.html",
       "context_files": [
         "pwa/src/app.ts",
+        "pwa/src/install.ts",
+        "pwa/src/notifications.ts",
         "pwa/src/root-setup.ts",
         "pwa/src/enroll.ts",
         "pwa/src/device.ts",
@@ -19,7 +21,8 @@
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
         "Guidance distinguishes Home Screen setup, one-use code expiry and saved access.",
-        "Scanning alone never submits enrollment. Fresh launches show Chats without opening or marking the last conversation read. A saved chat opens on tap without a new invitation. Notifications can target their bound conversation.",
+        "Scanning alone never submits enrollment. Fresh launches without a notification target show Chats without opening or marking the last conversation read. A saved chat opens on tap without a new invitation. Notifications can target their bound conversation.",
+        "On an installed Apple client the approved wake fallback can also open a single verified fresh target after unlock, including from the icon. Stale or ambiguous alerts, self-tests and unknown tokens must not select a conversation. Preserve an active editor.",
         "The ordinary contact path requires no device identifier entry."
       ],
       "captures": [
@@ -304,6 +307,7 @@
       "name": "Connection and HTTP diagnostics",
       "subject_file": "pwa/src/connection.ts",
       "context_files": [
+        "pwa/src/recipient.ts",
         "pwa/src/app.ts",
         "site/pwa/index.html",
         "packages/web-protocol/http.js",
@@ -423,6 +427,8 @@
       "name": "Suggested backup consent",
       "subject_file": "pwa/src/app.ts",
       "context_files": [
+        "pwa/src/office-access.ts",
+        "pwa/src/install.ts",
         "site/pwa/index.html",
         "pwa/src/routes.ts",
         "pwa/src/directory.ts",
@@ -430,6 +436,11 @@
         "pwa/src/connection.ts",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
+        "scripts/validation/pwa-wasm.mjs",
+        "scripts/validation/pwa-native-office-fixture.mjs",
+        "packages/web-protocol/wasm-envelope.js",
+        "crates/mesh-talk-protocol/src/mailbox/outbox.rs",
+        "crates/mesh-talk-protocol/Cargo.toml",
         "packages/web-protocol/envelope.js",
         "packages/web-protocol/wire.js",
         "packages/web-protocol/mailbox.js",
@@ -439,12 +450,15 @@
       "scenario": "A paired computer suggests two offices. Only one is available. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "The action explains presence sharing, verification and automatic return to the computer.",
+        "A user can pause, resume or confirm removal on this installation. Paused or removed offices cannot silently return via desktop suggestions, stored backups or bulk verification. Automatic route changes preserve queued messages and never expand their original authorized routes. Verify separately that a legacy single-office transfer needs explicit authorization for those exact events and a currently approved destination. A pause must prevent even this transfer to a disabled office.",
         "An explicit selection performs an authenticated check. A failed check cannot silently select a new route.",
         "Batch setup preserves the approved choice and names the remaining office and next action."
       ],
       "captures": [
         "suggested",
         "partial-setup",
+        "office-managed",
+        "office-delete",
         "office-denied"
       ]
     },
@@ -453,6 +467,9 @@
       "name": "Manual office and grant privacy",
       "subject_file": "pwa/src/app.ts",
       "context_files": [
+        "pwa/src/routes.ts",
+        "pwa/src/office-access.ts",
+        "pwa/src/install.ts",
         "site/pwa/index.html",
         "pwa/src/connection.ts",
         "pwa/src/office.ts",

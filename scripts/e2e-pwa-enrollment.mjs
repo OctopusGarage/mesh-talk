@@ -831,6 +831,13 @@ try {
     await verifyIndependentAvailability(page, dir);
   }
   await capture("link");
+  if (useWebKit) {
+    const install = await page.locator("#install-tip summary").boundingBox();
+    const scan = await page.locator("#scan").boundingBox();
+    assert.ok(install && scan && install.y + install.height <= scan.y);
+    assert.ok(scan.y + scan.height <= page.viewportSize().height);
+    assert.ok(await page.locator("#qr-drop").isHidden());
+  }
   await page.locator("#install-tip summary").click();
   await capture("install");
   await page.locator("#install-tip summary").click();
@@ -1797,7 +1804,9 @@ try {
   await page.locator("#pair").getByText("Open chat").waitFor();
   assert.equal(enrollRequests, enrolled);
   await page.locator("#pair button").click();
-  await page.getByText(/Pairing failed.*declined/).waitFor();
+  await page.locator("#qr-feedback").getByText(/Pairing wasn’t accepted/).waitFor();
+  assert.match(await page.locator("#qr-feedback").innerText(), /keep it open/);
+  assert.ok(await page.locator("#scan").isVisible());
   const fresh = JSON.parse(await invite());
   await page.goto("about:blank");
   await page.goto(qr.replace(code, fresh.code) + "&to=" + recipientId);

@@ -150,9 +150,13 @@ function AccountDevices({
   const cutoff = now - DEVICE_OFFLINE_SECONDS;
   const phones = new Set(directory?.phones);
   const revoked = new Set(directory?.revoked);
-  const linked = [
-    ...new Set([...(statuses ?? []).map((s) => s.device_id), ...phones]),
-  ].filter((id) => id !== deviceId && !revoked.has(id));
+  // Sync status cannot classify a device as a computer or prove that its
+  // grant is still current. Wait for the directory on initial load and retry.
+  const linked = directory
+    ? [
+        ...new Set([...(statuses ?? []).map((s) => s.device_id), ...phones]),
+      ].filter((id) => id !== deviceId && !revoked.has(id))
+    : [];
   const siblings = linked.filter(
     (id) => online.has(id) || (seen?.get(id) ?? Infinity) > cutoff,
   );
@@ -175,7 +179,6 @@ function AccountDevices({
       (p) => p.user_id === id && p.account_id === accountId && !p.post_office,
     );
   const showAccess =
-    remote &&
     !failed &&
     !!directory &&
     linked.some((id) => !phones.has(id)) &&
@@ -237,7 +240,8 @@ function AccountDevices({
     const item = Array.from(buttons).find(
       (el) => el.dataset.deviceId === target.id,
     );
-    (item ?? buttons[0])?.focus({ preventScroll: true });
+    if (item) item.focus({ preventScroll: true });
+    else buttons[0]?.focus();
     returnTo.current = null;
   }, [detailId, open]);
   const peer = detail && siblingPeer(detail.id);
@@ -325,7 +329,7 @@ function AccountDevices({
             key={detail.id}
             data-device-id={detail.id}
             data-testid="device-details"
-            className="px-2 pb-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-1 motion-safe:duration-[140ms]"
+            className="max-h-[calc(var(--radix-popover-content-available-height)-1rem)] overflow-y-auto overscroll-contain px-2 pb-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-1 motion-safe:duration-[140ms]"
           >
             <Button
               variant="ghost"
@@ -338,6 +342,9 @@ function AccountDevices({
               {t("personal.myDevices")}
             </Button>
             <DeviceDetails device={detail} />
+            {detail.phone && !detail.own && (
+              <LinkDeviceDialog menuItem phoneGrant={detail.id} />
+            )}
             {detail.own ? (
               <div className="mt-3">
                 <DeviceName
@@ -404,34 +411,38 @@ function AccountDevices({
                         </Button>
                       )}
                       {!lacksSystemWindowPicker() &&
-                        typeof navigator.mediaDevices?.getDisplayMedia ===
-                          "function" && (
-                          <Button
-                            aria-label={
-                              t("linkedView.host") + " · " + targetName
-                            }
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setSelection({
-                                peer: detail.id,
-                                host: true,
-                              })
-                            }
-                          >
-                            {t("linkedView.host")}
-                          </Button>
-                        )}
+                      typeof navigator.mediaDevices?.getDisplayMedia ===
+                        "function" ? (
+                        <Button
+                          aria-label={t("linkedView.host") + " · " + targetName}
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSelection({
+                              peer: detail.id,
+                              host: true,
+                            })
+                          }
+                        >
+                          {t("linkedView.host")}
+                        </Button>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          {t("linkedView.unsupported")}
+                        </p>
+                      )}
                     </div>
                   )}
                   {showAccess && (
                     <div className="mt-3 space-y-1.5 border-t pt-2">
-                      {!enabled || !webRTC ? (
+                      {!remote || !enabled || !webRTC ? (
                         <p className="text-xs text-muted-foreground">
                           {t(
-                            !enabled
-                              ? "linkedView.callsOff"
-                              : "call.runtimeHint",
+                            !remote
+                              ? "linkedView.featureOff"
+                              : !enabled
+                                ? "linkedView.callsOff"
+                                : "call.runtimeHint",
                           )}
                         </p>
                       ) : null}
@@ -442,7 +453,11 @@ function AccountDevices({
                           onClick={() => {
                             toggle(false);
                             setSettingsTarget(
-                              enabled ? "setting-remote-view" : "setting-calls",
+                              !remote
+                                ? "setting-early-access-remoteControl"
+                                : enabled
+                                  ? "setting-remote-view"
+                                  : "setting-calls",
                             );
                           }}
                         >
@@ -535,7 +550,10 @@ function AccountDevices({
         <SettingsDialog
           open
           initialTarget={{
-            category: "notifications",
+            category:
+              settingsTarget === "setting-early-access-remoteControl"
+                ? "general"
+                : "notifications",
             controlId: settingsTarget,
           }}
           onOpenChange={(next) => {

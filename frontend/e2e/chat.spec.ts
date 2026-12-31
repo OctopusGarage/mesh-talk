@@ -1123,6 +1123,7 @@ test.describe("Mesh-Talk UI flow", () => {
     await enterChat(page);
     await page.getByTestId("sidebar-overflow").click();
     await page.getByTestId("sidebar-action-link").click();
+    await page.locator("#link-view-computer").click();
     await expect(page.getByTestId("link-device-dialog")).toBeVisible();
     const linking = page.getByTestId("link-device-dialog");
     await expect(

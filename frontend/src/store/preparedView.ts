@@ -35,6 +35,7 @@ type Status = {
   saved?: boolean;
   route?: ViewState["route"];
   activeInput: boolean;
+  controlPending?: boolean;
   control: boolean;
   peer: string;
   peerName?: string;
@@ -42,7 +43,10 @@ type Status = {
   until: number;
   phase: "choosing" | "ready" | "connecting" | "sharing";
 };
-export const usePreparedView = create<{ status: Status | null }>(() => ({
+export const usePreparedView = create<{
+  status: Status | null;
+  lostMembershipFor?: string;
+}>(() => ({
   status: null,
 }));
 
@@ -76,14 +80,17 @@ class Preparation {
     phase: Status["phase"],
     activeInput = false,
     route?: ViewState["route"],
+    controlPending = false,
   ) {
     // A click queued for a previous visit must not close the next one.
     // LinkedView.close checks the exact active instance before teardown.
     const visit = this.session;
     if (current === this)
       usePreparedView.setState({
+        lostMembershipFor: undefined,
         status: {
           activeInput,
+          ...(controlPending ? { controlPending: true } : {}),
           ...(this.saved ? { saved: true } : {}),
           route,
           control: this.control,
@@ -242,7 +249,7 @@ class Preparation {
       from,
       this.owner,
       true,
-      ({ phase, control, route }) => {
+      ({ phase, control, route, controlPending }) => {
         if (this.session !== session || current !== this) return;
         if (phase === "approve") {
           if (source)
@@ -251,7 +258,7 @@ class Preparation {
             );
           else void session.acceptDesktop(index, () => this.refresh());
         } else if (phase === "connecting" || phase === "sharing")
-          this.publish(phase, control, route);
+          this.publish(phase, control, route, controlPending);
         else if (phase === "ended" || phase === "failed") {
           this.session = undefined;
           this.publish("ready");
@@ -287,7 +294,14 @@ class Preparation {
     this.session?.close();
     if (this.token) void linkedInput.end(this.token);
     if (this.source) releaseDisplay(this.source);
-    usePreparedView.setState({ status: null });
+    // The settings promise has already completed for a ready grant. Let
+    // the owning session explain why the banner disappeared, without
+    // retaining peer identity or retrying the previous permission.
+    usePreparedView.setState({
+      status: null,
+      lostMembershipFor:
+        this.ready && reason === "devicesFailed" ? this.owner : undefined,
+    });
     return reason;
   }
 }
@@ -330,6 +344,7 @@ export const useDesktopPolicy = create<{
 let policyEpoch = 0;
 export function detachDesktop() {
   ++policyEpoch;
+  usePreparedView.setState({ lostMembershipFor: undefined });
   useDesktopPolicy.setState({
     owner: undefined,
     revocation: undefined,

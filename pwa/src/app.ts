@@ -13,10 +13,14 @@ import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
 import { notificationSettings, notificationTarget, watchNoticeWake } from "./notifications.js";
 import { prepareOfflineLaunch } from "./offline.js";
-import { hostedOffice, installControls } from "./install.js";
+import { hostedOffice, retiredOffice, sharedOffice, installControls } from "./install.js";
 import { chatNavigation } from "./chat-navigation.js";
 import { chatTools } from "./chat-tools.js";
-import { addressScope, routePanel, orderedOffices } from "./routes.js";
+import {
+  allowVerifiedOffice, changeAccess, filterChoice, officeWrite, readRestrictions,
+  type OfficeAction, type OfficeChoice,
+} from "./office-access.js";
+import { addressScope, routePanel, orderedOffices as rankOffices } from "./routes.js";
 import { readCodeImage, scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
 import {
@@ -227,7 +231,6 @@ import type { View } from "./outbox.js";
 type Directory = NonNullable<Parameters<typeof directoryExchange>[2]>;
 type Draft = Pick<Editor, "text" | "quote" | "revision">;
 type Suggestion = Office & { root?: string };
-type OfficeChoice = { office?: Office; backups?: Office[]; backup?: Office };
 type Recent = Preview &
   Partial<Pick<Reading, "incoming" | "unread">> & {
     anchor?: { id: string; offset: number };
@@ -435,7 +438,7 @@ function applyLanguage() {
   $("message-text").placeholder = t(placeholders[1], "输入消息");
 }
 applyLanguage();
-installControls($, t);
+const localizePairing = installControls($, t);
 const dialog = $("details"),
   field = $("message-text"),
   status = $("send-status");
@@ -443,6 +446,36 @@ const retry = $("deliver"),
   refresh = $("refresh");
 const panel = routePanel(t, locale);
 let savedOffices: Office[] = [];
+let restrictions: Awaited<ReturnType<typeof readRestrictions>> = [];
+const allowedOffice = (office: Office) => !retiredOffice(office) && !restrictions.some(r => r.key === office.key);
+const officeLives = new Map<string, AbortController>();
+function activeOffice(office: Office) {
+  let life = officeLives.get(office.key);
+  if (!life) officeLives.set(office.key, life = new AbortController());
+  if (office.lifetimeSignal === life.signal) return office;
+  return { ...office, lifetimeSignal: life.signal };
+}
+function orderedOffices(choices: readonly (Office | undefined)[], preferred?: Office) {
+  return rankOffices(choices.filter(o => o && allowedOffice(o)),
+    preferred && allowedOffice(preferred) ? preferred : undefined).map(activeOffice);
+}
+function availableChoice(choice?: OfficeChoice) {
+  const routes = filterChoice(choice, allowedOffice);
+  // A paused preferred route may still have a verified alternative for this
+  // conversation. Keep the desktop preferred when it was the user's route.
+  const preferred = routes.office ?? (choice?.office && routes.backup);
+  return { ...routes, office: preferred && activeOffice(preferred) };
+}
+function applyRestrictions(rows: typeof restrictions) {
+  restrictions = rows;
+  for (const { key } of rows) {
+    officeLives.get(key)?.abort();
+    officeLives.delete(key);
+    listener.disconnectOffice(key);
+    pendingNearby.delete(key);
+    nearby.delete(key);
+  }
+}
 function updateNodes(report = true) {
   const peer = screen === "chat" ? recipient : undefined;
   panel.configure(
@@ -450,8 +483,11 @@ function updateNodes(report = true) {
     peer,
     peer && officeRoute,
     peer && backupOffice,
-    orderedOffices([...backups, ...savedOffices]),
+    [...new Map([...backups, ...accountOffices, ...savedOffices]
+      .filter(allowedOffice).map(o => [o.key, o])).values()],
     listener.desktopStates(),
+    restrictions.flatMap(r => r.url ? [{ key: r.key, url: r.url }] : []),
+    manageOffice,
   );
   if (report) listener.report();
 }
@@ -1138,10 +1174,14 @@ async function bind(binding: Binding, fresh = false) {
         public: binding.source,
       }
     : undefined;
-  accountOffices =
-    (await localPreference<Office[]>(accountOfficeKey(binding)).catch(
-      () => undefined,
-    )) ?? [];
+  const [access, account, list, lastOffice] = await Promise.all([
+    readRestrictions(), localPreference<Office[]>(accountOfficeKey(binding)),
+    localPreference<Office[]>("office-list"), localPreference<Office>("post-office"),
+  ]);
+  const legacy = [...(account ?? []), ...(list ?? []), ...(lastOffice ? [lastOffice] : []),
+    ...access.flatMap(r => r.url ? [{key:r.key, url:r.url}] : [])].find(retiredOffice);
+  applyRestrictions(legacy ? await changeAccess(legacy, "delete") : access);
+  accountOffices = (account ?? []).filter(allowedOffice);
   backups = orderedOffices(accountOffices);
   backupOffice = backups[0];
   directoryRead = undefined;
@@ -1561,6 +1601,9 @@ dialog.onclose = () => {
 window.addEventListener("popstate", () => {
   if (takeFragment()) return;
   resetEdge();
+  if (manager.open) { manager.close(); return; }
+  // A programmatic sheet close restores the underlying settings entry.
+  if (dialog.open && history.state?.view === "details") return;
   if (voice.closeIfOpen()) return;
   if ($("camera").open) {
     $("stop-scan").click();
@@ -1698,6 +1741,7 @@ function displayScan() {
         "连接后进入聊天。请勿分享一次性二维码。",
       );
   $("scan-guide").hidden = manual.hidden = !!scanned;
+  if (scanned) $("install-tip").open = false;
   $("rescan").hidden = !scanned && !$("link").classList.contains("diagnosing");
   if (!$("qr-image").hidden)
     $("rescan").textContent = t("Use a new QR code", "换一个二维码");
@@ -1742,7 +1786,11 @@ async function acceptCode(text: string, current: () => boolean) {
   if (!current()) return;
   scanned = next;
   displayScan();
+  focusComputer();
+}
+function focusComputer() {
   $("link").scrollTop = 0;
+  $("scan-host").focus({ preventScroll: true });
 }
 const imageFile = required(document.querySelector<HTMLInputElement>("#qr-file"));
 let imageRead: AbortController | undefined;
@@ -1766,6 +1814,7 @@ async function readImage(file: File) {
   );
   message.textContent = "";
   $("qr-feedback").hidden = true;
+  $("qr-progress").hidden = false;
   $("qr-image").setAttribute("aria-busy", "true");
   try {
     const code = await readCodeImage(file, owner.signal).catch(() => null);
@@ -1780,7 +1829,10 @@ async function readImage(file: File) {
       if (message.textContent) message.scrollIntoView({ block: "nearest" });
       cancelImage();
     }
-    if (!imageRead) $("qr-image").removeAttribute("aria-busy");
+    if (!imageRead) {
+      $("qr-progress").hidden = true;
+      $("qr-image").removeAttribute("aria-busy");
+    }
   }
 }
 $("choose-qr").onclick = () => {
@@ -1791,6 +1843,32 @@ imageFile.onchange = () => {
   const file = imageFile.files?.[0];
   imageFile.value = "";
   if (file) void readImage(file);
+};
+// Only the visible screenshot target consumes a drop. Ignore text, URLs
+// and batches. Never follow a dropped URL or request clipboard access.
+const drop = $("qr-drop");
+drop.ondragover = event => {
+  event.preventDefault();
+  if (!event.dataTransfer) return;
+  const accept = canReadImage() && !imageRead && event.dataTransfer.types.includes("Files");
+  event.dataTransfer.dropEffect = accept ? "copy" : "none";
+  drop.toggleAttribute("data-drag", accept);
+};
+drop.ondragleave = event => {
+  if (!(event.relatedTarget instanceof Node && drop.contains(event.relatedTarget)))
+    drop.removeAttribute("data-drag");
+};
+drop.ondrop = event => {
+  event.preventDefault();
+  drop.removeAttribute("data-drag");
+  const files = event.dataTransfer?.files;
+  if (!canReadImage() || imageRead || !files?.length) return;
+  if (files.length !== 1) {
+    message.textContent = t("Drop one QR screenshot at a time.", "请一次拖入一张二维码截图。");
+    message.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  void readImage(files[0]);
 };
 document.addEventListener("paste", event => {
   if (!canReadImage()) return;
@@ -1824,7 +1902,7 @@ pair.addEventListener("submit", async (event) => {
   const pending = scanned;
   const target = pending?.target;
   if (
-    pending && !pending.checkOnly && (pending.root || desktopBrowser()) &&
+    pending && !pending.checkOnly &&
     (!pending.invitation.code || Date.now() - pending.scannedAt >= 120000)
   ) {
     pending.invitation.code = "";
@@ -1898,6 +1976,7 @@ pair.addEventListener("submit", async (event) => {
         throw Error("Invalid desktop invitation");
       scanned = await scannedInvitation(url.hash);
       displayScan();
+      focusComputer();
       message.textContent = "";
       return;
     }
@@ -1965,11 +2044,11 @@ pair.addEventListener("submit", async (event) => {
       return;
     }
     displayScan();
-    if (pending && error instanceof PairingDeclined && !$("qr-image").hidden) {
+    if (pending && error instanceof PairingDeclined && !manual.open) {
       message.textContent = "";
       $("qr-feedback").hidden = false;
       $("link").scrollTop = 0;
-      $("choose-qr").focus({ preventScroll: true });
+      $($("qr-image").hidden ? "scan" : "choose-qr").focus({ preventScroll: true });
       return;
     }
     message.textContent =
@@ -3323,9 +3402,9 @@ async function openChat(peer: Contact, restore = false, home = false) {
   let work: Awaited<ReturnType<typeof pendingWork>>;
 
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
-    const choice = await localPreference<OfficeChoice>(
+    const choice = availableChoice(await localPreference<OfficeChoice>(
       "route/" + peer.account + "/" + peer.device,
-    );
+    ));
     const hints = await localPreference<Suggestion[]>(hintKey());
     work = await pendingWork(peer, choice?.office);
     await restoreEditor(peer);
@@ -3639,7 +3718,8 @@ function discoverAccountOffices() {
     snapshot === shownHints;
   const suggestions: Suggestion[] = JSON.parse(snapshot);
   const candidates = suggestions.filter(
-    (o) => !accountOffices.some((b) => b.key === o.key && b.url === o.url),
+    (o) => allowedOffice(o) &&
+      !accountOffices.some((b) => b.key === o.key && b.url === o.url),
   );
   if (!candidates.length) return;
   void (async () => {
@@ -3722,16 +3802,18 @@ async function officeRequest(
     );
     if (admitted && current() && binding === linked) {
       const name = accountOfficeKey(binding);
-      await navigator.locks.request("mesh-talk-pwa/" + name, async () => {
+      await officeWrite(async () => {
+        const restrictions = await readRestrictions();
+        if (restrictions.some(r => r.key === hint.key)) return;
         const previous = await localPreference<Office[]>(name);
         if (!current() || binding !== linked) return;
         const confirmed = { url: hint.url, key: hint.key, presence: true };
-        const routes = orderedOffices(previous ?? [], confirmed);
+        const routes = rankOffices(previous ?? [], confirmed);
         await localPreference(name, routes);
         if (binding === linked) {
           if (!accountOffices.some(o => o.key === confirmed.key && o.url === confirmed.url))
             directoryDue = true;
-          accountOffices = routes;
+          accountOffices = routes.filter(allowedOffice);
         }
       });
     }
@@ -3762,6 +3844,7 @@ $("verify-all").onclick = async () => {
     await localPreference(hintKey() + "/automatic", true);
     const suggestions: Suggestion[] = JSON.parse(snapshot);
     for (const { root, ...hint } of suggestions) {
+      if (!allowedOffice(hint)) continue;
       if (!current()) return;
       const host = new URL(hint.url).host;
       output.textContent = t("Checking ", "正在验证 ") + host;
@@ -3836,6 +3919,7 @@ $("verify-all").onclick = async () => {
 
 function renderHints(hints: Suggestion[] = []) {
   for (const release of officeDownloads.splice(0)) release();
+  hints = hints.filter(allowedOffice);
   shownHints = JSON.stringify(hints);
   if (dialog.open) void showTrust();
   else if (!$("network-welcome").hidden) networkSummary(hints);
@@ -3846,7 +3930,7 @@ function renderHints(hints: Suggestion[] = []) {
   shortcut.replaceChildren();
   const hosted = hostedOffice(new URL("./", location.href).href);
   const options: Suggestion[] =
-    hosted &&
+    hosted && !restrictions.some(r => r.url && r.key === hosted.key) &&
     !hints.some((hint) => hint.url === hosted.url && hint.key === hosted.key)
       ? [hosted, ...hints]
       : hints;
@@ -3919,12 +4003,14 @@ function renderHints(hints: Suggestion[] = []) {
           !button.isConnected
         )
           return;
-        await selectOffice(hint);
+        const visit = detailsSession;
+        await selectOffice(hint, option === hosted);
         if (
           target === recipient &&
           epoch === routeEpoch &&
           dialog.open &&
-          button.isConnected
+          // Re-adding a removed office can replace its own suggestion button.
+          visit === detailsSession && (button.isConnected || option === hosted)
         )
           await enableOffice(hint);
       } catch (error) {
@@ -4099,14 +4185,15 @@ function setBaseHints(hints: Suggestion[]) {
         combined.push(row);
     }
   }
-  if (JSON.stringify(combined) !== shownHints) {
-    renderHints(combined);
+  const enabled = combined.filter(allowedOffice);
+  if (JSON.stringify(enabled) !== shownHints) {
+    renderHints(enabled);
     discoverAccountOffices();
   }
 }
 
 async function updateHints(offices: unknown) {
-  const hints = parseHints(offices);
+  const hints = parseHints(offices).filter(o => !retiredOffice(o));
   if (JSON.stringify(hints) !== JSON.stringify(baseHints) || !baseHintsLoaded) {
     setBaseHints(hints);
     await localPreference(hintKey(), hints);
@@ -5146,7 +5233,7 @@ async function submitOffices(
 ) {
   const alternatives = listener.rank(choices).filter(o =>
     o.key !== via.key && !officeRetryDelay(o)).slice(0, 2);
-  const routes = [via, ...alternatives];
+  const routes = [via, ...alternatives].filter(allowedOffice);
   const ready = alternatives.find(o => listener.ready(o));
   // A disconnected watch says nothing about the HTTPS deposit endpoint.
   if (ready && officeRetryDelay(via)) {
@@ -5187,8 +5274,9 @@ let recovering = false,
 async function recoverAccount(step = 0) {
   clearTimeout(accountRetry);
   const binding = linked;
+  const access = restrictions;
   const visible = () =>
-    binding === linked &&
+    access === restrictions && binding === linked &&
     screen !== "link" &&
     !document.hidden &&
     navigator.onLine &&
@@ -5222,7 +5310,10 @@ async function recoverAccount(step = 0) {
           [...(choice?.backups ?? []), choice?.office, ...accountOffices],
           choice?.backup,
         );
-        const via = offices.find((o) => o.key === officeKey);
+        // The outbox authorizes each envelope separately. A disabled key may
+        // only fall through to an already approved alternative for that row.
+        const via = offices.find((o) => o.key === officeKey) ??
+          (officeKey && restrictions.some(r => r.key === officeKey) ? offices[0] : undefined);
         if (officeKey && !via) continue;
         const backup = offices.find((o) => o.key === fallbackKey);
         // Run the preflight under the outbox lock so a denied challenge
@@ -5597,13 +5688,162 @@ function revealOfficeStatus() {
 const urlField = $("office-url"),
   keyField = $("office-key");
 const officePicker = $("offices");
-async function selectOffice(office: Office) {
-  await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
+const manager = $("office-manager") as HTMLDialogElement;
+const officeChanges = window.BroadcastChannel
+  ? new BroadcastChannel("mesh-talk-pwa/office-settings") : undefined;
+let officeRevision = 0;
+async function restoreOfficePicker() {
+  const selected = await localPreference<Office>("post-office");
+  const list = ((await localPreference<Office[]>("office-list")) ?? (selected ? [selected] : []))
+    .filter(allowedOffice);
+  const current = list.find(o => o.key === selected?.key) ?? list[0];
+  if (current) return showOffices(list, current);
+  savedOffices = [];
+  selectedOffice = undefined;
+  officePicker.replaceChildren();
+  $("office-picker").hidden = $("office-actions").hidden = true;
+  $("transfer-host").textContent = urlField.value = keyField.value = "";
+  updateNodes();
+}
+
+async function refreshOfficeSettings(binding: Binding): Promise<void> {
+  const revision = ++officeRevision;
+  const peer = recipient;
+  const [access, account, stored] = await Promise.all([
+    readRestrictions(),
+    localPreference<Office[]>(accountOfficeKey(binding)),
+    peer && localPreference<OfficeChoice>("route/" + peer.account + "/" + peer.device),
+  ]);
+  if (binding !== linked || revision !== officeRevision) return;
+  if (peer !== recipient) return refreshOfficeSettings(binding);
+  const previous = officeRoute;
+  applyRestrictions(access);
+  discovery = undefined;
+  stopHintRefresh();
+  routeEpoch++;
+  longPoll.reset();
+  if (noticeStandby && !allowedOffice(noticeStandby)) noticeStandby = undefined;
+  accountOffices = (account ?? []).filter(allowedOffice);
+  const choice = availableChoice(stored);
+  officeRoute = previous && allowedOffice(previous) ? previous : choice.office;
+  if (previous && previous !== officeRoute) voice.reset();
+  backups = orderedOffices([...choice.backups, officeRoute, ...accountOffices], choice.backup);
+  backupOffice = backups[0];
+  $("transit").open = false;
+  $("setup-result").hidden = true;
+  clearTrust();
+  setBaseHints(baseHints);
+  if (shownHints) renderHints(JSON.parse(shownHints));
+  await restoreOfficePicker();
+  if (binding !== linked || revision !== officeRevision) return;
+  showRoute();
+  connection();
+  scheduleLease();
+  if (peer && recipient === peer) await restoreRetry(peer);
+  schedule();
+  void recoverAccount();
+}
+if (officeChanges) officeChanges.onmessage = () => {
+  if (linked) void refreshOfficeSettings(linked).catch(() => {
+    $("office-result").textContent = t("Reload to check changes from another window.", "请重新打开应用，核对其他窗口的更改。");
+    $("office-result").hidden = false;
+  });
+};
+
+function manageOffice(office: Office, anchor: HTMLButtonElement) {
+  const binding = linked;
+  if (!binding || manager.open) return;
+  const enabled = allowedOffice(office);
+  const host = new URL(office.url).host;
+  const toggle = $("managed-toggle") as HTMLButtonElement;
+  const remove = $("managed-delete") as HTMLButtonElement;
+  const cancel = $("managed-cancel") as HTMLButtonElement;
+  const scope = $("managed-scope");
+  const result = $("office-result");
+  const error = $("managed-error");
+  const heading = $("managed-title");
+  error.hidden = result.hidden = true;
+  heading.textContent = t("Manage post office", "管理邮局");
+  $("managed-host").textContent = host;
+  const kind = $("managed-kind");
+  kind.hidden = !sharedOffice(office);
+  kind.textContent = t("The standard and preview apps share this public office.", "正式版和开发版共用此公网邮局。");
+  scope.textContent = enabled
+    ? t("Turning it off stops routing here and keeps your settings. Other devices and notification subscriptions are unchanged.", "停用后本机不再通过它收发消息，保留配置。其他设备和通知订阅不变。")
+    : t("Turn it on to use this office again on this device. Pending deliveries can resume.", "启用后本机可以再次使用此邮局，待发消息可能继续投递。");
+  toggle.hidden = false;
+  toggle.textContent = enabled ? t("Turn off on this device", "在本机停用") : t("Turn on on this device", "在本机启用");
+  remove.textContent = t("Delete from this device…", "从本机删除…");
+  delete remove.dataset.confirm;
+  const commit = async (action: OfficeAction) => {
+    if (toggle.disabled || binding !== linked) return;
+    if (sending || officePicker.disabled) {
+      error.textContent = t("Finish the current operation and try again.", "请等当前操作完成后再试。");
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    toggle.disabled = remove.disabled = cancel.disabled = true;
+    let saved = false;
+    try {
+      const rows = await changeAccess(office, action);
+      saved = true;
+      applyRestrictions(rows);
+      officeChanges?.postMessage("changed");
+      await refreshOfficeSettings(binding);
+      if (linked !== binding) return;
+      manager.close();
+      result.textContent = (action === "delete" ? t("Deleted", "已从本机删除")
+        : enabled ? t("Turned off", "已停用") : t("Turned on", "已启用")) + " · " + host;
+      result.hidden = false;
+      if (action === "delete") result.scrollIntoView({ block: "nearest" });
+    } catch {
+      error.textContent = saved
+        ? t("Saved. Reopen the app to refresh connections.", "已保存。请重新打开应用刷新连接。")
+        : t("Could not save this change. Try again.", "未能保存更改，请重试。");
+      error.hidden = false;
+    } finally {
+      toggle.disabled = remove.disabled = cancel.disabled = false;
+    }
+  };
+  toggle.onclick = () => void commit(enabled ? "disable" : "enable");
+  remove.onclick = () => {
+    if (remove.hasAttribute("data-confirm")) return void commit("delete");
+    heading.textContent = t("Delete this post office?", "删除这个邮局？");
+    kind.hidden = toggle.hidden = true;
+    scope.textContent = t(
+      "This removes the connection from all chats on this device. Chats and queued messages stay. Messages without another approved route will wait. Account access and push subscriptions are separate.",
+      "移除本机所有会话中的这条线路，保留聊天记录和待发消息。没有其他已授权线路的消息会等待。账号授权和通知订阅需另行管理。",
+    );
+    remove.textContent = t("Delete from this device", "确认从本机删除");
+    remove.dataset.confirm = "";
+    cancel.focus();
+  };
+  cancel.onclick = () => manager.close();
+  manager.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+  manager.onclose = () => {
+    if (anchor.isConnected) anchor.focus({ preventScroll: true });
+    else $("close").focus({ preventScroll: true });
+  };
+  manager.showModal();
+  rememberSheet(manager);
+}
+
+async function selectOffice(office: Office, verified = false) {
+  await officeWrite(async () => {
+    const limits = await readRestrictions();
+    const prior = limits.find(r => r.key === office.key);
+    if (prior && (!verified || prior.url)) throw Error(t("Office is off on this device.", "本机已停用该邮局。"));
     const list = (await localPreference<Office[]>("office-list")) ?? [];
-    const next = [office, ...list.filter((o) => o.key !== office.key)].slice(0);
+    const next = [office, ...list.filter((o) => o.key !== office.key)];
     await localPreference("office-list", next);
     await localPreference("post-office", office);
-    showOffices(next, office);
+    if (prior) {
+      applyRestrictions(await allowVerifiedOffice(office));
+      setBaseHints(baseHints);
+      officeChanges?.postMessage("changed");
+    }
+    showOffices(next.filter(allowedOffice), office);
   });
 }
 let selectedOffice: Endpoint;
@@ -5612,10 +5852,21 @@ async function saveRoute() {
     binding = linked,
     nodes = directoryNodes();
   if (!peer) return;
-  await localPreference("route/" + peer.account + "/" + peer.device, {
-    office: officeRoute,
-    backup: backupOffice,
-    backups,
+  const selection = { office: officeRoute, backup: backupOffice, backups };
+  await officeWrite(async () => {
+    const name = "route/" + peer.account + "/" + peer.device;
+    const limits = await readRestrictions();
+    const prior = limits.length ? await localPreference<OfficeChoice>(name) : undefined;
+    const retained = rankOffices([prior?.office, prior?.backup, ...(prior?.backups ?? [])])
+      .filter(o => limits.some(r => r.url && r.key === o.key));
+    const keep = (o: Office) => !limits.some(r => r.key === o.key);
+    const routes = filterChoice(selection, keep);
+    const saved = (o?: Office) => o && { key: o.key, url: o.url, presence: o.presence };
+    await localPreference(name, {
+      office: saved(routes.office),
+      backup: saved(routes.backup),
+      backups: [...routes.backups, ...retained].map(saved),
+    });
   });
   if (nodes.length && binding)
     void localPreference<Directory>(
@@ -5636,12 +5887,12 @@ async function saveRoute() {
       .catch(() => {});
 }
 async function useBackup(next = backupOffice) {
-  if (!next || next === officeRoute) return;
+  if (!next || next === officeRoute || !allowedOffice(next)) return;
   longPoll.reset();
   voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
-  officeRoute = next;
+  next = officeRoute = activeOffice(next);
   updateNodes();
   connection();
   await saveRoute();
@@ -5733,7 +5984,8 @@ async function enableOffice(office: Office) {
   voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
-  const selected = office && { ...office, presence: true };
+  if (!allowedOffice(office)) return;
+  const selected = activeOffice({ ...office, presence: true });
   if (!pinned && officeRoute) officeRoute = selected;
   backups = orderedOffices(backups, selected);
   backupOffice = backups[0];
@@ -5870,11 +6122,11 @@ function showOffices(list: Office[], office: Office) {
 officePicker.addEventListener("change", async () => {
   const list = await localPreference<Office[]>("office-list");
   const office = list?.find((row) => row.key === officePicker.value);
-  if (office) await selectOffice(office);
+  if (office && allowedOffice(office)) await selectOffice(office);
 });
 $("office-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const office = { url: urlField.value.trim(), key: keyField.value.trim() };
+  const office = { url: urlField.value.trim(), key: keyField.value.trim().toLowerCase() };
   const guide = $("office-guide");
   guide.hidden = true;
   const submit = required($("office-form").querySelector("button"));
@@ -5885,8 +6137,9 @@ $("office-form").addEventListener("submit", async (event) => {
     keyField.readOnly =
       true;
   try {
+    if (retiredOffice(office)) throw Error(t("This test office has closed.", "该测试邮局已下线。"));
     await checkOffice(office);
-    await selectOffice(office);
+    await selectOffice(office, true);
     officeStatus.textContent =
       t("Verified post office at ", "已验证邮局 ") + office.url;
   } catch (error) {
@@ -6116,12 +6369,7 @@ async function restore() {
     } else if (binding) {
       await bind(binding);
       void resumeSentHistory(binding).catch(() => {});
-      const office = await localPreference<Office>("post-office");
-      if (office)
-        showOffices(
-          (await localPreference<Office[]>("office-list")) ?? [office],
-          office,
-        );
+      await restoreOfficePicker();
       // A contact selected after initial pairing needs a fresh, single-use
       // invitation from the same desktop. Never redirect an existing chat
       // or replace its gateway merely because a URL was opened.
@@ -6275,6 +6523,7 @@ function changeLanguage() {
   zh = /^zh/i.test(locale);
   const scroll = $("preferences").scrollTop;
   applyLanguage();
+  localizePairing();
   dateFormats();
   tools.localize();
   panel.localize(locale);

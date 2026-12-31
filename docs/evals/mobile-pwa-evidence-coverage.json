@@ -638,6 +638,8 @@
         "captures": [
           "suggested",
           "partial-setup",
+          "office-managed",
+          "office-delete",
           "office-denied"
         ],
         "evidence_owner": "scripts/validation/pwa-capture.mjs"

@@ -671,6 +671,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       )
         throw Error("Backup order changed");
     });
+    await verifyOfficeControls(page, office);
     await page.locator("#close").click();
     await page.locator("#details").waitFor({ state: "hidden" });
     console.log(
@@ -786,4 +787,99 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+// Use the paired installation and an isolated, never-contacted second route.
+// A refresh must not let discovery, another chat or an old preference bypass
+// a device choice. The approved live office is restored before the send rig.
+async function verifyOfficeControls(page, office) {
+  const row = (host) => page.locator("#nodes li").filter({ hasText: host });
+  const host = new URL(office).host;
+  const live = row(host);
+  const manage = (node) => node.locator("[data-manage-office]").click();
+  const settled = async () => {
+    await page.locator("#office-manager").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => !history.state?.sheet);
+    await page.locator("#connections").waitFor();
+  };
+  const reload = async () => {
+    await page.reload();
+    await page.locator("#compose:visible").waitFor();
+    await openChatConnections(page);
+  };
+  await manage(live);
+  await capturePhone(page, "office-managed");
+  await page.locator("#managed-toggle").click();
+  await settled();
+  await live.locator('[data-state="disabled"]').waitFor();
+  const legacy = await page.evaluate(async () => {
+    const {localPreference} = await import("./message-storage.js");
+    const {savedBinding} = await import("./device.js");
+    const {accountOfficeKey} = await import("./directory.js");
+    const {retiredOffice} = await import("./install.js");
+    const {hex} = await import("./wire.js");
+    const list = await localPreference("office-list") ?? [];
+    const binding = await savedBinding();
+    const {certificate} = binding;
+    const account = accountOfficeKey(binding);
+    const notices = "device-notices/" + hex(certificate.device_ed25519_pub) +
+      "/" + hex(certificate.account_ed25519_pub);
+    const old = {
+      url: "https://mesh-talk-public-post-office-dev.kingson4wu.workers.dev",
+      key: "90c0c348b985bf89fc6a4162814631b0d108b410243b6513756dfcaae855c48e",
+    };
+    if (!list.length || !retiredOffice(old) || retiredOffice({...old,key:list[0].key}) ||
+        retiredOffice({...old,url:list[0].url})) throw Error("Wrong retirement scope");
+    const extra = {key:"aa".repeat(32),url:"https://discard.invalid"};
+    await localPreference("office-list",[...list,extra,old]);
+    await localPreference(account,[...(await localPreference(account) ?? []), old]);
+    await localPreference("post-office",old);
+    await localPreference("route/fixture/device",{office:extra,backup:extra,backups:[extra,list[0],old]});
+    await localPreference(notices,{
+      active:{provider:old.key+"/"+old.url,muted:["fixture"],tokens:{}},showSender:true,
+    });
+    return {key:old.key,notices,account};
+  });
+  await reload();
+  await page.evaluate(async ({key,notices,account}) => {
+    const {localPreference} = await import("./message-storage.js");
+    for (const name of ["office-list", account, "post-office", "route/fixture/device"]) {
+      if (JSON.stringify(await localPreference(name)).includes(key))
+        throw Error("Retired fixture survived in " + name.split("/")[0]);
+    }
+    const preferences = await localPreference(notices);
+    if (preferences.active || preferences.pending || !preferences.showSender ||
+        preferences.muted?.[0] !== "fixture") throw Error("Unexpected notification migration");
+  }, legacy);
+  await live.locator('[data-state="disabled"]').waitFor();
+  assert.equal(await page.locator("#office-options > button").filter({hasText:host}).count(),0);
+  const other = row("discard.invalid");
+  await manage(other);
+  await page.locator("#managed-delete").click();
+  await capturePhone(page, "office-delete");
+  await page.locator("#managed-cancel").click();
+  await settled();
+  assert.equal(await other.count(),1);
+  await manage(other);
+  await page.locator("#managed-delete").click();
+  await page.locator("#managed-delete[data-confirm]").click();
+  await settled();
+  await other.waitFor({state:"detached"});
+  await manage(live);
+  await page.locator("#managed-toggle").click();
+  await settled();
+  await reload();
+  await live.locator("[data-manage-office]").waitFor();
+  assert.equal(await live.locator('[data-state="disabled"]').count(),0);
+  assert.equal(await other.count(),0);
+  await page.evaluate(async () => {
+    const {localPreference} = await import("./message-storage.js");
+    const {readRestrictions} = await import("./office-access.js");
+    const choice=await localPreference("route/fixture/device");
+    if (choice.office || choice.backups.length!==1 || choice.backup?.key!==choice.backups[0].key ||
+        (await localPreference("office-list")).some(o=>o.url.includes("discard.invalid")) ||
+        !(await readRestrictions()).some(o=>o.key==="aa".repeat(32)&&!o.url))
+      throw Error("The deleted office survived in local preferences");
+  });
+  console.log("Passed office pause, restart, cancellation, removal, cross-chat cleanup and resume.");
 }

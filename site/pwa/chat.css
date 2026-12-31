@@ -753,12 +753,6 @@ dialog,
   letter-spacing: -0.04em;
   font-size: clamp(1.6rem, 7.8vw, 2.05rem);
 }
-#standalone-tip {
-  font-size: 0.92rem;
-  background: var(--soft);
-  padding: 12px 15px;
-  border-radius: 15px;
-}
 #link .art {
   max-width: 178px;
   margin-bottom: 14px;
@@ -1284,7 +1278,6 @@ dialog textarea,
 #scan-guide li {
   display: flex;
   gap: 12px;
-  color: var(--muted);
   line-height: 1.45;
 }
 #scan-guide li::before {
@@ -1304,12 +1297,8 @@ dialog textarea,
 #scan-guide li + li {
   margin-top: 18px;
 }
-#install-tip,
 #manual {
   border-top: 1px solid var(--line);
-}
-#install-tip {
-  margin-top: 22px;
 }
 #install-tip summary,
 #manual summary {
@@ -1815,11 +1804,6 @@ main[data-view="chat"] #subtitle {
 }
 #details #nodes li {
   border-radius: 18px;
-}
-#link:not(.confirming) #pair-intro {
-  background: linear-gradient(180deg, var(--soft), transparent 70%);
-  border-radius: 26px;
-  padding: 12px;
 }
 @media (max-height: 420px) {
   #chat #compose {

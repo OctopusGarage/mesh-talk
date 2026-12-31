@@ -101,11 +101,13 @@ function AccessStatus() {
   );
   const activity = status.activeInput
     ? t("linkedView.controlActive")
-    : status.phase === "sharing"
-      ? t("linkedView.sharing")
-      : status.phase === "connecting"
-        ? t("call.connecting")
-        : undefined;
+    : status.controlPending
+      ? t("linkedView.control") + " · " + t("call.connecting")
+      : status.phase === "sharing"
+        ? t("linkedView.sharing")
+        : status.phase === "connecting"
+          ? t("call.connecting")
+          : undefined;
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
       <div role="status" className="min-w-0 flex-1 basis-52 text-sm">
@@ -115,7 +117,7 @@ function AccessStatus() {
               {status.peerName}
             </bdi>
           )}
-          <bdi className="truncate font-mono text-xs" title={status.peer}>
+          <bdi className="min-w-0 select-text break-all font-mono text-xs">
             {status.peer}
           </bdi>
         </div>
@@ -208,6 +210,8 @@ function RevocationNotice({
 }
 
 export function PreparedViewBanner({ owner }: { owner: string }) {
+  const { t } = useTranslation();
+  const lostMembership = usePreparedView((s) => s.lostMembershipFor === owner);
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const active = usePreparedView((s) => s.status !== null);
   const revocation = useDesktopPolicy((s) =>
@@ -229,7 +233,23 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
     return (
       <RevocationNotice owner={owner} pending={revocation === "pending"} />
     );
-  if (!active) return null;
+  if (!active) {
+    if (!enabled || !ready || !lostMembership) return null;
+    return (
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-accent px-4 py-2 text-sm">
+        <p role="status">{t("linkedView.devicesFailed")}</p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            usePreparedView.setState({ lostMembershipFor: undefined })
+          }
+        >
+          {t("common.close")}
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
       <RemoteViewStage />
@@ -330,6 +350,11 @@ function AccessSetup({
   const [allowRestart, setAllowRestart] = useState(false);
   const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
   const [failure, setFailure] = useState<PreparationFailure>();
+  const [cancelled, setCancelled] = useState(false);
+  const loadButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (cancelled && !active) loadButton.current?.focus();
+  }, [cancelled, active]);
   const [busy, setBusy] = useState(false);
   const controls: Pick<SettingsController, "settings" | "saving" | "update"> =
     controller ?? {
@@ -388,6 +413,7 @@ function AccessSetup({
   }
   const load = async () => {
     if (subscription.current || !current()) return;
+    setCancelled(false);
     approval.current = null;
     setBusy(true);
     setFailure(undefined);
@@ -396,8 +422,10 @@ function AccessSetup({
       if (
         isDeviceSyncInvalidation(change, owner) ||
         (change.owner === owner && isDocumentInvalidation(change))
-      )
+      ) {
         discard();
+        setFailure("devicesFailed");
+      }
     });
     subscription.current = unsubscribe;
     const deadline = linkedDeadline(10_000);
@@ -450,7 +478,8 @@ function AccessSetup({
     void attempt.then((result) => {
       if (approval.current !== attempt) return;
       approval.current = null;
-      if (result !== "ready" && result !== "cancelled") setFailure(result);
+      if (result === "cancelled") setCancelled(true);
+      else if (result !== "ready") setFailure(result);
     });
   };
   return (
@@ -505,7 +534,9 @@ function AccessSetup({
           </p>
           {!devices || Object.keys(devices).length === 0 ? (
             <>
+              {cancelled && <p role="status">{t("call.shareNotStarted")}</p>}
               <Button
+                ref={loadButton}
                 size="sm"
                 variant="outline"
                 disabled={busy}

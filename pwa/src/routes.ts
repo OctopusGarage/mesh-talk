@@ -1,3 +1,4 @@
+import { sharedOffice } from "./install.js";
 import { officeCandidateLimit } from "./office.js";
 import { ConnectionProblem, element } from "./connection.js";
 
@@ -24,6 +25,7 @@ interface Row {
   connected?: boolean;
   requestFailed?: boolean;
   active?: boolean;
+  paused?: boolean;
   rtt?: number;
   time?: number;
   token?: object;
@@ -114,6 +116,11 @@ export function routePanel(t: Translate, locale = navigator.language) {
     return dropped;
   }
   function paint(row: Row) {
+    if (row.paused) {
+      row.status.textContent = t("Off on this device", "已在本机停用");
+      row.status.dataset.state = "disabled";
+      return;
+    }
     const state = !navigator.onLine
       ? "offline"
       : row.time && Date.now() - row.time > 60000
@@ -174,6 +181,8 @@ export function routePanel(t: Translate, locale = navigator.language) {
       selected: boolean;
       rtt?: number;
     }[] = [],
+    paused: readonly Office[] = [],
+    manage?: (office: Office, anchor: HTMLButtonElement) => void,
   ) {
     bar.hidden = !peer;
     list.hidden = !binding;
@@ -189,12 +198,15 @@ export function routePanel(t: Translate, locale = navigator.language) {
       role: string,
       active = false,
       standby?: string,
+      disabled = false,
     ) {
       const key = standby ?? id(office);
       if (entries.has(key)) return;
       const url = office?.url ?? standby ?? gateway;
+      const kind = office && sharedOffice(office);
       const name = office
-        ? t("Post office", "邮局")
+        ? kind ? t("Shared office", "共用邮局")
+          : t("Post office", "邮局")
         : t("Same-account PC", "同账号电脑");
       const previous = old.get(key);
       const row: Row = (previous?.url === url ? previous : undefined) ?? {
@@ -209,11 +221,26 @@ export function routePanel(t: Translate, locale = navigator.language) {
 
       entries.set(key, row);
       row.active = active;
+      row.paused = disabled;
+      if (disabled) {
+        row.token = {};
+        row.connected = false;
+        row.time = undefined;
+        row.state = "unknown";
+      }
       const heading = element("strong", name + " · " + row.scope);
       const host = element("bdi", new URL(url).host);
       const info = element("div", "");
       info.append(heading, host, row.status);
       row.node.replaceChildren(element("span", role), info);
+      if (office && manage) {
+        const action = element("button", t("Manage", "管理"));
+        action.type = "button";
+        action.dataset.manageOffice = "";
+        action.setAttribute("aria-label", action.textContent + " · " + new URL(office.url).host);
+        action.onclick = () => manage(office, action);
+        row.node.append(action);
+      }
       row.node.classList.toggle("current", active);
       paint(row);
     }
@@ -236,6 +263,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }
     if (peer && backup) add(backup, t("Backup", "备用"));
     for (const office of saved) add(office, t("Saved", "已保存"));
+    for (const office of paused) add(office, t("Saved", "已保存"), false, undefined, true);
     list
       .querySelector("ul")!
       .replaceChildren(...Array.from(entries.values(), (r) => r.node));

@@ -1,13 +1,13 @@
 export { ConnectionProblem, contact, identityReply } from "./http.js";
 
-function platform() {
+export function pairingPlatform() {
   const { userAgent, maxTouchPoints } = navigator;
+  if (/Android/.test(userAgent)) return "android";
   if (
     /iPhone|iPad|iPod/.test(userAgent) ||
-    (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+    ((/Macintosh/.test(userAgent) || navigator.platform === "MacIntel") && maxTouchPoints > 1)
   )
     return "ios";
-  if (/Android/.test(userAgent)) return "android";
   if (/Windows/.test(userAgent)) return "windows";
   if (/Macintosh/.test(userAgent)) return "macos";
   return "other";
@@ -32,12 +32,12 @@ export function platformSelect(t: Translate) {
     ["other", t("Other devices", "其他设备")],
   ])
     select.add(new Option(label, value));
-  select.value = platform();
+  select.value = pairingPlatform();
   return select;
 }
 
 export function desktopBrowser() {
-  const os = platform();
+  const os = pairingPlatform();
   return os === "macos" || os === "windows" || os === "other";
 }
 
@@ -52,7 +52,7 @@ export function desktopConnectionGuide(
   const gateway = new URL(origin);
   if (gateway.origin !== origin || gateway.protocol !== "https:" ||
       !/^[a-z0-9-]{1,63}\.local$/.test(gateway.hostname)) return false;
-  const mac = platform() === "macos";
+  const mac = pairingPlatform() === "macos";
   const chromium = /(?:Chrome|Edg)\//.test(navigator.userAgent);
   const link = element("a", gateway.origin);
   link.href = gateway.origin + "/";
@@ -228,7 +228,7 @@ export function connectionGuide(
         "For a private CA, ask your administrator to verify the certificate in your system or browser trust store.",
         "如果使用私有 CA，请让管理员检查系统或浏览器的受信任证书列表。",
       ),
-    }[select.value as ReturnType<typeof platform>];
+    }[select.value as ReturnType<typeof pairingPlatform>];
   };
   select.onchange = update;
   update();

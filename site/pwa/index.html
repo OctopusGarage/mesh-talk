@@ -421,90 +421,45 @@
           <button id="retry-launch" data-zh="重新加载">Reload</button>
         </div>
         <div id="pair-intro">
-          <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
-            <path
-              d="M14 92Q87 7 172 42T285 69"
-              fill="none"
-              stroke="#89c6ba"
-              stroke-width="2"
-              stroke-dasharray="4 6"
-            />
-            <g transform="rotate(-8 116 66)">
-              <path
-                d="M81 22h76q24 0 24 24v32q0 24-24 24h-53l-29 18 4-19Q57 98 57 78V46q0-24 24-24"
-                fill="#a5ebd5"
-              />
-              <path
-                d="M82 53h70M82 72h42"
-                stroke="#116553"
-                stroke-width="7"
-                stroke-linecap="round"
-              />
-            </g>
-            <g transform="rotate(8 200 90)">
-              <path
-                d="M166 50h52q22 0 22 22v19q0 18-16 21l4 16-25-15h-37q-22 0-22-22V72q0-22 22-22"
-                fill="#086957"
-              />
-              <g fill="#fff">
-                <circle cx="173" cy="82" r="5" />
-                <circle cx="192" cy="82" r="5" />
-                <circle cx="211" cy="82" r="5" />
+          <div id="pair-hero">
+            <svg class="art" viewBox="0 0 300 176" aria-hidden="true">
+              <defs>
+                <linearGradient id="screen-wash" x2=".85" y2="1">
+                  <stop stop-color="#f3fffb"/><stop offset="1" stop-color="#b7eddb"/>
+                </linearGradient>
+                <linearGradient id="shell-ink" x2="1" y2=".92">
+                  <stop stop-color="#167d6e"/><stop offset="1" stop-color="#0b383b"/>
+                </linearGradient>
+              </defs>
+              <ellipse cx="146" cy="152" rx="119" ry="10" fill="#148672" opacity=".11"/>
+              <path d="M20 95a72 45 -22 0 1 94-70m85-9c46-13 81 10 82 44" stroke="#62bca7" stroke-width="2" stroke-dasharray="4 6" fill="none"/>
+              <rect x="38" y="29" width="188" height="116" rx="13" fill="url(#shell-ink)"/>
+              <rect x="45" y="36" width="174" height="102" rx="7" fill="url(#screen-wash)"/>
+              <path d="M21 138h222v4q0 9-15 9H36q-15 0-15-9Z" fill="#68bdaa"/>
+              <path d="M21 138h222v4H21z" fill="#c1f6e5"/>
+              <path d="M108 138h48q-1 6-7 6h-34q-6 0-7-6" fill="#2c8b7c"/>
+              <g transform="rotate(-6 113 76)">
+                <path d="M82 54h54q13 0 13 13v11q0 13-13 13h-35L82 102V91q-13 0-13-13V67q0-13 13-13" fill="#fff"/>
+                <path d="M82 68h47M82 78h29" stroke="#46a48c" stroke-width="5" stroke-linecap="round"/>
               </g>
-            </g>
-            <path
-              fill="#eeab46"
-              d="M221 9q2 14 14 16-12 2-14 16-2-14-14-16 12-2 14-16M37 102q1 9 10 11-9 2-10 11-2-9-10-11 8-2 10-11"
-            />
-          </svg>
-          <h1 data-zh="连接电脑，开始聊天">Link this device</h1>
-          <div id="scan-guide">
-            <p
-              id="standalone-tip"
-              hidden
-              data-zh="已在浏览器配对？主屏幕应用单独保存连接，只需在这里再扫一次。"
-            >
-              Already linked in a browser? This app saves its own connection.
-              Scan here once.
-            </p>
-            <ol>
-              <li data-zh="在电脑上打开「更多 → 关联设备 → 连接手机」。">
-                On your computer, open More → Link a device → Link a phone after
-                signing in.
-              </li>
-              <li id="scan-instruction" data-zh="连接同一 Wi-Fi，扫码后核对电脑并确认连接。">
-                Use the same Wi-Fi for a local connection. Scan here, then
-                confirm your computer.
-              </li>
-            </ol>
-            <div id="qr-image" hidden>
-              <div id="qr-feedback" role="status" hidden>
-                <strong data-zh="电脑身份已验证，但这次配对未获接受。">Computer verified. Pairing wasn’t accepted.</strong>
-                <p data-zh="无需重装证书。在桌面端生成新码，保持二维码窗口打开。请在 2 分钟内粘贴新截图并确认连接。关闭窗口会使配对码失效。">
-                  Your certificate is working. Generate a new code and leave the QR window open.
-                  Paste the new screenshot and confirm within two minutes. Closing the window cancels the code.
-                </p>
-              </div>
-              <input type="file" hidden id="qr-file" accept="image/png,image/jpeg" />
-              <button type="button" id="choose-qr" class="primary" data-zh="选择二维码截图">
-                Choose a QR screenshot
-              </button>
-              <small data-zh="仅在本机识别。请勿分享配对码。">
-                Read on this device only. Keep the code private.
-              </small>
-            </div>
-            <button id="scan" class="primary">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
-              ><span data-zh="扫描电脑二维码">Scan computer code</span>
-            </button>
-            <small data-zh="二维码仅限使用一次，2 分钟内有效。配对后自动连接。"
-              >The code works once for two minutes. Your connection stays
-              saved.</small
-            >
+              <path d="M133 79h39q14 0 14 14v10q0 12-12 13v10l-17-10h-24q-14 0-14-14v-9q0-14 14-14" fill="#08715f"/>
+              <g fill="#fff"><circle cx="139" cy="98" r="3.8"/><circle cx="152" cy="98" r="3.8"/><circle cx="165" cy="98" r="3.8"/></g>
+              <g transform="rotate(8 237 108)">
+                <rect x="205" y="51" width="65" height="113" rx="14" fill="url(#shell-ink)" stroke="#e1fff3" stroke-width="2"/>
+                <path d="M229 60h16m-17 96h19" stroke="#72cdb4" stroke-linecap="round" stroke-width="3"/>
+                <path d="M218 97v-9h9m21 0h9v9m0 20v9h-9m-21 0h-9v-9" stroke="#b5ffe4" stroke-width="3" stroke-linejoin="round" fill="none"/>
+                <path d="M217 107h41" stroke="#54efce" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <path d="M183 3q2 12 14 14-12 2-14 14-2-12-14-14 12-2 14-14M27 51q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9" fill="#e5a443"/>
+            </svg>
+            <h1 data-zh="连接电脑，开始聊天">Link this device</h1>
+            <p id="pair-hint"></p>
             <details id="install-tip">
-              <summary data-zh="添加到主屏幕后再配对">
-                Using the Home Screen? Install first
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 10H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-3M12 14V2m-4 4 4-4 4 4"/>
+                </svg>
+                <span id="install-label" data-zh="添加到主屏幕后再配对">Add to Home Screen first</span>
               </summary>
               <button id="install" hidden class="primary" data-zh="安装应用">
                 Install app
@@ -512,11 +467,11 @@
               <p id="install-feedback" role="status"></p>
               <p
                 data-platform="ios"
-                data-zh="iPhone 或 iPad：在 Safari 点「分享 → 添加到主屏幕」。如有「作为网页 App 打开」，请开启后点「添加」。找不到入口可检查「编辑操作」。"
+                data-zh="在 Safari 点「分享 → 添加到主屏幕」。若没有此选项，点「更多」或「编辑操作」。如有「作为网页 App 打开」，请开启。点「添加」后，从主屏幕图标打开再扫码。"
               >
-                iPhone or iPad · In Safari, choose Share → Add to Home Screen.
-                Enable Open as Web App if shown, then tap Add. Check Edit
-                Actions if missing.
+                In Safari, choose Share → Add to Home Screen. Check View More or
+                Edit Actions if needed. Turn on Open as Web App if shown. Tap Add,
+                then open the new icon to scan.
               </p>
               <p
                 data-platform="android"
@@ -545,42 +500,78 @@
               </p>
             </details>
           </div>
+          <div id="pair-panel">
+            <div id="scan-guide">
+              <div id="qr-feedback" role="status" hidden>
+                <strong data-zh="电脑已验证，配对码未被接受。">Computer verified. Pairing wasn’t accepted.</strong>
+                <p data-zh="证书可用，无需重装。请在电脑上生成新码并保持窗口打开，2 分钟内确认。关闭窗口会使配对码失效。">
+                  Your certificate is working. Generate a new code and keep it open.
+                  Confirm within two minutes. Closing the window cancels the code.
+                </p>
+              </div>
+              <ol>
+                <li><div>
+                  <strong data-zh="在电脑上打开 Mesh Talk 并登录">Sign in to Mesh Talk on your computer</strong>
+                  <span data-zh="更多 → 关联设备 → 显示二维码（旧版为「连接手机」）">More → Link a device → Show QR code (Link a phone on older versions)</span>
+                </div></li>
+                <li><div>
+                  <strong id="scan-instruction" data-zh="保持二维码窗口打开">Keep the QR window open</strong>
+                  <span id="site-choice"></span>
+                </div></li>
+              </ol>
+              <div id="qr-image" hidden>
+                <input type="file" hidden id="qr-file" accept="image/png,image/jpeg" />
+                <div id="qr-drop">
+                  <p><span data-zh="粘贴二维码截图">Paste a QR screenshot</span> <kbd id="paste-key"></kbd></p>
+                  <small data-zh="也可以把图片拖到这里，仅在本机识别。">Or drop the image here for local scanning.</small>
+                  <button type="button" id="choose-qr" class="primary" data-zh="选择二维码截图">Choose a QR screenshot</button>
+                </div>
+                <p id="qr-progress" role="status" hidden data-zh="正在本机识别二维码…">Reading the code on this device…</p>
+              </div>
+              <button id="scan" class="primary">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
+                ><span data-zh="扫描电脑二维码">Scan computer code</span>
+              </button>
+              <small id="code-life" data-zh="一次性配对码，2 分钟内有效，请勿分享。配对后会保存在本机。">Keep this one-use code private. It expires in 2 minutes. Your connection stays saved.</small>
+            </div>
+            <form id="pair">
+              <p id="scan-host" tabindex="-1" hidden></p>
+              <p id="pair-privacy"
+                data-zh="连接后自动检查电脑和推荐邮局。应用在前台时会向已连接的邮局共享在线状态。"
+              >
+                This app checks linked computers and suggested offices automatically.
+                It shares your online status with connected offices while open.
+              </p>
+              <p id="scan-note" hidden></p>
+              <div id="gateway-certificate" hidden></div>
+              <details id="manual">
+                <summary data-zh="改用邀请链接">Use an invitation instead</summary>
+                <label
+                  for="invitation"
+                  data-zh="粘贴扫码链接或 /pwa-invite 生成的完整邀请"
+                  >Paste the scanned link or the full /pwa-invite invitation</label
+                >
+                <textarea
+                  id="invitation"
+                  rows="2"
+                  maxlength="2048"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  placeholder="Paste your invitation"
+                ></textarea>
+              </details>
+              <button class="primary" hidden disabled data-zh="连接此设备">
+                Link this device
+              </button>
+            </form>
+            <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
+            <p id="pair-status" role="status"></p>
+            <aside class="connection-guide" hidden id="pair-guide"></aside>
+            <aside class="connection-guide" hidden id="root-setup"></aside>
+          </div>
         </div>
-        <form id="pair">
-          <p id="scan-host" hidden></p>
-          <p id="pair-privacy"
-            data-zh="连接后自动检查电脑和推荐邮局。应用在前台时会向已连接的邮局共享在线状态。"
-          >
-            This app checks linked computers and suggested offices automatically.
-            It shares your online status with connected offices while open.
-          </p>
-          <p id="scan-note" hidden></p>
-          <div id="gateway-certificate" hidden></div>
-          <details id="manual">
-            <summary data-zh="改用邀请链接">Use an invitation instead</summary>
-            <label
-              for="invitation"
-              data-zh="粘贴扫码链接或 /pwa-invite 生成的完整邀请"
-              >Paste the scanned link or the full /pwa-invite invitation</label
-            >
-            <textarea
-              id="invitation"
-              rows="2"
-              maxlength="2048"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              placeholder="Paste your invitation"
-            ></textarea>
-          </details>
-          <button class="primary" hidden disabled data-zh="连接此设备">
-            Link this device
-          </button>
-        </form>
-        <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
-        <p id="pair-status" role="status"></p>
-        <aside class="connection-guide" hidden id="pair-guide"></aside>
-        <aside class="connection-guide" hidden id="root-setup"></aside>
       </section>
       <section class="setup" id="choose" hidden>
         <div class="search-box">
@@ -1051,6 +1042,7 @@
         <p id="connection-issue"></p>
         <section id="nodes" hidden>
           <h2 data-zh="转发节点">Forwarding nodes</h2>
+          <p id="office-result" role="status" hidden></p>
           <ul></ul>
           <p
             data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
@@ -1385,6 +1377,16 @@
         ><code id="device-id">Loading…</code>
         <p id="peer-details" dir="auto"></p>
       </details>
+    </dialog>
+    <dialog id="office-manager" aria-labelledby="managed-title">
+      <h2 id="managed-title"></h2>
+      <bdi id="managed-host"></bdi>
+      <p id="managed-kind"></p>
+      <p id="managed-scope"></p>
+      <p id="managed-error" role="alert" hidden></p>
+      <button type="button" id="managed-toggle" class="primary"></button>
+      <button type="button" id="managed-delete"></button>
+      <button type="button" id="managed-cancel" data-zh="取消">Cancel</button>
     </dialog>
   </body>
 </html>

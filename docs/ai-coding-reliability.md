@@ -3072,9 +3072,17 @@ holds a list invocation at the mock boundary and compares bounds across
 loading, results, empty search and detail. Extend the
 [dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
 
-Keep a pairing QR and its quiet zone fully visible on first paint and across
-the short-window breakpoint. Check scrollport intersection as well as square
-bounds in the [sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
+Keep a pairing QR, its quiet zone and the code cancellation action visible on
+first paint at the minimum window size. Check scrollport intersection as
+well as square bounds with a long site name in the
+[sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
+Initialize countdown text when its portal mounts. In the
+[dialog tests](../frontend/src/features/chat/LinkDeviceDialog.test.ts),
+delay issuance across the deadline and check that no stale code appears
+and focus returns to the trigger. When cancellation targets a runtime,
+keep outstanding stops above all launchers for that runtime. Replace
+the launcher before a stop resolves and verify that a new code cannot
+start until the host replies.
 
 **Restored focus and hints.** Keep [dialog focus ownership](architecture/module-boundaries.md#dialog-focus-ownership)
 separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),

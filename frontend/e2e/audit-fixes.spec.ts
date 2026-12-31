@@ -38,6 +38,7 @@ for (const viewport of [
     if (!(await action.isVisible()))
       await page.getByTestId("sidebar-overflow").click();
     await action.click();
+    await page.locator("#link-view-computer").click();
     const dialog = page.getByTestId("link-device-dialog");
     await expect(
       dialog.getByText(/shared network or a reachable VPN/),
@@ -117,6 +118,7 @@ test("device-linking fields are named and failed clipboard writes are announced"
     await page.getByTestId("sidebar-overflow").click();
   }
   await linkAction.click();
+  await page.locator("#link-view-computer").click();
   const dialog = page.getByTestId("link-device-dialog");
   await expect(dialog.getByRole("combobox", { name: "Device" })).toBeVisible();
   await expect(
@@ -147,6 +149,7 @@ test("device linking offers user devices but excludes post office nodes", async 
     await page.getByTestId("sidebar-overflow").click();
   }
   await linkAction.click();
+  await page.locator("#link-view-computer").click();
   const devices = page
     .getByTestId("link-device-dialog")
     .getByRole("combobox", { name: "Device" });
@@ -164,6 +167,7 @@ test("device linking excludes mailbox-only devices before accepting a code", asy
   if (!(await action.isVisible()))
     await page.getByTestId("sidebar-overflow").click();
   await action.click();
+  await page.locator("#link-view-computer").click();
   const dialog = page.getByTestId("link-device-dialog");
   const devices = dialog.getByRole("combobox", { name: "Device" });
   await expect(devices.locator("option[value=device_bob_2222]")).toHaveCount(1);
@@ -173,12 +177,14 @@ test("device linking excludes mailbox-only devices before accepting a code", asy
   await expect(dialog.locator("#link-device-route-hint")).toContainText(
     "cannot be selected",
   );
-  await dialog
-    .getByRole("textbox", { name: "pairing code" })
-    .fill("0123456789abcdef0123456789abcdef");
+  const code = dialog.getByRole("textbox", { name: "pairing code" });
+  await expect(code).toBeDisabled();
   const link = dialog.getByTestId("link-adopt-account");
   await expect(link).toBeDisabled();
   await devices.selectOption("device_bob_2222");
+  await expect(code).toBeEnabled();
+  await expect(code).toHaveValue("");
+  await code.fill("0123456789abcdef0123456789abcdef");
   await expect(link).toBeDisabled();
   await dialog.locator("#link-account-consent").check();
   await expect(link).toBeEnabled();
@@ -190,6 +196,7 @@ test("linked-device history choice is local and survives reopening", async ({
   await enterChat(page);
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-sync").click();
   const dialog = page.getByTestId("link-device-dialog");
   const history = dialog.getByRole("switch", {
     name: "Message history",
@@ -221,6 +228,7 @@ test("linked-device history choice is local and survives reopening", async ({
   if (!(await linkAction.isVisible()))
     await page.getByTestId("sidebar-overflow").click();
   await linkAction.click();
+  await page.locator("#link-view-sync").click();
   await expect(history).toHaveAttribute("aria-checked", "false");
   await expect(profile).toHaveAttribute("aria-checked", "false");
   await expect(attachments).toHaveAttribute("aria-checked", "true");
@@ -258,6 +266,7 @@ test("linked-device status shows pending attachments and failures", async ({
   });
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-sync").click();
   const dialog = page.getByTestId("link-device-dialog");
   await expect(dialog).toContainText("2 attachments pending");
   await expect(dialog.getByRole("alert")).toContainText("source offline");
@@ -286,6 +295,7 @@ test("failed sync choice leaves the device policy unchanged", async ({
   });
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-sync").click();
   const dialog = page.getByTestId("link-device-dialog");
   const history = dialog.getByRole("switch", {
     name: "Message history",
@@ -320,6 +330,7 @@ test("late sync choice cannot replace policy after the dialog reopens", async ({
   });
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-sync").click();
   const dialog = page.getByTestId("link-device-dialog");
   const history = dialog.getByRole("switch", { name: "Message history" });
   await expect(history).toHaveAttribute("aria-checked", "true");
@@ -334,6 +345,7 @@ test("late sync choice cannot replace policy after the dialog reopens", async ({
   if (!(await linkAction.isVisible()))
     await page.getByTestId("sidebar-overflow").click();
   await linkAction.click();
+  await page.locator("#link-view-sync").click();
   await expect(history).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => {
     (
@@ -407,6 +419,7 @@ for (const theme of [null, "oled"] as const) {
     });
     await page.getByTestId("sidebar-overflow").click();
     await page.getByTestId("sidebar-action-link").click();
+    await page.locator("#link-view-computer").click();
     await page.getByTestId("link-show-code").click();
     await expect(page.getByTestId("pairing-code")).toBeVisible();
     const writes = await page.evaluate(
@@ -457,6 +470,7 @@ test("closing during code generation cleans up the late pairing session", async 
   });
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-computer").click();
   const dialog = page.getByTestId("link-device-dialog");
   const show = dialog.getByTestId("link-show-code");
   await show.click();
@@ -496,6 +510,7 @@ test("closing during code generation cleans up the late pairing session", async 
     await page.getByTestId("sidebar-overflow").click();
   }
   await linkAction.click();
+  await page.locator("#link-view-computer").click();
   await expect(page.getByTestId("pairing-code")).toHaveCount(0);
   await expect(page.getByTestId("link-show-code")).toBeEnabled();
 });
@@ -534,18 +549,20 @@ test("a new pairing code waits for the previous session to stop", async ({
   });
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-link").click();
+  await page.locator("#link-view-computer").click();
   await page.getByTestId("link-show-code").click();
   await expect(page.getByTestId("pairing-code")).toBeVisible();
   await page
     .getByTestId("link-device-dialog")
     .getByRole("button", { name: "Close" })
     .click();
-  const linkAction = page.getByTestId("sidebar-action-link");
-  if (!(await linkAction.isVisible()))
-    await page.getByTestId("sidebar-overflow").click();
-  await linkAction.click();
-  await page.getByTestId("link-show-code").click();
-  await expect(page.getByTestId("link-show-code")).toBeDisabled();
+  await expect(page.getByTestId("pairing-code")).toHaveCount(0);
+  await expect(page.getByTestId("link-show-code")).toHaveCount(0);
+  await expect(
+    page.getByTestId("link-device-dialog").getByRole("status"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("link-device-dialog")).toBeVisible();
   expect(
     await page.evaluate(() =>
       (
@@ -558,6 +575,13 @@ test("a new pairing code waits for the previous session to stop", async ({
       window as unknown as { __stopProbe: { release: () => void } }
     ).__stopProbe.release(),
   );
+  await expect(page.getByTestId("link-device-dialog")).toHaveCount(0);
+  const linkAction = page.getByTestId("sidebar-action-link");
+  if (!(await linkAction.isVisible()))
+    await page.getByTestId("sidebar-overflow").click();
+  await linkAction.click();
+  await page.locator("#link-view-computer").click();
+  await page.getByTestId("link-show-code").click();
   await expect(page.getByTestId("pairing-code")).toBeVisible();
   expect(
     await page.evaluate(() =>
@@ -638,7 +662,10 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
     ).__TAURI_INTERNALS__;
     const invoke = tauri.invoke.bind(tauri);
     tauri.invoke = (name, args) => {
-      const origins = ["https://example.test", "https://preview.test"];
+      const origins = [
+        "https://example.test",
+        "https://mesh-talk-preview-12345678.example.workers.test",
+      ];
       if (name === "phone_gateway_settings") {
         const change = args.change as string[] | undefined;
         return Promise.resolve({
@@ -671,13 +698,24 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
     await page.getByTestId("sidebar-action-link").click();
   };
   await openPairing();
+  await expect(page.getByTestId("link-show-code")).toBeHidden();
+  await expect(page.locator("#link-sync-all")).toBeHidden();
+  await expect(page.getByTestId("account-login-sync-status")).toBeHidden();
   await page.getByTestId("link-phone").click();
   const dialog = page.getByTestId("link-device-dialog");
   const qr = dialog.getByTestId("phone-qr");
   const site = dialog.getByRole("combobox", { name: "Trusted PWA sites" });
   await expect(site).toHaveValue("https://example.test");
-  await site.selectOption("https://preview.test");
-  await expect(site).toHaveValue("https://preview.test");
+  await site.selectOption(
+    "https://mesh-talk-preview-12345678.example.workers.test",
+  );
+  await expect(site).toHaveValue(
+    "https://mesh-talk-preview-12345678.example.workers.test",
+  );
+  await expect(dialog.getByRole("timer")).toHaveText(/^[12]:[0-5]\d$/);
+  await expect(dialog.locator("bdi")).toHaveText(
+    "mesh-talk-preview-12345678.example.workers.test",
+  );
   for (const [width, height] of [
     [760, 520],
     [390, 720],
@@ -686,6 +724,14 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
   ]) {
     await page.setViewportSize({ width, height });
     await expect(qr).toBeInViewport({ ratio: 0.999 });
+    if (width >= 760) {
+      await expect(
+        dialog.getByRole("button", {
+          name: "Cancel pairing code",
+          exact: true,
+        }),
+      ).toBeInViewport({ ratio: 0.999 });
+    }
     const box = await qr.boundingBox();
     expect(box!.height).toBeCloseTo(box!.width, 0);
     expect(

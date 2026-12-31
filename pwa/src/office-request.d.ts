@@ -16,6 +16,7 @@ export interface Office {
   notesOnly?: true;
   transitOnly?: true;
   signal?: AbortSignal;
+  lifetimeSignal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
   live?: (enabled: boolean) => void;

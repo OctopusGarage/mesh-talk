@@ -836,7 +836,12 @@ export async function verifyNativeOffice({
         confirmedMove: { from: local.key, to: office.key },
         eventIds: [id],
       };
+      const { changeAccess } = await import("./office-access.js");
+      await changeAccess(office, "disable");
+      const paused = await deliverPending(office, peer, permit);
+      await changeAccess(office, "enable");
       return [
+        paused,
         await deliverPending(office, peer, { eventIds: [id] }),
         await deliverPending(office, peer, { ...permit, eventIds: [] }),
         await deliverPending(office, peer, { ...permit, current: () => false }),
@@ -845,7 +850,7 @@ export async function verifyNativeOffice({
         await deliverPending(office, peer, permit),
       ];
     }, { local: { url: local, key: identity.publicKey }, office: { url: office, key } }),
-    [0, 0, 0, 0, 1, 0]);
+    [0, 0, 0, 0, 0, 1, 0]);
     await bridge();
     await readMatch(peerLines, /Confirmed legacy change/);
     await page.locator("#close").click();

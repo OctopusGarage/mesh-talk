@@ -122,6 +122,7 @@ test("older linked devices explain the file metadata limitation without enabling
     .getByRole("button", { name: "Link a device", exact: true })
     .click();
   const dialog = page.getByTestId("link-device-dialog");
+  await page.locator("#link-view-sync").click();
   await expect(
     dialog.getByText(
       "Upgrade this linked device to sync file information separately from file downloads.",

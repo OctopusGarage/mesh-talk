@@ -25,8 +25,8 @@ while a device is offline or its connection status is unknown.
 Choose which account to keep before entering a code. The device displaying the
 code keeps its account. The device entering that code switches to that account.
 
-1. On the computer whose account you want to keep, open **More → Link a device → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
-2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Switch this device to another account**.
+1. On the computer whose account you want to keep, open **More → Link a device → Computers → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
+2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Computers → Switch this device to another account**.
 3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
 4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. Check login sync on the joining computer before relying on the shared login name and password. Once the shared login is active, its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
 
@@ -52,7 +52,7 @@ Treat a linking code as sensitive. Do not share it with someone who should not j
 ### If you lose a linked computer
 
 Linked computers share one account identity. You cannot revoke just one
-computer. On a trusted computer, open **Link a device** and review **Re-key**.
+computer. On a trusted computer, open **Link a device → Sync & security** and review **Re-key**.
 Confirming creates a new identity on that computer. Your contacts will see a
 new account. Link each trusted device again. Other computers retain the old
 identity and their existing copies. A phone has its own access grant that you
@@ -215,24 +215,52 @@ checks that it can read the chat through the computer before switching back.
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.
 
+### Manage a post office on this device
+
+Open **Settings → Connection settings → Forwarding nodes**. Choose **Manage**
+next to the office address. The paired computer has its own device controls.
+The hosted release and preview both offer the same shared public office.
+A saved address, a connected listener and delivery to a recipient are separate
+states.
+
+- **Turn off on this device** pauses this route across chats. The address and
+  key stay saved. Choose **Turn on on this device** to resume.
+- **Delete from this device** removes the saved route across chats after you
+  confirm. The app remembers the office identity so a computer recommendation
+  cannot silently add it back. To reconnect, verify the address and signing key
+  again under **Post-office access** in a chat.
+- Chats and pending messages stay on this device. A pending message with no
+  other approved route waits. The office retains its existing copies under its
+  own storage policy. Account access and other devices are unchanged.
+
+If this office delivers your notifications and you want them to stop, turn
+them off in **Settings → Notifications** before removing the office.
+Changing a route does not cancel a server subscription or authorize another
+provider. A retired test provider must be replaced by enabling notifications
+again on an available public office.
+
 ### Connect a phone
 
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
-2. On your computer, choose **Link a device → Link a phone** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
+2. On your computer, choose **Link a device → Mobile & web → Show QR code** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
 3. On your phone or tablet, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this device**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
-4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+4. **Chats** opens after pairing. Tap a name to chat. An ordinary launch opens Chats. A recent notification can open its conversation after unlock as described below. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
 
 **Using the browser on the same computer**
 
 Open the web app in the browser profile you want to keep. In the signed-in
-desktop app choose **More → Link a device → Link a phone** and select the same
-site as the browser. **Leave the QR window open until pairing finishes.**
-Closing the window cancels the code, including any screenshots of it.
+desktop app choose **More → Link a device → Mobile & web → Show QR code** and select the same
+site as the browser. You can click the site name beside the QR code to open
+the public starting page in your default browser. The link leaves out the code.
+**Leave the QR window open until pairing finishes.**
+**Cancel pairing code** and closing the window both request cancellation,
+including any screenshots of the code. If cancellation fails, retry or wait
+until the code expires. If the computer never confirms the request, quit
+and reopen the desktop app before generating another code.
 Capture just the QR code, including its white border.
 Use **Control + Shift + Command + 4** on macOS or **Windows + Shift + S** on
 Windows. Return to the web app and paste the image with **Command + V** or
-**Ctrl + V**. You can also choose **Choose a QR screenshot** for a PNG or
-JPEG. The browser reads the image locally. Confirm the computer address
+**Ctrl + V**. You can also drop the image onto the page or use **Choose a QR screenshot** for a PNG or JPEG. The browser reads the image locally. Confirm the computer address
 and choose **Link this device** within two minutes. Keep the screenshot
 private, including clipboard history and synced screenshot folders.
 
@@ -324,7 +352,7 @@ take precedence over Wi-Fi and the LAN listener rejects link-local endpoints.
 1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Compare the full **root** SHA-256 fingerprint on both screens. No typing is needed. Stop on any mismatch.
 2. Tap **Download root certificate**. The phone creates `Mesh-Talk-Phone-CA.cer` locally from the QR. A trusted root can affect other sites on the device. Do not install an unexpected certificate.
 3. On iPhone or iPad, open the downloaded file if necessary, then [install the profile](https://support.apple.com/en-us/102400) and [enable trust](https://support.apple.com/en-us/102390) for this root. On Android, search Settings for **Install a certificate**, select **CA certificate** and choose the download. Menu names and browser support vary. You can change the platform shown in the guide.
-4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
+4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Show QR code** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
 
 After installation, you may delete the downloaded certificate file. This leaves the installed profile intact. Remove the test root from the device when testing ends. If the browser
 cannot save or open the file, use a trusted transfer from the computer
@@ -391,7 +419,7 @@ section.
 
 ### Configure a desktop gateway for the preview
 
-Open **More → Link a device → LAN phone access**. Check that your phone
+Open **More → Link a device → Mobile & web → LAN phone access**. Check that your phone
 can resolve the suggested `.local` name. The production site is prefilled
 on first setup. **Preview PWA** adds the development site. **Add another site**
 accepts a trusted HTTPS origin or its `/mesh-talk/pwa/` installation URL.
@@ -399,10 +427,10 @@ Only add sites whose publishers you trust across the entire origin. You can
 enable up to eight sites. The first is selected by default for QR codes.
 
 Choose **Save**, quit Mesh Talk completely, reopen it and sign in. The message
-by **Link a phone** indicates when a restart is pending. If the gateway is
+by **Show QR code** indicates when a restart is pending. If the gateway is
 still unavailable, check the computer name and whether port 8877 is in use.
 The listener belongs to this local profile, account and computer.
-Reopen **Link a device → Link a phone** to show the code. Switching the site
+Reopen **Link a device → Mobile & web → Show QR code** to show the code. Switching the site
 above the QR preserves its original two-minute expiry. Each new installation
 needs its own fresh code. Both sites can use the same trusted LAN certificate
 when the computer name and root fingerprint are unchanged. Each installation

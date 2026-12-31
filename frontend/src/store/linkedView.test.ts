@@ -686,6 +686,7 @@ it("rechecks membership after a sync change and drops the reserved capture", asy
   });
   await vi.advanceTimersByTimeAsync(1);
   expect(usePreparedView.getState().status).toBeNull();
+  expect(usePreparedView.getState().lostMembershipFor).toBe("owner");
   expect(stop).toHaveBeenCalledOnce();
 });
 function rosterChanged() {
@@ -1260,7 +1261,14 @@ it("rejects a key during stalled playback before the next heartbeat", async () =
 it("releases the frame callback on downgrade and leaves viewing available", async () => {
   const { view, play, present, player } = await startViewer(undefined, true);
   play();
+  expect(update.mock.lastCall![0]).toMatchObject({
+    phase: "viewing",
+    controlPending: true,
+  });
+  expect(update.mock.lastCall![0].control).toBeUndefined();
   present();
+  expect(update.mock.lastCall![0].control).toBe(true);
+  expect(update.mock.lastCall![0].controlPending).toBeUndefined();
   view.pauseInput();
   present();
   await vi.advanceTimersByTimeAsync(5000);
@@ -1599,7 +1607,7 @@ it("stops immediately during Mac observer installation and disposes a late regis
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(["ready", "connecting"])(
+it.each(["ready", "connecting", "sharing"])(
   "retires a prepared input grant while %s and keeps video available",
   async (phase) => {
     mockConnection();
@@ -1632,12 +1640,22 @@ it.each(["ready", "connecting"])(
       prepareIncomingView(event);
       dispatchLinkedView(event);
     };
-    if (phase === "connecting") offer();
+    if (phase !== "ready") offer();
     const status = () => usePreparedView.getState().status;
+    if (phase === "sharing") {
+      await vi.advanceTimersByTimeAsync(1);
+      Object.defineProperty(pc, "connectionState", { value: "connected" });
+      pc.onconnectionstatechange!({} as Event);
+      expect(status()).toMatchObject({
+        controlPending: true,
+        activeInput: false,
+      });
+    }
     expect(status()).toMatchObject({ control: true, phase });
     const until = status()!.until;
     pausePreparedInput();
     pausePreparedInput();
+    expect(status()?.controlPending).toBeUndefined();
     expect(status()).toMatchObject({
       control: false,
       activeInput: false,
@@ -2092,7 +2110,7 @@ it("stops a capture which is muted before approval", async () => {
   expect(muted.stop).toHaveBeenCalledOnce();
 });
 
-it.each(["pause", "close", "retire"] as const)(
+it.each(["pause", "downgrade", "close", "retire"] as const)(
   "releases attended input exactly once on %s and caps relay sharing",
   async (action) => {
     const { video } = mockConnection();
@@ -2107,6 +2125,13 @@ it.each(["pause", "close", "retire"] as const)(
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     vi.spyOn(linkedInput, "authorize").mockImplementation(async () => {
       if (action === "retire") view.close("ended");
+      if (action === "downgrade") {
+        expect(update.mock.lastCall![0]).toMatchObject({
+          phase: "connecting",
+          controlPending: true,
+        });
+        view.pauseInput();
+      }
       return "attended";
     });
     expect(view.start()).toBe(true);
@@ -2144,8 +2169,32 @@ it.each(["pause", "close", "retire"] as const)(
       const channel = { label: "foreign", ordered: true, close: vi.fn() };
       pc.ondatachannel!.call(pc, { channel } as unknown as RTCDataChannelEvent);
       expect(channel.close).toHaveBeenCalledOnce();
+      if (action === "downgrade") {
+        expect(update.mock.lastCall![0].controlPending).toBeUndefined();
+        expect(update.mock.lastCall![0].control).toBeUndefined();
+        const late = {
+          label: "mesh-linked-input/1/" + id,
+          ordered: true,
+          close: vi.fn(),
+        };
+        pc.ondatachannel!.call(pc, {
+          channel: late,
+        } as unknown as RTCDataChannelEvent);
+        expect(late.close).toHaveBeenCalledOnce();
+        expect(end).toHaveBeenCalledExactlyOnceWith("attended");
+      }
       if (action === "pause") {
+        expect(update.mock.lastCall![0]).toMatchObject({
+          phase: "sharing",
+          controlPending: true,
+        });
         view.pauseInput();
+        expect(update.mock.lastCall![0].controlPending).toBeUndefined();
+        const late = { label: "input", ordered: true, close: vi.fn() };
+        pc.ondatachannel!.call(pc, {
+          channel: late,
+        } as unknown as RTCDataChannelEvent);
+        expect(late.close).toHaveBeenCalledOnce();
         expect(end).toHaveBeenCalledOnce();
       }
       Object.assign(pc, { connectionState: "closed" });

@@ -213,7 +213,20 @@ it("shows offline certified devices and uses device presence independently of sy
         callsEnabled: true,
       }),
     );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {},
+    });
     await detail(panel, "online-device");
+    expect(panel.textContent).toContain(
+      "Screen capture is unavailable on this device.",
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia: picker },
+    });
+    await act(async () => useSettings.setState({ callsEnabled: false }));
+    await act(async () => useSettings.setState({ callsEnabled: true }));
     const buttons = [...panel.querySelectorAll("button")].filter(
       (b) => b.textContent === "Prepare to share",
     );
@@ -241,6 +254,19 @@ it("shows offline certified devices and uses device presence independently of sy
     else Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
+it("does not present sync status as a computer when the grant inventory is unavailable", async () => {
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    status("unknown-link", "disabled"),
+  ]);
+  vi.mocked(chat.getDeviceDirectory).mockRejectedValue(
+    new Error("unavailable"),
+  );
+  await render();
+  const panel = await open();
+  expect(panel.querySelector('[data-device-id="unknown-link"]')).toBeNull();
+  expect(panel.textContent).toContain("Could not load linked devices");
+});
+
 it("reports roster errors without claiming there are no other linked devices", async () => {
   vi.mocked(chat.getDeviceSyncStatus).mockRejectedValue(
     new Error("unavailable"),
@@ -683,6 +709,9 @@ it.each(["monitor", "retry"])(
         });
       } else {
         await act(async () => publish({ phase: "failed" }));
+        expect(document.body.textContent).not.toContain(
+          "Control allows clicks",
+        );
         await act(async () =>
           Array.from(document.querySelectorAll("button"))
             .find((button) => button.textContent === "Retry")!
@@ -766,6 +795,7 @@ async function checkViewerRetry(
   expect(track.stop).toHaveBeenCalledOnce();
   if (mode) {
     expect(document.body.textContent).toContain("Reconnecting");
+    expect(document.body.textContent).toContain("Retry now");
     if (mode === "hide")
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"));
@@ -822,14 +852,53 @@ async function checkViewerRetry(
     return;
   }
   const retry = [...document.querySelectorAll("button")].find(
-    (b) => b.textContent === "Retry",
+    (b) => b.textContent === (failure === "disconnect" ? "Retry now" : "Retry"),
   )!;
   await act(async () => retry.click());
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(connection.addTransceiver).toHaveBeenCalledTimes(2);
   await size(640, 360);
   expect(document.body.textContent).not.toContain(message);
   expect(document.body.textContent).not.toContain("640 × 360");
 }
 
+it("offers only the local opt-in when remote viewing is off", async () => {
+  const original = useSettings.getState();
+  vi.stubGlobal("isTauri", true);
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("home")]);
+  const signal = vi.spyOn(calls, "signal");
+  useSettings.setState({
+    owner: "owner",
+    local: {
+      ...original.local,
+      features: { ...original.local.features, remoteControl: false },
+    },
+    callsEnabled: true,
+  });
+  try {
+    await render();
+    const panel = await open();
+    await detail(panel, "home");
+    expect(panel.textContent).toContain("Remote viewing is off");
+    expect(panel.textContent).not.toContain("View screen");
+    await act(async () =>
+      Array.from(panel.querySelectorAll("button"))
+        .find((b) => b.textContent === "Remote access settings")!
+        .click(),
+    );
+    expect(
+      document.querySelector(
+        '[data-settings="setting-early-access-remoteControl"]',
+      ),
+    ).toBeTruthy();
+    expect(signal).not.toHaveBeenCalled();
+    expect(useSettings.getState().local.features.remoteControl).toBe(false);
+  } finally {
+    await act(async () => useSettings.setState(original));
+  }
+});
 it("distinguishes local call settings, WebRTC support and a missing route without contacting a peer", async () => {
   const original = useSettings.getState();
   vi.stubGlobal("isTauri", true);
@@ -926,6 +995,10 @@ it("requires a host gesture to approve sharing and keeps the current display whe
   expect(approve).not.toHaveBeenCalled();
   await click("Allow keyboard and mouse");
   expect(approve).toHaveBeenCalledWith(true);
+  act(() => publish({ phase: "sharing", controlPending: true }));
+  expect(document.body.textContent).not.toContain("Sharing · View only");
+  expect(document.body.textContent).toContain("Switch to view only");
+  expect(document.body.textContent).not.toContain("Send clipboard");
   act(() => publish({ phase: "sharing", control: true }));
   await click("Switch to view only");
   expect(pause).toHaveBeenCalledOnce();

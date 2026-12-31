@@ -1025,6 +1025,26 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     await act(async () => button("Revoke access").click());
     expect(stop).toHaveBeenCalledOnce();
     expect(host.textContent).toBe("");
+    await act(async () =>
+      root.render([
+        banner,
+        createElement(PreparedViewSettings, {
+          key: "settings",
+          owner: "alice",
+        }),
+      ]),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    const fresh = host.querySelector("select")!;
+    await act(async () => {
+      fresh.value = "other";
+      fresh.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    picker.mockRejectedValueOnce(new DOMException("cancel", "AbortError"));
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.textContent).toContain("Window sharing didn’t start");
+    expect(host.querySelector("select")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("button"));
   } finally {
     await act(async () => root.render(null));
     signal.mockRestore();

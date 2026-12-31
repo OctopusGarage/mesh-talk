@@ -1,3 +1,4 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { playActionSound } from "@/lib/ringtones";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
@@ -5,13 +6,24 @@ import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import {
   type ReactNode,
   createContext,
+  useCallback,
   useContext,
+  useImperativeHandle,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Smartphone, KeyRound, Loader2, Copy, Check, X } from "lucide-react";
+import {
+  Monitor,
+  Settings2,
+  Smartphone,
+  KeyRound,
+  Loader2,
+  Copy,
+  Check,
+  X,
+} from "lucide-react";
 import { QRCodeSVG } from "./chatViews";
 import { useTranslation } from "react-i18next";
 import {
@@ -48,6 +60,13 @@ import { useAuth } from "@/store/auth";
 import { CompatibilityNotice } from "./CompatibilityNotice";
 
 const DEVICE_SYNC_REFRESH_MS = 5_000;
+
+function displayTimeLeft(element: HTMLTimeElement | null, ms: number) {
+  if (!element || document.hidden) return;
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  element.textContent =
+    Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
 
 const SYNC_OPTIONS = [
   { category: "history", label: "historySync" },
@@ -95,7 +114,26 @@ function linkFailureKey(error: unknown) {
   }
 }
 
-const PairingFeedback = createContext<(() => void) | null>(null);
+// The native stop command targets this desktop runtime. Replacing a
+// launcher cannot retire a stop that the host has not yet acknowledged.
+function usePairingStops() {
+  const pending = useRef(new Set<Promise<void>>());
+  const [waitingForStop, setWaitingForStop] = useState(false);
+  const stopping = useCallback(() => pending.current.size > 0, []);
+  function trackStop(request: Promise<void>) {
+    pending.current.add(request);
+    setWaitingForStop(true);
+    void request.finally(() => {
+      pending.current.delete(request);
+      if (!stopping()) setWaitingForStop(false);
+    });
+  }
+  return { stopping, waitingForStop, trackStop };
+}
+type PairingScope = ReturnType<typeof usePairingStops> & {
+  onLinked: () => void;
+};
+const PairingFeedback = createContext<PairingScope | null>(null);
 
 // Account adoption replaces the device list and can close its popover. Keep
 // completion feedback with the authenticated session above both launchers.
@@ -103,6 +141,7 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
   const { t } = useTranslation();
+  const stops = usePairingStops();
   const scope = `${owner}:${generation}`;
   const [linkedScope, setLinkedScope] = useState<{ scope: string } | null>(
     null,
@@ -114,16 +153,19 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   }, [linkedScope]);
   return (
     <PairingFeedback.Provider
-      value={() => {
-        const current = useAuth.getState();
-        if (
-          owner &&
-          current.user?.id === owner &&
-          current.generation === generation
-        ) {
-          setLinkedScope({ scope });
-          playActionSound("linked");
-        }
+      value={{
+        ...stops,
+        onLinked: () => {
+          const current = useAuth.getState();
+          if (
+            owner &&
+            current.user?.id === owner &&
+            current.generation === generation
+          ) {
+            setLinkedScope({ scope });
+            playActionSound("linked");
+          }
+        },
       }}
     >
       {children}
@@ -154,22 +196,29 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
+export function LinkDeviceDialog({
+  menuItem = false,
+  phoneGrant,
+}: {
+  menuItem?: boolean;
+  phoneGrant?: string;
+}) {
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
   const runtime = useChat(
     (state) => `${state.myAccountId}:${state.runEpoch}:${state.identityEpoch}`,
   );
-  const onLinked = useContext(PairingFeedback);
+  const pairing = useContext(PairingFeedback);
   if (!owner) return null;
-  if (!onLinked)
+  if (!pairing)
     throw new Error("LinkDeviceDialog requires PairingFeedbackProvider");
   return (
     <OwnedLinkDeviceDialog
       key={`${owner}:${generation}:${runtime}`}
       owner={owner}
       menuItem={menuItem}
-      onLinked={onLinked}
+      phoneGrant={phoneGrant}
+      pairing={pairing}
     />
   );
 }
@@ -177,11 +226,13 @@ export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
 function OwnedLinkDeviceDialog({
   owner,
   menuItem,
-  onLinked,
+  phoneGrant,
+  pairing: { onLinked, stopping, trackStop, waitingForStop },
 }: {
   owner: string;
   menuItem: boolean;
-  onLinked: () => void;
+  phoneGrant?: string;
+  pairing: PairingScope;
 }) {
   const { t } = useTranslation();
   const generation = useRef(useAuth.getState().generation).current;
@@ -199,31 +250,59 @@ function OwnedLinkDeviceDialog({
   const setError = useChat((s) => s.setError);
 
   const [open, setOpen] = useState(false);
+  const [pane, setPane] = useState<"web" | "computer" | "sync">("web");
   const [gatewayDraft, setGatewayDraft] = useState<GatewayDraft>({});
   const [gateway, setGateway] = useState<GatewaySettings>();
   const [gatewayBusy, setGatewayBusy] = useState(false);
+  // A native save or revocation outlives a dismissed panel. New inventory
+  // reads wait for that write, while earlier read results remain visit-scoped.
+  const gatewayVisit = useRef(0);
+  const gatewayWrite = useRef<Promise<unknown> | null>(null);
+  const [writingGateway, setWritingGateway] = useState(false);
   const [phoneOrigins, setPhoneOrigins] = useState<string[]>([]);
   const [phoneOrigin, setPhoneOrigin] = useState("");
+  const refreshGateway = useRef<() => Promise<void>>(null);
   const gatewayPanel = useRef<HTMLDetailsElement>(null);
   const [phoneTarget, setPhoneTarget] = useState("");
   const [expiredRoot, setExpiredRoot] = useState<string>();
+  const [cancellation, setCancellation] = useState<{
+    stopping: boolean;
+    close: boolean;
+  }>();
   const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
+  const invitationDeadline = useRef(0);
+  const timeLeft = useRef<HTMLTimeElement>(null);
+  // The dialog portal can mount after the deadline effect's first tick.
+  const mountTimer = useCallback((element: HTMLTimeElement | null) => {
+    timeLeft.current = element;
+    displayTimeLeft(element, invitationDeadline.current - Date.now());
+  }, []);
+  const returnToPhone = useRef(false);
+  const expiryNotice = useRef<HTMLParagraphElement>(null);
+  const focusExpiry = useRef(false);
+  const [failedSite, setFailedSite] = useState("");
+  const siteAttempt = useRef(0);
+  const phoneButton = useRef<HTMLButtonElement>(null);
   const [invitation, setInvitation] = useState<{
     value: string;
     until: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [creatingCode, setCreatingCode] = useState(false);
   const code = invitation?.value;
   const activeInvitation = useRef<HTMLDivElement>(null);
-  const [cancelFailed, setCancelFailed] = useState(false);
   const returnToGenerate = useRef(false);
   const generate = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!code && !busy && returnToGenerate.current) {
+    if (!code && !busy && returnToGenerate.current && generate.current) {
       returnToGenerate.current = false;
-      generate.current?.focus();
+      generate.current.focus();
     }
   }, [code, busy]);
+  useEffect(() => {
+    if (code && !creatingCode)
+      activeInvitation.current?.querySelector("button")?.focus();
+  }, [code, creatingCode]);
   const [codeExpired, setCodeExpired] = useState(false);
   const [joinPeer, setJoinPeer] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -255,13 +334,12 @@ function OwnedLinkDeviceDialog({
     : "";
   useEffect(() => {
     setAccountChangeConfirmed(false);
+    setJoinCode("");
   }, [open, joinPeer, selectedPeer?.user_id, selectedPeer?.account_id]);
   const [creatingPhone, setCreatingPhone] = useState(false);
-  const [creatingCode, setCreatingCode] = useState(false);
   const creatingCodeRef = useRef(false);
   const openRef = useRef(false);
   const dialogSession = useRef(0);
-  const stopRef = useRef<Promise<void> | null>(null);
   const { status: copyStatus, copy, reset: resetCopy } = useCopyFeedback();
   const [syncAll, setSyncAll] = useState(true);
   const [syncPolicy, setSyncPolicy] = useState<DeviceSyncPolicy | null>(null);
@@ -307,7 +385,7 @@ function OwnedLinkDeviceDialog({
   }, [open, owner, policyRevision]);
 
   useSerialPoll(
-    open,
+    open && pane === "sync",
     DEVICE_SYNC_REFRESH_MS,
     () => chat.getDeviceSyncStatus(owner),
     (statuses) => {
@@ -325,7 +403,7 @@ function OwnedLinkDeviceDialog({
   );
 
   useSerialPoll(
-    open,
+    open && pane === "sync",
     5_000,
     () => chat.getAccountLoginSyncStatus(owner),
     (status) => {
@@ -386,24 +464,61 @@ function OwnedLinkDeviceDialog({
     const pending = chat.stopLinking().catch((e) => {
       if (ownsSession()) setError(e);
     });
-    stopRef.current = pending;
-    void pending.finally(() => {
-      if (stopRef.current === pending) stopRef.current = null;
-    });
+    trackStop(pending);
     return pending;
   };
 
+  // Back and close must not imply revocation until the host acknowledges it.
+  // Conceal the code while stopping it and leave its original deadline intact.
+  const cancelInvitation = (close: boolean) => {
+    if ((!phoneUrl && !code) || stopping() || !ownsSession()) return;
+    const session = dialogSession.current;
+    const expires = invitation?.until ?? invitationDeadline.current;
+    setCancellation({ stopping: true, close });
+    resetCopy();
+    const current = () =>
+      ownsSession() &&
+      openRef.current &&
+      session === dialogSession.current &&
+      Date.now() < expires;
+    const pending = chat.stopLinking().then(
+      () => {
+        if (!current()) return;
+        returnToPhone.current = !close && !!phoneUrl;
+        returnToGenerate.current = !close && !!code;
+        setCancellation(undefined);
+        setPhoneUrl(null);
+        setInvitation(null);
+        if (close) changeOpen(false);
+      },
+      (error) => {
+        if (!current()) return;
+        setCancellation({ stopping: false, close });
+        setError(error);
+      },
+    );
+    trackStop(pending);
+  };
   const onOpenChange = (v: boolean) => {
+    if (!v && (phoneUrl || code)) return cancelInvitation(true);
+    changeOpen(v);
+  };
+  function changeOpen(v: boolean) {
     if (v !== openRef.current) dialogSession.current++;
     openRef.current = v;
     setOpen(v);
     if (v) {
+      // Keep edits, but never carry availability or grant inventory from a
+      // previous visit. Opening the disclosure reads current host settings.
+      setGateway(undefined);
+      setGatewayBusy(false);
+      setPane("web");
       setSyncAll(true);
       setLoginStatus(null);
       setLoginStatusFailed(false);
     }
     if (!v) {
-      if (code || phoneUrl) void stopLinking();
+      setCancellation(undefined);
       setPhoneUrl(null);
       setExpiredRoot(undefined);
       setInvitation(null);
@@ -417,7 +532,7 @@ function OwnedLinkDeviceDialog({
       setRefreshError(null);
       setRefreshStatus("idle");
     }
-  };
+  }
 
   useEffect(
     () => () => {
@@ -427,33 +542,77 @@ function OwnedLinkDeviceDialog({
     [],
   );
 
+  const visit = dialogSession.current;
+  const panelVisit = gatewayVisit.current;
+  const ownsPanel = () => panelVisit === gatewayVisit.current && currentVisit();
+  const currentVisit = () =>
+    ownsSession() && openRef.current && visit === dialogSession.current;
   const rootHash = phoneUrl?.match(/&ca=([a-f0-9]{64})\./)?.[1];
   useEffect(() => {
-    if (!phoneUrl) return;
-    const timer = window.setTimeout(() => {
-      setExpiredRoot(rootHash ?? "");
-      setPhoneUrl(null);
-    }, 120000);
-    return () => window.clearTimeout(timer);
-  }, [phoneUrl, rootHash]);
+    if (!phoneUrl && !invitation) return;
+    const deadline = invitation?.until ?? invitationDeadline.current;
+    // The deadline owns one timer. Only the visible timer text changes,
+    // so a countdown tick cannot redraw the QR or restart its lifetime.
+    let timer: number;
+    const tick = () => {
+      window.clearTimeout(timer);
+      const ms = deadline - Date.now();
+      if (ms <= 0) {
+        if (invitation) {
+          returnToGenerate.current = !!activeInvitation.current?.contains(
+            document.activeElement,
+          );
+          setInvitation(null);
+          setCancellation(undefined);
+          setCodeExpired(true);
+          return;
+        }
+        focusExpiry.current =
+          stopping() ||
+          !!document.activeElement?.closest(
+            "select, [data-review-certificate]",
+          );
+        returnToPhone.current = !focusExpiry.current;
+        setExpiredRoot(rootHash ?? "");
+        setCancellation(undefined);
+        setPhoneUrl(null);
+        return;
+      }
+      displayTimeLeft(timeLeft.current, ms);
+      timer = window.setTimeout(
+        tick,
+        document.hidden ? ms : ((ms - 1) % 1000) + 1,
+      );
+    };
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      document.removeEventListener("visibilitychange", tick);
+      window.clearTimeout(timer);
+    };
+  }, [phoneUrl, rootHash, invitation, stopping]);
 
   useEffect(() => {
-    if (!invitation) return;
-    const timeout = window.setTimeout(
-      () => {
-        returnToGenerate.current = !!activeInvitation.current?.contains(
-          document.activeElement,
-        );
-        setInvitation(null);
-        setCodeExpired(true);
-      },
-      Math.max(0, invitation.until - Date.now()),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [invitation]);
-
+    if (
+      !creatingCode &&
+      !waitingForStop &&
+      expiredRoot !== undefined &&
+      returnToPhone.current &&
+      phoneButton.current
+    ) {
+      returnToPhone.current = false;
+      phoneButton.current.focus();
+    }
+  }, [creatingCode, expiredRoot, waitingForStop]);
   const showCode = async (phone = false) => {
-    if (creatingCodeRef.current || syncBusy || busy || invitation || phoneUrl)
+    if (
+      stopping() ||
+      creatingCodeRef.current ||
+      syncBusy ||
+      busy ||
+      invitation ||
+      phoneUrl
+    )
       return;
     const session = dialogSession.current;
     const sourceAccount = myAccountId;
@@ -461,6 +620,7 @@ function OwnedLinkDeviceDialog({
       ownsSession() && useChat.getState().myAccountId === sourceAccount;
     creatingCodeRef.current = true;
     setCreatingPhone(phone);
+    setCancellation(undefined);
     setExpiredRoot(undefined);
     setCreatingCode(true);
     setCodeExpired(false);
@@ -469,7 +629,6 @@ function OwnedLinkDeviceDialog({
     let started = false;
     let displayed = false;
     try {
-      if (stopRef.current) await stopRef.current;
       // Keep the two-minute invitation lifetime available for scanning.
       if (phone) await QRCodeSVG.warm();
       if (
@@ -480,6 +639,9 @@ function OwnedLinkDeviceDialog({
         return;
       if (phone) {
         if (!QRCodeSVG.loaded()) throw new Error(t("common.loadFailed"));
+        // A delayed native authorization or IPC response must not extend
+        // the host's two-minute invitation lifetime.
+        const deadline = Date.now() + 120000;
         const issued = await chat.startPhoneLinking();
         started = true;
         if (
@@ -487,7 +649,20 @@ function OwnedLinkDeviceDialog({
           openRef.current &&
           session === dialogSession.current
         ) {
+          if (Date.now() >= deadline) {
+            returnToPhone.current = true;
+            setExpiredRoot("");
+            return;
+          }
+          invitationDeadline.current = deadline;
           setExpiredRoot(undefined);
+          // Returning from the QR must not reuse the unmounted gateway's
+          // inventory, even if the user never closed the parent dialog.
+          gatewayVisit.current++;
+          setGateway(undefined);
+          setGatewayBusy(false);
+          siteAttempt.current++;
+          setFailedSite("");
           setPhoneTarget("");
           setPhoneOrigins(typeof issued === "string" ? [] : issued.origins);
           setPhoneOrigin("");
@@ -561,7 +736,7 @@ function OwnedLinkDeviceDialog({
           setCodeExpired(true);
           return;
         }
-        setCancelFailed(false);
+        invitationDeadline.current = until;
         setInvitation({ value: nextCode, until });
         displayed = true;
       }
@@ -578,7 +753,9 @@ function OwnedLinkDeviceDialog({
           errorMessage(e).startsWith("Phone gateway unavailable") &&
           gatewayPanel.current
         ) {
-          gatewayPanel.current.open = true;
+          setGateway(undefined);
+          if (gatewayPanel.current.open) void refreshGateway.current?.();
+          else gatewayPanel.current.open = true;
           gatewayPanel.current.querySelector("summary")?.focus();
         } else {
           setMsgIsError(true);
@@ -586,7 +763,7 @@ function OwnedLinkDeviceDialog({
         }
       }
     } finally {
-      if (started && !displayed && ownsSourceAccount()) await stopLinking();
+      if (started && !displayed && ownsSourceAccount()) void stopLinking();
       creatingCodeRef.current = false;
       setCreatingCode(false);
       setCreatingPhone(false);
@@ -619,9 +796,18 @@ function OwnedLinkDeviceDialog({
     try {
       const current = () =>
         ownsSession() && openRef.current && session === dialogSession.current;
-      await useDrafts.getState().flush();
+      let draftFailed = false;
+      try {
+        await useDrafts.getState().flush();
+      } catch {
+        draftFailed = true;
+      }
       if (!current()) return;
-      if (useDrafts.getState().error) throw new Error(t("drafts.saveFailed"));
+      if (draftFailed || useDrafts.getState().error) {
+        setMsgIsError(true);
+        setMsg(t("drafts.saveFailed") + " " + t("contactVisibility.retry"));
+        return;
+      }
       const peer = useChat
         .getState()
         .peers.find((candidate) => candidate.user_id === selectedPeer.user_id);
@@ -725,6 +911,62 @@ function OwnedLinkDeviceDialog({
     phoneUrl && phoneOrigin && phoneOrigins.includes(phoneOrigin)
       ? phoneOrigin + phoneUrl.slice(new URL(phoneUrl).origin.length)
       : phoneUrl;
+  // Never pass invitation data to a browser. The host is part of the
+  // actual issued URL, and the public installation path is fixed.
+  const site = selectedUrl && trustedOrigin(new URL(selectedUrl).origin);
+  const installation = site ? site + "/mesh-talk/pwa/" : "";
+  const countdown = (
+    <span className="text-muted-foreground">
+      {t("linkDevice.timeLeft")}{" "}
+      <time
+        ref={mountTimer}
+        role="timer"
+        className="font-semibold tabular-nums text-foreground"
+      />
+    </span>
+  );
+  if ((phoneUrl || code) && cancellation)
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          data-testid="link-device-dialog"
+          closeDisabled={cancellation.stopping}
+        >
+          <DialogHeader>
+            <DialogTitle>{t("linkDevice.cancelCode")}</DialogTitle>
+            <DialogDescription>
+              {t(phoneUrl ? "linkDevice.webTitle" : "linkDevice.computerPane")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="text-center text-sm">{countdown}</div>
+          {cancellation.stopping ? (
+            <>
+              <p
+                role="status"
+                className="flex items-center justify-center gap-2 text-sm"
+              >
+                <Loader2
+                  aria-hidden="true"
+                  className="size-5 animate-spin motion-reduce:animate-none"
+                />
+                {t("linkDevice.cancelProgress")}
+              </p>
+              <p className="text-sm">{t("linkDevice.stopPending")}</p>
+            </>
+          ) : (
+            <>
+              <p role="alert">{t("linkDevice.cancelFailed")}</p>
+              <Button
+                autoFocus
+                onClick={() => cancelInvitation(cancellation.close)}
+              >
+                {t("contactVisibility.retry")}
+              </Button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    );
   if (phoneUrl && selectedUrl)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -733,7 +975,7 @@ function OwnedLinkDeviceDialog({
           className="phone-pairing transition-none"
         >
           <DialogHeader>
-            <DialogTitle>{t("linkDevice.phone")}</DialogTitle>
+            <DialogTitle>{t("linkDevice.webTitle")}</DialogTitle>
             <DialogDescription>
               {t("linkDevice.thisAccount")}{" "}
               {myAccountId && shortId(myAccountId, 12)}
@@ -745,7 +987,11 @@ function OwnedLinkDeviceDialog({
                 aria-label={t("linkDevice.gatewayOrigin")}
                 className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
                 value={phoneOrigin || phoneOrigins[0]}
-                onChange={(e) => setPhoneOrigin(e.target.value)}
+                onChange={(e) => {
+                  siteAttempt.current++;
+                  setFailedSite("");
+                  setPhoneOrigin(e.target.value);
+                }}
               >
                 {phoneOrigins.map((origin) => (
                   <option key={origin} value={origin}>
@@ -785,10 +1031,36 @@ function OwnedLinkDeviceDialog({
             />
           </div>
           <section className="flex min-w-0 flex-col items-center gap-3 text-center [overflow-wrap:anywhere]">
+            <div className="min-w-0 text-sm leading-tight">
+              {installation && (
+                <button
+                  type="button"
+                  data-open-pwa=""
+                  className="block w-full rounded-sm text-start font-medium underline underline-offset-2 [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    const attempt = ++siteAttempt.current;
+                    setFailedSite("");
+                    void openUrl(installation).catch(() => {
+                      if (currentVisit() && siteAttempt.current === attempt)
+                        setFailedSite(installation);
+                    });
+                  }}
+                >
+                  {t("linkDevice.openSite")}{" "}
+                  <bdi>{new URL(installation).host}</bdi>
+                </button>
+              )}
+              {installation && failedSite === installation && (
+                <p role="alert" className="select-text">
+                  {t("about.sourceFailed")} {installation}
+                </p>
+              )}
+              {countdown}
+            </div>
             <p className="text-sm">{t("linkDevice.scanPhone")}</p>
             {rootHash && rootInfo(rootHash)}
             {fingerprint && (
-              <details className="text-xs">
+              <details data-review-certificate="" className="text-xs">
                 <DisclosureSummary className="cursor-pointer">
                   {t("linkDevice.gatewayFingerprint")} (SHA-256)
                 </DisclosureSummary>
@@ -799,12 +1071,10 @@ function OwnedLinkDeviceDialog({
             )}
             <Button
               variant="outline"
-              onClick={() => {
-                void stopLinking();
-                setPhoneUrl(null);
-              }}
+              data-cancel-phone=""
+              onClick={() => cancelInvitation(false)}
             >
-              {t("common.back")}
+              {t("linkDevice.cancelCode")}
             </Button>
           </section>
         </DialogContent>
@@ -818,15 +1088,39 @@ function OwnedLinkDeviceDialog({
           size={menuItem ? "sm" : "icon"}
           className={menuItem ? "w-full justify-start gap-2.5 px-2" : undefined}
           {...QRCodeSVG.intent}
-          data-testid="sidebar-action-link"
-          title={t("linkDevice.trigger")}
+          data-testid={phoneGrant ? "phone-access-link" : "sidebar-action-link"}
+          title={t(phoneGrant ? "linkDevice.gateway" : "linkDevice.trigger")}
         >
           <Smartphone className="h-4 w-4" />
-          {menuItem && <span>{t("linkDevice.trigger")}</span>}
+          {menuItem && (
+            <span>
+              {t(phoneGrant ? "linkDevice.gateway" : "linkDevice.trigger")}
+            </span>
+          )}
         </Button>
       </DialogTrigger>
       <DialogContent
         data-testid="link-device-dialog"
+        className="max-w-lg"
+        onOpenAutoFocus={(event) => {
+          if (focusExpiry.current && expiryNotice.current) {
+            event.preventDefault();
+            focusExpiry.current = false;
+            expiryNotice.current.focus();
+          } else if (
+            returnToPhone.current &&
+            phoneButton.current &&
+            !phoneButton.current.disabled
+          ) {
+            event.preventDefault();
+            returnToPhone.current = false;
+            phoneButton.current.focus();
+          } else if (returnToGenerate.current && generate.current) {
+            event.preventDefault();
+            returnToGenerate.current = false;
+            generate.current.focus();
+          }
+        }}
         onEscapeKeyDown={(event) => {
           if (
             document.activeElement
@@ -846,627 +1140,703 @@ function OwnedLinkDeviceDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {codeExpired && (
-          <p role="status" className="text-sm">
-            {t("linkDevice.codeExpired")}
-          </p>
-        )}
-        {!code && expiredRoot !== undefined && (
-          <>
-            <p role="status" className="text-sm">
-              {t("linkDevice.phoneExpired")}
-            </p>
-            {expiredRoot && rootInfo(expiredRoot)}
-          </>
-        )}
-        {!code && (
-          <Button
-            disabled={
-              busy ||
-              creatingCode ||
-              syncBusy ||
-              gatewayBusy ||
-              !!gateway?.restartRequired ||
-              (!!gateway && !gateway.running)
-            }
-            aria-busy={creatingPhone}
-            data-testid="link-phone"
-            onClick={() => void showCode(true)}
-          >
-            {creatingPhone ? (
-              <Loader2
-                aria-hidden="true"
-                className="h-4 w-4 animate-spin motion-reduce:animate-none"
-              />
-            ) : (
-              <Smartphone className="h-4 w-4" />
-            )}
-            {t("linkDevice.phone")}
-          </Button>
-        )}
-        {!code && (
-          <PhoneGateway
-            owner={owner}
-            panel={gatewayPanel}
-            snapshot={gateway}
-            setValue={setGateway}
-            busy={gatewayBusy}
-            setBusy={setGatewayBusy}
-            draft={gatewayDraft}
-            setDraft={setGatewayDraft}
-            clearSaved={(saved) =>
-              setGatewayDraft((current) => (current === saved ? {} : current))
-            }
-          />
-        )}
-        <label
-          className="flex items-start gap-3 text-sm leading-relaxed"
-          htmlFor="link-sync-all"
+        <div
+          role="group"
+          aria-label={t("linkDevice.title")}
+          className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1"
         >
-          <input
-            id="link-sync-all"
-            type="checkbox"
-            checked={syncAll}
-            disabled={
-              busy || creatingCode || syncBusy || !!invitation || !!phoneUrl
-            }
-            onChange={(event) => setSyncAll(event.target.checked)}
-            className="mt-1 h-4 w-4 shrink-0 accent-signal"
-          />
-          <span>
-            <span className="block font-medium">{t("linkDevice.syncAll")}</span>
-            <span className="text-xs text-muted-foreground">
-              {t("linkDevice.syncAllHint")}
-            </span>
-          </span>
-        </label>
-
-        {/* Show this device's pairing code on the OTHER device. */}
-        <section className="space-y-3 rounded-lg border p-4">
-          <p className="font-display text-sm font-semibold tracking-tight">
-            {t("linkDevice.addDevice")}
-          </p>
-          <p className="text-sm leading-relaxed">
-            {t("linkDevice.keepAccountHint")}
-          </p>
-          {user?.username && (
-            <div
-              data-testid="link-source-identity"
-              className="space-y-1 break-words text-sm leading-relaxed [overflow-wrap:anywhere]"
+          {(
+            [
+              ["web", Smartphone],
+              ["computer", Monitor],
+              ["sync", Settings2],
+            ] as const
+          ).map(([id, Icon]) => (
+            <button
+              type="button"
+              key={id}
+              id={"link-view-" + id}
+              aria-controls={"link-pane-" + id}
+              aria-pressed={pane === id}
+              disabled={
+                !!code || busy || creatingCode || gatewayBusy || rotating
+              }
+              className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none"
+              onClick={() => {
+                if (id === pane) return;
+                if (gatewayPanel.current) gatewayPanel.current.open = false;
+                setMsg(null);
+                setAccountChangeConfirmed(false);
+                setLinkError(null);
+                setSyncStatus([]);
+                setSyncStatusError(null);
+                setLoginStatus(null);
+                setLoginStatusFailed(false);
+                setPane(id);
+              }}
             >
-              <p>{t("linkDevice.sourceLoginName", { login: user.username })}</p>
-              {user.display_name?.trim() && (
-                <p>
-                  {t("linkDevice.sourceNickname", {
-                    nickname: user.display_name,
-                  })}
+              <Icon aria-hidden="true" className="h-4 w-4" />
+              {t(`linkDevice.${id}Pane`)}
+            </button>
+          ))}
+        </div>
+        {waitingForStop && (expiredRoot === undefined || pane !== "web") && (
+          <p role="status" className="text-sm">
+            {t("linkDevice.stopPending")}
+          </p>
+        )}
+        <div id="link-pane-web" hidden={pane !== "web"} className="space-y-3">
+          <section className="space-y-3 rounded-xl bg-primary/5 px-5 py-5 text-center">
+            <h3 className="font-display text-lg font-semibold tracking-tight">
+              {t("linkDevice.webTitle")}
+            </h3>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {t("linkDevice.webSteps")}
+            </p>
+            {!code && expiredRoot !== undefined && (
+              <>
+                <p
+                  role="status"
+                  tabIndex={-1}
+                  ref={expiryNotice}
+                  className="text-sm"
+                >
+                  {t(
+                    waitingForStop
+                      ? "linkDevice.stopPending"
+                      : "linkDevice.phoneExpired",
+                  )}
                 </p>
-              )}
-            </div>
-          )}
-          {!code ? (
-            <>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("linkDevice.showOnOther")}
-              </p>
+                {expiredRoot && rootInfo(expiredRoot)}
+              </>
+            )}
+            {!code && (
               <Button
-                variant="secondary"
-                size="sm"
-                ref={generate}
-                data-testid="link-show-code"
-                disabled={creatingCode || busy || syncBusy}
-                aria-busy={creatingCode && !creatingPhone}
-                onClick={() => void showCode()}
+                disabled={
+                  busy ||
+                  creatingCode ||
+                  syncBusy ||
+                  gatewayBusy ||
+                  writingGateway ||
+                  waitingForStop ||
+                  needsGatewayRestart(gateway) ||
+                  (!!gateway && !gateway.running)
+                }
+                aria-busy={creatingPhone}
+                ref={phoneButton}
+                data-testid="link-phone"
+                onClick={() => void showCode(true)}
               >
-                {creatingCode && !creatingPhone && (
+                {creatingPhone ? (
                   <Loader2
                     aria-hidden="true"
                     className="h-4 w-4 animate-spin motion-reduce:animate-none"
                   />
+                ) : (
+                  <Smartphone className="h-4 w-4" />
                 )}
-                {t("linkDevice.showCode")}
+                {t("linkDevice.phone")}
               </Button>
-            </>
-          ) : (
-            <div ref={activeInvitation} className="flex items-center gap-4">
-              {/* Display-only QR: this is a desktop app with no scanner, so the QR is just
-                  a convenience for transcribing the code via a phone camera / future mobile
-                  client. The copyable text remains the primary (desktop) path. */}
-              <div className="shrink-0 rounded-lg bg-white p-2">
-                <QRCodeSVG value={code} size={104} />
-              </div>
-              <div className="min-w-0 flex-1 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => void copyCode()}
-                  title={t("common.copy")}
-                  className="group flex w-full items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted"
-                >
-                  {/* The FULL code must be readable (the user types it on the other device),
-                      so it's shown grouped in 4s and WRAPS within the column — never
-                      truncated, and never wider than the dialog. */}
-                  <span
-                    data-testid="pairing-code"
-                    className="min-w-0 flex-1 break-words font-mono text-base font-semibold leading-relaxed tracking-wider text-signal"
-                  >
-                    {code.replace(/(.{4})(?=.)/g, "$1 ")}
-                  </span>
-                  {copyStatus === "copied" ? (
-                    <Check className="action-success mt-0.5 h-4 w-4 shrink-0 text-verified" />
-                  ) : (
-                    <Copy className="mt-0.5 h-4 w-4 shrink-0 opacity-40 group-hover:opacity-100" />
-                  )}
-                </button>
-                {copyStatus && (
-                  <p
-                    role={copyStatus === "failed" ? "alert" : "status"}
-                    className={
-                      copyStatus === "failed"
-                        ? "text-xs text-destructive"
-                        : "text-xs text-verified"
-                    }
-                  >
-                    {t(
-                      copyStatus === "failed"
-                        ? "common.copyFailed"
-                        : "common.copied",
-                    )}
-                  </p>
-                )}
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("linkDevice.qrHint")}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={async () => {
-                    const session = dialogSession.current;
-                    setBusy(true);
-                    setCancelFailed(false);
-                    try {
-                      await chat.stopLinking();
-                      if (session !== dialogSession.current || !ownsSession())
-                        return;
-                      setInvitation(null);
-                      resetCopy();
-                      returnToGenerate.current = true;
-                    } catch {
-                      if (session === dialogSession.current && ownsSession())
-                        setCancelFailed(true);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {t("linkDevice.cancelCode")}
-                </Button>
-                {cancelFailed && (
-                  <p role="alert">{t("linkDevice.cancelFailed")}</p>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Enter a code FROM another device here. */}
-        <section
-          className="space-y-2 rounded-lg border p-4"
-          inert={!!invitation || !!phoneUrl}
-        >
-          <p className="font-display text-sm font-semibold tracking-tight">
-            {t("linkDevice.haveCode")}
-          </p>
-          <p className="text-sm leading-relaxed">
-            {t("linkDevice.adoptAccountHint")}
-          </p>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("linkDevice.directConnectionHint")}
-          </p>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="link-device-peer"
-              className="block text-xs font-medium text-muted-foreground"
-            >
-              {t("linkDevice.device")}
-            </label>
-            <Button
-              variant="ghost"
-              size="sm"
-              data-testid="link-refresh-devices"
-              disabled={busy || refreshStatus === "loading"}
-              onClick={() => void refreshDevices()}
-            >
-              {t(
-                refreshStatus === "loading"
-                  ? "linkDevice.refreshing"
-                  : "linkDevice.refreshDevices",
-              )}
-            </Button>
-          </div>
-          <AppSelect
-            id="link-device-peer"
-            value={selectedPeer?.user_id ?? ""}
-            disabled={busy}
-            aria-describedby="link-device-route-hint"
-            onChange={(e) => {
-              setJoinPeer(e.target.value);
-              setLinkError(null);
-            }}
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm transition-colors hover:border-ring focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [@media(hover:none)]:min-h-11"
-          >
-            <option value="">{t("linkDevice.pickDevice")}</option>
-            {pairingPeers.map((p) => (
-              <option key={p.user_id} value={p.user_id}>
-                {p.name || t("common.unnamed")} ({shortId(p.user_id)})
-              </option>
-            ))}
-          </AppSelect>
-          <p
-            id="link-device-route-hint"
-            className="text-xs leading-relaxed text-muted-foreground"
-          >
-            {t(
-              !selectedPeer && hasUnavailablePeers
-                ? "linkDevice.relayOnlyHint"
-                : "linkDevice.deviceHint",
             )}
-          </p>
-          {refreshStatus === "done" && (
-            <p role="status" className="text-xs text-muted-foreground">
-              {t("linkDevice.refreshStarted")}
-            </p>
+          </section>
+          {!code && (
+            <PhoneGateway
+              owner={owner}
+              panel={gatewayPanel}
+              refresh={refreshGateway}
+              writing={gatewayWrite}
+              setWriting={setWritingGateway}
+              phoneGrant={phoneGrant}
+              snapshot={gateway}
+              setValue={(next) => {
+                if (ownsPanel()) setGateway(next);
+              }}
+              busy={gatewayBusy}
+              setBusy={(next) => {
+                if (ownsPanel()) setGatewayBusy(next);
+              }}
+              draft={gatewayDraft}
+              setDraft={setGatewayDraft}
+              clearSaved={(saved) =>
+                ownsPanel() &&
+                setGatewayDraft((current) => (current === saved ? {} : current))
+              }
+            />
           )}
-          {refreshError && (
-            <p role="alert" className="break-words text-xs text-destructive">
-              {t("linkDevice.refreshFailed", { error: refreshError })}
+        </div>
+        <div
+          id="link-pane-computer"
+          hidden={pane !== "computer"}
+          className="space-y-4"
+        >
+          {!waitingForStop && codeExpired && (
+            <p role="status" className="text-sm">
+              {t("linkDevice.codeExpired")}
             </p>
-          )}
-          {selectedPeer && (
-            <div
-              data-testid="link-account-change"
-              className="space-y-1 break-words rounded-md bg-muted/50 p-3 text-sm leading-relaxed"
-            >
-              <p className="font-medium">
-                {t("linkDevice.accountChange", { device: targetLabel })}
-              </p>
-              <p>
-                {t("linkDevice.accountChangeIds", {
-                  current: myAccountId || "—",
-                  target: selectedPeer.account_id || selectedPeer.user_id,
-                })}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                <code className="block break-all">{selectedPeer.user_id}</code>
-                {t("linkDevice.localProfileHint")}
-              </p>
-            </div>
           )}
           <label
-            htmlFor="link-device-code"
-            className="block text-xs font-medium text-muted-foreground"
+            className="flex items-start gap-3 text-sm leading-relaxed"
+            htmlFor="link-sync-all"
           >
-            {t("linkDevice.pairingCode")}
-          </label>
-          <div className="space-y-3">
-            <Input
-              id="link-device-code"
-              autoFocus
-              placeholder={t("linkDevice.pairingCode")}
-              value={joinCode}
-              disabled={busy}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-describedby={
-                linkError !== null
-                  ? "link-device-feedback"
-                  : "link-device-code-hint"
-              }
-              onChange={(e) => {
-                setJoinCode(e.target.value);
-                setLinkError(null);
-              }}
-              className="min-w-0 font-mono tracking-widest"
-            />
-            {selectedPeer && (
-              <label
-                className="flex items-start gap-2 text-sm leading-relaxed"
-                htmlFor="link-account-consent"
-              >
-                <input
-                  id="link-account-consent"
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 shrink-0 accent-signal"
-                  checked={accountChangeConfirmed}
-                  disabled={busy}
-                  onChange={(event) =>
-                    setAccountChangeConfirmed(event.target.checked)
-                  }
-                />
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {t("linkDevice.confirmAccountChange", {
-                    device: targetLabel,
-                  })}
-                </span>
-              </label>
-            )}
-            <Button
-              data-testid="link-adopt-account"
+            <input
+              id="link-sync-all"
+              type="checkbox"
+              checked={syncAll}
               disabled={
-                !selectedPeer ||
-                !joinCode.trim() ||
-                !accountChangeConfirmed ||
-                creatingCode ||
-                !!invitation ||
-                syncBusy ||
-                busy
+                busy || creatingCode || syncBusy || !!invitation || !!phoneUrl
               }
-              onClick={doLink}
-              aria-busy={busy && !rotating}
-              className="h-auto min-h-10 w-full whitespace-normal py-2"
-            >
-              {busy && !rotating && (
-                <span aria-hidden="true" className="connection-pulse" />
-              )}
-              <span
-                aria-live="polite"
-                className="min-w-0 [overflow-wrap:anywhere]"
-              >
-                {t(
-                  busy && !rotating
-                    ? "linkDevice.connecting"
-                    : "linkDevice.adoptAccount",
-                  {
-                    device: targetLabel || t("linkDevice.selectedDevice"),
-                  },
-                )}
-              </span>
-            </Button>
-          </div>
-          <p
-            id="link-device-code-hint"
-            className="text-xs leading-relaxed text-muted-foreground"
-          >
-            {t("linkDevice.codeHint")}
-          </p>
-          {linkError !== null && (
-            <div
-              ref={linkFeedback}
-              id="link-device-feedback"
-              role="alert"
-              className="space-y-2 break-words text-sm"
-            >
-              <p className="font-medium text-destructive">
-                {t(linkFailureKey(linkError))}
-              </p>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("linkDevice.retryHint")}
-              </p>
-              <details className="text-xs text-muted-foreground">
-                <DisclosureSummary className="cursor-pointer py-1">
-                  {t("linkDevice.technicalDetails")}
-                </DisclosureSummary>
-                <p className="mt-1 whitespace-pre-wrap break-words">
-                  {errorMessage(linkError)}
-                </p>
-              </details>
-            </div>
-          )}
-          {linkCompatibility && (
-            <CompatibilityNotice
-              message={t("linkDevice.credentialsUpgrade")}
-              refreshLabel={t("linkDevice.refreshDevices")}
-              onRefresh={() => void refreshDevices()}
-              chooseLabel={t("createChannel.checkForUpdate")}
-              onChoose={() =>
-                window.dispatchEvent(new Event("mesh-talk:open-about"))
-              }
+              onChange={(event) => setSyncAll(event.target.checked)}
+              className="mt-1 h-4 w-4 shrink-0 accent-signal"
             />
-          )}
-          <details className="text-xs text-muted-foreground">
-            <DisclosureSummary className="cursor-pointer py-1">
-              {t("linkDevice.connectionTips")}
-            </DisclosureSummary>
-            <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed">
-              <li>{t("linkDevice.networkTip")}</li>
-              <li>{t("linkDevice.awakeTip")}</li>
-              <li>{t("linkDevice.firewallTip")}</li>
-            </ul>
-          </details>
-        </section>
+            <span>
+              <span className="block font-medium">
+                {t("linkDevice.syncAll")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {t("linkDevice.syncAllHint")}
+              </span>
+            </span>
+          </label>
 
-        <section
-          className="space-y-2 rounded-lg border p-4"
-          data-testid="account-login-sync-status"
-          aria-live="polite"
-        >
-          <p className="font-display text-sm font-semibold tracking-tight">
-            {t("linkDevice.loginSyncTitle")}
-          </p>
-          <p className="text-sm leading-relaxed">
-            {t(
-              loginStatusFailed
-                ? "linkDevice.loginSyncUnavailable"
-                : !loginStatus
-                  ? "linkDevice.loginSyncChecking"
-                  : loginStatus.available_revision === null
-                    ? "linkDevice.loginSyncWaiting"
-                    : loginStatus.applied_revision ===
-                        loginStatus.available_revision
-                      ? "linkDevice.loginSyncApplied"
-                      : "linkDevice.loginSyncApplying",
-            )}
-          </p>
-          {loginStatus?.devices.map((device) => (
-            <p
-              key={device.device_id}
-              className="text-xs leading-relaxed text-muted-foreground"
-            >
-              <span className="font-mono">{shortId(device.device_id, 8)}</span>
-              {" · "}
-              {t(
-                device.phase === "unsupported"
-                  ? "linkDevice.credentialsUpgrade"
-                  : device.phase === "permission_denied"
-                    ? "linkDevice.loginSyncAccessDenied"
-                    : device.phase === "retry_scheduled"
-                      ? "linkDevice.loginSyncRetry"
-                      : device.phase === "up_to_date"
-                        ? "linkDevice.loginSyncReceived"
-                        : device.phase === "synchronizing"
-                          ? "linkDevice.loginSyncReceiving"
-                          : "linkDevice.loginSyncWaiting",
-              )}
+          {/* Show this device's pairing code on the OTHER device. */}
+          <section className="space-y-3 rounded-lg border p-4">
+            <p className="font-display text-sm font-semibold tracking-tight">
+              {t("linkDevice.addDevice")}
             </p>
-          ))}
-        </section>
-
-        <section className="space-y-3 rounded-lg border p-4">
-          <p className="font-display text-sm font-semibold tracking-tight">
-            {t("linkDevice.syncTitle")}
-          </p>
-          {SYNC_OPTIONS.map(({ category, label }) => (
-            <div
-              key={category}
-              className="flex items-center justify-between gap-4"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-medium">
-                  {t(`linkDevice.${label}`)}
+            <p className="text-sm leading-relaxed">
+              {t("linkDevice.keepAccountHint")}
+            </p>
+            {user?.username && (
+              <div
+                data-testid="link-source-identity"
+                className="space-y-1 break-words text-sm leading-relaxed [overflow-wrap:anywhere]"
+              >
+                <p>
+                  {t("linkDevice.sourceLoginName", { login: user.username })}
                 </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t(`linkDevice.${label}Description`)}
-                </p>
+                {user.display_name?.trim() && (
+                  <p>
+                    {t("linkDevice.sourceNickname", {
+                      nickname: user.display_name,
+                    })}
+                  </p>
+                )}
               </div>
-              <Switch
-                checked={syncPolicy?.[category] ?? false}
-                disabled={
-                  !syncPolicy ||
-                  syncBusy ||
-                  busy ||
-                  creatingCode ||
-                  !!invitation ||
-                  !!phoneUrl
-                }
-                aria-label={t(`linkDevice.${label}`)}
-                onCheckedChange={(enabled) =>
-                  void setSyncCategory(category, enabled)
-                }
-              />
-            </div>
-          ))}
-          {syncError && (
-            <p role="alert" className="text-xs text-destructive">
-              {syncError}
-            </p>
-          )}
-          {syncStatus.length > 0 && (
-            <div className="space-y-1 border-t pt-3" aria-live="polite">
-              {syncStatus.map((device) => (
-                <div
-                  key={device.device_id}
-                  className="text-xs text-muted-foreground"
+            )}
+            {!code ? (
+              <>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("linkDevice.showOnOther")}
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  ref={generate}
+                  data-testid="link-show-code"
+                  disabled={waitingForStop || creatingCode || busy || syncBusy}
+                  aria-busy={creatingCode && !creatingPhone}
+                  onClick={() => void showCode()}
                 >
-                  <span className="font-mono">
-                    {shortId(device.device_id, 8)}
-                  </span>{" "}
-                  <span>
-                    {t(`linkDevice.syncPhase.${combinedSyncPhase(device)}`)}
-                  </span>
-                  {combinedSyncPhase(device) === "waiting_for_files" && (
-                    <p>{t("linkDevice.waitingForFilesHint")}</p>
+                  {creatingCode && !creatingPhone && (
+                    <Loader2
+                      aria-hidden="true"
+                      className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                    />
                   )}
-                  {device.document_requires_upgrade ? (
-                    <p role="alert">{t("linkDevice.documentsUpgrade")}</p>
-                  ) : device.document_phase === "disabled" ? (
-                    <p>{t("linkDevice.documentsDisabled")}</p>
-                  ) : device.document_error ||
-                    device.document_phase === "error" ? (
-                    <p role="alert">{t("linkDevice.documentsError")}</p>
-                  ) : null}
-                  {device.legacy_file_metadata && (
-                    <p>{t("linkDevice.legacyFileMetadata")}</p>
-                  )}
-                  {device.pending_attachments > 0 && (
-                    <span>
-                      {" "}
-                      ·{" "}
-                      {t("linkDevice.pendingAttachments", {
-                        count: device.pending_attachments,
-                      })}
+                  {t("linkDevice.showCode")}
+                </Button>
+              </>
+            ) : (
+              <div ref={activeInvitation} className="flex items-center gap-4">
+                {/* Display-only QR: this is a desktop app with no scanner, so the QR is just
+                  a convenience for transcribing the code via a phone camera / future mobile
+                  client. The copyable text remains the primary (desktop) path. */}
+                <div className="shrink-0 rounded-lg bg-white p-2">
+                  <QRCodeSVG value={code} size={104} />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => void copyCode()}
+                    title={t("common.copy")}
+                    className="group flex w-full items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted"
+                  >
+                    {/* The FULL code must be readable (the user types it on the other device),
+                      so it's shown grouped in 4s and WRAPS within the column — never
+                      truncated, and never wider than the dialog. */}
+                    <span
+                      data-testid="pairing-code"
+                      className="min-w-0 flex-1 break-words font-mono text-base font-semibold leading-relaxed tracking-wider text-signal"
+                    >
+                      {code.replace(/(.{4})(?=.)/g, "$1 ")}
                     </span>
-                  )}
-                  {device.error && (
-                    <p role="alert" className="text-destructive">
-                      {device.error}
+                    {copyStatus === "copied" ? (
+                      <Check className="action-success mt-0.5 h-4 w-4 shrink-0 text-verified" />
+                    ) : (
+                      <Copy className="mt-0.5 h-4 w-4 shrink-0 opacity-40 group-hover:opacity-100" />
+                    )}
+                  </button>
+                  {copyStatus && (
+                    <p
+                      role={copyStatus === "failed" ? "alert" : "status"}
+                      className={
+                        copyStatus === "failed"
+                          ? "text-xs text-destructive"
+                          : "text-xs text-verified"
+                      }
+                    >
+                      {t(
+                        copyStatus === "failed"
+                          ? "common.copyFailed"
+                          : "common.copied",
+                      )}
                     </p>
                   )}
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {t("linkDevice.qrHint")} {countdown}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => cancelInvitation(false)}
+                  >
+                    {t("linkDevice.cancelCode")}
+                  </Button>
                 </div>
-              ))}
-            </div>
-          )}
-          {syncStatusError && (
-            <p role="alert" className="text-xs text-destructive">
-              {t("linkDevice.syncStatusFailed", { error: syncStatusError })}
-            </p>
-          )}
-        </section>
+              </div>
+            )}
+          </section>
 
-        {/* Lost / compromised device — rotate the account identity. */}
-        <section className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
-          <div className="min-w-0">
-            <p className="text-sm font-medium">{t("linkDevice.lostDevice")}</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("linkDevice.rotateIdentity")}
+          {/* Enter a code FROM another device here. */}
+          <section
+            className="space-y-2 rounded-lg border p-4"
+            inert={!!invitation || !!phoneUrl}
+          >
+            <p className="font-display text-sm font-semibold tracking-tight">
+              {t("linkDevice.haveCode")}
             </p>
-          </div>
-          <Dialog open={confirmIdentity} onOpenChange={setConfirmIdentity}>
-            <DialogTrigger asChild>
-              <Button
-                variant="destructive"
-                size="sm"
-                data-testid="review-rekey"
-                aria-busy={rotating}
-                aria-live="polite"
-                disabled={busy || creatingCode || !!code}
-                className="shrink-0"
+            <p className="text-sm leading-relaxed">
+              {t("linkDevice.adoptAccountHint")}
+            </p>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("linkDevice.directConnectionHint")}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="link-device-peer"
+                className="block text-xs font-medium text-muted-foreground"
               >
-                <KeyRound className="h-4 w-4" />
-                {t(rotating ? "common.loading" : "linkDevice.rekey")}
+                {t("linkDevice.device")}
+              </label>
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="link-refresh-devices"
+                disabled={busy || refreshStatus === "loading"}
+                onClick={() => void refreshDevices()}
+              >
+                {t(
+                  refreshStatus === "loading"
+                    ? "linkDevice.refreshing"
+                    : "linkDevice.refreshDevices",
+                )}
               </Button>
-            </DialogTrigger>
-            <DialogContent
-              onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                document.getElementById("cancel-rekey")?.focus();
+            </div>
+            <AppSelect
+              id="link-device-peer"
+              value={selectedPeer?.user_id ?? ""}
+              disabled={busy}
+              aria-describedby="link-device-route-hint"
+              onChange={(e) => {
+                if (joinPeer !== e.target.value) {
+                  setJoinCode("");
+                  setAccountChangeConfirmed(false);
+                }
+                setJoinPeer(e.target.value);
+                setLinkError(null);
               }}
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm transition-colors hover:border-ring focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [@media(hover:none)]:min-h-11"
             >
-              <DialogHeader>
-                <DialogTitle>{t("linkDevice.rotateIdentity")}</DialogTitle>
-                <DialogDescription>
-                  {t("linkDevice.rekeyScope")}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button
-                  variant="outline"
-                  id="cancel-rekey"
-                  onClick={() => setConfirmIdentity(false)}
+              <option value="">{t("linkDevice.pickDevice")}</option>
+              {pairingPeers.map((p) => (
+                <option key={p.user_id} value={p.user_id}>
+                  {p.name || t("common.unnamed")} ({shortId(p.user_id)})
+                </option>
+              ))}
+            </AppSelect>
+            <p
+              id="link-device-route-hint"
+              className="text-xs leading-relaxed text-muted-foreground"
+            >
+              {t(
+                !selectedPeer && hasUnavailablePeers
+                  ? "linkDevice.relayOnlyHint"
+                  : "linkDevice.deviceHint",
+              )}
+            </p>
+            {refreshStatus === "done" && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("linkDevice.refreshStarted")}
+              </p>
+            )}
+            {refreshError && (
+              <p role="alert" className="break-words text-xs text-destructive">
+                {t("linkDevice.refreshFailed", { error: refreshError })}
+              </p>
+            )}
+            {selectedPeer && (
+              <div
+                data-testid="link-account-change"
+                className="space-y-1 break-words rounded-md bg-muted/50 p-3 text-sm leading-relaxed"
+              >
+                <p className="font-medium">
+                  {t("linkDevice.accountChange", { device: targetLabel })}
+                </p>
+                <p>
+                  {t("linkDevice.accountChangeIds", {
+                    current: myAccountId || "—",
+                    target: selectedPeer.account_id || selectedPeer.user_id,
+                  })}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  <code className="block break-all">
+                    {selectedPeer.user_id}
+                  </code>
+                  {t("linkDevice.localProfileHint")}
+                </p>
+              </div>
+            )}
+            <label
+              htmlFor="link-device-code"
+              className="block text-xs font-medium text-muted-foreground"
+            >
+              {t("linkDevice.pairingCode")}
+            </label>
+            <div className="space-y-3">
+              <Input
+                id="link-device-code"
+                placeholder={t("linkDevice.pairingCode")}
+                value={joinCode}
+                disabled={busy || !selectedPeer}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-describedby={
+                  linkError !== null
+                    ? "link-device-feedback"
+                    : "link-device-code-hint"
+                }
+                onChange={(e) => {
+                  setJoinCode(e.target.value);
+                  setLinkError(null);
+                }}
+                className="min-w-0 font-mono tracking-widest"
+              />
+              {selectedPeer && (
+                <label
+                  className="flex items-start gap-2 text-sm leading-relaxed"
+                  htmlFor="link-account-consent"
                 >
-                  {t("common.cancel")}
-                </Button>
+                  <input
+                    id="link-account-consent"
+                    type="checkbox"
+                    className="mt-1 h-4 w-4 shrink-0 accent-signal"
+                    checked={accountChangeConfirmed}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setAccountChangeConfirmed(event.target.checked)
+                    }
+                  />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {t("linkDevice.confirmAccountChange", {
+                      device: targetLabel,
+                    })}
+                  </span>
+                </label>
+              )}
+              <Button
+                data-testid="link-adopt-account"
+                disabled={
+                  !selectedPeer ||
+                  !joinCode.trim() ||
+                  !accountChangeConfirmed ||
+                  creatingCode ||
+                  !!invitation ||
+                  syncBusy ||
+                  busy
+                }
+                onClick={doLink}
+                aria-busy={busy && !rotating}
+                className="h-auto min-h-10 w-full whitespace-normal py-2"
+              >
+                {busy && !rotating && (
+                  <span aria-hidden="true" className="connection-pulse" />
+                )}
+                <span
+                  aria-live="polite"
+                  className="min-w-0 [overflow-wrap:anywhere]"
+                >
+                  {t(
+                    busy && !rotating
+                      ? "linkDevice.connecting"
+                      : "linkDevice.adoptAccount",
+                    {
+                      device: targetLabel || t("linkDevice.selectedDevice"),
+                    },
+                  )}
+                </span>
+              </Button>
+            </div>
+            <p
+              id="link-device-code-hint"
+              className="text-xs leading-relaxed text-muted-foreground"
+            >
+              {t("linkDevice.codeHint")}
+            </p>
+            {linkError !== null && (
+              <div
+                ref={linkFeedback}
+                id="link-device-feedback"
+                role="alert"
+                className="space-y-2 break-words text-sm"
+              >
+                <p className="font-medium text-destructive">
+                  {t(linkFailureKey(linkError))}
+                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("linkDevice.retryHint")}
+                </p>
+                <details className="text-xs text-muted-foreground">
+                  <DisclosureSummary className="cursor-pointer py-1">
+                    {t("linkDevice.technicalDetails")}
+                  </DisclosureSummary>
+                  <p className="mt-1 whitespace-pre-wrap break-words">
+                    {errorMessage(linkError)}
+                  </p>
+                </details>
+              </div>
+            )}
+            {linkCompatibility && (
+              <CompatibilityNotice
+                message={t("linkDevice.credentialsUpgrade")}
+                refreshLabel={t("linkDevice.refreshDevices")}
+                onRefresh={() => void refreshDevices()}
+                chooseLabel={t("createChannel.checkForUpdate")}
+                onChoose={() =>
+                  window.dispatchEvent(new Event("mesh-talk:open-about"))
+                }
+              />
+            )}
+            <details className="text-xs text-muted-foreground">
+              <DisclosureSummary className="cursor-pointer py-1">
+                {t("linkDevice.connectionTips")}
+              </DisclosureSummary>
+              <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed">
+                <li>{t("linkDevice.networkTip")}</li>
+                <li>{t("linkDevice.awakeTip")}</li>
+                <li>{t("linkDevice.firewallTip")}</li>
+              </ul>
+            </details>
+          </section>
+        </div>
+        <div id="link-pane-sync" hidden={pane !== "sync"} className="space-y-4">
+          <section
+            className="space-y-2 rounded-lg border p-4"
+            data-testid="account-login-sync-status"
+            aria-live="polite"
+          >
+            <p className="font-display text-sm font-semibold tracking-tight">
+              {t("linkDevice.loginSyncTitle")}
+            </p>
+            <p className="text-sm leading-relaxed">
+              {t(
+                loginStatusFailed
+                  ? "linkDevice.loginSyncUnavailable"
+                  : !loginStatus
+                    ? "linkDevice.loginSyncChecking"
+                    : loginStatus.available_revision === null
+                      ? "linkDevice.loginSyncWaiting"
+                      : loginStatus.applied_revision ===
+                          loginStatus.available_revision
+                        ? "linkDevice.loginSyncApplied"
+                        : "linkDevice.loginSyncApplying",
+              )}
+            </p>
+            {loginStatus?.devices.map((device) => (
+              <p
+                key={device.device_id}
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                <span className="font-mono">
+                  {shortId(device.device_id, 8)}
+                </span>
+                {" · "}
+                {t(
+                  device.phase === "unsupported"
+                    ? "linkDevice.credentialsUpgrade"
+                    : device.phase === "permission_denied"
+                      ? "linkDevice.loginSyncAccessDenied"
+                      : device.phase === "retry_scheduled"
+                        ? "linkDevice.loginSyncRetry"
+                        : device.phase === "up_to_date"
+                          ? "linkDevice.loginSyncReceived"
+                          : device.phase === "synchronizing"
+                            ? "linkDevice.loginSyncReceiving"
+                            : "linkDevice.loginSyncWaiting",
+                )}
+              </p>
+            ))}
+          </section>
+
+          <section className="space-y-3 rounded-lg border p-4">
+            <p className="font-display text-sm font-semibold tracking-tight">
+              {t("linkDevice.syncTitle")}
+            </p>
+            {SYNC_OPTIONS.map(({ category, label }) => (
+              <div
+                key={category}
+                className="flex items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">
+                    {t(`linkDevice.${label}`)}
+                  </p>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {t(`linkDevice.${label}Description`)}
+                  </p>
+                </div>
+                <Switch
+                  checked={syncPolicy?.[category] ?? false}
+                  disabled={
+                    !syncPolicy ||
+                    syncBusy ||
+                    busy ||
+                    creatingCode ||
+                    !!invitation ||
+                    !!phoneUrl
+                  }
+                  aria-label={t(`linkDevice.${label}`)}
+                  onCheckedChange={(enabled) =>
+                    void setSyncCategory(category, enabled)
+                  }
+                />
+              </div>
+            ))}
+            {syncError && (
+              <p role="alert" className="text-xs text-destructive">
+                {syncError}
+              </p>
+            )}
+            {syncStatus.length > 0 && (
+              <div className="space-y-1 border-t pt-3" aria-live="polite">
+                {syncStatus.map((device) => (
+                  <div
+                    key={device.device_id}
+                    className="text-xs text-muted-foreground"
+                  >
+                    <span className="font-mono">
+                      {shortId(device.device_id, 8)}
+                    </span>{" "}
+                    <span>
+                      {t(`linkDevice.syncPhase.${combinedSyncPhase(device)}`)}
+                    </span>
+                    {combinedSyncPhase(device) === "waiting_for_files" && (
+                      <p>{t("linkDevice.waitingForFilesHint")}</p>
+                    )}
+                    {device.document_requires_upgrade ? (
+                      <p role="alert">{t("linkDevice.documentsUpgrade")}</p>
+                    ) : device.document_phase === "disabled" ? (
+                      <p>{t("linkDevice.documentsDisabled")}</p>
+                    ) : device.document_error ||
+                      device.document_phase === "error" ? (
+                      <p role="alert">{t("linkDevice.documentsError")}</p>
+                    ) : null}
+                    {device.legacy_file_metadata && (
+                      <p>{t("linkDevice.legacyFileMetadata")}</p>
+                    )}
+                    {device.pending_attachments > 0 && (
+                      <span>
+                        {" "}
+                        ·{" "}
+                        {t("linkDevice.pendingAttachments", {
+                          count: device.pending_attachments,
+                        })}
+                      </span>
+                    )}
+                    {device.error && (
+                      <p role="alert" className="text-destructive">
+                        {device.error}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {syncStatusError && (
+              <p role="alert" className="text-xs text-destructive">
+                {t("linkDevice.syncStatusFailed", { error: syncStatusError })}
+              </p>
+            )}
+          </section>
+
+          {/* Lost / compromised device — rotate the account identity. */}
+          <section className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">
+                {t("linkDevice.lostDevice")}
+              </p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t("linkDevice.rotateIdentity")}
+              </p>
+            </div>
+            <Dialog open={confirmIdentity} onOpenChange={setConfirmIdentity}>
+              <DialogTrigger asChild>
                 <Button
                   variant="destructive"
-                  data-testid="confirm-rekey"
-                  onClick={rekey}
+                  size="sm"
+                  data-testid="review-rekey"
+                  aria-busy={rotating}
+                  aria-live="polite"
+                  disabled={busy || creatingCode || !!code}
+                  className="shrink-0"
                 >
-                  {t("linkDevice.rekey")}
+                  <KeyRound className="h-4 w-4" />
+                  {t(rotating ? "common.loading" : "linkDevice.rekey")}
                 </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
-        </section>
+              </DialogTrigger>
+              <DialogContent
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault();
+                  document.getElementById("cancel-rekey")?.focus();
+                }}
+              >
+                <DialogHeader>
+                  <DialogTitle>{t("linkDevice.rotateIdentity")}</DialogTitle>
+                  <DialogDescription>
+                    {t("linkDevice.rekeyScope")}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    id="cancel-rekey"
+                    onClick={() => setConfirmIdentity(false)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    data-testid="confirm-rekey"
+                    onClick={rekey}
+                  >
+                    {t("linkDevice.rekey")}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </section>
+        </div>
         {msg && (
           <p
             role={msgIsError ? "alert" : "status"}
@@ -1506,9 +1876,20 @@ function trustedOrigin(value: string) {
     return "";
   }
 }
+function needsGatewayRestart(snapshot?: GatewaySettings) {
+  return (
+    snapshot?.restartRequired ??
+    (!!snapshot && !snapshot.managed && snapshot.enabled !== snapshot.running)
+  );
+}
+
 function PhoneGateway({
+  writing,
+  setWriting,
+  refresh,
   owner,
   panel,
+  phoneGrant,
   snapshot,
   setValue,
   busy,
@@ -1518,7 +1899,11 @@ function PhoneGateway({
   clearSaved,
 }: {
   owner: string;
+  writing: React.RefObject<Promise<unknown> | null>;
+  setWriting: (value: boolean) => void;
+  refresh: React.RefObject<(() => Promise<void>) | null>;
   panel: React.RefObject<HTMLDetailsElement | null>;
+  phoneGrant?: string;
   snapshot: GatewaySettings | undefined;
   setValue: (next: GatewaySettings | undefined) => void;
   busy: boolean;
@@ -1529,6 +1914,10 @@ function PhoneGateway({
 }) {
   const { t } = useTranslation();
   const expanded = useRef(false);
+  useImperativeHandle(refresh, () => () => update());
+  useEffect(() => {
+    if (phoneGrant && panel.current) panel.current.open = true;
+  }, [phoneGrant, panel]);
   const value = snapshot && { ...snapshot, ...draft };
   const sites =
     draft.sites ?? (snapshot?.origin || productionOrigin).split(",");
@@ -1538,9 +1927,7 @@ function PhoneGateway({
     new Set(origins).size === origins.length &&
     origins.join(",").length <= 2048;
   const setSites = (sites: string[]) => setDraft({ ...draft, sites });
-  const restart =
-    snapshot?.restartRequired ??
-    (snapshot && !snapshot.managed && snapshot.enabled !== snapshot.running);
+  const restart = needsGatewayRestart(snapshot);
   const status = restart
     ? t("linkDevice.gatewayRestart")
     : snapshot?.running
@@ -1555,7 +1942,7 @@ function PhoneGateway({
   const previousDevice = useRef("");
   useEffect(() => {
     const root = panel.current;
-    if (!root?.open) return;
+    if (!root?.open || busy) return;
     if (selected)
       root.querySelector<HTMLButtonElement>("[data-cancel-revoke]")?.focus();
     else if (previousDevice.current) {
@@ -1567,13 +1954,29 @@ function PhoneGateway({
       (source ?? root.querySelector("summary"))?.focus();
     }
     previousDevice.current = selected;
-  }, [panel, selected]);
+  }, [panel, selected, busy]);
+  async function write<T>(operation: () => Promise<T>) {
+    if (writing.current) throw new Error(t("common.loading"));
+    const pending = operation();
+    writing.current = pending;
+    setWriting(true);
+    try {
+      return await pending;
+    } finally {
+      writing.current = null;
+      setWriting(false);
+    }
+  }
+  async function read() {
+    if (writing.current) await writing.current.catch(() => undefined);
+    return chat.phoneGatewaySettings(owner, undefined);
+  }
   async function revoke(device: string) {
     if (!value || busy) return;
     setBusy(true);
     setNotice("");
     try {
-      await chat.revokePhoneAccess(owner, device);
+      await write(() => chat.revokePhoneAccess(owner, device));
       select("");
       setValue(undefined);
       const current = await chat.phoneGatewaySettings(owner);
@@ -1595,20 +1998,27 @@ function PhoneGateway({
   }
   async function update(change?: [string, string]) {
     if (busy) return;
+    if (!change) setValue(undefined);
+    select("");
     setBusy(true);
     setNotice("");
     try {
-      const saved = await chat.phoneGatewaySettings(owner, change);
+      const saved = change
+        ? await write(() => chat.phoneGatewaySettings(owner, change))
+        : await read();
       setValue(saved);
+      if (!change && phoneGrant && saved.phones?.includes(phoneGrant))
+        select(phoneGrant);
       if (change) {
-        clearSaved(draft);
-        if (saved.restartRequired ?? saved.enabled !== saved.running) {
+        if (change[0]) clearSaved(draft);
+        if (needsGatewayRestart(saved)) {
           const summary = panel.current?.querySelector("summary");
           summary?.focus();
           summary?.scrollIntoView?.({ block: "center" });
         } else setNotice(t("linkDevice.gatewaySaved"));
       }
     } catch (error) {
+      if (!change) setValue(undefined);
       if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
     } finally {
       setBusy(false);

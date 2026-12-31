@@ -161,10 +161,12 @@ export async function buildPublicSite({
     // Remove indentation only when it cannot be part of a multiline
     // string. Preserve line boundaries for automatic semicolon insertion.
     const output = await readFile(path, "utf8");
-    // Parse templates before compacting the entry and notification modules.
+    // Compact the UI and office modules with the existing ES parser.
     // Keep import URLs, exported names and serialized property names intact.
-    const notice = name === "notifications.js" || name === "notification-preview.js";
-    if (name === "app.js" || notice) {
+    if ([
+      "app.js", "notifications.js", "notification-preview.js", "routes.js",
+      "office.js", "office-access.js", "connection.js", "directory.js", "outbox.js",
+    ].includes(name)) {
       const { code } = await transform(output, {
         minifyWhitespace: true, minifyIdentifiers: true,
         legalComments: "inline", target: "es2022",

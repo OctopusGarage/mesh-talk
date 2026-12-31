@@ -1,3 +1,4 @@
+import { retiredOffice } from "./install.js";
 import { credential, decode } from "./alerts.js";
 import { loadDevice, type Binding } from "./device.js";
 import { federatedMailboxId } from "./mailbox.js";
@@ -16,6 +17,13 @@ const key = (binding: Binding) =>
   "/" +
   hex(binding.certificate.account_ed25519_pub);
 const provider = (office: Office) => office.key + "/" + office.url;
+function retiredProvider(notices?: Notices) {
+  if (!notices) return false;
+  const split = notices.provider.indexOf("/");
+  return split > 0 && retiredOffice({
+    key: notices.provider.slice(0, split), url: notices.provider.slice(split + 1),
+  });
+}
 const random = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 
 // WebKit 268797: an installed app can resume without a click event. Snapshot
@@ -694,7 +702,25 @@ export function notificationSettings(
       peers = roster = issue = undefined;
       try {
         const stored = await localPreference<Preference>(key(binding));
-        if (owner === generation) saved = stored ?? {};
+        if (owner !== generation) return;
+        saved = stored ?? {};
+        // A retired provider cannot service unsubscribe. Drop only its local
+        // registration, never subscribe to a different provider on its behalf.
+        if (retiredProvider(saved.active) || retiredProvider(saved.pending)) {
+          await navigator.locks.request(key(binding), async () => {
+            const prior = await localPreference<Preference>(key(binding));
+            if (!prior || owner !== generation) return;
+            const next = { ...prior };
+            for (const slot of ["active", "pending"] as const) {
+              if (retiredProvider(next[slot])) {
+                next.muted ??= next[slot]?.muted;
+                delete next[slot];
+              }
+            }
+            await persist(binding, next);
+            saved = next;
+          });
+        }
       } catch {
         if (owner === generation) issue = "failed";
       } finally {

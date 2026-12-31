@@ -105,6 +105,10 @@
         "guide": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
+            "name": "Pending control is visible and can be withdrawn before data-channel activation. Pending permission cannot enable input or clipboard.",
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Only the local host offers screen or input recovery after a failed visit. Permission changes never retry a visit or approve control.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
@@ -2132,7 +2136,7 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Phone pairing keeps the contact selector above a fully visible square QR at minimum desktop size and retires the invitation on dismissal.",
+            "name": "Phone and browser enrollment stays separate from computer account adoption and sync status. Keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline.",
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
           },
           {

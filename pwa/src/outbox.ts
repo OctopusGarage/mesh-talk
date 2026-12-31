@@ -22,6 +22,7 @@ import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail, newMessageId } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
+import { readRestrictions } from "./office-access.js";
 import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
 import {
   GatewayError,
@@ -746,7 +747,8 @@ export async function deliverPending(
         const saved = await localPreference<{office?: Office; backups?: Office[]}>(
           "route/" + target.account + "/" + target.device,
         );
-        if (saved?.office?.key !== confirmedMove.from ||
+        if ((await readRestrictions()).some(r => r.key === office.key) ||
+            saved?.office?.key !== confirmedMove.from ||
             !saved.backups?.some(o => o.key === office.key && o.url === office.url))
           return 0;
       }

@@ -2188,10 +2188,33 @@ of durable state so replay cannot consume the interactive reservation.
 
 ## Keep phone pairing scannable at minimum desktop size
 
-Keep the contact selector directly above the QR. In short desktop windows
+Separate mobile and browser enrollment, computer account linking and sync
+settings. Only the visible sync pane observes sync status. A changed source
+invalidates the input and consent. On a failed QR cancellation, hide the
+code and offer a retry until the original deadline. Keep issuance disabled
+while an unscoped cancellation is pending so it cannot reach a newer code.
+Only open the public installation URL from the site shortcut. Count from before
+native issuance. The open dialog owns one deadline timer. Update only
+the countdown text while visible, recheck wall time after wake and
+stop the timer on expiry or dismissal.
+
+Keep the contact selector directly above the QR. In wide desktop windows
 place instructions beside the code so the entire quiet zone fits before
 scrolling. Narrow windows keep the stacked layout. See the
 [dialog sizing rule](ai-coding-reliability.md#stable-dialog-frames).
+
+## Keep office choices local to each browser installation
+
+Signed recommendations cannot override a local pause or deletion. The
+encrypted installation preferences own the choice by office signing key.
+Disabling retains the saved endpoint. Deletion removes saved routes and
+keeps a key-only suppression record until explicit verification. Neither
+operation widens a pending envelope’s permitted offices, revokes account
+access or moves notification registrations. Only deletion visits older
+encrypted route preferences, in pages of 32. It leaves message and
+outbox stores untouched. A retired hosted fixture
+requires an exact origin and key match. See
+[office management](help/topics/link-devices.md#manage-a-post-office-on-this-device).
 
 ## Separate account admission from encrypted mailbox addressing
 
