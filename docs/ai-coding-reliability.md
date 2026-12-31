@@ -5308,6 +5308,13 @@ committed mute change and check that reopening settings reconciles the
 existing revision. Also check the actual switch track in the dialog.
 An ARIA state can be correct when a shared button rule hides its indicator.
 
+Exercise notification privacy at the worker's display boundary. Inject
+untrusted titles and bodies, an unknown token, unreadable storage and a
+delayed lookup. Assert one safe alert and an opaque tap target. In the
+[mobile fixture](../scripts/validation/pwa-mobile.mjs), change the local
+remark without changing membership and verify that muting, disabling and
+denial retract the label without uploading it.
+
 For session cache regressions, navigate through views where the feature is
 unavailable. Also [unmount the entire page](../frontend/src/features/chat/useConversationTranslation.test.ts)
 with work in flight and prove that changing the account retires pending writes.

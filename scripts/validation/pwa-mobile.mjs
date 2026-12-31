@@ -162,6 +162,18 @@ async function checkAppLock(page, ready) {
       value,
     );
   await read("original");
+  // The locked worker gets exactly a presentation record. It cannot use
+  // that record's key to read the encrypted subscription preference.
+  await page.evaluate(async () => {
+    const { presentation, publishNotice } = await import("./notification-preview.js");
+    const peer = { name: "Display", remark: "Alias", account: "a", device: "d" };
+    const state = {
+      showSender: true,
+      active: { revision: "ae".repeat(16), muted: [], tokens: { "a/d": "bc".repeat(16) } },
+    };
+    await publishNotice("test-lock-notice", state,
+      saved => presentation(saved, new Map([["a/d", peer]]), false), () => true);
+  });
   const ciphertext = () =>
     page.evaluate(async () => {
       const { openDatabase } = await import("./device.js");
@@ -190,6 +202,25 @@ async function checkAppLock(page, ready) {
     .filter({ hasText: "Slide right to verify" })
     .waitFor();
   await assert.rejects(read(), /Locked/);
+  const lockedView = await page.evaluate(async () => {
+    const { openDatabase } = await import("./device.js");
+    const { result, noticeSlot, unprotect } = await import("./message-storage.js");
+    const db = await openDatabase();
+    try {
+      const store = db.transaction("identity").objectStore("identity");
+      const [preview, settings] = await Promise.all([
+        result(store.get(noticeSlot)), result(store.get("test-lock-notice")),
+      ]);
+      if (await unprotect(preview.key, "test-lock-notice", settings).then(() => true, () => false))
+        throw Error("Shared preview and subscription key");
+      return unprotect(preview.key, noticeSlot, preview.payload);
+    } finally {
+      db.close();
+    }
+  });
+  assert.deepEqual(lockedView, {
+    labels: { ["bc".repeat(16)]: "Alias" }, test: "ae".repeat(16), zh: false,
+  });
   const action = page.locator("#privacy-action");
   const bounds = await action.boundingBox();
   assert.ok(bounds && bounds.height >= 44);
@@ -233,6 +264,10 @@ async function checkAppLock(page, ready) {
   await ready();
   assert.equal(await read(), "updated");
   assert.deepEqual(await ciphertext(), updated);
+  await page.evaluate(async () => {
+    const { publishNotice } = await import("./notification-preview.js");
+    await publishNotice("test-lock-notice", {}, () => undefined, () => true);
+  });
   console.log(
     "Passkey rotation, lock, unlock, protected write and removal passed",
   );
@@ -770,6 +805,7 @@ export async function checkDeviceNotifications(page) {
     await box.handle("grant", { account: env.ACCOUNT_KEYS, role: "account" });
     await page.route(url + "/**", async (route) => {
       const req = route.request();
+      assert.ok(!req.postData()?.includes("Private nickname"), "contact label left the device");
       const response = await office.fetch(
         new Request(req.url(), {
           method: req.method(),
@@ -854,12 +890,8 @@ export async function checkDeviceNotifications(page) {
             return subscription;
           },
         };
-        Object.defineProperty(navigator, "serviceWorker", {
-          configurable: true,
-          value: {
-            getRegistration: async () => ({ pushManager: manager }),
-          },
-        });
+        // Preserve ready and the real service worker lifecycle during startup.
+        navigator.serviceWorker.getRegistration = async () => ({ pushManager: manager });
         Object.defineProperty(window, "PushManager", {
           configurable: true,
           value: class {},
@@ -900,6 +932,28 @@ export async function checkDeviceNotifications(page) {
           target: async (token) =>
             (await notificationTarget(binding, token, [peer, second]))?.device,
           directory: () => notices.directory([second, peer]),
+          rename: () => notices.directory([{ ...peer, remark: "Private nickname" }, second]),
+          renameFromSibling: () =>
+            notices.renamed({ ...peer, device: "another", remark: "Private nickname updated" }),
+          revoke: () => notices.denied(),
+          rebind: async () => {
+            await notices.bind(binding);
+            notices.directory([{ ...peer, remark: "Private nickname" }, second]);
+          },
+          preview: async () => {
+            const { openDatabase } = await import("./device.js");
+            const { result, unprotect } = await import("./message-storage.js");
+            const db = await openDatabase();
+            try {
+              const entry = await result(db.transaction("identity").objectStore("identity").get("notice-presentation-v1"));
+              if (!entry) return null;
+              if (entry.key.extractable || JSON.stringify(entry).includes("Private nickname"))
+                throw Error("Exposed preview material");
+              return unprotect(entry.key, "notice-presentation-v1", entry.payload);
+            } finally {
+              db.close();
+            }
+          },
           lose: () => (subscription = undefined),
         };
         await notices.bind(binding);
@@ -940,6 +994,35 @@ export async function checkDeviceNotifications(page) {
       await page.evaluate((t) => window.fixture.target(t), token),
       "first",
     );
+    const privacy = page.locator("#notify-preview");
+    const reads = requests;
+    assert.equal(await privacy.getAttribute("aria-checked"), "false");
+    assert.deepEqual((await page.evaluate(() => window.fixture.preview())).labels, {});
+    await privacy.click();
+    await page.locator('#notify-preview[aria-checked="true"]:enabled').waitFor();
+    assert.equal(await page.locator("#preview-name").textContent(), "Alex");
+    assert.equal((await page.evaluate(() => window.fixture.preview())).labels[token], "first");
+    await page.evaluate(() => window.fixture.rename());
+    await page.waitForFunction(async token =>
+      (await window.fixture.preview())?.labels[token] === "Private nickname", token);
+    await page.evaluate(() => window.fixture.renameFromSibling());
+    await page.waitForFunction(async token =>
+      (await window.fixture.preview())?.labels[token] === "Private nickname updated", token);
+    await privacy.click();
+    await page.locator('#notify-preview[aria-checked="false"]:enabled').waitFor();
+    assert.deepEqual((await page.evaluate(() => window.fixture.preview())).labels, {});
+    assert.equal(await page.locator("#preview-name").textContent(), "Mesh Talk");
+    await privacy.click();
+    await page.locator('#notify-preview[aria-checked="true"]:enabled').waitFor();
+    assert.equal((await page.evaluate(() => window.fixture.preview())).labels[token], "Private nickname updated");
+    await page.evaluate(() => window.fixture.revoke());
+    await page.waitForFunction(async () => !(await window.fixture.preview()));
+    await page.evaluate(() => window.fixture.rebind());
+    await page.waitForFunction(async token =>
+      (await window.fixture.preview())?.labels[token] === "Private nickname", token);
+    assert.equal(requests, reads, "renames and preview privacy are local");
+    await page.evaluate(() => window.fixture.show("notifications"));
+    await page.locator("#notify-test:enabled").waitFor();
     await page.locator("#notify-test").click();
     await status.filter({ hasText: "Test queued" }).waitFor();
     assert.equal(rows().filter((r) => r.attempts === -1).length, 1);
@@ -953,6 +1036,7 @@ export async function checkDeviceNotifications(page) {
     await mute.click();
     await page.locator('#mute-chat[aria-checked="true"]').waitFor();
     assert.equal(rows().length, 2);
+    assert.equal((await page.evaluate(() => window.fixture.preview())).labels[token], undefined);
     assert.equal(
       await page.evaluate((t) => window.fixture.target(t), token),
       undefined,
@@ -964,6 +1048,7 @@ export async function checkDeviceNotifications(page) {
       .filter({ hasText: "Could not update" })
       .waitFor();
     assert.equal(rows().length, 3);
+    assert.equal(await page.evaluate(() => window.fixture.preview()), null, "lost response must hide stale labels");
     await page.evaluate(() => window.fixture.show("notifications"));
     await page.locator("#notify-test").waitFor();
     await page.evaluate(() => {
@@ -971,9 +1056,11 @@ export async function checkDeviceNotifications(page) {
       window.fixture.show("notifications");
     });
     await status.filter({ hasText: "renewed" }).waitFor();
+    await page.waitForFunction(async () => !(await window.fixture.preview()));
     await toggle.click();
     await page.locator('#notify-switch[aria-checked="false"]').waitFor();
     assert.equal(rows().length, 0);
+    assert.equal(await page.evaluate(() => window.fixture.preview()), null);
     await page.locator("#close").click();
     console.log(
       "Device notifications, permission, mute, opaque routing, lost reply repair and removal passed",

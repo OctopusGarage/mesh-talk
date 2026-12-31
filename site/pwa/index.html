@@ -1282,9 +1282,9 @@
         <div class="notice-preview" aria-hidden="true">
           <div>
             <img src="./icon-192.png" alt="" width="40" height="40" />
-            <strong>Mesh Talk</strong>
+            <strong id="preview-name">Mesh Talk</strong>
             <small data-zh="现在">now</small>
-            <span data-zh="聊天有新动态">New chat activity</span>
+            <span id="preview-body">New chat activity</span>
           </div>
         </div>
         <div class="pref-group">
@@ -1296,6 +1296,24 @@
           >
             <span data-zh="接收新消息通知">Allow notifications</span>
           </button>
+          <button
+            class="notice-switch"
+            id="notify-preview"
+            role="switch"
+            aria-checked="false"
+            aria-describedby="preview-privacy"
+            disabled
+          >
+            <span data-zh="显示发送方">Show sender</span>
+          </button>
+        </div>
+        <p id="preview-privacy" class="notice-privacy"
+          data-zh="开启后，即使应用已锁定，通知也可能显示备注或昵称。消息正文始终隐藏。">
+          When enabled, a nickname or profile name may appear even while
+          Mesh Talk is locked. Message text stays hidden.
+        </p>
+        <p id="preview-error" role="alert" hidden></p>
+        <div class="pref-group">
           <button id="notify-test" hidden data-zh="发送测试通知">
             Send test notification
           </button>
@@ -1304,11 +1322,10 @@
         <button id="notify-repair" hidden></button>
         <p
           class="notice-privacy"
-          data-zh="通知隐藏联系人和正文。仅提醒到达公网邮局的聊天动态，可能包括回执。可在聊天详情中开启免打扰。"
+          data-zh="仅提醒到达通知邮局的聊天动态。可在聊天详情中开启免打扰。"
         >
-          Alerts hide names and messages. Only activity reaching the public post
-          office can trigger them, including receipts. Mute a chat in chat
-          details.
+          Only activity reaching your notification provider can trigger an alert.
+          You can mute a conversation in chat details.
         </p>
       </section>
       <section id="app-updates">

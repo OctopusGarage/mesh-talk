@@ -1889,6 +1889,15 @@ existing blocking lane. Return at most 64 names of 256 characters and
 wake on change. No additional idle reader or timer. The enrollment fixture
 checks name lookup, edits, removal and no retained nodes after tab changes.
 
+For notification names, use the existing subscription and directory events.
+Keep one disposable record for at most 96 tokens and 48 Unicode code points
+per name. Replacing a remark or changing the local choice adds no provider
+request. Skip unchanged views within a session. A push reads one record
+(32 KiB ciphertext limit) with a 200 ms display fallback. Never fetch mail
+or start a polling loop to populate a notification. The mobile and installed
+worker fixtures count network and display calls, including blocked storage.
+Physical lock-screen appearance and OS delivery time need device checks.
+
 On the phone, share identity restoration and a foreground database handle.
 Close idle borrowed connections on hide. No background polling is required.
 Scope queue queries to the account or conversation. Keep 32 visible messages

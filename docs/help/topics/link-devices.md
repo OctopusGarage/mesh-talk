@@ -233,6 +233,13 @@ the tapped alert. If only one chat has a fresh alert, returning to the
 Chats list within three minutes can open that chat, even from the Home
 Screen icon. With several new alerts, choose a chat from the list.
 
+In **Settings → Notifications**, turn on **Show sender** to see your private
+nickname for a contact, or their profile name when you have no nickname.
+It starts off on every device. People who can see your lock screen may see
+the name even when Mesh Talk is locked. Message text stays hidden.
+Switch it off to hide names on future alerts without disabling notifications.
+If a name is unavailable, you still get a private alert.
+
 **Contacts** shows verified people from the computer, including offline
 contacts with history and a usable signed identity. Hidden or deleted contacts
 are excluded from the desktop directory. **Chats** keeps the last local chat

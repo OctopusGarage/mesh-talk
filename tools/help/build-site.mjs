@@ -161,11 +161,13 @@ export async function buildPublicSite({
     // Remove indentation only when it cannot be part of a multiline
     // string. Preserve line boundaries for automatic semicolon insertion.
     const output = await readFile(path, "utf8");
-    // Compact only the large entry module. Parse templates instead of
-    // stripping their whitespace, and retain every import URL and name.
-    if (name === "app.js") {
+    // Parse templates before compacting the entry and notification modules.
+    // Keep import URLs, exported names and serialized property names intact.
+    const notice = name === "notifications.js" || name === "notification-preview.js";
+    if (name === "app.js" || notice) {
       const { code } = await transform(output, {
-        minifyWhitespace: true, legalComments: "inline", target: "es2022",
+        minifyWhitespace: true, minifyIdentifiers: notice,
+        legalComments: "inline", target: "es2022",
       });
       await writeFile(path, code);
     } else if (!output.includes("`") && !/\\[\r\n\u2028\u2029]/.test(output))

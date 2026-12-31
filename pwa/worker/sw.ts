@@ -187,6 +187,72 @@ async function rememberNotice(hint: { token: string; issuedAt: number }) {
     await cache.put(name, Response.json({ seen, hints }));
   });
 }
+// Read only the disposable presentation record. Never create, migrate or
+// unlock the app database, open a conversation or fetch content on push.
+async function previewText(token: string) {
+  const slot = "notice-presentation-v1";
+  const record = await new Promise<{
+    key: CryptoKey;
+    payload: { encrypted: ArrayBuffer; iv: Uint8Array<ArrayBuffer> };
+  } | undefined>((resolve) => {
+    const open = indexedDB.open("mesh-talk-pwa-devices");
+    open.onupgradeneeded = () => open.transaction?.abort();
+    open.onblocked = open.onerror = () => resolve(undefined);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const read = db.transaction("identity").objectStore("identity").get(slot);
+        read.onerror = () => resolve(undefined);
+        read.onsuccess = () => {
+          try {
+            resolve(read.result);
+          } catch {
+            resolve(undefined);
+          }
+        };
+      } catch {
+        resolve(undefined);
+      } finally {
+        db.close();
+      }
+    };
+  });
+  if (!record || record.payload.encrypted.byteLength > 32768) return;
+  const { key, payload } = record;
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: payload.iv, additionalData: new TextEncoder().encode(slot) },
+    key, payload.encrypted,
+  );
+  const { test, labels, zh } = JSON.parse(new TextDecoder().decode(clear));
+  if (token === test) return {
+    title: "Mesh Talk",
+    body: zh ? "通知测试成功" : "Test notification received",
+  };
+  const name = labels[token];
+  if (typeof name === "string" && name && name.length <= 96)
+    return { title: name, body: zh ? "有一条新消息" : "New message" };
+  return { title: "Mesh Talk", body: zh ? "聊天有新动态" : "New chat activity" };
+}
+async function displayNotice(data: { token: string; issuedAt: number }) {
+  // Safari needs a visible notification even when storage is busy, missing
+  // or unreadable. Only the winner may call showNotification.
+  let timer: number | undefined;
+  const preview = await Promise.race([
+    previewText(data.token).catch(() => undefined),
+    new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), 200);
+    }),
+  ]);
+  clearTimeout(timer);
+  await worker.registration.showNotification(preview?.title ?? "Mesh Talk", {
+    body: preview?.body ?? (/^zh/i.test(navigator.language)
+      ? "聊天有新动态" : "New chat activity"),
+    icon: new URL("icon-192.png", scope).href,
+    tag: data.token,
+    data,
+  });
+  await rememberNotice(data).catch(() => {});
+}
 worker.addEventListener("push", (event) => {
   let token: unknown;
   try {
@@ -199,14 +265,7 @@ worker.addEventListener("push", (event) => {
   event.waitUntil(
     Promise.all([
       worker.navigator.setAppBadge?.().catch(() => {}),
-      worker.registration.showNotification("Mesh Talk", {
-        body: /^zh/i.test(navigator.language)
-          ? "聊天有新动态"
-          : "New chat activity",
-        icon: new URL("icon-192.png", scope).href,
-        tag: token,
-        data,
-      }).then(() => rememberNotice(data).catch(() => {})),
+      displayNotice(data),
     ]),
   );
 });

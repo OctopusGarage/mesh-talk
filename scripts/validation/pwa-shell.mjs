@@ -706,9 +706,77 @@ export async function verifyPrivatePush(page, home) {
     opened: [home + "#alert=" + token, home + "#alert=" + token],
     closed: 3,
   });
-  console.log(
-    "Installed worker rejected malformed pushes and opened only the opaque mailbox alert.",
-  );
+  await verifyNoticeLabels(page, worker, token);
+  console.log("Installed worker verified private labels, generic fallback and opaque notification targets.");
+}
+
+async function verifyNoticeLabels(page, worker, token) {
+  const test = "cd".repeat(16);
+  const publish = (mode) => page.evaluate(async ({ token, test, mode }) => {
+    const { presentation, publishNotice } = await import("./notification-preview.js");
+    const peer = { account: "account", device: "device", name: "Example", remark: "Private\nAlias\u202e" };
+    const targets = new Map(mode === "removed" ? [] : [["account/device", peer]]);
+    const state = { active: { revision: test, tokens: { "account/device": token }, muted: [] } };
+    if (mode !== "legacy") state.showSender = mode !== "hidden";
+    if (mode === "name") peer.remark = null;
+    if (mode === "disabled") delete state.active;
+    await publishNotice("test-only-notices", state,
+      saved => presentation(saved, targets, mode === "zh"), () => true);
+  }, { token, test, mode });
+  const push = (token, fault) => worker.evaluate(async ({ token, fault }) => {
+    const shown = [];
+    const original = self.indexedDB.open;
+    const decode = self.crypto.subtle.decrypt;
+    try {
+      self.registration.showNotification = async (title, { body, tag, data }) =>
+        shown.push({ title, body, tag, data });
+      self.navigator.setAppBadge = async () => {};
+      if (fault === "blocked") self.indexedDB.open = () => ({});
+      if (fault === "damaged") self.crypto.subtle.decrypt = async () => { throw Error("damaged"); };
+      const event = new PushEvent("push", {
+        data: JSON.stringify({ token, sender: "spoof", title: "spoof", body: "never show" }),
+      });
+      const pending = [];
+      event.waitUntil = task => pending.push(task);
+      self.dispatchEvent(event);
+      await Promise.all(pending);
+      return shown;
+    } finally {
+      self.indexedDB.open = original;
+      self.crypto.subtle.decrypt = decode;
+      delete self.registration.showNotification;
+      delete self.navigator.setAppBadge;
+    }
+  }, { token, fault });
+  async function expect(key, title, body, fault) {
+    const shown = await push(key, fault);
+    assert.equal(shown.length, 1);
+    assert.ok(Number.isSafeInteger(shown[0].data.issuedAt));
+    assert.deepEqual(shown[0], {
+      title, body, tag: key, data: { token: key, issuedAt: shown[0].data.issuedAt },
+    });
+  }
+  try {
+    await publish("legacy");
+    await expect(token, "Mesh Talk", "New chat activity");
+    await publish("name");
+    await expect(token, "Example", "New message");
+    await publish("remark");
+    await expect(token, "Private Alias", "New message");
+    await expect(test, "Mesh Talk", "Test notification received");
+    await expect("ef".repeat(16), "Mesh Talk", "New chat activity");
+    for (const failure of ["damaged", "blocked"])
+      await expect(token, "Mesh Talk", "New chat activity", failure);
+    await publish("zh");
+    await expect(token, "Private Alias", "有一条新消息");
+    await expect(test, "Mesh Talk", "通知测试成功");
+    for (const mode of ["removed", "hidden"]) {
+      await publish(mode);
+      await expect(token, "Mesh Talk", "New chat activity");
+    }
+  } finally {
+    await publish("disabled");
+  }
 }
 
 // WebKit's system effect is outside the document. Check the solid edge,

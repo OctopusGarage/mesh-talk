@@ -240,6 +240,8 @@ export async function saveDraft(
   }
 }
 
+export const noticeSlot = "notice-presentation-v1";
+
 export function localPreference<T = unknown>(
   name: string,
 ): Promise<T | undefined>;
@@ -296,6 +298,10 @@ async function preference(name: string, value?: unknown, recoverFile = false) {
       const tx = db.transaction("identity", "readwrite"),
         done = committed(tx);
       tx.objectStore("identity").put(record, name);
+      // An explicit directory denial invalidates the unlocked worker view
+      // even when the app is suspended immediately after this transaction.
+      if (directory && (value as { denied?: boolean })?.denied)
+        tx.objectStore("identity").delete(noticeSlot);
       await done;
     };
     return await (directory

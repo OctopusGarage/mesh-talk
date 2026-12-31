@@ -6,18 +6,10 @@ import { mailRequest } from "./office.js";
 import type { Office } from "./office-request.js";
 import type { Contact } from "./recipient.js";
 import { fingerprint, hex, utf8 } from "./wire.js";
+import {
+  contactId as id, presentation, publishNotice, type Notices, type Preference,
+} from "./notification-preview.js";
 
-// Only a verified directory resolves these opaque tokens after local unlock.
-// Never copy names, avatars, subscription keys or endpoints into the map.
-type Notices = {
-  provider: string;
-  revision: string;
-  subscription: string;
-  roster: string;
-  muted: string[];
-  tokens: Record<string, string>;
-};
-type Preference = { active?: Notices; pending?: Notices; muted?: string[] };
 function subscriptionId(sub: PushSubscription) {
   const { endpoint, keys } = sub.toJSON();
   return fingerprint(
@@ -30,7 +22,6 @@ const key = (binding: Binding) =>
   hex(binding.certificate.device_ed25519_pub) +
   "/" +
   hex(binding.certificate.account_ed25519_pub);
-const id = (peer: Contact) => peer.account + "/" + peer.device;
 const provider = (office: Office) => office.key + "/" + office.url;
 const random = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 
@@ -123,6 +114,7 @@ export function notificationSettings(
   const status = document.getElementById("notify-status")!;
   const chatStatus = document.getElementById("mute-status")!;
   const toggle = button("notify-switch"),
+    preview = button("notify-preview"),
     mute = button("mute-chat"),
     test = button("notify-test"),
     repair = button("notify-repair"),
@@ -186,6 +178,51 @@ export function notificationSettings(
     loading = true,
     generation = 0;
   let peers: Contact[] | undefined, roster: string | undefined;
+  let directory: Map<string, Contact> | undefined;
+  let published: string | undefined, publication = 0;
+  let privacyError = false, unavailable = false, revoked = false, missing = false;
+  // Granting OS notification permission never opts in to displaying names.
+  const showsName = () => saved.showSender === true;
+  const view = (state: Preference) =>
+    revoked || missing ? undefined : presentation(state, directory, t("en", "zh") === "zh");
+  async function persist(binding: Binding, state: Preference) {
+    const owner = generation;
+    const valid = () => generation === owner && current().binding === binding;
+    ++publication;
+    let updated = "";
+    const done = await publishNotice(key(binding), state, (stored) => {
+      const data = view(stored);
+      updated = JSON.stringify(data) ?? "";
+      return data;
+    }, valid);
+    if (!done || !valid()) throw Error("changed");
+    unavailable = done === "unavailable";
+    published = updated;
+  }
+  function refreshPreview() {
+    const { binding } = current();
+    if (!binding || !saved.active || busy || loading || saved.pending) return;
+    const data = JSON.stringify(view(saved)) ?? "";
+    if (data === published) return;
+    const turn = ++publication;
+    const valid = () => turn === publication && current().binding === binding;
+    published = data;
+    void publishNotice(key(binding), undefined, (state) => {
+      if (state.active?.revision !== saved.active?.revision ||
+          !!state.showSender !== !!saved.showSender) throw Error("changed");
+      return view(state);
+    }, valid).then(result => {
+      if (!valid() || !result) return;
+      unavailable = result === "unavailable";
+      renderPrivacy();
+    }).catch(() => {
+      if (valid()) published = undefined;
+    });
+  }
+  document.getElementById("details")!.addEventListener("language-changed", () => {
+    render();
+    refreshPreview();
+  });
   const capable = () =>
     !!(
       globalThis.Notification &&
@@ -210,6 +247,19 @@ export function notificationSettings(
           : !navigator.onLine
             ? "offline"
             : issue;
+  function renderPrivacy() {
+    const names = showsName();
+    preview.setAttribute("aria-checked", String(names));
+    preview.disabled = loading || busy || !current().binding;
+    document.getElementById("preview-name")!.textContent = names ? t("Alex", "小林") : "Mesh Talk";
+    document.getElementById("preview-body")!.textContent = names
+      ? t("New message", "有一条新消息") : t("New chat activity", "聊天有新动态");
+    const warning = document.getElementById("preview-error")!;
+    warning.hidden = !privacyError && !(names && unavailable);
+    warning.textContent = privacyError
+      ? t("Couldn’t save the preview setting. Try again.", "未能保存预览设置，请重试。")
+      : t("Sender names are unavailable on this device.", "此设备暂时无法显示发送方。");
+  }
   function render() {
     const active = saved.active;
     const peer = current().peer;
@@ -227,6 +277,7 @@ export function notificationSettings(
             ? t("Individual chats", "已按聊天设置")
             : t("Alerts on this device", "在此设备上接收提醒");
     toggle.setAttribute("aria-checked", String(!!active));
+    renderPrivacy();
     toggle.disabled =
       busy ||
       loading ||
@@ -381,7 +432,7 @@ export function notificationSettings(
             if (stored.pending.revision === revision)
               stored.active = stored.pending;
             delete stored.pending;
-            await localPreference(key(binding), stored);
+            await persist(binding, stored);
             guard();
           }
           const active = stored.active;
@@ -400,8 +451,8 @@ export function notificationSettings(
               !(await request({ op: "unsubscribe", previous: revision })).ok
             )
               throw Error("failed");
-            const stopped = { muted: active.muted };
-            await localPreference(key(binding), stopped);
+            const stopped = { muted: active.muted, showSender: stored.showSender === true };
+            await persist(binding, stopped);
             guard();
             saved = stopped;
             checked = false;
@@ -434,6 +485,7 @@ export function notificationSettings(
           )
             throw Error("missing");
           guard();
+          missing = false;
           if (action === "status") {
             if (version !== undefined && version !== active?.roster)
               throw Error("confirm");
@@ -511,8 +563,9 @@ export function notificationSettings(
           if (version !== roster) throw Error("changed");
           // Persist the bounded map before publishing tokens. A lost reply can be
           // reconciled by status without subscribing twice or losing the deep link.
-          const pending = { ...stored, pending: next };
-          await localPreference(key(binding), pending);
+          const showSender = stored.showSender === true;
+          const pending = { ...stored, showSender, pending: next };
+          await persist(binding, pending);
           guard();
           saved = pending;
           const data = {
@@ -523,9 +576,10 @@ export function notificationSettings(
             subscription: subscription.toJSON(),
           };
           await submit(data);
-          await localPreference(key(binding), { active: next });
+          const confirmed = { active: next, showSender };
+          await persist(binding, confirmed);
           guard();
-          saved = { active: next };
+          saved = confirmed;
           checked = true;
           legacy = false;
         },
@@ -536,12 +590,14 @@ export function notificationSettings(
         e instanceof Error && Object.hasOwn(messages(), e.message)
           ? (e.message as Issue)
           : "failed";
+      if (issue === "missing" || issue === "denied") missing = true;
       if (action === "mute" && current().peer?.account === peer?.account)
         chatStatus.textContent = messages()[issue];
     } finally {
       if (owner === generation) {
         busy = false;
         render();
+        refreshPreview();
         if (queued)
           status.textContent = t(
             "Test queued. Check Notification Center.",
@@ -564,6 +620,36 @@ export function notificationSettings(
       void run("sync");
   }
   toggle.onclick = () => void run(saved.active ? "disable" : "enable");
+  preview.onclick = async () => {
+    const { binding } = current();
+    if (!binding || busy || loading) return;
+    const owner = generation;
+    const version = roster;
+    const showSender = !showsName();
+    busy = true;
+    privacyError = false;
+    // A local change does not recheck the provider or move its controls.
+    renderPrivacy();
+    try {
+      await navigator.locks.request(key(binding), { ifAvailable: true }, async lock => {
+        if (!lock) throw Error("changed");
+        const stored = await localPreference<Preference>(key(binding));
+        if (owner !== generation || current().binding !== binding) return;
+        const next = { ...stored, showSender };
+        await persist(binding, next);
+        saved = next;
+      });
+    } catch {
+      if (owner === generation) privacyError = true;
+    } finally {
+      if (owner === generation) {
+        busy = false;
+        render();
+        refreshPreview();
+        if (version !== roster) sync();
+      }
+    }
+  };
   mute.onclick = () => void run("mute");
   settings.onclick = () => open("notifications");
   test.onclick = () => void run("test");
@@ -579,6 +665,9 @@ export function notificationSettings(
   return {
     async bind(binding: Binding) {
       const owner = ++generation;
+      ++publication;
+      directory = published = undefined;
+      missing = revoked = privacyError = unavailable = false;
       saved = {};
       checked = legacy = busy = false;
       loading = true;
@@ -592,6 +681,7 @@ export function notificationSettings(
         if (owner === generation) {
           loading = false;
           render();
+          if (directory) refreshPreview();
           sync();
         }
       }
@@ -599,10 +689,26 @@ export function notificationSettings(
     directory(contacts: Contact[]) {
       const unique = new Map(contacts.map((p) => [id(p), p]));
       const next = [...unique.keys()].sort().join(",");
-      if (next === roster) return;
+      const changed = next !== roster;
+      directory = unique;
+      revoked = false;
       peers = [...unique.values()];
       roster = next;
-      sync();
+      refreshPreview();
+      if (changed) sync();
+    },
+    renamed(peer: Contact) {
+      if (!directory) return;
+      for (const [key, device] of directory) {
+        if (device.account === peer.account)
+          directory.set(key, { ...device, remark: peer.remark });
+      }
+      refreshPreview();
+    },
+    denied() {
+      revoked = true;
+      directory = peers = roster = undefined;
+      refreshPreview();
     },
     resume() {
       if (document.hidden || busy || loading) return;

@@ -2184,6 +2184,7 @@ async function syncDirectory(
     if ([401, 403].includes(Number(httpStatus(error)))) {
       displayedDirectory = undefined;
       setPermissions([]);
+      notices?.denied();
       onlineUntil.clear();
       if (besideChat()) {
         sidebarReady = false;
@@ -2955,6 +2956,7 @@ $("nickname-form").onsubmit = async (event) => {
     if (!current()) return;
     peer.noteConflict = undefined;
     peer.remark = value || null;
+    notices?.renamed(peer);
     $("title").textContent = displayName(peer);
     if (besideChat() && selectedRow) labelContact(required(selectedRow.querySelector("strong")), peer);
     directoryDue = true;

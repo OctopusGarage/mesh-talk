@@ -2303,6 +2303,23 @@ capacity before replacing the set atomically. It retains pending work for
 unchanged chats. A user must confirm replacing legacy per-chat settings.
 Native providers without this extension keep their per-chat behavior.
 
+**Show sender** is a local display preference for the device subscription.
+It defaults to off, independently of OS permission. Only a random token
+travels in Web Push. Never accept a title, sender or message from that
+payload. The token is a routing hint that the provider can replay. Verify
+actual mail through the normal inbox before treating it as received.
+
+The unlocked PWA owns the encrypted preference. In the same IndexedDB
+transaction it replaces or removes a disposable presentation record. This
+contains a test token, language and, only by choice, a map from active
+tokens to bounded labels from the authorized directory. Prefer local remarks.
+Exclude muted and removed contacts. Suppress names during reconciliation.
+The worker can use that record's separate non-extractable key while locked.
+The record and key share an origin, so this is no protection from code
+running on that origin. Expose neither chat keys nor message plaintext.
+An unknown token, unavailable storage or a slow lookup yields a generic
+alert. The device test uses a distinct label and has no chat target.
+
 Only the chosen provider receives these targets. Changing the foreground
 route never moves them. After local unlock, an encrypted device preference
 maps tokens to the verified directory. It holds one active map and at most

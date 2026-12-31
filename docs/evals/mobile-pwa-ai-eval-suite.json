@@ -709,6 +709,7 @@
       "subject_file": "pwa/src/alerts.ts",
       "context_files": [
         "pwa/src/notifications.ts",
+        "pwa/src/notification-preview.ts",
         "pwa/src/office.ts",
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
@@ -719,6 +720,7 @@
       "scenario": "Office alerts and access controls. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "Alert consent is explicit, notifications omit message content, and the user can mute alerts.",
+        "Sender names need separate device consent. Check locked-screen disclosure, local nickname precedence, generic fallback and removal of stale labels. Push data cannot supply display text.",
         "Device alerts are pinned to a verified provider. Distinguish permission, server registration, test queueing and actual OS delivery. Recover a lost update response without changing other devices.",
         "Office passkeys are described separately from the local app lock. Failure does not report a successful subscription."
       ],

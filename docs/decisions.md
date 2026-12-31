@@ -2955,6 +2955,16 @@ including on reopening an older checkpoint. A desktop row cannot advance
 an office cursor or satisfy a receipt. Equal text and timestamps never
 identify a message.
 
+## Keep notification names local and opt in per installation
+
+Granting notification permission keeps names hidden, including after upgrades.
+Only **Show sender** lets the installed worker display a local remark or
+profile name while the app is locked. A token identifies a conversation for
+presentation. It does not authenticate a new message. Keep message text,
+contact records and chat keys out of the preview. The OS and anyone who
+can see its alerts may see a chosen name. See
+[mobile alerts](network/post-office-federation.md#mobile-alerts-and-verification).
+
 ## Keep one conversation across installed window sizes
 
 Use the available window width for navigation. At 900 CSS pixels and above,
