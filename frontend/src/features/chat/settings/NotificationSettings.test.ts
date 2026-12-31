@@ -1118,6 +1118,14 @@ it.each([
       );
       expect(devices).not.toHaveBeenCalled();
       await load();
+      if (waiting) {
+        expect(host.querySelector("button")?.getAttribute("aria-busy")).toBe(
+          "true",
+        );
+        expect(host.querySelector('[role="status"]')?.textContent).toMatch(
+          /Loading/i,
+        );
+      }
       if (!waiting) {
         const select = host.querySelector("select")!;
         await act(async () => {

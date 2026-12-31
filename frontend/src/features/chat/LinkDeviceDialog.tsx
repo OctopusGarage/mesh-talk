@@ -821,8 +821,8 @@ function OwnedLinkDeviceDialog({
           gatewayPanel.current
         ) {
           setGateway(undefined);
-          if (gatewayPanel.current.open) void refreshGateway.current?.();
-          else gatewayPanel.current.open = true;
+          gatewayPanel.current.open = true;
+          void refreshGateway.current?.();
           gatewayPanel.current.querySelector("summary")?.focus();
         } else {
           setMsgIsError(true);
@@ -2019,7 +2019,15 @@ function PhoneGateway({
 }) {
   const { t } = useTranslation();
   const expanded = useRef(false);
-  useImperativeHandle(refresh, () => () => update());
+  // Issuance can be rejected after the user opens the disclosure. Invalidate
+  // that earlier read, including its failure, without overlapping host calls.
+  const reread = useRef(false);
+  useImperativeHandle(refresh, () => async () => {
+    // An imperative open also queues a toggle event for this same visit.
+    expanded.current = !!panel.current?.open;
+    if (busy) reread.current = true;
+    else await update();
+  });
   useEffect(() => {
     if (phoneGrant && panel.current) panel.current.open = true;
   }, [phoneGrant, panel]);
@@ -2073,7 +2081,16 @@ function PhoneGateway({
     }
   }
   async function read() {
+    const source = panel.current;
     if (writing.current) await writing.current.catch(() => undefined);
+    reread.current = false;
+    try {
+      const result = await chat.phoneGatewaySettings(owner, undefined);
+      if (!reread.current || source !== panel.current) return result;
+    } catch (error) {
+      if (!reread.current || source !== panel.current) throw error;
+    }
+    // The launcher stays busy until the fresh inventory settles.
     return chat.phoneGatewaySettings(owner, undefined);
   }
   async function revoke(device: string) {
@@ -2086,15 +2103,14 @@ function PhoneGateway({
       setValue(undefined);
       const current = await chat.phoneGatewaySettings(owner);
       setValue(current);
-      setNotice(
-        t(
-          current.phones?.includes(device)
-            ? "linkDevice.gatewayStillActive"
-            : current.phones
-              ? "linkDevice.gatewayRemoved"
-              : "linkDevice.gatewayUnknown",
-        ),
+      const result = t(
+        current.phones?.includes(device)
+          ? "linkDevice.gatewayStillActive"
+          : current.phones
+            ? "linkDevice.gatewayRemoved"
+            : "linkDevice.gatewayUnknown",
       );
+      setNotice(device + " · " + result);
     } catch (error) {
       if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
     } finally {
@@ -2306,14 +2322,17 @@ function PhoneGateway({
                 variant="outline"
                 aria-label={t("common.remove") + " · " + device}
                 data-revoke-device={device}
-                onClick={() => select(device)}
+                onClick={() => {
+                  setNotice("");
+                  select(device);
+                }}
               >
                 {t("common.remove")}
               </Button>
             )}
           </div>
         ))}
-        <p role="status">
+        <p role="status" className="[overflow-wrap:anywhere]">
           {busy
             ? t("common.loading")
             : notice ||

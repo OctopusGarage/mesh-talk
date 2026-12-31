@@ -3082,7 +3082,10 @@ delay issuance across the deadline and check that no stale code appears
 and focus returns to the trigger. When cancellation targets a runtime,
 keep outstanding stops above all launchers for that runtime. Replace
 the launcher before a stop resolves and verify that a new code cannot
-start until the host replies.
+start until the host replies. A validation failure also invalidates a gateway
+inventory read that started earlier. Hold the read across that failure, then
+return stale success and stale error in separate runs. Keep issuance blocked
+until a fresh read settles and only display the new grants.
 
 **Restored focus and hints.** Keep [dialog focus ownership](architecture/module-boundaries.md#dialog-focus-ownership)
 separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),

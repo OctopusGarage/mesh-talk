@@ -1608,6 +1608,67 @@ it("guides a new user to the gateway when the host cannot issue an invitation", 
   expect(dialog()!.textContent).not.toContain("Phone gateway unavailable");
 });
 
+it.each(["ready", "error"])(
+  "supersedes a late gateway %s after the host declines QR issuance",
+  async (outcome) => {
+    await QRCodeSVG.warm();
+    const request = deferred<string>();
+    vi.spyOn(chat, "startPhoneLinking").mockReturnValueOnce(request.promise);
+    const before =
+      deferred<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
+    const after =
+      deferred<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
+    const inventory = vi
+      .spyOn(chat, "phoneGatewaySettings")
+      .mockReturnValueOnce(before.promise)
+      .mockReturnValueOnce(after.promise);
+    await render();
+    await open("web");
+    const button = dialog()!.querySelector<HTMLButtonElement>(
+      "[data-testid=link-phone]",
+    )!;
+    await act(async () => button.click());
+    const panel = dialog()!.querySelector<HTMLDetailsElement>(
+      "[data-testid=phone-gateway]",
+    )!;
+    await act(async () => {
+      panel.open = true;
+      panel.dispatchEvent(new Event("toggle"));
+    });
+    expect(inventory).toHaveBeenCalledOnce();
+    if (outcome === "error")
+      await act(async () => {
+        panel.open = false;
+        panel.dispatchEvent(new Event("toggle"));
+      });
+    await act(async () =>
+      request.reject({ kind: "invalid-input", message: "gateway offline" }),
+    );
+    expect(panel.open).toBe(true);
+    expect(inventory).toHaveBeenCalledOnce();
+    const ready = {
+      running: true,
+      enabled: true,
+      host: "pc.local",
+      origin: "https://app.test",
+    };
+    await act(async () => {
+      if (outcome === "ready")
+        before.resolve({ ...ready, phones: ["obsolete"] });
+      else before.reject(new Error("old response"));
+    });
+    expect(inventory).toHaveBeenCalledTimes(2);
+    expect(button.disabled).toBe(true);
+    expect(dialog()!.textContent).not.toContain(
+      i18n.t("linkDevice.gatewayReady"),
+    );
+    expect(panel.textContent).not.toMatch(/obsolete|old response/);
+    await act(async () => after.resolve({ ...ready, phones: ["current"] }));
+    expect(panel.textContent).toContain("current");
+    expect(button.disabled).toBe(false);
+  },
+);
+
 it("offers only the active hosts for a single QR and keeps the original expiry", async () => {
   vi.mocked(openUrl).mockReset().mockResolvedValue();
   await QRCodeSVG.warm();
@@ -2220,7 +2281,40 @@ it("requires confirmation before revoking a launcher-managed phone", async () =>
   await click();
   await click();
   expect(revoke).toHaveBeenCalledWith("owner-a", device);
-  expect(panel.textContent).not.toContain(device);
+  expect(panel.querySelector("[data-revoke-device]")).toBeNull();
+  expect(panel.querySelector('[role="status"]')?.textContent).toContain(device);
+});
+it("clears a prior device's revocation result before confirming a different grant", async () => {
+  const first = "ad".repeat(16),
+    second = "be".repeat(16);
+  const value = {
+    managed: true,
+    enabled: true,
+    running: true,
+    host: "pc.local",
+    origin: "",
+  };
+  vi.spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce({ ...value, phones: [first, second] })
+    .mockResolvedValueOnce({ ...value, phones: [second] });
+  vi.spyOn(chat, "revokePhoneAccess").mockResolvedValue(true);
+  await render();
+  await open("web");
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    "[data-testid=phone-gateway]",
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  const click = () => act(async () => panel.querySelector("button")!.click());
+  await click();
+  await click();
+  expect(panel.querySelector('[role="status"]')?.textContent).toContain(first);
+  await click();
+  expect(panel.textContent).not.toContain(i18n.t("linkDevice.gatewayRemoved"));
+  expect(panel.textContent).not.toContain(first);
+  expect(panel.querySelector("[data-cancel-revoke]")).not.toBeNull();
 });
 it("recovers a failed phone inventory and saves the normalized endpoint only on request", async () => {
   const gateway = {

@@ -540,11 +540,16 @@ function AccessSetup({
                 size="sm"
                 variant="outline"
                 disabled={busy}
+                aria-busy={busy}
                 onClick={() => void load()}
               >
                 {t("personal.devices")}
               </Button>
-              {devices && <p>{t("personal.noOtherDevices")}</p>}
+              {busy ? (
+                <p role="status">{t("common.loading")}</p>
+              ) : (
+                devices && <p>{t("personal.noOtherDevices")}</p>
+              )}
             </>
           ) : (
             <>
