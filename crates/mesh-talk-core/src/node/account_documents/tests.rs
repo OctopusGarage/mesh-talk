@@ -6254,7 +6254,7 @@ pub(super) fn group_inventory_legacy_fixture(
     settle_group_metadata(source, id);
     id
 }
-pub(super) fn group_inventory_source_document(
+pub(in crate::node) fn group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
 ) -> AccountDocument {

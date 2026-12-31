@@ -4560,7 +4560,10 @@ That second request proves arrival only. Invalidate startup completion
 at the hold and require a validated Control completion from that sibling.
 Observe both peers before startup. Require their clean status and any matching
 profile recovery within the existing Inventory window, then snapshot before
-teardown. The request and receipt fixtures share the peer recovery observer.
+teardown. Use one recovery predicate for incoming requests and receipts.
+A Directory transport error can survive a successful Control page even when
+neither profile was interrupted. Require both status rows to clear that error
+inside the same deadline.
 In `account_fixture_health_snapshot_precedes_real_peer_shutdown`, a linked device
 already has a status row before its first exchange. Isolate the pull direction,
 observe the server hold and client acknowledgement, then match the interrupted
@@ -4796,12 +4799,17 @@ may never repeat an already completed transition. Arm blocking test gates after
 bootstrap so observation cannot create a setup dependency cycle. The selected-source
 and queued-source controls in `node/account_group/tests/` retain the real page,
 live-child and settlement predicates rather than substituting aggregate status.
-For a held Control page followed by Inventory recovery, establish the initial
-owner-signed Inventory on the receiver before the hold. The selected-source
-Control fixture compares the exact owner and receiver metadata and name both
-before and after the operation. A role page alone does not prove this baseline.
-If the baseline is missing after publication, request one receiver pull before
-the hold. Republishing an unchanged head need not schedule another read.
+For a held Control page followed by Inventory recovery, cache the configured
+listener proofs before the owner signs the initial Inventory. The Directory
+includes member proofs, so replacing one at first contact can change the
+signed head. Use the bounded [source fixture](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
+to finish pending Directory preparation and read back the signed document
+before starting readers. The [selected-source Control
+fixture](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs)
+checks the external member's cached proof and compares the exact owner and
+receiver metadata and name before and after the operation. If the baseline
+is missing after role setup, request one receiver pull before the hold.
+Republishing an unchanged head need not schedule another read.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
 finish symmetric repair after all initial publications before measuring. Bind

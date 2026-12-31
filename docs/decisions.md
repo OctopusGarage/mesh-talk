@@ -154,6 +154,9 @@ the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
 before an explicit fixture role pull. When two requesters share an owner,
 [each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+For selected-source receipts, [publish the signed Inventory](ai-coding-reliability.md#deterministic-stalls-and-recovery)
+with the configured member proofs before the first Directory read. The role
+exchange cannot establish which Inventory the receiver imported.
 The periodic repair cadence and remote failure cooldown stay unchanged.
 
 The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)

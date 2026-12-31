@@ -107,22 +107,20 @@ struct SelectedPeerRecovery {
 }
 
 impl SelectedPeerRecovery {
-    fn receipt_settled(&self, other_clean: bool, selected_clean: bool) -> bool {
+    // Both directions must wait for a Directory retry even when neither
+    // Optional profile was interrupted. Control failures stay independently fatal.
+    fn settled(&self, other_clean: bool, selected_clean: bool) -> bool {
         self.other.control_completed
             && other_clean
             && selected_clean
-            && self.settled(other_clean, selected_clean)
+            && !self.other.control_retry_pending
+            && !self.selected.control_retry_pending
+            && (!self.other.interrupted || self.other.recovered)
+            && (!self.selected.interrupted || self.selected.recovered)
     }
 
     fn control_failed(&self) -> bool {
         self.other.control_failed || self.selected.control_failed
-    }
-
-    fn settled(&self, other_clean: bool, selected_clean: bool) -> bool {
-        !self.other.control_retry_pending
-            && !self.selected.control_retry_pending
-            && (!self.other.interrupted || self.other.recovered && other_clean)
-            && (!self.selected.interrupted || self.selected.recovered && selected_clean)
     }
 }
 
@@ -701,6 +699,17 @@ fn advertise_configured_peer(observer: &Node, host: &Node, address: std::net::So
         .lock()
         .unwrap()
         .update(&announcement, address.ip(), &observer.user_id());
+}
+
+async fn cache_selected_source_peers(listeners: &[(Arc<Node>, TcpListener)]) {
+    for (observer, _) in listeners {
+        for (host, listener) in listeners {
+            if observer.user_id() != host.user_id() {
+                advertise_configured_peer(observer, host, listener.local_addr().unwrap());
+            }
+        }
+        observer.cached_peer_snapshot_async().await.unwrap();
+    }
 }
 
 fn link(left: &Node, right: &Node) {
