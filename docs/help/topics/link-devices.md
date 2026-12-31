@@ -224,8 +224,9 @@ through that same computer. It can use another computer for new requests.
 
 On a wide tablet, choose a chat in the list on the left. The conversation
 opens alongside it. Narrowing the window keeps your current chat and draft.
-Tap a message notification to open its chat after unlocking. A test
-notification has no chat attached.
+Tap a notification to open its chat after unlocking. **New chat activity**
+can also appear when a delivery receipt comes back for a message you sent.
+Check the conversation for a reply. A test notification has no chat attached.
 On iPhone and iPad, the system may reopen the app without identifying
 the tapped alert. If only one chat has a fresh alert, returning to the
 Chats list within three minutes can open that chat, even from the Home

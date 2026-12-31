@@ -2487,6 +2487,11 @@ discard failed candidates and retire old caches on activation. If the first
 install loses its registration, coalesce reconnect and foreground signals
 through the existing update control. Start at most one registration while
 it is pending. Do not retry a discarded registration on the idle timer.
+Use the matching active controller for local version and offline status
+without waiting for a network check. During a submission retry, keep
+settings and other conversations responsive. Hold the submission lock
+across reconnect in the tablet fixture and verify navigation before release.
+Bound automatic recovery returns to one per tab and app scope in 30 seconds.
 Test a changed file, a missing file and a damaged file in one update, counting
 actual network requests. Launch artwork is static at rest. Motion is finite, respects reduced
 motion and must never delay interaction or add an idle timer.

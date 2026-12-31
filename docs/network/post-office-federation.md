@@ -2335,20 +2335,28 @@ account bridges, authorized federation and direct copies addressed to this
 device. Pure LAN traffic with no copy at this provider cannot produce a
 remote notification. Reconnect to retrieve messages from durable cursors.
 
+Both device subscriptions and legacy alerts report mailbox activity. A
+delivery receipt can arrive in its own encrypted envelope and trigger a
+notification on the original sender's device, even with no text reply.
+Neither the submitting bridge nor the envelope size establishes that a
+message is unread. Test receipt-only traffic separately from duplicate
+deposits and from a real reply arriving behind a receipt.
+
 For legacy alerts, open connection details in a chat, Post-office access,
-then Public office alerts and passkeys. Notifications reveal mailbox activity
-only. An opaque bridge deposit can include a receipt. The office cannot infer
-unread chat counts. A notification tap resolves a random token locally after
+then Public office alerts and passkeys. A notification tap resolves a random token locally after
 unlock. To change providers, stop the previous subscription before enabling
 each chat with the new office. Mute each old mailbox first if reachable.
 Browser subscription loss requires enabling alerts again. If the selected
 chat or office changes during subscription lookup, retry from the intended
 chat. An unavailable PushManager cannot confirm a provider switch.
 
-The queue coalesces new bridge deposits by device and mailbox. A duplicate
+The queue coalesces eligible deposits by device and mailbox. A duplicate
 custody response creates no work. An authenticated read with a cursor
 already at the mailbox tail cancels that device's pending alert. Returning
-the last nonempty page does not acknowledge it. A test request leaves an
+the last nonempty page does not acknowledge it. A local checkpoint or a
+foreground WebSocket frame alone does not advance the provider's view of
+that cursor. A read behind a newer message preserves the pending alert.
+A read after dispatch cannot withdraw a provider request. A test request leaves an
 existing deadline and retry count intact. A newly queued test survives
 reads and snapshot transfer until its first send attempt. A retry after
 that attempt follows the ordinary cancellation rule.
