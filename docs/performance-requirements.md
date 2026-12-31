@@ -1949,12 +1949,14 @@ checks name lookup, edits, removal and no retained nodes after tab changes.
 
 For notification names, use the existing subscription and directory events.
 Keep one disposable record for at most 96 tokens and 48 Unicode code points
-per name. Apple installations may keep one additional encrypted cache entry
-of at most 32 KiB plus 44 bytes. Commit its 32-byte salt alongside the
-presentation. Only an empty value requires two additional IndexedDB
-lookups in the same transaction for key existence and salt. Invalidate before
-replacement, expire after seven days and bound subscription lookup for this
-projection to 900 ms. Never refresh it on an idle timer.
+per name. On Apple installations prepare one subscription-bound projection
+of at most 32 KiB plus 44 bytes. Commit it alongside the presentation and
+mirror those bytes once in Cache Storage. An empty value or clone error
+costs two additional lookups in the same read transaction for key existence
+and the encrypted projection. Invalidate before replacement, expire after
+seven days and bound preparation, including one retry on an empty
+subscription, to 900 ms. Retry a failed publication on an explicit visit
+to Notifications. Never refresh it on an idle timer.
 Replacing a remark or changing the local choice adds no provider
 request. Skip unchanged views within a session. A push reads one record
 (32 KiB ciphertext limit) with a single 1,200 ms display budget including

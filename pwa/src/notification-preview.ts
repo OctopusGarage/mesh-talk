@@ -5,7 +5,7 @@ import {
   committed,
   localPreference,
   noticeCache,
-  noticeSaltSlot,
+  noticeBackgroundSlot,
   noticeSlot as slot,
   protect,
   retireNoticeCache,
@@ -93,37 +93,34 @@ async function seal(view: NonNullable<View>) {
 // WebKit 283793: a background push can lack IndexedDB. Keep one local
 // encrypted projection, scoped to this live push subscription. Its random
 // salt, IV and ciphertext stay here. Never use a chat or identity key.
-async function backgroundView(
-  view: NonNullable<View>, subscription: string, name: string, salt: Uint8Array<ArrayBuffer>,
-) {
+async function backgroundView(view: NonNullable<View>, subscription: string, name: string) {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration || registration.scope + ".notice-labels" !== name) return;
-  const sub = await registration.pushManager.getSubscription();
+  const manager = registration.pushManager;
+  const sub = await manager.getSubscription() ?? await manager.getSubscription();
   if (!sub || await subscriptionId(sub) !== subscription) return;
   const auth = sub.getKey("auth");
   if (!auth || auth.byteLength !== 16) return;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
   const source = await crypto.subtle.importKey("raw", auth, "HKDF", false, ["deriveKey"]);
   const key = await crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt, info: utf8("mesh-talk/local-labels/v1/" + name) },
     source, { name: "AES-GCM", length: 256 }, false, ["encrypt"],
   );
   const { iv, encrypted } = await protect(key, name, { ...view, at: Date.now() });
-  if (encrypted.byteLength <= 32768) return new Response(new Blob([salt, iv, encrypted]));
+  if (encrypted.byteLength > 32768) return;
+  return new Uint8Array(await new Blob([salt, iv, encrypted]).arrayBuffer());
 }
 
-async function cacheLabels(
-  view: NonNullable<View>, active: Notices, current: () => boolean,
-  cache: { name: string; salt: Uint8Array<ArrayBuffer> },
-) {
+async function prepareBackground(view: NonNullable<View>, active: Notices, name: string) {
   // A sleeping registration must not hold the privacy lock indefinitely.
   // Only the winner may write. A late subscription lookup has no authority.
   let timer = 0;
   try {
-    const response = await Promise.race([
-      backgroundView(view, active.subscription, cache.name, cache.salt),
+    return await Promise.race([
+      backgroundView(view, active.subscription, name),
       new Promise<undefined>(resolve => { timer = window.setTimeout(resolve, 900); }),
     ]);
-    if (response && current()) await (await caches.open(cache.name)).put(cache.name, response);
   } finally {
     clearTimeout(timer);
   }
@@ -144,11 +141,11 @@ export async function publishNotice(
     // A browser that cannot persist a second CryptoKey must still be able
     // to turn off names, mute a chat and unsubscribe.
     const record = snapshot && (await seal(snapshot).catch(() => undefined));
-    // Bind the encrypted copy to this exact publication. This small value
-    // can be read without cloning the presentation's non-extractable key.
-    const cacheName = record && snapshot && Object.keys(snapshot.labels).length && noticeCache();
-    const cache = cacheName
-      ? { name: cacheName, salt: crypto.getRandomValues(new Uint8Array(32)) }
+    // Prepare once. A worker that cannot clone a CryptoKey can still read
+    // the sealed bytes from the same transaction without opening a cache.
+    const nameForCache = snapshot && Object.keys(snapshot.labels).length ? noticeCache() : undefined;
+    const background = record && snapshot && nameForCache && state?.active && current()
+      ? await prepareBackground(snapshot, state.active, nameForCache).catch(() => undefined)
       : undefined;
     const db = await borrowDatabase();
     try {
@@ -174,8 +171,8 @@ export async function publishNotice(
           }
         }
         if (!available) store.delete(slot);
-        if (available && cache) store.put(cache.salt, noticeSaltSlot);
-        else store.delete(noticeSaltSlot);
+        if (available && background) store.put(background, noticeBackgroundSlot);
+        else store.delete(noticeBackgroundSlot);
         if (preference) store.put(preference, name);
       } catch (error) {
         tx.abort();
@@ -183,9 +180,19 @@ export async function publishNotice(
         throw error;
       }
       await done;
-      if (available && cache && snapshot && state?.active && current())
-        await cacheLabels(snapshot, state.active, current, cache).catch(() => {});
-      return snapshot && !available ? "unavailable" : "saved";
+      if (snapshot && !available) return "unavailable";
+      if (nameForCache && current()) {
+        if (!background) return "limited";
+        // Only workers without IndexedDB need this second copy. A failed
+        // cache write must not undo a committed privacy change.
+        try {
+          const cache = await caches.open(nameForCache);
+          if (current()) await cache.put(nameForCache, new Response(background));
+        } catch {
+          return "limited";
+        }
+      }
+      return "saved";
     } finally {
       releaseDatabase(db);
     }

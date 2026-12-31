@@ -241,7 +241,9 @@ export async function saveDraft(
 }
 
 export const noticeSlot = "notice-presentation-v1";
-export const noticeSaltSlot = noticeSlot + "/salt";
+// Keep the existing key across upgrades. Older writers stored the 32-byte
+// salt alone. New writers commit the complete sealed view starting with it.
+export const noticeBackgroundSlot = noticeSlot + "/salt";
 // Only an installed Apple web app writes this disposable view. Never
 // publish a stricter privacy choice behind an older offline copy.
 export function noticeCache() {
@@ -314,7 +316,7 @@ async function preference(name: string, value?: unknown, recoverFile = false) {
         tx.objectStore("identity").put(record, name);
         if (denied) {
           tx.objectStore("identity").delete(noticeSlot);
-          tx.objectStore("identity").delete(noticeSaltSlot);
+          tx.objectStore("identity").delete(noticeBackgroundSlot);
         }
         await done;
       };

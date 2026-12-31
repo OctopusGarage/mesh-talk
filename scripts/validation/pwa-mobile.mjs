@@ -876,12 +876,13 @@ export async function checkDeviceNotifications(page) {
             },
           ],
         };
-        let subscription;
+        let subscription, usableAuth = true;
         const manager = {
           getSubscription: async () => subscription,
           async subscribe(options) {
             subscription = {
               options,
+              getKey: () => usableAuth ? new Uint8Array(16).buffer : null,
               toJSON: () => ({
                 endpoint: "https://web.push.apple.com/fake",
                 keys: { auth: "A".repeat(22), p256dh: vapid },
@@ -891,7 +892,10 @@ export async function checkDeviceNotifications(page) {
           },
         };
         // Preserve ready and the real service worker lifecycle during startup.
-        navigator.serviceWorker.getRegistration = async () => ({ pushManager: manager });
+        Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+        navigator.serviceWorker.getRegistration = async () => ({
+          pushManager: manager, scope: new URL("./", location.href).href,
+        });
         Object.defineProperty(window, "PushManager", {
           configurable: true,
           value: class {},
@@ -928,6 +932,7 @@ export async function checkDeviceNotifications(page) {
         window.fixture = {
           show,
           prompts: () => prompts,
+          allowPreview: allowed => { usableAuth = allowed; },
           allow: () => (permission = "default"),
           target: async (token) =>
             (await notificationTarget(binding, token, [peer, second]))?.device,
@@ -1022,11 +1027,23 @@ export async function checkDeviceNotifications(page) {
     await page.evaluate(() => window.fixture.revoke());
     await page.waitForFunction(async () => !(await window.fixture.preview()));
     assert.equal(await page.evaluate(t => window.fixture.inbox(t), token), null);
-    await page.evaluate(() => window.fixture.rebind());
+    await page.evaluate(() => {
+      window.fixture.allowPreview(false);
+      return window.fixture.rebind();
+    });
     await page.waitForFunction(async token =>
       (await window.fixture.preview())?.labels[token] === "Private nickname", token);
     assert.equal(requests, reads, "renames and preview privacy are local");
-    await page.evaluate(() => window.fixture.show("notifications"));
+    const warning = page.locator("#preview-error");
+    await warning.filter({ hasText: "lock screen" }).waitFor();
+    assert.equal(await privacy.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => {
+      window.fixture.allowPreview(true);
+      window.fixture.show("notifications");
+    });
+    await warning.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => caches.has(new URL(".notice-labels", location.href).href)), true);
+    assert.equal(await page.evaluate(() => window.fixture.prompts()), 1);
     await page.locator("#notify-test:enabled").waitFor();
     await page.locator("#notify-test").click();
     await status.filter({ hasText: "Test queued" }).waitFor();

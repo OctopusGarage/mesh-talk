@@ -873,11 +873,135 @@ export async function verifyPrivatePush(page, home) {
     opened: [home + "#alert=" + token, home + "#alert=" + token],
     closed: 3,
   });
-  await verifyNoticeLabels(page, worker, token);
+  await verifyNoticeLabels(page, token, input => worker.evaluate(dispatchNotice, input));
   console.log("Installed worker verified private labels, generic fallback and opaque notification targets.");
 }
 
-async function verifyNoticeLabels(page, worker, token) {
+// Playwright cannot evaluate inside a WebKit service worker. The loopback
+// fixture imports the built worker and accepts only the synthetic inputs
+// below. No hooks or message handlers are added to the published worker.
+export const webKitNoticeProbe = `importScripts("./sw.js");
+${dispatchNotice}
+self.addEventListener("message", event => {
+  if (event.data?.kind !== "notice-fixture") return;
+  event.waitUntil(dispatchNotice(event.data).then(
+    result => event.ports[0].postMessage(result),
+    error => event.ports[0].postMessage({ error: error.name + " " + error.message }),
+  ));
+});`;
+
+export async function verifyWebKitNotices(browser, options, origin) {
+  const page = await browser.newPage(options);
+  try {
+    await page.goto(origin + "/mesh-talk/pwa/notice-probe.html");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register("./notice-probe.js");
+      const reg = await navigator.serviceWorker.ready;
+      Object.defineProperty(reg, "pushManager", { value: {} });
+      navigator.serviceWorker.getRegistration = async () => reg;
+    });
+    await verifyNoticeLabels(page, "ab".repeat(16), input => page.evaluate(async sample => {
+      const reg = await navigator.serviceWorker.ready;
+      return new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        const timeout = setTimeout(() => reject(Error("Notification probe timed out")), 5000);
+        channel.port1.onmessage = ({ data }) => {
+          clearTimeout(timeout);
+          channel.port1.close();
+          if (data.error) reject(Error(data.error));
+          else resolve(data);
+        };
+        reg.active.postMessage({ kind: "notice-fixture", ...sample }, [channel.port2]);
+      });
+    }, input));
+    console.log("WebKit installed worker verified sender labels and privacy under synthetic push.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function dispatchNotice({ token, fault }) {
+  const shown = [];
+  const wakes = [];
+  let attempts = 0;
+  if (!self.registration.pushManager) Object.defineProperty(self.registration, "pushManager", { value: {} });
+  const original = self.indexedDB.open;
+  const get = IDBObjectStore.prototype.get;
+  const decode = self.crypto.subtle.decrypt;
+  const realNow = Date.now;
+  try {
+    // A locked worker can open the database and get a successful empty
+    // value. Preserve the real key lookup and transaction in this case.
+    const unreadable = ["empty-value", "clone-error", "protected-rotated", "protected-expired"].includes(fault);
+    if (unreadable) {
+      IDBObjectStore.prototype.get = function (key) {
+        if (this.name !== "identity" || key !== "notice-presentation-v1")
+          return get.call(this, key);
+        const request = get.call(this, "fixture-missing-value");
+        if (fault === "clone-error") Object.defineProperty(request, "result", {
+          get() { throw new DOMException("unreadable key", "DataCloneError"); },
+        });
+        return request;
+      };
+    }
+    if (["asleep", "rotated", "expired", "resuming", "no-subscription"].includes(fault))
+      Object.defineProperty(self, "indexedDB", { value: undefined, configurable: true });
+    if (!self.indexedDB || unreadable) {
+      self.registration.pushManager.getSubscription = async () => {
+        attempts++;
+        if (fault === "no-subscription" || (fault === "resuming" && attempts === 1)) return null;
+        return { getKey: () => new Uint8Array(16).fill(fault?.endsWith("rotated") ? 14 : 13).buffer };
+      };
+    }
+    if (fault?.endsWith("expired")) {
+      const now = Date.now();
+      Date.now = () => now + 8 * 86400000;
+    }
+    if (fault === "unlocked" || fault === "asleep")
+      Object.defineProperty(self.navigator, "locks", { value: undefined, configurable: true });
+    self.clients.matchAll = async () => [
+      { visibilityState: "visible", frameType: "top-level", url: self.registration.scope },
+      { visibilityState: "hidden", frameType: "top-level", url: self.registration.scope },
+      { visibilityState: "visible", frameType: "nested", url: self.registration.scope },
+      { visibilityState: "visible", frameType: "top-level", url: self.registration.scope + "repair.html" },
+    ].map(client => ({ ...client, postMessage: msg => wakes.push(msg) }));
+    self.registration.showNotification = async (title, { body, tag, data }) =>
+      shown.push({ title, body, tag, data });
+    self.navigator.setAppBadge = async () => {};
+    if (fault === "blocked") self.indexedDB.open = () => ({});
+    if (fault === "transient") self.indexedDB.open = (...args) => {
+      if (++attempts === 1) throw new DOMException("resuming", "InvalidStateError");
+      return original.apply(self.indexedDB, args);
+    };
+    if (fault === "cold") self.crypto.subtle.decrypt = async (...args) => {
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return decode.apply(self.crypto.subtle, args);
+    };
+    if (fault === "damaged") self.crypto.subtle.decrypt = async () => { throw Error("damaged"); };
+    const payload = { token, sender: "spoof", title: "spoof", body: "never show" };
+    const event = typeof PushEvent === "function"
+      ? new PushEvent("push", { data: JSON.stringify(payload) })
+      : Object.assign(new Event("push"), { data: { json: () => payload } });
+    const pending = [];
+    event.waitUntil = task => pending.push(task);
+    self.dispatchEvent(event);
+    await Promise.all(pending);
+    return { shown, wakes, attempts };
+  } finally {
+    delete self.clients.matchAll;
+    delete self.indexedDB;
+    delete self.navigator.locks;
+    delete self.registration.pushManager.getSubscription;
+    if (fault?.endsWith("expired")) Date.now = realNow;
+    self.indexedDB.open = original;
+    IDBObjectStore.prototype.get = get;
+    self.crypto.subtle.decrypt = decode;
+    delete self.registration.showNotification;
+    delete self.navigator.setAppBadge;
+  }
+}
+
+async function verifyNoticeLabels(page, token, dispatch) {
   const test = "cd".repeat(16);
   // Simulate an Apple Home Screen worker. An awake page can see IndexedDB
   // while the background worker in the same installation cannot.
@@ -903,81 +1027,18 @@ async function verifyNoticeLabels(page, worker, token) {
     if (mode !== "legacy") state.showSender = mode !== "hidden";
     if (mode === "name") peer.remark = null;
     if (mode === "disabled") delete state.active;
-    await publishNotice("test-only-notices", state,
-      saved => presentation(saved, targets, mode === "zh"), () => true);
-  }, { token, test, mode });
-  const push = (token, fault) => worker.evaluate(async ({ token, fault }) => {
-    const shown = [];
-    const wakes = [];
-    let attempts = 0;
-    const original = self.indexedDB.open;
-    const get = IDBObjectStore.prototype.get;
-    const decode = self.crypto.subtle.decrypt;
-    const realNow = Date.now;
+    const put = Cache.prototype.put;
+    if (mode === "evicted") Cache.prototype.put = async () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
     try {
-      // A locked worker can open the database and get a successful empty
-      // value. Preserve the real key lookup and transaction in this case.
-      if (fault === "empty-value") {
-        IDBObjectStore.prototype.get = function (key) {
-          return get.call(this, this.name === "identity" && key === "notice-presentation-v1"
-            ? "fixture-missing-value" : key);
-        };
-      }
-      if (["asleep", "rotated", "expired", "resuming", "no-subscription"].includes(fault))
-        Object.defineProperty(self, "indexedDB", { value: undefined, configurable: true });
-      if (!self.indexedDB || fault === "empty-value") {
-        self.registration.pushManager.getSubscription = async () => {
-          attempts++;
-          if (fault === "no-subscription" || (fault === "resuming" && attempts === 1)) return null;
-          return { getKey: () => new Uint8Array(16).fill(fault === "rotated" ? 14 : 13).buffer };
-        };
-      }
-      if (fault === "expired") {
-        const now = Date.now();
-        Date.now = () => now + 8 * 86400000;
-      }
-      if (fault === "unlocked" || fault === "asleep")
-        Object.defineProperty(self.navigator, "locks", { value: undefined, configurable: true });
-      self.clients.matchAll = async () => [
-        { visibilityState: "visible", frameType: "top-level", url: self.registration.scope },
-        { visibilityState: "hidden", frameType: "top-level", url: self.registration.scope },
-        { visibilityState: "visible", frameType: "nested", url: self.registration.scope },
-        { visibilityState: "visible", frameType: "top-level", url: self.registration.scope + "repair.html" },
-      ].map(client => ({ ...client, postMessage: msg => wakes.push(msg) }));
-      self.registration.showNotification = async (title, { body, tag, data }) =>
-        shown.push({ title, body, tag, data });
-      self.navigator.setAppBadge = async () => {};
-      if (fault === "blocked") self.indexedDB.open = () => ({});
-      if (fault === "transient") self.indexedDB.open = (...args) => {
-        if (++attempts === 1) throw new DOMException("resuming", "InvalidStateError");
-        return original.apply(self.indexedDB, args);
-      };
-      if (fault === "cold") self.crypto.subtle.decrypt = async (...args) => {
-        await new Promise(resolve => setTimeout(resolve, 350));
-        return decode.apply(self.crypto.subtle, args);
-      };
-      if (fault === "damaged") self.crypto.subtle.decrypt = async () => { throw Error("damaged"); };
-      const event = new PushEvent("push", {
-        data: JSON.stringify({ token, sender: "spoof", title: "spoof", body: "never show" }),
-      });
-      const pending = [];
-      event.waitUntil = task => pending.push(task);
-      self.dispatchEvent(event);
-      await Promise.all(pending);
-      return { shown, wakes, attempts };
+      return await publishNotice("test-only-notices", state,
+        saved => presentation(saved, targets, mode === "zh"), () => true);
     } finally {
-      delete self.clients.matchAll;
-      delete self.indexedDB;
-      delete self.navigator.locks;
-      delete self.registration.pushManager.getSubscription;
-      if (fault === "expired") Date.now = realNow;
-      self.indexedDB.open = original;
-      IDBObjectStore.prototype.get = get;
-      self.crypto.subtle.decrypt = decode;
-      delete self.registration.showNotification;
-      delete self.navigator.setAppBadge;
+      Cache.prototype.put = put;
     }
-  }, { token, fault });
+  }, { token, test, mode });
+  const push = (token, fault) => dispatch({ token, fault });
   async function expect(key, title, body, fault, fallback) {
     const { shown, wakes, attempts } = await push(key, fault);
     assert.deepEqual(wakes, [{ type: "inbox-notice", token: key }]);
@@ -998,22 +1059,48 @@ async function verifyNoticeLabels(page, worker, token) {
     await publish("name");
     await expect(token, "Example", "New message");
     await expect(token, "Example", "New message", "empty-value");
+    await expect(token, "Example", "New message", "clone-error");
+    await expect(token, "Mesh Talk", "New chat activity", "protected-rotated", "unavailable");
+    await expect(token, "Mesh Talk", "New chat activity", "protected-expired", "expired");
+    await expect("ef".repeat(16), "Mesh Talk", "New chat activity", "clone-error");
     await expect(token, "Example", "New message", "asleep");
     await expect(token, "Example", "New message", "resuming");
     await expect(token, "Mesh Talk", "New chat activity", "no-subscription", "subscription");
     await expect(token, "Example", "New message", "unlocked");
     await expect(token, "Example", "New message", "cold");
     await expect(token, "Example", "New message", "transient");
-    const cacheName = worker.url().replace(/sw\.js$/, ".notice-labels");
+    const cacheName = new URL(".notice-labels", page.url()).href;
+    const legacySalt = () => page.evaluate(async name => {
+      const { borrowDatabase, releaseDatabase } = await import("./device.js");
+      const { committed } = await import("./message-storage.js");
+      const bytes = await (await caches.match(name, { cacheName: name })).arrayBuffer();
+      const db = await borrowDatabase();
+      try {
+        const tx = db.transaction("identity", "readwrite");
+        tx.objectStore("identity").put(new Uint8Array(bytes, 0, 32), "notice-presentation-v1/salt");
+        await committed(tx);
+      } finally {
+        releaseDatabase(db);
+      }
+    }, cacheName);
+    await legacySalt();
+    await expect(token, "Example", "New message", "empty-value");
     const prior = await page.evaluateHandle(name => caches.match(name, { cacheName: name }), cacheName);
     await publish("remark");
     await expect(token, "Private Alias", "New message");
     await expect(token, "Private Alias", "New message", "empty-value");
     // An older, otherwise authentic projection for the same subscription
     // cannot override a newer remark or restore a retracted name.
+    await page.evaluate(async ([name, old]) => (await caches.open(name)).put(name, old.clone()), [cacheName, prior]);
+    await expect(token, "Private Alias", "New message", "empty-value");
+    await publish("remark");
+    await legacySalt();
     await page.evaluate(async ([name, old]) => (await caches.open(name)).put(name, old), [cacheName, prior]);
     await prior.dispose();
     await expect(token, "Mesh Talk", "New chat activity", "empty-value", "unavailable");
+    assert.equal(await publish("evicted"), "limited");
+    await expect(token, "Private Alias", "New message", "clone-error");
+    await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
     await publish("remark");
     await expect(token, "Private Alias", "New message", "asleep");
     await expect(token, "Mesh Talk", "New chat activity", "rotated", "unavailable");
@@ -1043,12 +1130,14 @@ async function verifyNoticeLabels(page, worker, token) {
       }
     });
     await expect(token, "Mesh Talk", "New chat activity", "empty-value", "record");
+    await expect(token, "Mesh Talk", "New chat activity", "clone-error", "record");
     for (const mode of ["removed", "hidden", "pending", "muted", "disabled"]) {
       await publish("remark");
       await publish(mode);
       const removed = mode === "disabled" || mode === "pending";
       await expect(token, "Mesh Talk", "New chat activity", undefined, removed ? "record" : undefined);
       await expect(token, "Mesh Talk", "New chat activity", "empty-value", "record");
+      await expect(token, "Mesh Talk", "New chat activity", "clone-error", "record");
       await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
       assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
     }

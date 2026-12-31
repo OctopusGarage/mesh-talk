@@ -2341,24 +2341,27 @@ Keep outcomes out of wake hints, logs and network requests.
 [WebKit 283793](https://bugs.webkit.org/show_bug.cgi?id=283793) describes
 background workers with no IndexedDB API. For an opted-in Apple Home Screen
 installation with matching subscription credentials and at least one label,
-the page may store a single extra encrypted projection in Cache Storage.
+the page prepares one additional encrypted projection. It commits the bytes
+beside the ordinary presentation in IndexedDB, then mirrors the same bytes
+to Cache Storage for workers without IndexedDB.
 Use a fresh salt and scope-specific HKDF context with the subscription auth
 secret for this local AES-GCM record. The provider already knows the auth
 secret. Never transmit the salt, ciphertext or names, reuse a message key or
 put the subscription in the cache. An origin compromise can expose names.
-When the API is absent the worker can read this copy directly. A successful
-get with a null or undefined value needs stronger evidence. In the same
-transaction, getKey must confirm the presentation still exists and the
-separately readable 32-byte salt must match the encrypted copy. Publish
-that salt atomically with the presentation and remove it on withdrawal.
-This prevents an older copy on the same subscription from restoring a
-previous label. A deleted row, decryption failure, timeout or lock
+When the API is absent the worker can read the mirror directly. An empty
+result or a DataCloneError while reading the key-bearing presentation
+requires a getKey check in the same transaction. If the key exists, use
+only the committed encrypted bytes. A legacy 32-byte salt permits reading
+the mirror only when the salt matches. A deleted row, decryption failure, timeout or lock
 contention cannot revive labels. Reject a changed subscription or a view
 older than seven days. If an encrypted backup exists
 and the first subscription lookup returns null, read the same registration
 once more within the original budget. Never subscribe from a push handler.
-Retire the copy before committing a new choice, directory denial or
-subscription transition. Verify the actual title on a locked device.
+Retire the mirror before committing a new choice, directory denial or
+subscription transition. Withdraw both database records atomically.
+Failure to build or mirror the projection leaves the saved choice intact.
+Show the limitation and retry on the next visit to Notifications.
+Verify the actual title on a locked device.
 Neither a successful foreground lookup nor inbox delivery proves that a
 background worker can read the same local data.
 Without Web Locks in the worker, read one atomic snapshot. No new display

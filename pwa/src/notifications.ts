@@ -180,7 +180,8 @@ export function notificationSettings(
   let peers: Contact[] | undefined, roster: string | undefined;
   let directory: Map<string, Contact> | undefined;
   let published: string | undefined, publication = 0;
-  let privacyError = false, unavailable = false, revoked = false, missing = false;
+  let privacyError = false, revoked = false, missing = false;
+  let availability: Awaited<ReturnType<typeof publishNotice>>;
   // Granting OS notification permission never opts in to displaying names.
   const showsName = () => saved.showSender === true;
   const view = (state: Preference) =>
@@ -196,7 +197,7 @@ export function notificationSettings(
       return data;
     }, valid);
     if (!done || !valid()) throw Error("changed");
-    unavailable = done === "unavailable";
+    availability = done;
     published = updated;
   }
   function refreshPreview() {
@@ -213,10 +214,13 @@ export function notificationSettings(
       return view(state);
     }, valid).then(result => {
       if (!valid() || !result) return;
-      unavailable = result === "unavailable";
+      availability = result;
       renderPrivacy();
     }).catch(() => {
-      if (valid()) published = undefined;
+      if (!valid()) return;
+      published = undefined;
+      availability = "unavailable";
+      renderPrivacy();
     });
   }
   document.getElementById("details")!.addEventListener("language-changed", () => {
@@ -255,10 +259,13 @@ export function notificationSettings(
     document.getElementById("preview-body")!.textContent = names
       ? t("New message", "有一条新消息") : t("New chat activity", "聊天有新动态");
     const warning = document.getElementById("preview-error")!;
-    warning.hidden = !privacyError && !(names && unavailable);
+    warning.hidden = !privacyError && !(names && (availability === "unavailable" || availability === "limited"));
     warning.textContent = privacyError
       ? t("Couldn’t save the preview setting. Try again.", "未能保存预览设置，请重试。")
-      : t("Sender names are unavailable on this device.", "此设备暂时无法显示发送方。");
+      : availability === "limited"
+        ? t("Some lock screen alerts may hide names. Reopen Notifications to retry.",
+          "锁屏时可能不显示姓名，重新打开新消息通知设置即可重试。")
+        : t("Sender names are unavailable on this device.", "此设备暂时无法显示发送方。");
   }
   function render() {
     const active = saved.active;
@@ -679,7 +686,8 @@ export function notificationSettings(
       const owner = ++generation;
       ++publication;
       directory = published = undefined;
-      missing = revoked = privacyError = unavailable = false;
+      missing = revoked = privacyError = false;
+      availability = undefined;
       saved = {};
       checked = legacy = busy = false;
       loading = true;
@@ -732,6 +740,12 @@ export function notificationSettings(
     },
     show(page: string) {
       chatStatus.textContent = "";
+      // Retry a failed local publication only on an explicit settings visit.
+      // A successful view remains coalesced during ordinary roster updates.
+      if (page === "notifications" && availability && availability !== "saved") {
+        published = undefined;
+        refreshPreview();
+      }
       render();
       if (
         page === "notifications" &&

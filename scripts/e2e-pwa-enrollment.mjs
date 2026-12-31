@@ -1,5 +1,5 @@
 // Run from the repository root with a built mesh-talk-node and frontend Playwright.
-import { phoneCode } from "./validation/pwa-shell.mjs";
+import { phoneCode, verifyWebKitNotices, webKitNoticeProbe } from "./validation/pwa-shell.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
@@ -185,6 +185,10 @@ try {
       return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
     }
     const name = match[1] || "index.html";
+    if (useWebKit && name === "notice-probe.html")
+      return res.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html>");
+    if (useWebKit && name === "notice-probe.js")
+      return res.writeHead(200, { "Content-Type": "application/javascript" }).end(webKitNoticeProbe);
     if (name === "sw.js") workerRequests++;
     if (nextBuild && name !== "sw.js") updateReads.push(name);
     const types = {
@@ -452,6 +456,7 @@ try {
     await rollout.close();
   }
   const { verifyShell } = await import("./validation/pwa-shell.mjs");
+  if (useWebKit) await verifyWebKitNotices(browser, contextOptions, origin);
   await verifyShell(browser, contextOptions, origin, useWebKit);
   if (process.env.PWA_RUNTIME_REPORT && !useWebKit) {
     const { checkMobileControls } = await import("./validation/pwa-mobile.mjs");

@@ -66,7 +66,7 @@
             "reference": "docs/decisions.md#mobile-browser-text-through-a-same-account-node"
           },
           {
-            "name": "Sender names require local opt-in. A cold or transient lookup still permits only one display. Retire the expiring, subscription-bound local fallback before privacy changes. Unless the IndexedDB API is absent, an empty value requires the original key and a matching publication salt. An empty subscription lookup can retry once within the display deadline. Keep fixed failure codes only on the OS alert. A visible device may expedite an authenticated read for the confirmed provider independently of navigation. The installed worker uses only a bounded, authorized label or a generic alert. Keep chat plaintext, contact names and chat keys out of push payloads and preserve opaque tap targets.",
+            "name": "Sender names require local opt-in. A cold or transient lookup still permits only one display. Retire the expiring, subscription-bound local fallback before privacy changes. In Chromium and WebKit, an empty or uncloneable value requires the original key and the same transaction's sealed view or matching legacy salt. Recover a failed mirror on a later settings visit. An empty subscription lookup can retry once within the display deadline. Keep fixed failure codes only on the OS alert. A visible device may expedite an authenticated read for the confirmed provider independently of navigation. The installed worker uses only a bounded, authorized label or a generic alert. Keep chat plaintext, contact names and chat keys out of push payloads and preserve opaque tap targets.",
             "reference": "docs/decisions.md#keep-notification-names-local-and-opt-in-per-installation"
           },
           {

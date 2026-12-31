@@ -201,7 +201,7 @@ function previewRecord(signal: AbortSignal) {
     key: CryptoKey;
     payload: { encrypted: ArrayBuffer; iv: Uint8Array<ArrayBuffer> };
   };
-  return new Promise<{ record: Preview } | { salt: Uint8Array } | undefined>((resolve, reject) => {
+  return new Promise<{ record: Preview } | { background: Uint8Array } | undefined>((resolve, reject) => {
     const open = indexedDB.open("mesh-talk-pwa-devices");
     open.onupgradeneeded = () => open.transaction?.abort();
     open.onerror = () => reject(open.error);
@@ -213,21 +213,18 @@ function previewRecord(signal: AbortSignal) {
         const store = tx.objectStore("identity");
         const read = store.get(previewSlot);
         tx.onabort = () => reject(tx.error);
-        read.onsuccess = () => {
+        // A key that cannot be deserialized is distinct from deletion.
+        // Never reopen a new transaction to prove consent on this path.
+        const readBackground = () => {
           try {
             if (signal.aborted) return resolve(undefined);
-            const record = read.result;
-            if (record != null) return resolve({ record });
-            // A successful empty value is ambiguous on a locked device.
-            // Check existence without decoding the key-bearing object. Both
-            // proofs must come from this same read-only snapshot.
             const key = store.getKey(previewSlot);
-            const salt = store.get(previewSlot + "/salt");
+            const bytes = store.get(previewSlot + "/salt");
             tx.oncomplete = () => {
               try {
-                const value = salt.result;
-                resolve(key.result === previewSlot && value instanceof Uint8Array && value.length === 32
-                  ? { salt: value } : undefined);
+                const value = bytes.result;
+                resolve(key.result === previewSlot && value instanceof Uint8Array
+                  ? { background: value } : undefined);
               } catch (error) {
                 reject(error);
               }
@@ -235,6 +232,21 @@ function previewRecord(signal: AbortSignal) {
           } catch (error) {
             reject(error);
           }
+        };
+        read.onerror = event => {
+          if (read.error?.name !== "DataCloneError") return;
+          event.preventDefault();
+          readBackground();
+        };
+        read.onsuccess = () => {
+          try {
+            const record = read.result;
+            if (record != null) return resolve({ record });
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === "DataCloneError"))
+              return reject(error);
+          }
+          readBackground();
         };
       } catch (error) {
         reject(error);
@@ -244,16 +256,21 @@ function previewRecord(signal: AbortSignal) {
     };
   });
 }
-async function backgroundLabels(signal: AbortSignal, expectedSalt?: Uint8Array) {
+async function backgroundLabels(signal: AbortSignal, committed?: Uint8Array) {
   const name = scope + ".notice-labels";
-  const response = await caches.match(name, { cacheName: name });
-  if (!response || signal.aborted) throw new PreviewMiss("cache");
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Current installations store the whole subscription-bound view in
+  // IndexedDB. Only a legacy salt or an absent API needs Cache Storage.
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (!committed || committed.length === 32) {
+    const response = await caches.match(name, { cacheName: name });
+    if (!response || signal.aborted) throw new PreviewMiss("cache");
+    bytes = new Uint8Array(await response.arrayBuffer());
+    if (committed && !committed.every((byte, i) => byte === bytes[i]))
+      throw new PreviewMiss("unavailable");
+  } else if (committed.buffer instanceof ArrayBuffer) {
+    bytes = new Uint8Array(committed.buffer, committed.byteOffset, committed.byteLength);
+  } else throw new PreviewMiss("unavailable");
   if (bytes.length < 60 || bytes.length > 44 + 32768)
-    throw new PreviewMiss("unavailable");
-  // A prior view can have the same subscription and an unexpired timestamp.
-  // The fresh salt is also authenticated by successful decryption below.
-  if (expectedSalt?.some((byte, i) => byte !== bytes[i]))
     throw new PreviewMiss("unavailable");
   // A cold wake may see an empty first lookup. Only an existing encrypted
   // view qualifies for a second read. Never create or replace a subscription.
@@ -294,9 +311,9 @@ async function readLabels(signal: AbortSignal) {
   });
   if (!row) throw new PreviewMiss("record");
   signal.throwIfAborted();
-  if ("salt" in row) return backgroundLabels(signal, row.salt);
+  if ("background" in row) return backgroundLabels(signal, row.background);
   const { record } = row;
-  if (signal.aborted || record.payload.encrypted.byteLength > 32768)
+  if (record.payload.encrypted.byteLength > 32768)
     throw new PreviewMiss("unavailable");
   const { key, payload } = record;
   const clear = await crypto.subtle.decrypt(
