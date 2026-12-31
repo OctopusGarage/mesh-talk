@@ -2084,12 +2084,14 @@ Preserve restricted deployments
 and the pending application path. See
 [LAN office setup](network/post-office-federation.md#serve-a-local-office-over-https).
 
-## Preserve deliberate zoom in installed and browser views
+## Keep the installed phone layout stable during touch gestures
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
-mode changes. Use touch manipulation on the installed surface to prevent accidental
-double-tap zoom. Leave pinch, trackpad and keyboard zoom to the browser,
-including on the independent repair page. Respect the browser’s default font size
+mode changes. In the installed app, reserve touch gestures for scrolling,
+selection and message actions. Keep the page at its initial scale during
+pinches and double taps. Give form fields at least 16 CSS pixels to avoid
+focus zoom. Leave browser tabs, the independent repair page, keyboard
+shortcuts and system magnification under user control. Respect larger text
 without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
 editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
@@ -2883,10 +2885,15 @@ delivery event. Retry only the original queued message.
 
 Anchor phone actions to the message. A short tap exposes the menu button.
 Long press and keyboard activation open the same commands. Copy only the
-explicit selection when present and preserve it if access is denied. Keep
+explicit selection in selection mode. A caret cannot authorize a full copy.
+Offer Select all and preserve the range if access is denied or the selection
+changes during a pending write. Keep
 receipt details and manual transfer controls out of the reading path.
-Preview the existing inert directory during a back gesture. Only a completed
-return activates the directory. Keep navigation and selection local.
+Preview the existing inert directory during a back gesture. Measure reversal
+from the furthest point reached across the entire gesture. Only a completed
+return activates the directory. Keep navigation and selection local. Pointer
+use preserves focus without drawing a keyboard ring. Restore visible keyboard
+focus on the next key and retain forced-color indicators.
 
 ## Keep mobile reading state private to the installed client
 
@@ -2910,7 +2917,9 @@ Do not replace an active editor or force a different window to reload.
 Build the iOS launch images and the inline SVG from the same Classic mark
 and scene. Let iOS select by screen, scale, orientation and appearance.
 Keep optional device artwork outside the install transaction. The page can
-paint before the full styles and scripts arrive. A lock, recovery action or
+paint before the full styles and scripts arrive. Fetch both application sheets
+without blocking the launch frame. Apply them together before showing controls.
+A lock, recovery action or
 the restored local view must remain available without an online directory.
 Keep the static M visible in both the system artwork and the first web frame.
 Fast launches can finish before a delayed logo paints. Only the wordmark

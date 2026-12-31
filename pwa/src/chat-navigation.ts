@@ -11,7 +11,14 @@ export function chatNavigation(
   const heading = main.querySelector("header")!;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let edge:
-    | { x: number; y: number; last: number; at: number; speed: number }
+    | {
+        x: number;
+        y: number;
+        last: number;
+        peak: number;
+        at: number;
+        speed: number;
+      }
     | undefined;
   let moving: Animation[] = [];
   let distance = 0;
@@ -88,7 +95,7 @@ export function chatNavigation(
       const { clientX: x, clientY: y } = event.touches[0];
       // The outer 16 pixels belong to the system.
       if (x >= 16 && x <= 40)
-        edge = { x, y, last: x, at: event.timeStamp, speed: 0 };
+        edge = { x, y, last: x, peak: x, at: event.timeStamp, speed: 0 };
     },
     { passive: true },
   );
@@ -101,7 +108,7 @@ export function chatNavigation(
         !available() ||
         event.touches.length !== 1 ||
         Math.abs(point.clientY - edge.y) > 26 ||
-        point.clientX < edge.last - 12
+        point.clientX < edge.peak - 12
       )
         return finish(false);
       const dx = point.clientX - edge.x;
@@ -110,6 +117,8 @@ export function chatNavigation(
       if (dt > 0) edge.speed = (point.clientX - edge.last) / dt;
       edge.at = event.timeStamp;
       edge.last = point.clientX;
+      // Reversal is cumulative, even on high refresh rate displays.
+      edge.peak = Math.max(edge.peak, point.clientX);
       if (prior && !reduced.matches) {
         reveal();
         distance = Math.min(main.clientWidth, dx);
@@ -128,7 +137,7 @@ export function chatNavigation(
       !!point &&
         !event.touches.length &&
         available() &&
-        point.clientX >= edge.last - 12 &&
+        point.clientX >= edge.peak - 12 &&
         Math.abs(point.clientY - edge.y) < 26 &&
         (dx >= Math.min(140, main.clientWidth * 0.32) || (flick && dx > 64)),
     );

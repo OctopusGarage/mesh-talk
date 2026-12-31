@@ -209,13 +209,13 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         const el = document.querySelector("#link");
         const test = (event) => !el.dispatchEvent(event);
         const init = { bubbles: true, cancelable: true };
-        const result = ["gesturestart", "gesturechange", "gestureend"].map(
+        const pinch = ["gesturestart", "gesturechange"].map(
           (type) => test(new Event(type, init)),
         );
-        result.push(test(new WheelEvent("wheel", { ...init, ctrlKey: true })));
+        const shortcuts = [test(new WheelEvent("wheel", { ...init, ctrlKey: true }))];
         for (const key of ["+", "-", "0", "="])
           for (const modifier of ["metaKey", "ctrlKey"])
-            result.push(
+            shortcuts.push(
               test(
                 new KeyboardEvent("keydown", {
                   ...init,
@@ -228,11 +228,12 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           test(
             Object.assign(new Event("touchmove", init), { touches: Array(n) }),
           );
-        result.push(move(2));
         return {
-          zoom: result,
+          pinch,
           ordinary: [
+            ...shortcuts,
             move(1),
+            move(2),
             test(new WheelEvent("wheel", init)),
             test(
               new KeyboardEvent("keydown", {
@@ -244,7 +245,23 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           ],
         };
       });
-      assert.ok(guards.zoom.every((blocked) => !blocked));
+      assert.deepEqual(guards.pinch, [standalone, standalone]);
+      if (standalone) {
+        const sizes = await page.evaluate(() => {
+          const root = document.documentElement;
+          const fields = [...document.querySelectorAll("input,textarea,select")];
+          const initial = root.style.fontSize;
+          const small = [12, 16, 20].flatMap((size) => {
+            root.style.fontSize = size + "px";
+            return fields.filter((field) =>
+              parseFloat(getComputedStyle(field).fontSize) < Math.max(16, size)
+            ).map((field) => [field.id, size]);
+          });
+          root.style.fontSize = initial;
+          return small;
+        });
+        assert.deepEqual(sizes, []);
+      }
       assert.ok(guards.ordinary.every((blocked) => !blocked));
       const title = page.locator("#link h1:visible");
       await capturePhone(page, standalone ? "installed-home" : "browser-home");
@@ -453,7 +470,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       if (!useWebKit) {
         const scale = await pinch(page);
         assert.ok(
-          scale > 1,
+          standalone ? scale === 1 : scale > 1,
           "unexpected pinch scale " + scale,
         );
         console.log(

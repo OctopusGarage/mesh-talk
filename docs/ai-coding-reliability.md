@@ -2782,7 +2782,9 @@ unselected and highlighted text with real pointer events in WebKit, as in
 the [portable message Copy test](../frontend/e2e/portable-core.spec.ts).
 
 Clipboard feedback and fallback focus belong to one open surface, one value
-revision and the latest request. Identical text can recur in another message
+revision, the requested range and the latest request. A selection can collapse
+before selectionchange. Validate the range inside the action and preserve edits
+made while permission is pending. Identical text can recur in another message
 or a later reveal. Invalidate success, failure and reset timers on replacement
 or dismissal. Exercise denial after success and late completion after reopening
 in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
@@ -3169,8 +3171,11 @@ focus and status updates. Exercise both outcomes in the phone enrollment
 fixture (`MT-PWA-004`).
 
 For anchored controls, measure and constrain the same visible viewport.
-During pinch zoom, layout width can stay constant while actions overflow.
+During browser pinch zoom, layout width can stay constant while actions overflow.
 Recheck the menu after zooming in and restoring scale in `MT-PWA-004`.
+For directional gestures, test a reversal across many small movements as well
+as one large movement. Check the computed stationary cue under reduced motion
+in `MT-PWA-032`, since focus styles can override it.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the

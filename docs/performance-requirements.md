@@ -2364,7 +2364,14 @@ starts no reads or observers until committed. Verify drag, cancellation,
 selection and recovery in the enrollment fixture. Keep blur on small
 controls and provide opaque and reduced-motion fallbacks. On viewport
 changes reuse the existing coalesced callback to constrain open controls
-to the visible area, including pinch zoom. No polling is needed.
+to the visible area, including browser zoom. Use declarative touch actions
+on the installed surface and limit WebKit gesture cancellation to that mode.
+Do not intercept every scroll event to keep the page scale stable. No polling
+is needed. Load both UI sheets in parallel with startup. Release their startup
+listeners on completion, including failure. Keep the inline recovery entry usable
+when either sheet stalls. The first frame can schedule one check at 600 ms.
+Only a frozen animation clock needs the remaining four-second repair deadline.
+Cancel the pending deadline at load. Never keep a launch timer running on idle.
 
 Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget and

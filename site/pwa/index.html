@@ -145,8 +145,31 @@
         </a>
       </p>
     </div>
-    <link rel="stylesheet" href="./chat.css" />
-    <link rel="stylesheet" href="./shell.css" />
+    <script>
+      // On a streamed document WebKit can leave the animation clock at
+      // zero until load. The recovery link must work even if load never fires.
+      (() => {
+        const cover = document.getElementById("launch");
+        const word = cover.querySelector(".wordmark");
+        let deadline = setTimeout(() => {
+          if (cover.hidden || word?.getAnimations()[0]?.currentTime !== 0)
+            return;
+          word.style.animation = "none";
+          deadline = setTimeout(() => {
+            if (cover.hidden) return;
+            for (const el of cover.querySelectorAll("p, a"))
+              el.style.animation = "none";
+          }, 3400);
+        }, 600);
+        window.addEventListener("load", () => clearTimeout(deadline), {
+          once: true,
+        });
+      })();
+    </script>
+    <!-- Fetch in parallel without freezing WebKit's launch animations.
+         The app enables both sheets together before presenting any controls. -->
+    <link rel="stylesheet" href="./chat.css" media="not all" />
+    <link rel="stylesheet" href="./shell.css" media="not all" />
     <dialog id="older-history" aria-labelledby="older-title">
       <header>
         <h2 id="older-title" data-zh="本机较早消息">Earlier on this device</h2>
@@ -713,6 +736,9 @@
             <circle cx="12" cy="12" r="9" />
             <path d="M12 11v5m0-9v.4" />
           </svg>
+        </button>
+        <button id="select-all" aria-controls="selection" hidden data-zh="全选">
+          Select all
         </button>
         <strong id="actions-title" data-zh="消息操作">Message actions</strong>
         <button class="icon" id="cancel-action">

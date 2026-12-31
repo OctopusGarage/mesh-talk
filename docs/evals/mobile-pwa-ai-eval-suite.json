@@ -11,7 +11,9 @@
         "pwa/src/enroll.ts",
         "pwa/src/device.ts",
         "pwa/src/message-storage.ts",
-        "pwa/src/outbox.ts"
+        "pwa/src/outbox.ts",
+        "pwa/src/alerts.ts",
+        "pwa/worker/sw.ts"
       ],
       "min_score": 0.85,
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -88,13 +90,15 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/app.ts",
-        "pwa/src/chat-tools.ts"
+        "pwa/src/chat-tools.ts",
+        "pwa/src/shell.ts",
+        "site/pwa/shell.css"
       ],
       "min_score": 0.85,
       "scenario": "Select a message and try to copy it with clipboard access denied. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
         "A keyboard-operable bubble opens a labelled dialog. Message content is treated as text.",
-        "Explicit copy uses the exact selected text or the whole message when unselected. Denial preserves the range and offers manual copy. Success closes the sheet and reports completion.",
+        "Copy all is explicit. In selection mode copy exactly the selected range. A collapsed range must never copy the whole message. Denial preserves the range and offers manual copy. Success closes the sheet and reports completion only if the request and selection are still current.",
         "Closing releases the selected text. Cancel does not queue a message.",
         "A delayed clipboard result after reopening the same text or retrying must never move focus or overwrite newer feedback. Preserve manual selection on current denial."
       ],
@@ -551,14 +555,16 @@
         "site/pwa/chat.css",
         "pwa/src/scanner.ts",
         "pwa/src/message-actions.ts",
-        "pwa/src/chat-navigation.ts"
+        "pwa/src/chat-navigation.ts",
+        "site/pwa/shell.css",
+        "pwa/src/shell.ts"
       ],
       "min_score": 0.85,
       "scenario": "Use Back over the camera, message actions, settings and search in compact mode. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Closing an overlay should not silently send or abandon the chat. Back paths cover camera and message actions and close an active lookup.",
         "Motion can be reduced. Keyboard and safe-area accommodations preserve usable controls with localized labels.",
-        "A horizontal edge gesture excludes editable controls and competing gestures. Keyboard focus remains usable."
+        "A horizontal edge gesture excludes editable controls and competing gestures. Keyboard focus remains usable. Pointer interaction leaves no persistent keyboard ring on buttons. Keyboard navigation still visibly identifies the focused action."
       ],
       "captures": [
         "settings-zh",
@@ -582,7 +588,7 @@
       "min_score": 0.85,
       "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
-        "Both installed and browser views allow deliberate magnification, ordinary scrolling and keyboard zoom. Repeated control taps should not trigger accidental zoom.",
+        "The installed touch surface keeps its initial scale during pinch and double tap and avoids focus zoom on small fields. Browser tabs keep pinch zoom. Both support ordinary scrolling, keyboard zoom, larger default text and text selection in fields.",
         "Controls, instructions and live status text (including the saved contacts hint) resist selection. Editing, diagnostic copying and the message selection sheet remain accessible. Legacy size preferences no longer override the default font size."
       ],
       "captures": [
@@ -754,14 +760,15 @@
         "site/pwa/chat.css",
         "site/pwa/shell.css",
         "pwa/src/message-actions.ts",
-        "pwa/src/chat-navigation.ts"
+        "pwa/src/chat-navigation.ts",
+        "pwa/src/shell.ts"
       ],
       "min_score": 0.85,
       "scenario": "Gesture safety. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "A cancelled or vertical gesture cannot commit a quote. A left swipe has an accessible button alternative.",
         "Opening a quote never queues a send. Leaving the chat resets a pending gesture.",
-        "Edge back must leave native edges and controls alone. Check reversal, vertical intent, cancellation, and sending or search starting during the drag.",
+        "Edge back must leave native edges and controls alone. Check abrupt and cumulative reversal, vertical intent, cancellation, and sending or search starting during the drag. Keep the quote readiness cue visible with reduced motion.",
         "Only the action sheet handle may drag to dismiss. Check capture loss, cancellation, focus recovery, a button alternative and reduced motion for all three gestures."
       ],
       "captures": [

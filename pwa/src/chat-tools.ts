@@ -4,7 +4,7 @@ export interface Lookup {
   (id: "chat-search" | "query"): HTMLInputElement;
   (id: "selection"): HTMLTextAreaElement;
   (id: "message-actions"): HTMLDialogElement;
-  (id: "older" | "newer"): HTMLButtonElement;
+  (id: "older" | "newer" | "copy-message"): HTMLButtonElement;
   (id: string): HTMLElement;
 }
 type ChatKey = string | null | undefined;

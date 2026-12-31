@@ -2425,6 +2425,19 @@ try {
     assert.ok(await page.locator("#quote").isHidden());
     await swipe(0, true);
     assert.ok(await page.locator("#quote").isHidden());
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await swipe(0, false, false, true);
+    assert.ok(await incomingBubble.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return node.classList.contains("quote-ready") &&
+        style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2 &&
+        style.translate === "none";
+    }), "A stationary quote gesture still needs a visible cue");
+    await incomingBubble.evaluate((node) => {
+      node.dispatchEvent(new Event("touchcancel", { bubbles: true }));
+      delete window.finishQuoteSwipe;
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     // An unchanged inbox read can finish between touchmove and touchend.
     // End the gesture on the original button, as a real touch would.
     await page.locator("#refresh:enabled").waitFor({ state: "attached" });
@@ -2456,6 +2469,28 @@ try {
   );
   await page.locator("#bubble-more").tap();
   await capture("actions");
+  assert.ok(await page.locator("#copy-message").evaluate((button) =>
+    getComputedStyle(button).outlineStyle === "none"
+  ), "Touch must not leave a keyboard ring on the default action");
+  // A drag outside the sheet is not a dismiss tap, even after returning.
+  await page.mouse.move(3, 64);
+  await page.mouse.down();
+  await page.mouse.move(3, 160, { steps: 4 });
+  await page.mouse.move(3, 64, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await page.locator("#message-actions").isVisible());
+  await page.mouse.click(3, 64);
+  await page.waitForFunction(() => !history.state?.sheet);
+  await incomingBubble.press("Enter");
+  for (const id of ["copy-message", "quote-message", "select-text"]) {
+    const action = page.locator("#" + id);
+    await action.focus();
+    assert.ok(await action.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return node === document.activeElement && style.outlineStyle === "solid" &&
+        parseFloat(style.outlineWidth) === 2;
+    }), "Keyboard focus must remain visible on " + id);
+  }
   const sheetHandle = page.locator("#actions-title");
   for (const distance of [30, 88]) {
     await page.locator("#message-actions").evaluate(async (sheet) => {
@@ -2576,6 +2611,34 @@ try {
     });
     await selectPart();
     await page.getByText("Copy selection", { exact: true }).waitFor();
+    // Losing the range must never turn a partial copy into a full copy.
+    await page.evaluate(() => {
+      const field = document.querySelector("#selection");
+      field.setSelectionRange(5, 5);
+      window.copiedMessage = null;
+      document.querySelector("#copy-message").click();
+    });
+    await page.waitForFunction(() => document.querySelector("#copy-message").disabled);
+    assert.equal(await page.evaluate(() => window.copiedMessage), null);
+    await page.locator("#select-all").click();
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      field.selectionStart, field.selectionEnd === field.value.length,
+    ]), [0, true]);
+    await selectPart();
+    await page.evaluate(async () => {
+      const copy = navigator.clipboard.writeText;
+      let finish;
+      navigator.clipboard.writeText = () => new Promise((resolve) => { finish = resolve; });
+      document.querySelector("#copy-message").click();
+      document.querySelector("#selection").setSelectionRange(0, 3);
+      finish();
+      await Promise.resolve();
+      navigator.clipboard.writeText = copy;
+    });
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      document.querySelector("#message-actions").open, field.selectionStart, field.selectionEnd,
+    ]), [true, 0, 3]);
+    await selectPart();
     await page.locator("#copy-message").click();
     await page.waitForFunction(() => !history.state?.sheet);
     assert.equal(await page.evaluate(() => window.copiedMessage), "it");
@@ -2711,11 +2774,12 @@ try {
     await translated.waitForFunction(() => history.state?.view === "chat");
     await translated.evaluate(() => {
       document.documentElement.dataset.standalone = "";
-      const swipe = (node, dy, reverse = false) => {
+      const swipe = (node, dy, reverse = false, retreat = []) => {
         for (const [type, x, y] of [
           ["touchstart", 22, 280],
           ["touchmove", reverse ? 182 : 98, 280 + dy],
-          ["touchend", 128, 280 + dy],
+          ...retreat.map((x) => ["touchmove", x, 280]),
+          ["touchend", retreat.at(-1) ?? 128, 280 + dy],
         ]) {
           const event = new Event(type, { bubbles: true });
           const touch = { clientX: x, clientY: y };
@@ -2729,6 +2793,17 @@ try {
       swipe(document.querySelector("#message-text"), 0);
       swipe(document.querySelector("#history"), 108);
       swipe(document.querySelector("#history"), 0, true);
+      // The user backs off gradually while still past the distance threshold.
+      // Observe history.back synchronously, before a real popstate can arrive.
+      const back = history.back;
+      let commits = 0;
+      history.back = () => { commits++; };
+      try {
+        swipe(document.querySelector("#history"), 0, true, [174, 166, 158, 150]);
+      } finally {
+        history.back = back;
+      }
+      if (commits) throw Error("Gradual reversal navigated away from chat");
       if (history.state.view !== "chat")
         throw Error("Swipe consumed editing or scroll");
       swipe(document.querySelector("#history"), 0);

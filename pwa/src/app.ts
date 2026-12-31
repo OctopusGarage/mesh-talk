@@ -92,6 +92,36 @@ if (notification) {
 }
 
 if (scan) history.replaceState(null, "", location.pathname + location.search);
+
+// A pending render-blocking sheet can freeze WebKit's first frame, including
+// the repair link. Start fetching in HTML and wait only for the two UI sheets.
+const styles = Array.from(
+  document.querySelectorAll<HTMLLinkElement>(
+    'link[rel="stylesheet"][media="not all"]',
+  ),
+);
+await Promise.all(
+  styles.map(async (link) => {
+    if (!link.sheet && document.readyState !== "complete") {
+      await new Promise<void>((resolve) => {
+        function settled() {
+          link.removeEventListener("load", settled);
+          link.removeEventListener("error", settled);
+          window.removeEventListener("load", settled);
+          resolve();
+        }
+        // A failure may have happened before this module was evaluated.
+        window.addEventListener("load", settled);
+        link.addEventListener("load", settled);
+        link.addEventListener("error", settled);
+      });
+    }
+    // Keep the independent repair entry instead of exposing unstyled controls.
+    if (!link.sheet) throw Error("Phone styles unavailable");
+  }),
+);
+for (const link of styles) link.media = "all";
+
 async function scannedInvitation(fragment: string) {
   if (fragment.length > 2048) throw Error("Invalid desktop invitation");
   if (/^#link=(?:[a-f0-9]+\.){4}http:\/\//.test(fragment))

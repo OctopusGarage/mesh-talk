@@ -6,6 +6,7 @@ html[data-standalone],
 }
 [data-standalone]
   :is(
+    body,
     main,
     dialog,
     .setup,
@@ -18,10 +19,21 @@ html[data-standalone],
     a
   ),
 html[data-standalone] {
-  /* Avoid accidental double-tap zoom without blocking magnification. */
-  touch-action: manipulation;
+  /* One finger scrolls the active pane. Pinching never scales the shell. */
+  touch-action: pan-x pan-y;
   overscroll-behavior: none;
   scrollbar-width: none;
+}
+html[data-standalone] #reply-list li button {
+  touch-action: pan-y;
+}
+html[data-standalone] #actions-title {
+  touch-action: none;
+}
+/* Prevent focus zoom on small controls without capping larger system text. */
+html[data-standalone] :is(input, textarea, select) {
+  /* Also covers compact dialogs with ID-specific font shorthands. */
+  font-size: max(16px, 1rem) !important;
 }
 [data-standalone] ::-webkit-scrollbar {
   display: none;
@@ -331,7 +343,7 @@ code {
     color: GrayText;
   }
   :focus-visible {
-    outline: 3px solid Highlight;
+    outline: 2px solid Highlight;
     outline-offset: -3px;
   }
 }
@@ -1018,10 +1030,9 @@ main header #avatar {
 }
 @media (forced-colors: none) {
   #choose #chat-search:focus-visible,
-  #message-actions button:focus-visible,
   .language-row:has(select:focus-visible),
   #offices:focus-visible,
-  summary:focus-visible {
+  [data-pointer] summary:focus-visible {
     outline: none;
     background-color: var(--soft);
   }
@@ -1591,9 +1602,6 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-#chat #reply-list li button:not(:focus-visible) {
-  outline: none;
-}
 @media (max-height: 440px) {
   main {
     --top-bar: 52px;
@@ -1641,12 +1649,30 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
   stroke-linecap: round;
 }
 @media (forced-colors: none) {
-  #chat #reply-list[data-touch-return] button:focus-visible {
+  /* Keep the semantic focus target when a dialog closes. Pointer users
+     get press feedback, keyboard users get one visible focus ring. */
+  html[data-pointer]
+    :is(button, summary, a, select, dialog, [tabindex]):focus:not(
+      .quote-ready
+    ) {
     outline: none;
+  }
+  html[data-pointer] :is(input, textarea):focus {
+    outline: none;
+  }
+  html[data-pointer] #selection:focus,
+  html[data-pointer] #query:focus {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  html:not([data-pointer]) #message-actions button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 }
 #message-actions[open] {
   position: fixed;
+  /* Keep chat text from showing through the action labels on WebKit. */
+  background-color: color-mix(in srgb, var(--paper) 86%, var(--lens));
   container-type: inline-size;
   inset: auto;
   width: min(310px, 100vw - 24px);
@@ -1672,8 +1698,29 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
 #message-actions .icon {
   color: inherit;
 }
-#show-times[hidden] + #actions-title {
+#show-times[hidden] + #select-all[hidden] + #actions-title {
   grid-column: 1 / 3;
+}
+#message-actions #select-all {
+  margin: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.action-bar:has(#select-all:not([hidden])) {
+  grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+}
+#select-all,
+#cancel-action {
+  justify-self: start;
+  min-width: 44px;
+}
+#cancel-action {
+  justify-self: end;
 }
 #actions-title {
   padding-block: 12px;
@@ -1709,6 +1756,13 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
   color: var(--accent);
   background: var(--soft);
 }
+#message-actions:has(#selection:not([hidden])) #copy-message:enabled {
+  color: var(--paper);
+  background: var(--accent);
+}
+#message-actions:has(#selection:not([hidden])) #copy-message:active {
+  filter: brightness(0.9);
+}
 #message-actions :is(.icon, .action-options button) svg {
   stroke-width: 1.7;
 }
@@ -1731,6 +1785,9 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
   #message-actions .action-bar {
     position: static;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  #message-actions #select-all {
+    font-size: 0.8rem;
   }
   #actions-title {
     overflow: hidden;

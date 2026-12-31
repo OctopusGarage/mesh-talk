@@ -74,7 +74,7 @@ button:disabled {
   opacity: 0.5;
 }
 :focus-visible {
-  outline: 3px solid #2a9f8a;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 :where(main, dialog) svg:not(.art) {
@@ -679,10 +679,6 @@ main {
   background: #c6872f;
   color: #fff;
 }
-#compatibility-note button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 #contacts {
   background: var(--paper);
   border-radius: 16px;
@@ -1156,11 +1152,6 @@ main .avatar[data-tone="3"] {
   color: #402b04;
   border-radius: 4px;
   box-shadow: 0 0 0 1px #ffdf85;
-}
-#reply-list .match button:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 4px;
-  box-shadow: 0 0 0 2px #dd9322;
 }
 #reply-list .grouped small {
   position: absolute;

@@ -256,7 +256,10 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Pinch with two fingers to zoom in the installed app or a browser tab. You can also use your browser’s zoom controls. Tap a message to select or copy its text. **Share app link**
+The installed app keeps the page steady when you pinch or double-tap.
+For magnification, use your device’s accessibility controls or open the app in a browser tab and pinch to zoom.
+Long-press a message or tap it and choose the three dots. Choose **Copy all** for the whole message or **Select text** to copy a passage. If the selection disappears, select the passage again or choose **Select all**.
+**Share app link**
 shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
 Choose **Settings → Language** to follow the system or use English or

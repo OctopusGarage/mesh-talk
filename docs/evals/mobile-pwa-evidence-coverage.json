@@ -126,7 +126,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "Full copy and partial copy each submit the intended text. Denial preserves the range. A long press opens the compact menu, and a stale clipboard response cannot affect a reopened message."
+        "assertion": "Full copy and partial copy each submit the intended text. A collapsed selection submits nothing. Denial and a delayed completion preserve the current range. A long press opens the compact menu, and a stale clipboard response cannot affect a reopened message. A backdrop tap dismisses the menu, a drag does not. Pointer use leaves no keyboard ring and keyboard activation restores visible focus."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -840,7 +840,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/validation/pwa-shell.mjs",
-        "assertion": "Installed landscape at enlarged scale preserves input selection and fits the width."
+        "assertion": "Installed touch pinches keep scale one while browser pinches magnify in Chromium. Both engines exercise gesture guards and verify selection, minimum input sizes and enlarged text in landscape."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -1081,7 +1081,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "Vertical, reversed and cancelled gestures leave the quote hidden. A completed swipe opens it and focuses the editor."
+        "assertion": "Vertical, reversed and cancelled gestures leave the quote hidden. A completed swipe opens it and focuses the editor. Reduced motion keeps a stationary cue, and gradual reversal cancels edge navigation."
       },
       "backend_runtime": {
         "status": "not_applicable",

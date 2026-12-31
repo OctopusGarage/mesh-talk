@@ -798,10 +798,10 @@ latency measurements.
 Each denial requires an actual challenge 403 and a fresh visible warning.
 Use the local Worker for repetition. Keep live grants separate.
 
-- In standalone mode, double-tap a control and check that the page stays at
-  its initial scale. Check that pinch, trackpad zoom and Ctrl/Cmd plus,
-  minus and reset remain available in tabs and installed windows. Include
-  the repair page. Test enlarged default text and rotation, and confirm
+- In standalone mode, pinch, double-tap and focus small inputs. Check the
+  page stays at its initial scale. Repeat in a regular tab and the repair
+  page, where pinch zoom remains available. Keep Ctrl/Cmd plus, minus and
+  reset available. Test enlarged default text and rotation, and confirm
   legacy text preferences have no effect after reload.
 - Long-press headings, icons, buttons, contact rows and bubbles. Expect no
   selection handles or drag preview. Open a message and select its text,

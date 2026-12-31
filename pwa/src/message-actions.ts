@@ -92,11 +92,11 @@ export function messageActions(
     label();
   }
   function label() {
-    const part =
-      !selection.hidden &&
-      selection.selectionEnd > selection.selectionStart &&
-      (selection.selectionStart > 0 ||
-        selection.selectionEnd < selection.value.length);
+    const choosing = !selection.hidden;
+    const start = selection.selectionStart;
+    const end = selection.selectionEnd;
+    const part = choosing && (start > 0 || end < selection.value.length);
+    $("copy-message").disabled = choosing && start === end;
     $("copy-label").textContent = part
       ? t("Copy selection", "复制所选")
       : t("Copy all", "复制全文");
@@ -104,19 +104,26 @@ export function messageActions(
   function panel(page?: "select" | "details") {
     details.hidden = page !== "details";
     selection.hidden = page !== "select";
+    $("select-all").hidden = selection.hidden;
+    $("show-times").hidden = !selection.hidden || !details.textContent;
     $("show-times").setAttribute("aria-expanded", String(!details.hidden));
     $("select-text").setAttribute("aria-expanded", String(!selection.hidden));
     result.textContent = "";
     label();
     reposition();
   }
+  function selectAll() {
+    ++request;
+    result.textContent = "";
+    selection.focus({ preventScroll: true });
+    selection.select();
+    label();
+  }
+  $("select-all").onclick = selectAll;
   $("select-text").onclick = () => {
     ++request;
     panel(selection.hidden ? "select" : undefined);
-    if (!selection.hidden) {
-      selection.focus({ preventScroll: true });
-      selection.select();
-    }
+    if (!selection.hidden) selectAll();
   };
   selection.onselect = label;
   selection.addEventListener("selectionchange", label);
@@ -133,7 +140,6 @@ export function messageActions(
     details.textContent = bubble.dataset.times
       ? times(bubble.dataset.times)
       : "";
-    $("show-times").hidden = !details.textContent;
     panel();
     bubble.focus({ preventScroll: true });
     menu.showModal();
@@ -158,33 +164,35 @@ export function messageActions(
     const current = ++request;
     const start = selection.selectionStart,
       end = selection.selectionEnd;
-    const range = !selection.hidden && end > start;
+    const range = !selection.hidden;
+    // A tap between characters can collapse the range before selectionchange.
+    // Never silently promote that caret to permission to copy everything.
+    if (range && end <= start) return label();
     const text = range ? selection.value.slice(start, end) : selection.value;
-    const live = () => menu.open && owner === source && current === request;
+    const live = () =>
+      menu.open &&
+      owner === source &&
+      current === request &&
+      (!range ||
+        (selection.selectionStart === start && selection.selectionEnd === end));
     result.textContent = "";
     try {
       // Use the same activation as the tap. Do not await other work first.
       await navigator.clipboard.writeText(text);
     } catch {
       if (!live()) return;
-      // Respect a newer manual selection made while the permission prompt was up.
-      const changed =
-        !selection.hidden &&
-        (selection.selectionStart !== start || selection.selectionEnd !== end);
       panel("select");
       result.textContent = t(
         "Select Copy from the system menu.",
         "请在系统菜单中选择“复制”。",
       );
       reposition();
-      if (!changed) {
-        selection.focus({ preventScroll: true });
-        selection.setSelectionRange(
-          range ? start : 0,
-          range ? end : selection.value.length,
-        );
-        label();
-      }
+      selection.focus({ preventScroll: true });
+      selection.setSelectionRange(
+        range ? start : 0,
+        range ? end : selection.value.length,
+      );
+      label();
       return;
     }
     if (!live()) return;
@@ -238,21 +246,25 @@ export function messageActions(
         e.clientY > rect.bottom)
     );
   };
-  let backdrop: number | undefined;
-  // WebKit can carry the selection field's focus ring back to the bubble
-  // after a tap. Keep the focus target for assistive and keyboard navigation.
+  let backdrop: { id: number; x: number; y: number } | undefined;
+  function isTap(e: PointerEvent) {
+    return (
+      backdrop?.id === e.pointerId &&
+      Math.hypot(e.clientX - backdrop.x, e.clientY - backdrop.y) <= 8
+    );
+  }
   menu.onpointerdown = (e) => {
-    list.toggleAttribute("data-touch-return", e.pointerType === "touch");
-    backdrop = outside(e) ? e.pointerId : undefined;
+    if (!e.isPrimary) resetSheet();
+    backdrop =
+      e.isPrimary && e.button === 0 && outside(e)
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+        : undefined;
   };
-  document.addEventListener("keydown", () =>
-    list.removeAttribute("data-touch-return"),
-  );
-  list.addEventListener("focusout", () =>
-    list.removeAttribute("data-touch-return"),
-  );
+  menu.onpointermove = (e) => {
+    if (backdrop && !isTap(e)) backdrop = undefined;
+  };
   menu.onpointerup = (e) => {
-    if (backdrop === e.pointerId && outside(e)) close();
+    if (isTap(e) && outside(e)) close();
     backdrop = undefined;
   };
   menu.onpointercancel = () => {
@@ -260,6 +272,7 @@ export function messageActions(
   };
   function release() {
     request++;
+    backdrop = undefined;
     resetSheet();
     owner = undefined;
     selection.value = details.textContent = result.textContent = "";

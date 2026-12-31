@@ -62,7 +62,7 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
-            "name": "Message actions preserve the selected range on denial and ignore superseded clipboard results. Previewing a return to the directory cannot activate it, start a transfer or consume a draft.",
+            "name": "Message actions reject empty selections, preserve the selected range on denial and ignore superseded clipboard results. Previewing a return to the directory cannot activate it, start a transfer or consume a draft.",
             "reference": "docs/decisions.md#keep-phone-message-actions-compatible-with-desktop-text-chat"
           },
           {
@@ -74,7 +74,7 @@
             "reference": "docs/decisions.md#test-the-mobile-pwa-on-cloudflare-before-opening-its-integration-pr"
           },
           {
-            "name": "Phone launch paints before external dependencies. Both channels allow intentional zoom and fit the offline budget. Verified rows, search and unread filters remain usable during refresh. Unchanged permissions preserve pending presence results. Updates fetch only changed, missing or invalid core assets and keep the active version intact until activation.",
+            "name": "Phone launch paints before external dependencies. Both channels keep installed touch scale steady, allow browser zoom and fit the offline budget. Verified rows, search and unread filters remain usable during refresh. Unchanged permissions preserve pending presence results. Updates fetch only changed, missing or invalid core assets and keep the active version intact until activation.",
             "reference": "docs/performance-requirements.md#phone-launch-and-offline-updates"
           },
           {
