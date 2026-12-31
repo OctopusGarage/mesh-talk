@@ -54,9 +54,9 @@ export async function prepareOfflineLaunch(
     return;
   }
   try {
-    const registration = await navigator.serviceWorker.register("./sw.js", {
-      updateViaCache: "none",
-    });
+    const register = () =>
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
+    let registration = await register();
     const apply = $("apply-update"),
       checkUpdate = $("check-update");
     const banner = $("update-banner"),
@@ -98,13 +98,28 @@ export async function prepareOfflineLaunch(
       worker.addEventListener("statechange", report);
       report();
     }
-    registration.onupdatefound = watch;
-    watch();
+    function observe(next: ServiceWorkerRegistration) {
+      if (registration.onupdatefound === watch) {
+        if (next === registration) return;
+        registration.onupdatefound = null;
+      }
+      registration = next;
+      registration.onupdatefound = watch;
+      watch();
+    }
+    observe(registration);
     checkUpdate.hidden = false;
     checkUpdate.onclick = async () => {
       checkUpdate.disabled = true;
       update.textContent = t("Checking for updates…", "正在检查更新…");
       try {
+        // A failed first install can discard the registration itself.
+        // Updating that detached object cannot produce an active worker.
+        if (!registration.active && !registration.waiting) {
+          if (!registration.installing) observe(await register());
+          update.textContent = "";
+          return;
+        }
         await registration.update();
         if (registration.waiting) ready();
         else if (!registration.installing)
@@ -121,6 +136,8 @@ export async function prepareOfflineLaunch(
     function resume(event?: Event) {
       clearTimeout(periodic);
       if (document.hidden || !navigator.onLine) return;
+      // Limit a fresh install retry to a foreground event or user action.
+      if (!event && !registration.active && !registration.installing) return;
       if (registration.waiting) {
         ready();
         return;
@@ -230,9 +247,9 @@ export async function prepareOfflineLaunch(
       }
     }
     repair.onclick = () =>
-      registration.active ? check(true) : location.reload();
+      registration.active ? check(true) : checkUpdate.click();
     $("details").addEventListener("check-offline", () => check());
-    await navigator.serviceWorker.ready;
+    observe(await navigator.serviceWorker.ready);
     if (!registration.active) return fail();
     const build = await ask(registration.active, "build");
     if (typeof build === "string")

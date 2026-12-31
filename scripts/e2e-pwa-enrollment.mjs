@@ -195,6 +195,7 @@ try {
   const previousStyle = currentStyle + "\n:root { --previous-revision: 1; }";
   const changedStyle = currentStyle + "\n/* new revision */";
   const updateReads = [];
+  let workerRequests = 0;
   async function serveInstallation(req, res) {
     const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
     if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
@@ -202,6 +203,7 @@ try {
       return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
     }
     const name = match[1] || "index.html";
+    if (name === "sw.js") workerRequests++;
     if (nextBuild && name !== "sw.js") updateReads.push(name);
     const types = {
       js: "application/javascript",
@@ -246,11 +248,22 @@ try {
       document.querySelector("#offline-status").textContent.includes("failed"),
     );
     assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+    const firstDocument = await page.locator("main").elementHandle();
+    const failedRequests = workerRequests;
     staleStyle = false;
-    await page.reload();
+    // The first registration was discarded. A reconnect should recover
+    // without replacing the document or starting a second install.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
     await page.waitForFunction(() =>
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
+    assert.ok(await firstDocument.evaluate((main) => main.isConnected));
+    assert.equal(workerRequests, failedRequests + 1);
+    assert.ok(await page.locator("#repair").evaluate((button) => button.hidden));
+    assert.match(await page.locator("#app-build").textContent(), /[0-9a-f]{10}/);
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
     await page.locator("#scan").waitFor();
     const launch = () =>

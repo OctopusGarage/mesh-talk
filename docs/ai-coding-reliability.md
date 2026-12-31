@@ -3174,6 +3174,13 @@ and exact operation ID until its real outcome is known. Unknown admission must
 remain unknown; reconcile or retry according to the owning idempotency contract.
 Process a late definite refusal without fabricating a protocol terminal state.
 
+In the phone offline installer, a failed first install can discard the worker
+registration. Reacquire the registration on recovery and observe the active
+worker. In the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs), serve
+a mismatched asset, verify no partial cache survives, and reconnect twice.
+Check one new registration, the same live document and a verified offline
+launch. Also exercise failed updates with a usable prior version.
+
 In a transient action sheet, bind asynchronous results to the opening and
 the specific action. Capture an explicit text selection at activation. A
 denied copy must preserve that range or a newer user selection. Closing and

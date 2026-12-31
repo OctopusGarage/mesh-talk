@@ -2393,9 +2393,12 @@ one installation or use an in-page mark to claim icon-to-frame latency.
 
 Bound updates to six simultaneous file checks or downloads. Reuse only
 verified same-scope responses. Keep the old version available until activation,
-discard failed candidates and retire old caches on activation. Test a changed
-file, a missing file and a damaged file in one update, counting actual network
-requests. Launch artwork is static at rest. Motion is finite, respects reduced
+discard failed candidates and retire old caches on activation. If the first
+install loses its registration, coalesce reconnect and foreground signals
+through the existing update control. Start at most one registration while
+it is pending. Do not retry a discarded registration on the idle timer.
+Test a changed file, a missing file and a damaged file in one update, counting
+actual network requests. Launch artwork is static at rest. Motion is finite, respects reduced
 motion and must never delay interaction or add an idle timer.
 
 ## Apply to every feature
