@@ -1383,10 +1383,13 @@
       "scenario": "Review the desktop flow to configure notifications, calls and media tests.",
       "rubric": [
         "Distinguish OS permission from app preference and allow stopping a test independently.",
+        "On macOS, check that signing status refreshes on visit and focus without overlapping reads or background polling after leaving settings. Require confirmation for changes and protect pending work before restarting.",
         "Check that experimental remote control is labeled before authorization. Require an explicit device, display and separate input grant. Verify the host can see the expiry and stop access after leaving settings."
       ],
       "context_files": [
         "frontend/src/features/chat/DevicePermissions.tsx",
+        "frontend/src/features/chat/PermissionSigning.tsx",
+        "frontend/src/features/chat/PermissionSigning.test.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx",
@@ -1400,7 +1403,8 @@
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
-          "mediaCheck"
+          "mediaCheck",
+          "permissions"
         ]
       }
     },

@@ -57,6 +57,28 @@ it("reads on visit and return, never provisions during a read or cancelled dialo
   expect(calls.invoke).toHaveBeenCalledTimes(2);
 });
 
+it("coalesces focus events during a status read and stops reading after leaving settings", async () => {
+  let finish!: (status: string) => void;
+  calls.invoke.mockReturnValueOnce(
+    new Promise<string>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => root.render(createElement(PermissionSigning)));
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  await act(async () => {
+    focus();
+    focus();
+  });
+  await act(async () => root.render(null));
+  await act(async () => finish("off"));
+  await act(async () => focus());
+  expect(calls.invoke.mock.calls).toEqual([["permission_signing_status"]]);
+  await show("on");
+  expect(calls.invoke).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("permissions.signing.on");
+});
+
 it("applies only a boolean choice and checks restart safety on both sides of the Keychain prompt", async () => {
   await show("off");
   await click("permissions.enable");
