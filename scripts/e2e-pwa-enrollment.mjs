@@ -189,7 +189,11 @@ try {
 
   let staleStyle = true,
     nextBuild = false;
-  const changedStyle = (await readFile(join(dir, "site/pwa/chat.css"), "utf8")) + "\n/* new revision */";
+  // Exercise the installer's hash check with a usable but different sheet.
+  // Empty sheets stop at the launch cover before the installer can run.
+  const currentStyle = await readFile(join(dir, "site/pwa/chat.css"), "utf8");
+  const previousStyle = currentStyle + "\n:root { --previous-revision: 1; }";
+  const changedStyle = currentStyle + "\n/* new revision */";
   const updateReads = [];
   async function serveInstallation(req, res) {
     const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
@@ -212,7 +216,7 @@ try {
     try {
       const body =
         name === "chat.css" && (nextBuild || staleStyle)
-          ? (nextBuild ? changedStyle : "/* previous deployment */")
+          ? (nextBuild ? changedStyle : previousStyle)
           : await readFile(join(dir, "site", "pwa", name));
       res
         .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
