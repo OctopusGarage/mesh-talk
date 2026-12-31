@@ -155,6 +155,44 @@ impl StartupDocumentPages {
     }
 }
 
+// Per authenticated sibling and channel record. Visible rows can precede
+// the final file-identity work and the scheduler's cursor/digest commit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ChannelHistorySweep {
+    offered: Option<u64>,
+    completed: Option<(u64, bool)>,
+}
+
+impl ChannelHistorySweep {
+    // Wake a waiter only at a terminal sweep. Snapshot whether the exact
+    // record preceded it so a later offer cannot qualify an earlier commit.
+    pub(super) fn observe(&mut self, phase: &str, expected: &str) -> bool {
+        if let Some((revision, record)) = phase
+            .strip_prefix("history_channel_committed revision=")
+            .and_then(|receipt| receipt.split_once(' '))
+            && record == expected
+        {
+            let revision = revision.parse().expect("owner emits a policy revision");
+            self.offered = self.offered.max(Some(revision));
+        }
+        let Some(revision) = phase.strip_prefix("history_sweep_committed revision=") else {
+            return false;
+        };
+        let revision = revision.parse().expect("owner emits a policy revision");
+        if self.completed.is_some_and(|(seen, _)| seen > revision) {
+            return false;
+        }
+        self.completed = Some((revision, self.offered == Some(revision)));
+        true
+    }
+
+    pub(super) fn included(&self, revision: u64) -> Option<bool> {
+        self.completed
+            .filter(|(seen, _)| *seen == revision)
+            .map(|(_, offered)| offered)
+    }
+}
+
 // Each simulated remote host owns its reactor and retirement independently.
 pub(super) struct IndependentPeerRuntime {
     launch: Option<tokio::sync::oneshot::Sender<()>>,

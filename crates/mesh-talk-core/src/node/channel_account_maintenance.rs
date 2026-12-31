@@ -1821,22 +1821,19 @@ mod tests {
     struct LateKeyPreparation {
         source: crate::node::test_support::StartupDocumentPages,
         target: crate::node::test_support::StartupDocumentPages,
-        record_applied: bool,
-        sweep_committed: bool,
+        history: crate::node::test_support::ChannelHistorySweep,
     }
 
     impl LateKeyPreparation {
-        fn observe_target(&mut self, event: &str, record: &str, sweep: &str) {
+        fn observe_target(&mut self, event: &str, record: &str) {
             self.target.observe(event);
-            if event == record {
-                self.record_applied = true;
-            } else if self.record_applied && event == sweep {
-                self.sweep_committed = true;
-            }
+            self.history.observe(event, record);
         }
 
-        fn ready(&self) -> bool {
-            self.source.ready() && self.target.ready() && self.sweep_committed
+        fn ready(&self, revision: u64) -> bool {
+            self.source.ready()
+                && self.target.ready()
+                && self.history.included(revision) == Some(true)
         }
     }
 
@@ -1845,28 +1842,28 @@ mod tests {
         let mut setup = LateKeyPreparation::default();
         let control = "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
         let directory = control.replace("Control", "Directory");
-        let record = "history_channel_committed revision=2 channel=a event=b";
+        let record = "channel=a event=b";
         let sweep = "history_sweep_committed revision=2";
         for phase in [
             control,
             &directory,
             sweep,
-            record,
+            "history_channel_committed revision=2 channel=a event=b",
             "history_sweep_committed revision=1",
         ] {
-            setup.observe_target(phase, record, sweep);
+            setup.observe_target(phase, record);
         }
         setup.source.observe(control);
         setup.source.observe(&directory);
         assert!(
-            !setup.ready(),
+            !setup.ready(2),
             "an early or stale sweep cannot cover the record"
         );
-        setup.observe_target(sweep, record, sweep);
-        assert!(setup.ready());
+        setup.observe_target(sweep, record);
+        assert!(setup.ready(2));
         setup.source = Default::default();
-        setup.observe_target(control, record, sweep);
-        assert!(!setup.ready(), "target pages cannot qualify the source");
+        setup.observe_target(control, record);
+        assert!(!setup.ready(2), "target pages cannot qualify the source");
     }
 
     #[tokio::test]
@@ -1986,11 +1983,7 @@ mod tests {
             .unwrap()
             .id;
         let revision = target.device_sync_policy_snapshot().1;
-        let initial_record = format!(
-            "history_channel_committed revision={revision} channel={channel_id} event={}",
-            old_message.to_hex()
-        );
-        let initial_sweep = format!("history_sweep_committed revision={revision}");
+        let initial_record = format!("channel={channel_id} event={}", old_message.to_hex());
         let preparation = Arc::new(Mutex::new(LateKeyPreparation::default()));
         let source_startup = preparation.clone();
         let target_startup = preparation.clone();
@@ -2019,11 +2012,10 @@ mod tests {
         let sender = source.identity.public();
         *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
             if peer == sender {
-                target_startup.lock().unwrap().observe_target(
-                    &event,
-                    &initial_record,
-                    &initial_sweep,
-                );
+                target_startup
+                    .lock()
+                    .unwrap()
+                    .observe_target(&event, &initial_record);
             }
             if !event.starts_with("history_") && !event.starts_with("wake_") {
                 return;
@@ -2062,7 +2054,7 @@ mod tests {
                 // Plaintext becomes visible during import. Wait for the same
                 // sweep and both mandatory document passes to finish before
                 // a second publication competes for the cold peer sockets.
-                if preparation.lock().unwrap().ready()
+                if preparation.lock().unwrap().ready(revision)
                     && target
                         .channel_history(channel, 20)
                         .unwrap()

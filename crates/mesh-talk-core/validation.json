@@ -1831,6 +1831,8 @@
     {
       "id": "core-account-file-availability",
       "paths": [
+        "crates/mesh-talk-core/src/node/node_tests.rs",
+        "crates/mesh-talk-core/src/node/test_support.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
         "crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs",
         "crates/mesh-talk-core/src/node/account_sync/attachment_selection.rs",
@@ -1848,6 +1850,9 @@
             "account_sync_attachment_preparation_releases_commit_guards_and_rechecks_changes",
             "account_sync_attachment_selection_does_not_park_document_scheduler",
             "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
+            "node::node::tests::linked_history_sweep_keeps_the_record_and_commit_in_policy_order",
+            "node::channel_account_maintenance::tests::late_keys_require_both_startup_directions_and_the_matching_history_sweep",
+            "node::channel_account_maintenance::tests::late_initial_receive_keys_repair_an_already_present_message_through_history",
             "indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names",
             "exact_file_page_seeks_past_unrelated_names_without_statistics",
             "account_history_failure_after_favorites_failure_retains_backoff",
@@ -1859,6 +1864,10 @@
         "summary": "Distinguish unavailable sibling file copies from transfer failures without starving ordinary history, documents or later available files.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "Before local erase the linked device must read the original record and finish its authenticated History sweep at the same policy revision. Replay requires a fresh offer and commit after reset, with the erased message still hidden.",
+            "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
+          },
           {
             "name": "On an initial history request with no known digest, a certified sibling can receive mutually enabled preferences before archive selection. An invalidated archive cannot publish history completion or advance the cursor.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
@@ -4434,6 +4443,7 @@
             "unresolved_complete_receive_pages_preserve_tickets_but_partial_pages_rotate",
             "node::node::participant_storage_tests::public_account_history_rejects_incomplete_ready_selector_without_hanging",
             "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
+            "node::node::tests::linked_history_sweep_keeps_the_record_and_commit_in_policy_order",
             "node::account_sync::selection_tests::fresh_preferences_survive_an_invalidated_history_export",
             "node::node::tests::auto_enrolls_certified_sibling_with_owner_signed_invitation",
             "node::account_sync::selection_tests::account_sync_pending_channel_requester_receives_no_archive_or_file_bytes",

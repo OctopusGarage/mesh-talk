@@ -4650,6 +4650,11 @@ plaintext can become visible before the History worker commits its sweep.
 Match the first record by sibling, channel, event and policy revision.
 Require a subsequent sweep commit at that revision and both directions'
 mandatory pages before publishing the ciphertext that needs repair.
+The [linked reconnect fixture](../crates/mesh-talk-core/src/node/node_tests.rs)
+uses the same [History observer](../crates/mesh-talk-core/src/node/test_support.rs)
+before a local erase can invalidate an in-flight export. Snapshot the matching
+offer at sweep completion. A later record cannot qualify a previous sweep,
+and a policy reset requires a fresh offer of the erased event.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.

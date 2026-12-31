@@ -202,8 +202,14 @@ fixture. Each invocation runs one exact case serially under the backend
 supervisor and checks its complete stdout and exit status. Use the printed
 UUID to inspect a running or failed case. Linked-device stderr contributes
 only the first elapsed time per allowlisted phase. Other scenarios expose
-the outcome of their existing assertions after success. Missing observations
-remain null. A milestone alone cannot certify delivery. An interrupted writer
+the outcome of their existing assertions after success. The linked device
+must read the original channel message and observe the exact sibling's
+matching record followed by a committed sweep at the enabled policy revision
+within the same 15 seconds. Only then may it erase the local copy. Source
+readiness and delivery of the next message share a separate 15-second budget.
+After the policy reset, require the erased record to be offered again at
+the new revision and verify that the local deletion survives.
+Missing observations remain null. A milestone alone cannot certify delivery. An interrupted writer
 may leave an incomplete record. Inspect process retirement before retrying.
 
 Reports under `target/validation/native-scenarios/` retain no raw output,

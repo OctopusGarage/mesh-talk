@@ -126,6 +126,9 @@ The pair-retirement and paid-pair controls use the [normal Wake publisher](testi
 for replacement. A direct duplicate can finish while that publisher still
 owes the same revision. The late receive-key control waits for the worker
 to commit the first History sweep because plaintext is visible during import.
+Use that same boundary before a linked device deletes the imported message.
+An erase can invalidate an active export and trigger the ordinary retry
+backoff. Keep the recovery budget and check the erase again on a fresh sweep.
 An unsuccessful startup Wake can also leave the same route cooling down
 across a later measurement. The held-History custody and held-peer inventory
 fixtures share the same startup rule. Both directions must finish their
