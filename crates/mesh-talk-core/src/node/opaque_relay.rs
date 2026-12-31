@@ -379,15 +379,20 @@ impl ControlHistoryBudget {
         Some(self.held_retry_at().unwrap_or(refusal.release))
     }
 
+    fn history_only_refusal(&self) -> Option<&HistoryRefusal> {
+        self.refusal.get().filter(|refusal| {
+            !refusal
+                .ordinary_retry
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
+    pub(in crate::node) fn waiting_for_history(&self) -> bool {
+        self.history_only_refusal().is_some()
+    }
+
     pub(in crate::node) fn held_retry_at(&self) -> Option<tokio::time::Instant> {
-        let refusal = self.refusal.get()?;
-        if refusal
-            .ordinary_retry
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return None;
-        }
-        refusal.held_until
+        self.history_only_refusal()?.held_until
     }
 
     // Once direct and relay work have both returned, other failures and
@@ -1522,7 +1527,7 @@ impl Node {
             };
             // Keep the ready export under the existing lease until the
             // exact HAVE and any repair finish. No guard crosses the wait.
-            let (outer, _selection) = self
+            let (outer, selection) = self
                 .resolve_opaque_confirmation_at(&mut progress, inner, source.as_ref(), &current)
                 .await?;
             let outer = if modern_publication {
@@ -1563,6 +1568,9 @@ impl Node {
                         progress.uploaded.remove(0);
                     }
                     progress.uploaded.push((inner, outer));
+                }
+                if let Some(selection) = selection {
+                    selection.return_selection(self);
                 }
             }
         }

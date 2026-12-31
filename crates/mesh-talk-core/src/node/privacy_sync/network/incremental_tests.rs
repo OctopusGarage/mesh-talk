@@ -1852,6 +1852,47 @@ async fn history_retention_fixture() -> (
 }
 
 #[tokio::test]
+async fn history_publication_extension_rejects_a_stamp_from_a_racing_append() {
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let (_directory, node, peer, conversation) = history_retention_fixture().await;
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let mut upload = store.open_history_upload(&conversation).unwrap();
+    prepare_upload(&store, &upload);
+    let id = upload.ready_selection_id().unwrap();
+    for racing in [false, true] {
+        node.append_event(conversation, EventKind::Message, vec![1])
+            .unwrap();
+        let before = store
+            .publication_observation(&conversation, None)
+            .unwrap()
+            .unwrap();
+        let stamp = before.stamp.clone();
+        if racing {
+            // The order can still extend, but the earlier observation
+            // no longer names the cut that resume is about to open.
+            node.append_event(conversation, EventKind::Message, vec![2])
+                .unwrap();
+        }
+        assert!(store.resume_history_upload(&mut upload).unwrap());
+        let reads = READ_GUARDS.get();
+        upload.bind_extended_publication(before);
+        assert_eq!(READ_GUARDS.get(), reads);
+        assert!(upload.reusable_history_selection(&stamp).is_none());
+        prepare_upload(&store, &upload);
+        assert_eq!(upload.ready_selection_id(), Some(id));
+        assert_eq!(
+            upload.reusable_history_selection(&stamp),
+            (!racing).then_some(id)
+        );
+    }
+    store.retain_history_upload(upload).unwrap();
+    let fresh = store.open_history_upload(&conversation).unwrap();
+    assert!(!fresh.preparation_progress().2);
+}
+
+#[tokio::test]
 async fn ready_history_retention_rechecks_only_unrelated_device_refreshes() {
     use crate::storage::database::observations::READ_GUARDS;
 

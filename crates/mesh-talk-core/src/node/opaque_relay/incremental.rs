@@ -837,6 +837,17 @@ pub(super) struct TransientReadyView {
     lease: Lease,
     retire: bool,
 }
+impl TransientReadyView {
+    // Return only the local export on success. Release the entry lock before
+    // rechecking the source, and keep admission until retirement finishes.
+    pub(super) fn return_selection(mut self, node: &Node) {
+        let upload = self.lease.0.lock().expect("upload entry").view.take();
+        self.retire = false;
+        if let Some(upload) = upload {
+            node.retain_mailbox_selection(upload, None);
+        }
+    }
+}
 impl Drop for TransientReadyView {
     fn drop(&mut self) {
         if self.retire {
@@ -4111,7 +4122,7 @@ impl Node {
             };
             let checked = store.publication_observation(&conv, prior)?;
             let unrelated_refresh = checked.as_ref().and_then(|o| o.unrelated_refresh);
-            let stamp = checked.map(|o| o.stamp);
+            let stamp = checked.as_ref().map(|o| o.stamp.clone());
             // Exactly one reason per evaluated completion miss. This only
             // observes existing predicates; unknown evidence still fails closed.
             let completion_miss = match (state(p).receipt.completed.as_ref(), stamp.as_ref()) {
@@ -4263,6 +4274,10 @@ impl Node {
                         let resumed = store.resume_history_upload(view)?;
                         if !resumed {
                             cursor = BudgetCursor::Reopened;
+                        } else if p.intent == MailboxIntent::HistoryPublication
+                            && let Some(before) = checked
+                        {
+                            view.bind_extended_publication(before);
                         }
                         resumed
                     }
@@ -4681,11 +4696,7 @@ impl Node {
         // upload entry remains incomplete and carries no rank or last row.
         p.uploaded.extend(results);
         state_mut(p).history_done = true;
-        let upload = cleanup.lease.0.lock().expect("upload entry").view.take();
-        cleanup.retire = false;
-        if let Some(upload) = upload {
-            self.retain_mailbox_selection(upload, None);
-        }
+        cleanup.return_selection(self);
         Ok(true)
     }
 

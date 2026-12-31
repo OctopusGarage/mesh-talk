@@ -2640,6 +2640,11 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
             .unwrap()
             .id;
         let (relay, office) = &relays[0];
+        // Keep the six completed receipts. The first of 128 messages is
+        // outside their 64 targets, and no hot or parked plan can help it.
+        node.displace_history_uploads_for_test();
+        drop(node.take_prepared_sync_views());
+        incremental::HISTORY_METADATA_ROWS.set(0);
         eprintln!("six-scope phase=first-old-target-confirmation count={count}");
         let known = counted_scope_exchange(
             &node,
@@ -2663,8 +2668,11 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
             bodies,
             "a signed target wrapper hint avoids reading its payload"
         );
-        // The first target resolution may reconstruct its selected view. Once
-        // qualified, the SAME old target must survive six-scope view rotation.
+        let first_rows = incremental::HISTORY_METADATA_ROWS.get();
+        assert_eq!(first_rows > 0, count > 64, "cold exact target preparation");
+        incremental::HISTORY_METADATA_ROWS.set(0);
+        // Each relay still owes a fresh HAVE. The same recipient and local
+        // history need only the one export above, even on this first rotation.
         for (scope_relay, (relay, office)) in relays.iter().enumerate() {
             for federated in [false, true] {
                 eprintln!(
@@ -2684,6 +2692,11 @@ async fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet
                 assert!(observed.2.iter().any(|(inner, _)| *inner == first));
             }
         }
+        assert_eq!(
+            incremental::HISTORY_METADATA_ROWS.get(),
+            0,
+            "repeated selection across three relays, first rows={first_rows}, count={count}"
+        );
         for _ in 0..2 {
             incremental::HISTORY_METADATA_ROWS.with(|rows| rows.set(0));
             for (relay, office) in &relays {
@@ -6903,6 +6916,77 @@ async fn cancelled_early_target_keeps_the_first_ordinary_history_row_pending() {
             .len(),
         19
     );
+}
+
+#[tokio::test]
+async fn history_publication_reuses_the_extended_selection_after_relay_eviction() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let count = 8;
+    let (_directory, node, remote, conversation, previous) = cold_history(count);
+    let peer = remote.public();
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let tail = Event::new(
+        &node.identity,
+        conversation,
+        count + 1,
+        previous.into_iter().collect(),
+        count + 1,
+        0,
+        EventKind::Message,
+        vec![8; 8192],
+    );
+    for original in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let relay = DeviceIdentity::generate();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let publish = || {
+            recorded_scope_exchange(
+                &node,
+                office.clone(),
+                &relay,
+                &peer,
+                conversation,
+                true,
+                None,
+                MailboxIntent::HistoryPublication,
+            )
+        };
+        if original {
+            assert_eq!(publish().await.2.len(), count as usize);
+            node.log
+                .lock()
+                .unwrap()
+                .append_durable(tail.clone())
+                .unwrap();
+        } else {
+            node.displace_history_uploads_for_test();
+        }
+        incremental::HISTORY_METADATA_ROWS.set(0);
+        let (_, probes, selected) = publish().await;
+        assert!(selected.iter().any(|(id, _)| *id == tail.id));
+        if original {
+            assert!(incremental::HISTORY_METADATA_ROWS.get() < count as usize);
+            continue;
+        }
+        // Only the local selection survives. Every wrapper still needs
+        // independent confirmation and storage at the new office.
+        assert_eq!(selected.len(), count as usize + 1);
+        for (_, outer) in &selected {
+            assert!(probes.contains(&(mailbox.id(), *outer, false)));
+            assert!(office.durable_have(&mailbox.id(), outer).unwrap());
+        }
+        assert_eq!(
+            incremental::HISTORY_METADATA_ROWS.get(),
+            selected.len(),
+            "only the new office's ID page should be read"
+        );
+    }
 }
 
 #[tokio::test]

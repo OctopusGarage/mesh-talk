@@ -723,6 +723,7 @@ impl ControlReplayTargets {
 struct PendingControl {
     first_relay: usize,
     limited_until: Option<tokio::time::Instant>,
+    waiting_for_history: bool,
 }
 
 /// One finite replay sweep. These are scheduling cursors, never remote ACKs.
@@ -733,7 +734,7 @@ struct ChannelControlReplay {
     upper: Option<[u8; 32]>,
     after: Option<[u8; 32]>,
     pending_full: Option<FullReplay>,
-    // Keep only a rotation offset and optional deadline per unfinished group.
+    // Keep the rotation offset and retry conditions with each unfinished group.
     pending: BTreeMap<[u8; 32], PendingControl>,
     last_first_group: Option<[u8; 32]>,
     wrap_until: Option<[u8; 32]>,
@@ -826,7 +827,11 @@ impl ChannelControlReplay {
             progress
         };
         self.pending_progress = self.pending_progress.combine(schedule);
-        self.retain_targets(group, targets).limited_until = limited_until;
+        let waiting_for_history =
+            progress == FanoutProgress::Deferred && targets.history.waiting_for_history();
+        let pending = self.retain_targets(group, targets);
+        pending.limited_until = limited_until;
+        pending.waiting_for_history = waiting_for_history;
     }
 
     fn retain_targets(
@@ -866,16 +871,23 @@ impl ChannelControlReplay {
         // Fresh metadata, route and broad selections recheck even a limited
         // group. A failure during that recheck must own its new retry.
         if self.retrying && self.selected_groups.is_empty() {
-            let wait = match pending.limited_until {
+            let mut wait = match pending.limited_until {
                 Some(at) => (at > tokio::time::Instant::now()).then_some(at),
                 None => self.ordinary_at,
             };
+            // An earlier group in this sweep can spend the next window.
+            // Recheck before metadata preparation only if history was the
+            // sole interruption. Direct retries keep their own deadline.
+            if pending.waiting_for_history {
+                wait = wait.max(self.history.resume_at());
+            }
             if let Some(at) = wait {
                 self.keep_retry(at);
                 return false;
             }
         }
         pending.limited_until = None;
+        pending.waiting_for_history = false;
         true
     }
 
@@ -7562,6 +7574,100 @@ mod fanout_tests {
         node.replay_channel_controls_turn(&mut replay).await;
         assert!(replay.pending.is_empty());
         assert!(replay.quiet);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_retry_targets_recheck_history_before_preparing_parked_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let group = node.create_channel("parked", Vec::new()).await.unwrap();
+        let probe = control_retry_probe(&node);
+        let mut replay = ChannelControlReplay::new();
+        let targets = replay.take_targets(group, &[]);
+        targets.history.exhaust_selection_for_test();
+        let first = replay.history.resume_at().unwrap();
+        replay.record_progress(group, targets, FanoutProgress::Deferred);
+        // Include another page of pending IDs without retained target hints.
+        for i in 0..32 {
+            let other = ConversationId::new([i; 32]);
+            let targets = replay.take_targets(other, &[]);
+            assert!(targets.history.blocked());
+            replay.record_progress(other, targets, FanoutProgress::Deferred);
+        }
+        replay.retrying = true;
+        replay.at = replay.next_retry(None);
+        assert_eq!(replay.at, first);
+        tokio::time::sleep_until(first).await;
+        // A preceding group consumes the new window before these IDs run.
+        replay.history.new_attempt().exhaust_selection_for_test();
+        let next = replay.history.resume_at().unwrap();
+        let install = &node.channel_metadata_install_test_hook;
+        *install.lock().unwrap() = Some(Box::new(|| {}));
+        for _ in 0..2 {
+            node.replay_channel_controls_turn(&mut replay).await;
+        }
+        assert!(!replay.active);
+        assert_eq!(replay.pending.len(), 33);
+        assert_eq!(replay.at, next);
+        assert_eq!(replay.backoff.idle_rounds, 0);
+        assert!(install.lock().unwrap().is_some());
+        assert!(probe.groups.lock().unwrap().is_empty());
+
+        tokio::time::sleep_until(next).await;
+        for _ in 0..3 {
+            node.replay_channel_controls_turn(&mut replay).await;
+            if !replay.active {
+                break;
+            }
+        }
+        assert!(replay.pending.is_empty());
+        assert!(install.lock().unwrap().is_none());
+        assert_eq!(
+            *probe.groups.lock().unwrap(),
+            HashSet::from([format!("{group:?}")])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_retry_targets_only_park_history_without_direct_or_fresh_work() {
+        let mut replay = ChannelControlReplay::new();
+        let held = ConversationId::new([1; 32]);
+        let mixed = ConversationId::new([2; 32]);
+        let fresh = ConversationId::new([3; 32]);
+        let targets = replay.take_targets(held, &[]);
+        targets.history.refuse_held_history_for_test();
+        let first = replay.history.resume_at().unwrap();
+        let held_at = targets.history.held_retry_at().unwrap();
+        replay.record_progress(held, targets, FanoutProgress::Deferred);
+        for group in [mixed, fresh] {
+            let targets = replay.take_targets(group, &[]);
+            assert!(targets.history.blocked());
+            if group == mixed {
+                targets.history.keep_ordinary_retry();
+            }
+            replay.record_progress(group, targets, FanoutProgress::Deferred);
+        }
+        let prior = replay.earliest_retry.take();
+        assert_eq!(replay.next_retry(prior), first);
+        replay.retrying = true;
+        tokio::time::sleep_until(first + Duration::from_secs(1)).await;
+        replay.start_sweep(Some(*fresh.as_bytes()));
+        replay.history.new_attempt().exhaust_selection_for_test();
+        let release = replay.history.resume_at().unwrap();
+        assert!(release > held_at);
+        assert!(!replay.ready(held));
+        assert!(!replay.ready(fresh));
+        assert_eq!(replay.earliest_retry, Some(release));
+        assert!(replay.ready(mixed));
+
+        replay.selected_groups.insert(*fresh.as_bytes());
+        assert!(replay.ready(fresh));
+        replay.selected_groups.clear();
+        // Preparation can fail or find a busy session before record_progress.
+        assert!(replay.ready(fresh), "old history refusal must not survive");
+        replay.active = false;
+        replay.invalidate(FullReplay::Repair);
+        assert!(replay.ready(held));
     }
 
     #[tokio::test(start_paused = true)]

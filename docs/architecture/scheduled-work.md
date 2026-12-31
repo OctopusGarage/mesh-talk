@@ -120,6 +120,11 @@ If a group stopped for history capacity, use the later of its own deadline
 and the current shared release for both worker admission and the next timer.
 A new journal revision or relevant route change can still schedule direct
 work. Every history request retains its own admission check.
+The channel control worker applies the same rule before loading group
+metadata, even after its per-device hints expire. In both queues a
+coincident direct failure retains its own retry when another group uses
+the next window. Clear the previous reason before attempting preparation
+so a busy session or failed lookup cannot inherit it.
 Worker retirement releases queue capacity. Request another local maintenance
 turn only for an unread journal suffix, a refused queue admission or a
 concurrent cursor rewind. Check for the next key under the journal guard.

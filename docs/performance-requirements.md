@@ -268,6 +268,18 @@ rotate six offices through four hot slots. The fifth and sixth use the
 same local identities, including across a rename. Verify each new office
 still checks and stores every previously uploaded wrapper.
 
+After extending eight records to nine and evicting the original publisher,
+allow nine ID rows and zero rebuilt selection rows at the next office.
+Binding the extension spends zero additional reads. Reject a mismatched
+cutoff after a concurrent append. Check
+`history_publication_reuses_the_extended_selection_after_relay_eviction`
+and `history_publication_extension_rejects_a_stamp_from_a_racing_append`.
+For an old target outside the 64-entry hint, permit one cold preparation
+for 128 records and zero additional preparation rows during the first
+six-scope rotation. Check each remote target independently in
+`incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
+Cancellation still releases the lease and temporary view.
+
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
 and compare policy and source observations across the work.
@@ -358,6 +370,14 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+A fresh receipt binding must invalidate its own control view and leave an
+unrelated prepared or in-progress view usable without another selection.
+Keep up to 32 process-local revision entries. On overflow invalidate all
+views, as for changed replacements and rebindings. Equal bindings stay
+quiet. Check `participant_network_control_publication_invalidates_view_opened_after_privacy_bump`
+and `node::delivery_store::control_index_tests::`. Keep the full receipt
+revision in the persisted history fingerprint.
+
 For a scalar fingerprint probe, copy the candidate from the existing
 128-entry projection cache by full principal and direction. With no candidate,
 eight probes require zero stamps and zero database guards. The fallback
@@ -4402,8 +4422,11 @@ turn a retained group into a full replay.
 
 Exercise `control_retry_targets_` for mixed healthy and failed members
 and for 33 unfinished groups with 33 members across hint expiry. Keep
-one numeric offset and an optional retry deadline with each existing
-pending group. A 500 ms continuation in one group must perform zero
+one numeric offset, a history dependency flag and an optional retry
+deadline with each existing pending group. When another group spends
+the next history window, require zero metadata preparations and zero
+dispatches across 33 parked groups. Resume on release. Fresh inputs and
+independent direct retries still run. A 500 ms continuation in one group must perform zero
 preparations for another group on its five-minute limit, including when
 the skipped IDs span a page. Expiry or overflow
 may cause a fresh check, but cannot restart every sweep at the same peer.

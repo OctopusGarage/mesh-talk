@@ -2862,7 +2862,12 @@ Have pages and pre-send validation read no historical bodies; each export fetche
 only selected payloads once, including retransmissions. Receipt-control bindings
 and their process-local revision publish under one index lock, including complete
 cancellation replacements and individual delivery-recovery insertions; a privacy
-generation bump cannot hide a later control-map retirement. Ordinary source appends
+generation bump cannot hide a later control-map retirement. For live views,
+a newly bound receipt affects only the control conversation derived from
+the two device identities. Keep the latest revision for at most 32 such
+scopes under the same lock. Any rebind, changed replacement or overflow
+advances the common floor and releases all scoped entries. Persistent
+V3 history certificates retain the full index revision. Ordinary source appends
 preserve the original finite cutoff; current authority changes invalidate it.
 
 Opening a production view captures context without collecting retained history.

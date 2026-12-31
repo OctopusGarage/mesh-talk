@@ -224,6 +224,10 @@ pub(crate) struct ControlBinding {
 pub(in crate::node) struct DeliveryControlIndex {
     bindings: std::collections::HashMap<EventId, ControlBinding>,
     revision: u64,
+    // A new receipt can only grant access in its own device-pair scope.
+    // Retirements, replacements and overflow conservatively fence all views.
+    view_floor: u64,
+    view_revisions: std::collections::HashMap<ConversationId, u64>,
 }
 impl DeliveryControlIndex {
     pub(in crate::node) fn new(
@@ -232,6 +236,8 @@ impl DeliveryControlIndex {
         Self {
             bindings,
             revision: 0,
+            view_floor: 0,
+            view_revisions: Default::default(),
         }
     }
     pub(in crate::node) fn get(&self, id: &EventId) -> Option<&ControlBinding> {
@@ -240,10 +246,38 @@ impl DeliveryControlIndex {
     pub(in crate::node) fn revision(&self) -> u64 {
         self.revision
     }
-    pub(in crate::node) fn insert(&mut self, id: EventId, binding: ControlBinding) {
-        if self.bindings.get(&id) != Some(&binding) {
-            self.bindings.insert(id, binding);
-            self.revision = self.revision.wrapping_add(1);
+    const VIEW_SCOPES: usize = 32;
+
+    pub(in crate::node) fn view_revision(&self, scope: &ConversationId) -> u64 {
+        self.view_revisions
+            .get(scope)
+            .copied()
+            .unwrap_or(self.view_floor)
+    }
+
+    fn invalidate_views(&mut self) {
+        self.view_floor = self.revision;
+        self.view_revisions.clear();
+    }
+
+    pub(in crate::node) fn insert(
+        &mut self,
+        own: &PublicIdentity,
+        id: EventId,
+        binding: ControlBinding,
+    ) {
+        if self.bindings.get(&id) == Some(&binding) {
+            return;
+        }
+        let scope = super::delivery_receipt::delivery_conversation_id(own, &binding.device);
+        self.revision = self.revision.wrapping_add(1);
+        if self.bindings.insert(id, binding).is_some()
+            || (self.view_revisions.len() == Self::VIEW_SCOPES
+                && !self.view_revisions.contains_key(&scope))
+        {
+            self.invalidate_views();
+        } else {
+            self.view_revisions.insert(scope, self.revision);
         }
     }
     pub(in crate::node) fn replace(
@@ -253,6 +287,7 @@ impl DeliveryControlIndex {
         if self.bindings != bindings {
             self.bindings = bindings;
             self.revision = self.revision.wrapping_add(1);
+            self.invalidate_views();
         }
     }
 }
@@ -260,6 +295,44 @@ impl DeliveryControlIndex {
 #[cfg(test)]
 mod control_index_tests {
     use super::*;
+
+    #[test]
+    fn new_receipts_only_invalidate_their_pair_until_rebind_or_overflow() {
+        use crate::identity::device::DeviceIdentity;
+        let own = DeviceIdentity::generate().public();
+        let unrelated = ConversationId::new([0; 32]);
+        let mut index = DeliveryControlIndex::new(Default::default());
+        let make_binding = || ControlBinding {
+            device: DeviceIdentity::generate().public(),
+            account: None,
+        };
+        let mut scopes = Vec::new();
+        for i in 0..DeliveryControlIndex::VIEW_SCOPES {
+            let id = EventId::new([i as u8; 32]);
+            let binding = make_binding();
+            let scope =
+                super::super::delivery_receipt::delivery_conversation_id(&own, &binding.device);
+            let before = index.revision();
+            index.insert(&own, id, binding.clone());
+            index.insert(&own, id, binding);
+            assert_eq!(index.revision(), before + 1);
+            assert_eq!(index.view_revision(&unrelated), 0);
+            scopes.push((scope, index.revision()));
+        }
+        for (scope, revision) in &scopes {
+            assert_eq!(index.view_revision(scope), *revision);
+        }
+        let id = EventId::new([255; 32]);
+        index.insert(&own, id, make_binding());
+        assert!(index.view_revisions.is_empty());
+        let floor = index.revision();
+        assert_eq!(index.view_revision(&unrelated), floor);
+        for (scope, _) in &scopes {
+            assert_eq!(index.view_revision(scope), floor);
+        }
+        index.insert(&own, id, make_binding());
+        assert_eq!(index.view_revision(&unrelated), floor + 1);
+    }
 
     #[test]
     fn equal_replacement_is_quiet_while_retirement_and_aba_invalidate() {
@@ -284,7 +357,11 @@ mod control_index_tests {
             "retirement must revoke old selections"
         );
         let retired = index.revision();
-        index.insert(id, binding);
+        index.insert(
+            &crate::identity::device::DeviceIdentity::generate().public(),
+            id,
+            binding,
+        );
         assert_ne!(
             index.revision(),
             retired,

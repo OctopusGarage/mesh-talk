@@ -194,6 +194,15 @@ removes one database visit without carrying a permission across network
 I/O. See [publication limits](performance-requirements.md) and the
 [network contract](network-design-reference.md).
 
+## Reuse completed local history across post offices
+
+A temporary selection that resolved an old target can return to the
+existing bounded owner. Keep each office's confirmation on its own
+connection. An exclusively resumed export can refresh its local stamp
+only when the extended cutoff matches the binding observed before
+resume. Retain the live authority checks and require a completed export
+before reuse. See the [history limits](performance-requirements.md).
+
 ## Preserve local preparation across unrelated device refreshes
 
 Keep the full directory revision in the history stamp. A complete local
@@ -636,6 +645,14 @@ A peer deferred for local capacity can become eligible before an unrelated
 failed-group sweep. Keep the earlier deadline on the existing recovery
 worker and retain the member's own backoff. See the
 [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
+## Scope new receipt bindings to the affected live selection
+
+A fresh receipt binding can make one device pair's control visible.
+Preserve unrelated live selections across that insertion. Replace or
+retire authority conservatively across all views. Keep the serialized
+history certificate unchanged. See the [selection contract](ARCHITECTURE.md)
+and the [resource limits](performance-requirements.md).
 
 ## Limit background group history across retries
 

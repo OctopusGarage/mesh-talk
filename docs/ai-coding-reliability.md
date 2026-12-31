@@ -3848,10 +3848,15 @@ update both before the last owner returns a plan and after it is parked.
 Keep the interrupted publication cursor and remote confirmations separate
 from the complete local plan. Verify a cold receipt by checking replacement
 and reloading the persisted result. Evict both owners before asserting a
-cold selection rebuild. Exercise
+cold selection rebuild. Check the first rotation as well as steady
+state. When a publisher extends a selection, race a second append
+between observation and resume. The earlier stamp must never qualify
+the later cutoff. Exercise
 `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
 `ready_history_retention_rechecks_only_unrelated_device_refreshes`,
 `history_publication_relay_eviction_reuses_the_exact_ready_selection`,
+`history_publication_extension_rejects_a_stamp_from_a_racing_append`,
+`incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`,
 `participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`,
 `participant_probe_metadata_replaces_superseded_scoped_revisions` and
 `returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
@@ -3971,8 +3976,11 @@ When retries share a rolling allowance, record which attempts actually
 stopped for lack of capacity. Check the current release before scheduling
 the next timer and before starting work. An older deadline can expire
 while a sibling consumes the next window. Preserve unrelated direct work
-and explicit wakes. Exercise
-`account_fanout_parked_groups_follow_the_shared_history_deadline`.
+and explicit wakes. Check the reason before fetching metadata, even
+when the per-recipient cache is full. Exercise
+`account_fanout_parked_groups_follow_the_shared_history_deadline`,
+`account_fanout_direct_retry_survives_a_second_history_refusal` and
+`control_retry_targets_recheck_history_before_preparing_parked_groups`.
 
 A validated durable fallback must warm the existing bounded runtime owner even
 when no subsequent mutation occurs; otherwise fresh adapters can repeatedly

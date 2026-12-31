@@ -1575,6 +1575,7 @@ impl Node {
                     .lock()
                     .expect("control ids lock not poisoned")
                     .insert(
+                        &self.identity.public(),
                         receipt.destination.event.id,
                         super::delivery_store::ControlBinding {
                             device: receipt.destination.device.clone(),

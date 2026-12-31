@@ -450,7 +450,8 @@ impl FanoutQueue {
                         FanoutRetry {
                             at: active.route_retry.map_or(at, |route| route.min(at)),
                             failure_seconds: previous,
-                            waiting_for_history: active.route_retry.is_none(),
+                            waiting_for_history: active.route_retry.is_none()
+                                && turn.history.waiting_for_history(),
                         },
                     );
                     return true;
@@ -613,6 +614,31 @@ mod tests {
         assert!(!queue.recovery_targets(held).history.blocked());
         assert!(!queue.finished(held));
         assert_eq!(queue.next_retry(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn account_fanout_direct_retry_survives_a_second_history_refusal() {
+        let mut queue = FanoutQueue::new();
+        let mixed = group(1);
+        assert!(queue.observe(mixed, 1));
+        assert_eq!(queue.start_next(), Some(mixed));
+        let turn = queue.recovery_targets(mixed);
+        turn.history.exhaust_selection_for_test();
+        turn.history.keep_ordinary_retry();
+        let first = turn.history.refused_at().unwrap();
+        assert!(queue.defer(mixed));
+        assert_eq!(queue.next_retry(), Some(first));
+        tokio::time::sleep_until(first).await;
+        queue.history.new_attempt().exhaust_selection_for_test();
+        assert_eq!(queue.next_retry(), Some(first));
+        assert_eq!(queue.start_next(), Some(mixed));
+        let retry = queue.recovery_targets(mixed);
+        assert!(
+            retry.history.blocked(),
+            "direct work cannot bypass relay admission"
+        );
+        assert!(queue.defer(mixed));
+        assert_eq!(queue.start_next(), None, "only history remains");
     }
 
     #[tokio::test(start_paused = true)]

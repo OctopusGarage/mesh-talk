@@ -121,6 +121,7 @@ impl HistoryDirectory {
 /// A fresh V3 observation. A proven unrelated refresh can preserve local
 /// preparation or a replay deadline. It cannot certify a send or a grant.
 pub(in crate::node) struct HistoryObservation {
+    binding: HistorySyncBinding,
     pub(in crate::node) stamp: HistorySyncStamp,
     pub(in crate::node) directory_revision: Option<u64>,
     pub(in crate::node) unrelated_refresh: Option<HistoryDirectory>,
@@ -140,8 +141,18 @@ pub(in crate::node) struct HistoryUpload {
 }
 
 impl HistoryUpload {
-    // An append may advance a mailbox cursor without replacing the
-    // selection's original metadata stamp. Keep that view with its owner.
+    // Exclusive resume validates the live participant and order before and
+    // after extending the cut. Only pair that extension with the exact source
+    // observed before resume. A racing append or an unchanged finite cutoff
+    // leaves the old stamp alone. Reuse still requires a finished export.
+    pub(in crate::node) fn bind_extended_publication(&mut self, before: HistoryObservation) {
+        if !*self.export_ready.get_mut().expect("upload export lock")
+            && self.view.repository.history_binding == before.binding
+        {
+            self.view.replace_stamp(before.into());
+        }
+    }
+
     pub(in crate::node) fn reusable_history_selection(
         &self,
         stamp: &HistorySyncStamp,
@@ -1916,6 +1927,7 @@ impl GuardedSyncStore<'_> {
             None
         };
         Ok(Some(HistoryObservation {
+            binding,
             stamp,
             directory_revision,
             unrelated_refresh,
@@ -2133,12 +2145,19 @@ impl GuardedSyncStore<'_> {
                     s.proofs.selection_revision()
                 }
             });
-        let delivery_controls = self
-            .node
-            .delivery_control_ids
-            .lock()
-            .expect("control ids lock")
-            .revision();
+        let delivery_controls = {
+            let controls = self
+                .node
+                .delivery_control_ids
+                .lock()
+                .expect("control ids lock");
+            if history_stamp {
+                // The full revision is part of the persistent V3 certificate.
+                controls.revision()
+            } else {
+                controls.view_revision(conversation)
+            }
+        };
         let file_scopes = (projection, scopes);
         let controls = controls.map(|mut revisions| {
             for kind in [
@@ -6806,10 +6825,11 @@ mod control_publication_tests {
             device: peer.public(),
             account: Some(peer_account.account_id()),
         };
-        node.delivery_control_ids
-            .lock()
-            .unwrap()
-            .insert(receipt.id, binding.clone());
+        node.delivery_control_ids.lock().unwrap().insert(
+            &node.identity.public(),
+            receipt.id,
+            binding.clone(),
+        );
         // Pause cancellation at its real publication window: the generation is
         // already new, while the previously authorized control map is visible.
         node.privacy.generation.fetch_add(1, Ordering::SeqCst);
@@ -6897,13 +6917,39 @@ mod control_publication_tests {
             NetworkSyncStore::metadata(&*store, &empty).unwrap().count,
             0
         );
+        // A different conversation has no use for this control binding.
+        let unrelated = open_prepared(&store, &original_conversation);
+        let preparing = NetworkSyncStore::open_view(&*store, &original_conversation).unwrap();
+        let before = store
+            .history_sync_stamp(&original_conversation)
+            .unwrap()
+            .unwrap();
         // Recovery publishes an individual binding without rewriting event source.
+        node.delivery_control_ids.lock().unwrap().insert(
+            &node.identity.public(),
+            receipt.id,
+            binding,
+        );
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &empty),
+            Err(LogError::StaleCursor)
+        ));
+        NetworkSyncStore::validate_view(&*store, &unrelated).unwrap();
+        NetworkSyncStore::validate_view(&*store, &preparing).unwrap();
+        assert_ne!(
+            store
+                .history_sync_stamp(&original_conversation)
+                .unwrap()
+                .unwrap(),
+            before,
+            "persistent history certificates keep the full control revision"
+        );
         node.delivery_control_ids
             .lock()
             .unwrap()
-            .insert(receipt.id, binding);
+            .replace(Default::default());
         assert!(matches!(
-            NetworkSyncStore::validate_view(&*store, &empty),
+            NetworkSyncStore::validate_view(&*store, &unrelated),
             Err(LogError::StaleCursor)
         ));
     }
