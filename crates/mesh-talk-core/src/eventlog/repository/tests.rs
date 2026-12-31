@@ -2389,6 +2389,93 @@ fn runtime_metadata_quiet_receive_skips_queue_selection_and_observes_new_commits
 }
 
 #[test]
+fn receive_retry_overflow_preserves_eight_unchanged_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (profile, repo, local, account) = receive_profile(&dir);
+    let peer = DeviceIdentity::generate();
+    let mut pages = Vec::new();
+    for n in 1..=9 {
+        let conv = ConversationId::new([n; 32]);
+        let item = Event::new(
+            &peer,
+            conv,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![n; 64],
+        );
+        repo.append(&item).unwrap();
+        pages.push((conv, item.id));
+    }
+    repo.initialize_receiving(
+        Author::from_ed25519(local.public().ed25519_pub),
+        &account.public(),
+    )
+    .unwrap();
+    let commits = profile.database().successful_write_commits();
+    let reads = repo.body_read_counts();
+    super::receiving::take_receive_selection_work();
+    for expected in [9, 1, 1] {
+        let mut selections = 0;
+        for &(conv, id) in &pages {
+            assert_eq!(repo.pending_receive_ids(conv, 128, 8192).unwrap(), [id]);
+            selections += usize::from(super::receiving::take_receive_selection_work().0 > 0);
+        }
+        assert_eq!(
+            selections, expected,
+            "only overflow should rejoin event metadata"
+        );
+    }
+    assert_eq!(profile.database().successful_write_commits(), commits);
+    assert_eq!(repo.body_read_counts(), reads);
+}
+
+#[test]
+fn receive_retry_rotates_when_the_remaining_bytes_cannot_fit_the_next_event() {
+    for controls in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_profile, repo, local, account) = receive_profile(&dir);
+        let peer = DeviceIdentity::generate();
+        let conv = ConversationId::new([1; 32]);
+        let kind = if controls {
+            EventKind::React
+        } else {
+            EventKind::Message
+        };
+        let mut ids = Vec::new();
+        for n in 1..=3 {
+            let item = Event::new(&peer, conv, n, vec![], n, 1, kind, vec![1; 1024]);
+            repo.append(&item).unwrap();
+            ids.push(item.id);
+        }
+        repo.initialize_receiving(
+            Author::from_ed25519(local.public().ed25519_pub),
+            &account.public(),
+        )
+        .unwrap();
+        let select = |bytes| {
+            if controls {
+                repo.pending_control_ids(conv, 128, bytes)
+            } else {
+                repo.pending_receive_ids(conv, 128, bytes)
+            }
+        };
+        // Ask the selector for the exact single-event cost, including overhead.
+        let reads = repo.body_read_counts();
+        let Err(LogError::PageBudgetTooSmall { required }) = select(1) else {
+            panic!("expected a one-event lower bound");
+        };
+        for &id in ids.iter().cycle().take(6) {
+            assert_eq!(select(required).unwrap(), [id]);
+        }
+        assert_eq!(select(required * 3).unwrap(), ids);
+        assert_eq!(repo.body_read_counts(), reads);
+    }
+}
+
+#[test]
 fn receive_retry_reuses_complete_ids_until_queue_evidence_changes() {
     let directory = tempfile::tempdir().unwrap();
     let (_profile, repo, local, account) = receive_profile(&directory);
@@ -2446,9 +2533,15 @@ fn receive_retry_reuses_complete_ids_until_queue_evidence_changes() {
     }
     super::receiving::take_receive_selection_work();
     assert_eq!(repo.pending_receive_ids(conv, 1, 8192).unwrap(), [next.id]);
+    assert_eq!(
+        super::receiving::take_receive_selection_work(),
+        (0, 0),
+        "other page limits must not evict this unchanged request"
+    );
+    assert_eq!(repo.pending_receive_ids(conv, 9, 8192).unwrap(), [next.id]);
     assert!(
         super::receiving::take_receive_selection_work().0 > 0,
-        "eviction must cost one fresh indexed selection"
+        "an uncached limit must still run an indexed selection"
     );
 }
 

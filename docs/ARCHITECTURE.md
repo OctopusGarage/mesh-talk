@@ -2755,7 +2755,10 @@ unchanged. Ordinary and control retries also preserve tickets when one bounded
 lookahead proves that the complete account/conversation/purpose queue was
 selected: rotating every remaining item would preserve the same relative order.
 Terminal rows still retire. Partial pages advance every unfinished attempt,
-including an oversized row, so unselected work keeps its fair turn. New
+including an individually oversized row. An item that fits only a fresh
+byte budget starts the next turn. The repository can reuse up to eight
+complete ID pages per unchanged source epoch. Overflow proceeds through
+indexed selection without displacing those pages. New
 pending work still rotates before expensive authentication, and accepted or
 definitively rejected sources retain their existing exact durable completion.
 Network callbacks retry only their actual conversation through a covering

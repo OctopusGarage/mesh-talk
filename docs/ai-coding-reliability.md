@@ -2318,7 +2318,12 @@ exercise this boundary.
 An empty receive queue must not update an unchanged fair-turn ticket either.
 When a bounded lookahead proves that the entire scoped queue was selected,
 rotating all unfinished rows preserves the same order and needs no durable
-mutation. Retain partial-page rotation, including oversized attempts, and
+mutation. Test item and byte limits separately. If the next item fits
+a fresh turn but exceeds the remaining bytes, rotate the attempted prefix
+and leave that item first. Caching the prefix as complete can starve the
+suffix. Exercise both purposes in
+`receive_retry_rotates_when_the_remaining_bytes_cannot_fit_the_next_event`.
+Retain partial-page rotation, including individually oversized attempts, and
 terminal deletion. The complete-page and partial-page regression in the
 [receive repository tests](../crates/mesh-talk-core/src/eventlog/repository/tests.rs)
 checks fairness and SQL/commit/body-read costs together. The settled ordinary and

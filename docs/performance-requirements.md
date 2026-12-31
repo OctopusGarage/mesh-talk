@@ -4269,6 +4269,14 @@ use exact identity lookups, preserving conflict and role checks as unrelated
 discovery history grows. Mailbox watch setup derives only the locator; file
 custody confirmation uses the ID of the exchange that supplied the outer event.
 
+Before opening bodies, the receive repository may reuse up to eight complete
+ID pages of at most 128 entries for the current source epoch. Match the
+owner, conversation, purpose and both limits. In
+`receive_retry_overflow_preserves_eight_unchanged_pages`, nine unchanged
+requests in cyclic order require nine metadata selections initially and
+one per subsequent pass, with zero body reads or write commits. Keep
+excess requests eligible. On a changed source, select again.
+
 After failed DM opens, keep at most eight volatile receive scopes of 128
 immutable event IDs per node. Each scope records one peer's public identity,
 sibling eligibility and a fixed 30-minute recheck deadline. On existing

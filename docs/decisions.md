@@ -1158,6 +1158,15 @@ account index and request another page only when a successor exists.
 Keep membership changes authoritative without retaining a permission cache
 across calls. See the [query budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
 
+## Reuse only complete receive selections
+
+A row lookahead alone cannot prove that every eligible item fit the byte
+budget. Rotate the attempted prefix when the next item needs a fresh turn.
+For complete pages, keep the first eight exact requests until the source
+changes. Serve excess requests normally so a ninth conversation cannot
+evict the entire working set on each pass. See the
+[receive budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
 ## Let the owner of missing input release a receive retry
 
 Several quiet mailboxes can revisit the same retained DM page. Keep bounded

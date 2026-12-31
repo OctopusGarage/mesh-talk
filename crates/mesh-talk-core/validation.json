@@ -4615,6 +4615,8 @@
             "node::account_file_repository::tests::",
             "runtime_metadata_",
             "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
+            "receive_retry_overflow_preserves_eight_unchanged_pages",
+            "receive_retry_rotates_when_the_remaining_bytes_cannot_fit_the_next_event",
             "delete_clear_and_prune_erase_local_history",
             "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
