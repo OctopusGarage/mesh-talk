@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS participant_sync_export_work(
  view BLOB PRIMARY KEY,rank INTEGER NOT NULL,parent_after BLOB,sibling_closed INTEGER NOT NULL,own_closed INTEGER NOT NULL,
  FOREIGN KEY(view) REFERENCES participant_sync_views(id)
 ) WITHOUT ROWID;";
+const PUBLISH_EXPORT: &str = "UPDATE participant_work.participant_sync_export_work
+    SET rank=?2,parent_after=?3,sibling_closed=?4,own_closed=?5 WHERE view=?1";
+
 impl EventRepository {
     pub(crate) fn reset_selected_export_step(
         &self,
@@ -58,6 +61,66 @@ impl EventRepository {
         Ok(statement.query_row([selection.id.as_slice()], |r| r.get::<_, bool>(0))?)
     }
 
+    // Without a parent closure each outgoing flag depends only on its own
+    // candidate. Stream the bounded rank range once, then publish precisely
+    // those flags under the same selection transaction. Ranks can have gaps.
+    fn independent_export_page(
+        c: &Connection,
+        key: &[u8],
+        after: i64,
+        mut prefix: u64,
+        limit: usize,
+    ) -> Result<(PreparationStep, u64), LogError> {
+        let mut scan = c.prepare(
+            "SELECT id,rank,candidate,selected,own FROM participant_work.participant_sync_rows
+             WHERE view=CAST(?1 AS BLOB) AND rank>CAST(?2 AS INTEGER)
+             ORDER BY rank LIMIT CAST(?3 AS INTEGER)",
+        )?;
+        let mut last = after;
+        let mut count = 0;
+        {
+            let mut rows = scan.query(params![key, after, limit as i64])?;
+            while let Some(row) = rows.next()? {
+                // Keep the scalar path's decoding checks before publishing.
+                row.get::<_, [u8; 32]>(0)?;
+                last = row.get(1)?;
+                let candidate = row.get::<_, bool>(2)?;
+                row.get::<_, bool>(3)?;
+                row.get::<_, bool>(4)?;
+                if candidate && u64::try_from(last) == Ok(prefix) {
+                    prefix += 1;
+                }
+                count += 1;
+            }
+        }
+        if count != 0 {
+            let mut update = c.prepare(
+                "UPDATE participant_work.participant_sync_rows
+                 SET sibling=(candidate<>0),outgoing=(candidate<>0)
+                 WHERE view=CAST(?1 AS BLOB)
+                   AND rank>CAST(?2 AS INTEGER) AND rank<=CAST(?3 AS INTEGER)
+                   AND (sibling<>(candidate<>0) OR outgoing<>(candidate<>0))",
+            )?;
+            update.execute(params![key, after, last])?;
+            c.execute(
+                PUBLISH_EXPORT,
+                params![key, last, None::<[u8; 32]>, true, true],
+            )?;
+            #[cfg(test)]
+            record_export_runs(&scan, None, &update);
+        }
+        // A full page needs the usual terminal check on the next turn.
+        Ok((
+            PreparationStep {
+                ready: count < limit,
+                rows: count,
+                bytes: count * 64,
+                edges: 0,
+            },
+            prefix,
+        ))
+    }
+
     pub(crate) fn selected_export_step(
         &self,
         selection: &Selection,
@@ -67,7 +130,7 @@ impl EventRepository {
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
         budget.validate()?;
-        budget.rows_for_bytes(64)?;
+        let limit = budget.rows_for(64)?;
         // Completed preparation is observation, not derived work. Installing
         // the write authorizer even for a no-op expires every cached SQL VM.
         // Validate the live selection/source and its actual cursor under the
@@ -97,6 +160,10 @@ impl EventRepository {
                 [key],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?;
+            // Small budgets cost less with the existing point statements.
+            if limit >= 8 && !sibling_closure && !own_closure {
+                return Self::independent_export_page(c, key, after, prefix, limit);
+            }
             let original = (after, edge_after, sibling_closed, own_closed);
             // The selection authorizer changes at transaction boundaries. Keep
             // these programs local and rebind each rank under this guard. As
@@ -174,18 +241,12 @@ impl EventRepository {
             // has no new cursor to publish, for either network consumer.
             if original != (after, edge_after, sibling_closed, own_closed) {
                 c.execute(
-                    "UPDATE participant_work.participant_sync_export_work
-                     SET rank=?2,parent_after=?3,sibling_closed=?4,own_closed=?5 WHERE view=?1",
+                    PUBLISH_EXPORT,
                     params![key, after, edge_after, sibling_closed, own_closed],
                 )?;
             }
             #[cfg(test)]
-            {
-                use rusqlite::StatementStatus::{RePrepare, Run};
-                EXPORT_RUNS.set([Some(&next), parents.as_ref(), Some(&update)].map(|stmt| {
-                    stmt.map(|s| (s.get_status(Run), s.get_status(RePrepare)))
-                }));
-            }
+            record_export_runs(&next, parents.as_ref(), &update);
             Ok((step, prefix))
         })?;
         selection
@@ -193,6 +254,19 @@ impl EventRepository {
             .store(prefix, std::sync::atomic::Ordering::Relaxed);
         Ok(step)
     }
+}
+
+#[cfg(test)]
+fn record_export_runs(
+    scan: &rusqlite::Statement<'_>,
+    parents: Option<&rusqlite::Statement<'_>>,
+    update: &rusqlite::Statement<'_>,
+) {
+    use rusqlite::StatementStatus::{RePrepare, Run};
+    EXPORT_RUNS.set(
+        [Some(scan), parents, Some(update)]
+            .map(|stmt| stmt.map(|s| (s.get_status(Run), s.get_status(RePrepare)))),
+    );
 }
 
 #[cfg(test)]
@@ -509,10 +583,131 @@ mod tests {
                 .unwrap()
                 .ready
         );
-        assert_eq!(EXPORT_RUNS.get(), [Some((17, 0)), None, Some((16, 0))]);
+        assert_eq!(EXPORT_RUNS.get(), [Some((1, 0)), None, Some((1, 0))]);
         assert!(outgoing(15));
         assert_eq!(selection.outgoing_prefix(), 16);
         reset();
         assert_eq!(selection.outgoing_prefix(), 0);
+    }
+
+    #[test]
+    fn independent_export_bounds_sparse_ranks_and_publishes_only_validated_flags() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let signer = DeviceIdentity::generate();
+        let root = event(&signer, 1, vec![], 1, EventKind::Message);
+        repo.append(&root).unwrap();
+        let view = repo.open_view(&root.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let other = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let key = selection.id.as_slice();
+        let budget = PreparationBudget::default();
+        db.selection_work_transaction(|c| {
+            for id in [key, other.id.as_slice()] {
+                for rank in [0_i64, 1, 4, 5, 9, 11, 12, 17, 25, 31] {
+                    c.execute(
+                        "INSERT INTO participant_work.participant_sync_rows
+                         (view,id,rank,candidate,selected,own,sibling,outgoing)
+                         VALUES (?1,?2,?3,?4,0,0,?5,?5)",
+                        params![id, [rank as u8; 32], rank, rank != 4, rank == 4],
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        let flags = |id: &[u8]| {
+            db.read(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT rank,sibling,outgoing FROM participant_work.participant_sync_rows
+                     WHERE view=?1 AND (sibling<>0 OR outgoing<>0) ORDER BY rank",
+                )?;
+                Ok(stmt
+                    .query_map([id], |r| {
+                        assert!(r.get::<_, bool>(1)? && r.get::<_, bool>(2)?);
+                        r.get::<_, i64>(0)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .unwrap()
+        };
+        let run = |budget| repo.selected_export_step(&selection, &view, false, false, budget);
+        let reset = || {
+            assert!(
+                repo.reset_selected_export_step(&selection, &view, budget)
+                    .unwrap()
+                    .ready
+            );
+        };
+        reset();
+        let first = run(PreparationBudget {
+            bytes: 191,
+            ..budget
+        })
+        .unwrap();
+        assert_eq!(
+            (first.rows, first.bytes, first.edges, first.ready),
+            (2, 128, 0, false)
+        );
+        assert_eq!(selection.outgoing_prefix(), 2);
+        assert_eq!(flags(key), [0, 1, 4]);
+        let set_bad = |bad: bool| {
+            db.selection_work_transaction(|c| {
+                c.execute(
+                    "UPDATE participant_work.participant_sync_rows
+                     SET own=CASE WHEN ?2 THEN 'malformed' ELSE 0 END
+                     WHERE view=?1 AND rank=5",
+                    params![key, bad],
+                )?;
+                Ok(())
+            })
+            .unwrap()
+        };
+        set_bad(true);
+        assert!(matches!(run(budget), Err(LogError::Database(_))));
+        assert_eq!(flags(key), [0, 1, 4]);
+        assert_eq!(selection.outgoing_prefix(), 2);
+        set_bad(false);
+        let next = run(PreparationBudget { rows: 2, ..budget }).unwrap();
+        assert_eq!((next.rows, next.ready), (2, false));
+        assert_eq!(flags(key), [0, 1, 5]);
+        let last = run(budget).unwrap();
+        assert_eq!((last.rows, last.ready), (6, true));
+        assert_eq!(selection.outgoing_prefix(), 2);
+        assert_eq!(flags(key), [0, 1, 5, 9, 11, 12, 17, 25, 31]);
+        assert_eq!(flags(other.id.as_slice()), [4]);
+        reset();
+        // A page ends at the last visited rank, even across holes. Rebuild
+        // the first eight rows and leave the unvisited tail untouched.
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_rows SET sibling=0,outgoing=0 WHERE view=?1",
+                [key],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let bounded = run(PreparationBudget {
+            bytes: 8 * 64 + 63,
+            ..budget
+        })
+        .unwrap();
+        assert_eq!(
+            (bounded.rows, bounded.ready, bounded.bytes),
+            (8, false, 512)
+        );
+        assert_eq!(flags(key), [0, 1, 5, 9, 11, 12, 17]);
+        assert_eq!(selection.outgoing_prefix(), 2);
+        assert!(run(budget).unwrap().ready);
+        assert_eq!(flags(key), [0, 1, 5, 9, 11, 12, 17, 25, 31]);
+        reset();
+        let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+        let before = changes();
+        let exact = run(PreparationBudget { rows: 10, ..budget }).unwrap();
+        assert_eq!((exact.rows, exact.ready), (10, false));
+        assert!(run(budget).unwrap().ready);
+        assert_eq!(changes() - before, 1, "only the export cursor changed");
     }
 }

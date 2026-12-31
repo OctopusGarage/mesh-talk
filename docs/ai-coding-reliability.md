@@ -4569,6 +4569,11 @@ page cannot fit only from a committed, gap-free export of the same order.
 Invalidate on reset and test rollback and filtered ranks in
 `export_reuses_statements_and_resumes_at_each_parent`. Always admit again
 against the actual page before dispatch.
+For independent flags, bound the update by the last rank decoded under
+the same transaction. Never infer that rank from a row count or advance
+a contiguous prefix across a gap. Keep the per-parent cursor when earlier
+decisions affect later rows. Exercise malformed columns and another view
+in `independent_export_bounds_sparse_ranks_and_publishes_only_validated_flags`.
 
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard

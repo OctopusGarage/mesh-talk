@@ -38,6 +38,17 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 pub(crate) const MAX_RANK_RUN: usize = 32;
 pub(crate) const MAX_MESSAGE_RUN: usize = 16;
 
+// The view is shared by all eight tuples. Anonymous parameters consume
+// five fresh bindings per row, in the original input order.
+const INSERT_WIDTH: usize = 8;
+const _: () = assert!(MAX_MESSAGE_RUN.is_multiple_of(INSERT_WIDTH));
+const INSERT_ROW: &str = "INSERT OR IGNORE INTO participant_work.participant_sync_rows
+    (view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)";
+const INSERT_ROWS: &str = "INSERT OR IGNORE INTO participant_work.participant_sync_rows
+    (view,id,rank,candidate,selected,own) VALUES
+    (?1,?,?,?,?,?), (?1,?,?,?,?,?), (?1,?,?,?,?,?), (?1,?,?,?,?,?),
+    (?1,?,?,?,?,?), (?1,?,?,?,?,?), (?1,?,?,?,?,?), (?1,?,?,?,?,?)";
+
 /// A single bounded read of the current row. The rank cache retains
 /// neither SQLite locations nor body bytes.
 pub(crate) struct RankPrefix<'a> {
@@ -823,25 +834,50 @@ impl EventRepository {
                 // This is the only writer for both tables. An existing ID
                 // can gain a receipt, so count the two inserts independently.
                 let mut added = 0;
-                let mut insert = c.prepare_cached(
-                    "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
-                )?;
+                let key = selection.id.as_slice();
+                // Use one statement shape per turn. An incomplete final group
+                // uses scalar bindings throughout to avoid padding or compiling both.
+                let grouped = rows.len().is_multiple_of(INSERT_WIDTH);
+                let mut insert = c.prepare_cached(if grouped { INSERT_ROWS } else { INSERT_ROW })?;
+                let mut receipts = None;
                 for page in rows.chunks(MAX_MESSAGE_RUN) {
                     self.require_retained_page_on(c, view, page)?;
-                    for row in page {
-                        added += insert.execute(params![
-                            selection.id.as_slice(),
-                            row.header.id.as_bytes().as_slice(),
-                            row.rank,
-                            row.candidate,
-                            row.selected,
-                            row.own,
-                        ])?;
-                        if row.receipt {
-                            added += c.prepare_cached(
-                                "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
-                            )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                    if grouped {
+                        for block in page.as_chunks::<INSERT_WIDTH>().0 {
+                            let mut args: [&dyn rusqlite::ToSql; 1 + 5 * INSERT_WIDTH] =
+                                [&key; 1 + 5 * INSERT_WIDTH];
+                            for (fields, row) in args[1..].as_chunks_mut::<5>().0.iter_mut().zip(block) {
+                                *fields = [
+                                    row.header.id.as_bytes(),
+                                    &row.rank,
+                                    &row.candidate,
+                                    &row.selected,
+                                    &row.own,
+                                ];
+                            }
+                            added += insert.execute(&args[..])?;
                         }
+                    } else {
+                        for row in page {
+                            added += insert.execute(params![
+                                key,
+                                row.header.id.as_bytes().as_slice(),
+                                row.rank,
+                                row.candidate,
+                                row.selected,
+                                row.own,
+                            ])?;
+                        }
+                    }
+                    for row in page.iter().filter(|row| row.receipt) {
+                        if receipts.is_none() {
+                            receipts = Some(c.prepare_cached(
+                                "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
+                            )?);
+                        }
+                        added += receipts.as_mut().expect("prepared receipt").execute(
+                            params![key, row.header.id.as_bytes().as_slice()],
+                        )?;
                     }
                 }
                 charge_selection_rows(c, &selection.id, added)?;
@@ -952,9 +988,9 @@ mod tests {
             rows.push(SelectionRow {
                 header: repo.header(&item.id).unwrap().unwrap(),
                 rank: seq as i64 - 1,
-                candidate: true,
-                selected: true,
-                own: false,
+                candidate: seq % 3 != 0,
+                selected: seq % 5 == 0,
+                own: seq % 7 == 0,
                 receipt: seq % 2 == 1,
             });
         }
@@ -1035,10 +1071,36 @@ mod tests {
             Some(b"before".as_slice())
         );
         set_charge(base as i64);
+        let inserts = |sql: &str| {
+            db.read(|c| Ok(c.prepare_cached(sql)?.get_status(Run)))
+                .unwrap()
+        };
+        let scalar_before = inserts(INSERT_ROW);
+        let grouped_before = inserts(INSERT_ROWS);
         let initial_pages = page_runs();
         let initial_changes = changes();
         let before = scalar_runs();
         save(&rows).unwrap();
+        assert_eq!(inserts(INSERT_ROWS) - grouped_before, 16);
+        assert_eq!(inserts(INSERT_ROW), scalar_before);
+        db.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT id,rank,candidate,selected,own FROM participant_work.participant_sync_rows
+                 WHERE view=?1 ORDER BY rank",
+            )?;
+            let mut stored = stmt.query([selection.id.as_slice()])?;
+            for row in &rows {
+                let item = stored.next()?.unwrap();
+                assert_eq!(item.get::<_, [u8; 32]>(0)?, *row.header.id.as_bytes());
+                assert_eq!(item.get::<_, i64>(1)?, row.rank);
+                assert_eq!(item.get::<_, bool>(2)?, row.candidate);
+                assert_eq!(item.get::<_, bool>(3)?, row.selected);
+                assert_eq!(item.get::<_, bool>(4)?, row.own);
+            }
+            assert!(stored.next()?.is_none());
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(counts(), (128, 64));
         assert_eq!(charge(), base + (128 + 64) * 256);
         // The shorter progress value needs no additional context charge.
@@ -1055,6 +1117,7 @@ mod tests {
         save(&rows[..8]).unwrap();
         rows[1].header = saved;
         save(&rows[..7]).unwrap();
+        assert_eq!(inserts(INSERT_ROW) - scalar_before, 7);
         assert_eq!(
             changes(),
             saved_changes,

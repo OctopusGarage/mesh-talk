@@ -509,13 +509,28 @@ each slot, including repeated IDs. A 128-row turn must use eight retention
 statements and zero scalar checks. This still performs 128 indexed lookups.
 Exercise `selection_retention_checks_are_bounded_and_preserve_the_resume_point`
 for a failed second page and retry. In the same fixture, 128 new selection
-rows and 64 new receipts with a shorter cursor require 194 SQLite changes
+rows use 16 insert statements, each binding eight rows with independent
+flags and ranks. A turn with a partial eight-row group uses the scalar
+insert throughout. Reuse the receipt statement within the transaction and
+charge only new rows and receipts. The 128 rows and 64 new receipts with
+a shorter cursor require 194 SQLite changes
 instead of 385. Count the charge update and cursor once each. Repeating
 the batch with the same cursor requires zero changes. A new receipt for
 an existing row requires two changes. These are runtime scratch changes.
 Measure disk traffic separately.
 
-In each active export transaction, prepare the next-rank and flag-update
+When neither parent closure applies, stream at most the lesser of the
+row budget and the byte budget divided by 64. Use scalar lookups for
+budgets below eight rows. A 16-row page with room
+to observe the end requires one ranked scan and one flag update in place
+of 17 rank lookups and 16 updates. Count these two statements separately
+from validation and cursor publication. Change only differing flags in
+the visited rank interval of the current selection. Check sparse ranks,
+a short byte budget, malformed data, a second selection and a full final
+page in `independent_export_bounds_sparse_ranks_and_publishes_only_validated_flags`.
+No new timer, retained page or startup scan is needed.
+
+For parent closure, prepare the next-rank and flag-update
 statements once. Prepare the parent query only if a candidate needs closure.
 Release all three before the selection authorizer changes. Stream parent
 edges in order and preserve the edge cursor on a full page. Verify statement

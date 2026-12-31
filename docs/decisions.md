@@ -403,6 +403,16 @@ selection. Publish its new receipt only on completion.
 Replaying an unchanged sent scope leaves projection revisions intact.
 See the [dispatch limits](performance-requirements.md).
 
+## Batch export flags only for independent decisions
+
+Selection admission can group row inserts after checking retention for every
+slot. Keep receipt inserts independent so an existing row can gain a receipt.
+Without sibling or own-message parent closure, a row's eligibility already
+determines both export flags. Apply those decisions to the exact ranked
+page in the selection transaction. Keep ordered evaluation when children
+depend on earlier flags. Both paths publish the in-memory prefix only
+after commit. See the [performance requirements](performance-requirements.md).
+
 ## Keep interrupted uploads bound to their prepared selections
 
 A recipient and conversation can have multiple relay attempts in flight.
