@@ -246,21 +246,26 @@ and permission checks still run at dispatch. Custody observes all peers.
 
 Use the same recipient scope for committed private routes and signed proofs.
 The control observer reads each owner's last 32 device changes under one
-privacy guard. A missing suffix, unknown binding, post-office change,
-browser or sibling dependency, account transition or bulk pruning requires
-shared repair even if the roster wakes first. Keep independent cursors for
-observers. No scheduling hint survives restart.
+privacy guard. Preserve every revision for other observers. Only the control
+scheduler skips a signed display change on an existing certified device
+with both keys, role, nonzero port and certificate unchanged. A missing
+suffix, unknown binding, new office, browser change, new sibling binding
+or IP, account transition or bulk pruning requires shared repair even
+if the roster wakes first. A policy or sibling availability change bypasses
+any pending roster cooldown. No scheduling hint survives restart.
 
 A replay can prepare every group without consuming any history credits.
-For endpoint-only changes on established offices, admit the first eligible
-broad wake and coalesce further changes until the end of the 30-second
+For endpoint-only changes on established offices and signed port changes
+on established siblings, admit the first eligible broad wake and coalesce
+further changes on the same deadline until the end of the 30-second
 history window. Reuse the existing deadline, preserving the later of
 the two initial constraints when history is also blocked. Later inputs
 cannot slide a pending deadline. An eligibility time alone never arms
 a timer. Full invalidation consumes the pending wake. Keep member changes
 and metadata independent. Split a coalesced observation before dispatch.
-A deferred refresh on an established office retains the original deadline
-while ordinary member changes use their own group scope and cooldown.
+A deferred refresh retains the original deadline while ordinary member
+changes use their own group scope and cooldown. Even when a metadata
+wake observes the refresh first, its group edit remains eligible immediately.
 A missing or oversized scope still requires the full recovery path.
 
 The control snapshot distinguishes office identity, account and online

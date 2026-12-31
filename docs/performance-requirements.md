@@ -4169,7 +4169,8 @@ check route scope and credit under both wake orders. The failed-control loopback
 one member's return leaves the healthy group at its startup count.
 
 Private proof and route writers each keep at most 32 changed device key pairs
-in memory, 4 KiB of keys in total. Record them after successful commits only.
+in memory, 4 KiB of keys and at most 64 one-byte change tags in total.
+Record them after successful commits only.
 Retire old keys on overflow, shared invalidation or owner drop. A control
 observation examines at most 64 changes and does no additional database I/O.
 Keep custody's private route observation independent. For live roster changes,
@@ -4180,6 +4181,16 @@ observes each route change. A signed role change must reopen repair. Exercise
 `direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.
+In `direct_control_routes_ignore_signed_renames_but_keep_simultaneous_endpoint_changes`,
+eight rounds of sibling, member and office renames must yield 24 visible
+directory revisions, no control work and no deadline. A simultaneous
+member move selects its group. A gap after 33 writes requires full repair.
+In `direct_control_routes_coalesce_known_sibling_ports_without_hiding_new_bindings`,
+eight more signed sibling port changes and one observed by a group edit
+share one follow-up at 30 seconds, within 1 ms. Keep the edit immediate.
+A new IP or sibling binding bypasses this delay. Reuse the office deadline.
+No additional startup scan, database read or worker is allowed.
+
 During a blocked control history window, eight new cached addresses for
 one office must require zero immediate group preparations and one full
 repair at the original release. Include a ninth cached address in the

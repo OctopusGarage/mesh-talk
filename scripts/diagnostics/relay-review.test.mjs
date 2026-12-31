@@ -614,6 +614,10 @@ test("control replay distinguishes changed inputs, coalescing, sweeps and outcom
     replay_maintenance: 5, replay_paced: 6, replay_complete: 7, replay_more: 8,
     replay_limited: 9, replay_deferred: 10, replay_full: 11, replay_quiet: 12,
     replay_retry: 13, replay_scoped: 14,
+    replay_full_startup: 1, replay_full_repair: 1, replay_full_network: 1,
+    replay_full_metadata: 1, replay_full_authority: 1, replay_full_directory: 1,
+    replay_full_sibling: 1, replay_full_office: 1, replay_full_coalesced: 1,
+    replay_full_busy: 1, replay_full_overflow: 1,
   };
   const row = desktop("12:00:30", Object.entries(counts).map(([k, v]) => k + "=" + v).join(" "));
   const { totals } = client([row, row, desktop("12:01:00", "replay_full=1 replay_private=99")]);
@@ -623,6 +627,7 @@ test("control replay distinguishes changed inputs, coalescing, sweeps and outcom
   const legacy = client([desktop("12:00:30", "replay_roster=4 replay_full=3")]);
   assert.equal(legacy.totals.replay_paced, 0);
   assert.equal(legacy.totals.replay_full, 3);
+  assert.equal(legacy.totals.replay_full_directory, 0);
 });
 
 test("desktop group continuations retain measured phases without inferring older samples", () => {

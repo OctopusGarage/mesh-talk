@@ -346,6 +346,7 @@ struct Window {
     overflow: u64,
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
+    full_replays: [u64; FULL_REPLAY_LABELS.len()],
     publication_rejections: [u64; REJECTION_LABELS.len()],
     phases: [[u64; PHASE_COUNT]; FAILURE_COUNT],
 }
@@ -363,6 +364,7 @@ impl Window {
             overflow: 0,
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
+            full_replays: Default::default(),
             publication_rejections: Default::default(),
             phases: [[0; PHASE_COUNT]; FAILURE_COUNT],
         }
@@ -1275,6 +1277,11 @@ impl fmt::Display for Summary {
                 write!(f, " {label}={count}")?;
             }
         }
+        for (label, count) in FULL_REPLAY_LABELS.iter().zip(w.full_replays) {
+            if count != 0 {
+                write!(f, " replay_full_{label}={count}")?;
+            }
+        }
         for (label, count) in REJECTION_LABELS.iter().zip(w.publication_rejections) {
             if count != 0 {
                 write!(f, " publication_reject_{label}={count}")?;
@@ -1408,6 +1415,43 @@ pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
             let count = &mut w.phases[failure as usize][phase as usize];
             *count = count.saturating_add(1);
         });
+    }
+}
+
+/// One reason for each started broad control sweep. Record it in the
+/// same collector update as the total, after coalescing and admission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FullReplay {
+    Startup,
+    Repair,
+    Network,
+    Metadata,
+    Authority,
+    Directory,
+    Sibling,
+    Office,
+    Coalesced,
+    Busy,
+    Overflow,
+}
+const FULL_REPLAY_LABELS: [&str; FullReplay::Overflow as usize + 1] = [
+    "startup",
+    "repair",
+    "network",
+    "metadata",
+    "authority",
+    "directory",
+    "sibling",
+    "office",
+    "coalesced",
+    "busy",
+    "overflow",
+];
+impl FullReplay {
+    pub(crate) fn observe(self) {
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| w.record_full_replay(self));
+        }
     }
 }
 
@@ -1854,6 +1898,12 @@ impl Window {
         );
     }
 
+    fn record_full_replay(&mut self, reason: FullReplay) {
+        self.record_activity(Activity::ReplayFull, 1);
+        let count = &mut self.full_replays[reason as usize];
+        *count = count.saturating_add(1);
+    }
+
     fn record_activity(&mut self, event: Activity, amount: u64) {
         let counter = &mut self.work[event as usize];
         *counter = counter.saturating_add(amount);
@@ -2296,6 +2346,37 @@ mod tests {
         assert!(!summary.pager_details().contains("slow_hits"));
         let text = summary.to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn control_replay_breakdown_tracks_started_sweeps_in_one_window() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        for cause in [
+            FullReplay::Directory,
+            FullReplay::Sibling,
+            FullReplay::Sibling,
+            FullReplay::Busy,
+        ] {
+            window.record_full_replay(cause);
+        }
+        let summary = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(summary.contains(" replay_full=4 "));
+        assert!(
+            summary.contains(" replay_full_directory=1 replay_full_sibling=2 replay_full_busy=1")
+        );
+        assert!(!summary.contains("replay_full_office="));
+        let quiet = window.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("replay_full"));
+        window.full_replays.fill(u64::MAX);
+        window.record_full_replay(FullReplay::Office);
+        let saturated = window.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert!(saturated.contains(&format!(" replay_full_office={}", u64::MAX)));
+        assert_eq!(
+            saturated.matches(" replay_full_").count(),
+            FULL_REPLAY_LABELS.len()
+        );
+        assert!(saturated.len() - quiet.len() <= 512);
     }
 
     #[test]

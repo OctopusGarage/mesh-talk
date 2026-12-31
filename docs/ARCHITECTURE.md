@@ -3259,11 +3259,20 @@ no IDs, timestamps of individual messages or payloads.
 Count started sweeps separately. `replay_scoped` selects changed groups,
 `replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
 after settling and `replay_full` covers startup and broad invalidations.
-Continuation pages do not start a sweep. The sparse `replay_paced`
-counts office changes deferred by the history limit or endpoint
-cooldown. A member route in the same observation can still trigger a
-scoped sweep. A broader invalidation can consume the pending wake. The
-counter carries no routes or identities. Older builds omit it.
+Continuation pages do not start a sweep. Record one sparse `replay_full_*`
+reason together with each `replay_full`. Sources are `startup`, overdue
+`repair`, `network`, lost or oversized `metadata`, `authority` (policy
+or sibling availability), `directory` (shared or uncertain bindings),
+`sibling`, `office`, a released `coalesced` refresh, a `busy` group book
+or inline scope `overflow`. When several broad wakes merge, retain the
+first reason. Counts describe the scheduling decision and carry no routes
+or identities. Older builds lack this breakdown. Bound its eleven
+saturating counters to 88 bytes per window and 512 extra serialized bytes.
+
+The sparse `replay_paced` counts office or sibling changes deferred by
+the history limit or endpoint cooldown. A member route in the same
+observation can still trigger a scoped sweep. A broader invalidation
+can consume the pending wake.
 
 `probe_replay` is the subset of
 `probe_publication` admitted for modern group control recovery.

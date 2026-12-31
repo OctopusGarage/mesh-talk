@@ -688,7 +688,13 @@ An empty replay can spend no credits. Also limit its preparation before
 the credit check, with no periodic wake when inputs settle. Exercise both
 available and exhausted credit and a fixed deadline. Test changes from
 both sources in one observation as well as on separate wakes. A single
-watch notification can cover work with different scopes. See
+watch notification can cover work with different scopes. Classify each
+committed change while both versions are available. A consumer may
+skip work only with an unbroken history and its own cursor. Retain
+the full revision for other consumers. Check the authority revision
+regardless of which wake arrived first, as in
+`direct_control_routes_policy_changes_bypass_roster_cooldown_and_preserve_the_first_reason`.
+See
 `office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
 and `direct_control_routes_scope_persisted_proofs_and_endpoint_changes`.
 

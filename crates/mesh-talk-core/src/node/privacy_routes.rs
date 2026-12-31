@@ -72,13 +72,22 @@ struct ProbeFailure {
     repeated: bool,
 }
 
+/// A verified refresh of an existing proof keeps both keys, role and
+/// certificate. Only control scheduling can ignore a display-only change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RouteChange {
+    NewRoute,
+    Port,
+    Display,
+}
+
 /// A process-local suffix of committed device changes. An observer missing
 /// any part of the suffix must fall back to a full observation. The entries
 /// identify scheduling candidates only and never authorize a connection.
 #[derive(Default)]
 pub(super) struct RouteChanges {
     revision: u64,
-    devices: std::collections::VecDeque<PublicIdentity>,
+    devices: std::collections::VecDeque<(PublicIdentity, RouteChange)>,
 }
 
 impl RouteChanges {
@@ -88,12 +97,12 @@ impl RouteChanges {
         self.revision
     }
 
-    pub(super) fn record(&mut self, public: &PublicIdentity) {
+    pub(super) fn record(&mut self, public: &PublicIdentity, change: RouteChange) {
         self.revision = self.revision.wrapping_add(1);
         if self.devices.len() == Self::LIMIT {
             self.devices.pop_front();
         }
-        self.devices.push_back(public.clone());
+        self.devices.push_back((public.clone(), change));
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -102,6 +111,13 @@ impl RouteChanges {
     }
 
     pub(super) fn since(&self, revision: u64) -> Option<impl Iterator<Item = &PublicIdentity>> {
+        Some(self.changes_since(revision)?.map(|(device, _)| device))
+    }
+
+    pub(super) fn changes_since(
+        &self,
+        revision: u64,
+    ) -> Option<impl Iterator<Item = &(PublicIdentity, RouteChange)>> {
         let count = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
         let start = self.devices.len().checked_sub(count)?;
         Some(self.devices.range(start..))
@@ -266,7 +282,7 @@ impl RouteCache {
         }
         self.routes = next;
         self.scheduling_digest.take();
-        self.changes.record(public);
+        self.changes.record(public, RouteChange::NewRoute);
         if let Some(waker) = &self.first_route {
             waker.notify_one();
         }
@@ -496,16 +512,16 @@ mod tests {
         let mut changes = RouteChanges::default();
         let public = DeviceIdentity::generate().public();
         for _ in 0..RouteChanges::LIMIT {
-            changes.record(&public);
+            changes.record(&public, RouteChange::NewRoute);
         }
         let recent = changes.revision();
         assert_eq!(changes.since(0).unwrap().count(), RouteChanges::LIMIT);
-        changes.record(&public);
+        changes.record(&public, RouteChange::NewRoute);
         assert!(changes.since(0).is_none());
         assert_eq!(changes.since(recent).unwrap().next(), Some(&public));
         changes.invalidate();
         let shared = changes.revision();
-        changes.record(&public);
+        changes.record(&public, RouteChange::NewRoute);
         assert!(changes.since(recent).is_none());
         assert_eq!(changes.since(shared).unwrap().count(), 1);
         assert_eq!(changes.since(changes.revision()).unwrap().count(), 0);

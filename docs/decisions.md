@@ -116,6 +116,13 @@ The peer directory tracks the last change relevant to selection under its
 existing writer lock. Exact roster checks and persisted completion stamps
 keep their full evidence. See the [network contract](network-design-reference.md).
 
+Classify signed display and port changes at the directory writer. Keep
+all changes visible to independent observers. The control scheduler
+can skip cosmetic changes and combine repeated port changes on known
+siblings with a pending office refresh. Any lost suffix, new sibling
+route or policy change still requires broad repair. Record the trigger
+when a sweep starts so that merged inputs count once.
+
 A completed background control replay may keep the original receipt when
 each consecutive journal interval proves that only unrelated ordinary
 routes refreshed. Keep the last checked revision on the same warm receipt.

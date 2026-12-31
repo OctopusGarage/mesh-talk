@@ -654,7 +654,17 @@ impl PeerDirectory {
             // scheduler without relaxing its selection or completion checks.
             let ordinary_refresh =
                 !announce.post_office && previous.is_some() && !accept_account_change;
-            self.changes.record(&announce.public());
+            use super::privacy_routes::RouteChange;
+            let ordinary_proof =
+                !accept_account_change && announce.account_cert.is_some() && announce.tcp_port != 0;
+            let change = match previous {
+                Some(old) if ordinary_proof && old.tcp_port == announce.tcp_port => {
+                    RouteChange::Display
+                }
+                Some(_) if ordinary_proof => RouteChange::Port,
+                _ => RouteChange::NewRoute,
+            };
+            self.changes.record(&announce.public(), change);
             if !ordinary_refresh {
                 self.selection_revision = self.changes.revision();
             }
