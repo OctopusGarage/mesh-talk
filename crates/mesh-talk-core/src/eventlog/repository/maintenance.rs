@@ -147,9 +147,10 @@ impl EventRepository {
     }
     /// A non-Profile append without Profile parents preserves every selected
     /// leaf and its rank, and only increases the denominator of the byte gate.
-    /// Carry only a current, complete negative result; old tokens still fail
-    /// the domain revision fence. Caller owns the append transaction.
-    pub(super) fn carry_negative_profile_snapshot_on(
+    /// The append transaction can advance an exact unfinished scan or a
+    /// completed negative result. A fresh token must still finish selection
+    /// and apply against the current domain size. Old tokens remain stale.
+    pub(super) fn carry_profile_progress_on(
         &self,
         c: &Connection,
         old_revision: i64,
@@ -157,7 +158,8 @@ impl EventRepository {
         old_total: i64,
     ) -> Result<(), LogError> {
         c.execute(
-            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2 AND complete=1 AND (candidate_count<?5 OR candidate_bytes<?4)",
+            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2
+             AND (complete=0 OR (complete=1 AND (candidate_count<?5 OR candidate_bytes<?4)))",
             params![self.domain.0.as_slice(), old_revision, new_revision,
                 minimum_profile_bytes(old_total), MIN_PROFILE_CANDIDATES],
         )?;

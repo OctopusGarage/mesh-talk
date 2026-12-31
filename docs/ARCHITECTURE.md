@@ -2695,16 +2695,17 @@ The snapshot keeps the newest two unreferenced Profile leaves
 per author and every referenced ancestor. Deleting a child does not make its
 parent eligible in the same snapshot. The existing minimum of eight candidates
 and reclaimed-cost threshold of one eighth of the domain estimate remain in
-force. Source changes invalidate an unfinished selection without losing pending
-requests. A complete, current below-threshold snapshot survives an ordinary
-non-Profile append only when no new parent is a retained Profile. The append
-transaction advances that exact snapshot binding with the domain revision;
-Profile leaf ranking stays unchanged and the larger domain estimate cannot turn
-a negative decision into eligible deletion. References to protected Profile
-leaves invalidate too, because they can change which older leaves are protected.
-New Profiles, new requests, partial or stale snapshots and destructive changes
-retain ordinary invalidation; old tokens remain stale. Applying a complete
-selection is atomic and updates metadata,
+force. An ordinary non-Profile append with no retained Profile parent
+preserves Profile order, leaf ranks and request cutoffs. In the same transaction
+it advances the revision of an exact current unfinished scan or a completed
+below-threshold snapshot. A fresh token resumes at the saved cursor with the
+same protected leaves and candidates. Apply checks the current domain estimate.
+Increasing that estimate cannot make a negative result eligible for deletion.
+A reference to even a protected Profile leaf forces revalidation because it
+can change which older leaves are protected. New Profiles, new requests and
+destructive changes still invalidate progress without losing pending demand.
+Stale jobs and completed positive selections never advance on append. Old
+tokens remain stale. Applying a complete selection is atomic and updates metadata,
 fingerprints and ordering authority together; it may perform disk work
 proportional to the removed rows, without rewriting unrelated event bodies.
 Participant runtime maintenance now drives these bounded repository steps and

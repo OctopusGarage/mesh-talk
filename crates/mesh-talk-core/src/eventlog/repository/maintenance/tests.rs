@@ -37,7 +37,7 @@ fn profile_work_observation_reports_stale_selection_without_writing_or_reading_b
         selected.job.as_ref().unwrap().revision,
         selected.source_revision
     );
-    repo.append(&event(&author, 100, vec![], 100, EventKind::Message))
+    repo.append(&event(&author, 100, vec![], 100, EventKind::Profile))
         .unwrap();
     let changes = db.read(|c| Ok(c.total_changes())).unwrap();
     let commits = db.successful_write_commits();
@@ -281,25 +281,40 @@ fn negative_profile_snapshot_invalidates_on_any_profile_parent() {
 
 #[test]
 fn negative_profile_snapshot_carry_excludes_invalidating_boundaries() {
-    for boundary in ["profile", "request", "partial", "stale", "positive"] {
+    for boundary in ["profile", "request", "partial_parent", "stale", "positive"] {
         let dir = tempfile::tempdir().unwrap();
         let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
         let author = DeviceIdentity::generate();
         let (profiles, old) = profile_snapshot_fixture(&repo, &author, boundary != "positive");
-        if boundary != "partial" {
+        if boundary != "partial_parent" {
             finish(&repo, old);
         } else {
-            repo.step_profile_maintenance(
-                old,
-                PageBudget {
-                    rows: 2,
-                    bytes: 1024,
-                },
-            )
-            .unwrap();
+            let partial = repo
+                .step_profile_maintenance(
+                    old,
+                    PageBudget {
+                        rows: 8,
+                        bytes: 8 * WORK_BYTES,
+                    },
+                )
+                .unwrap();
+            assert_eq!(partial.state, MaintenanceState::Pending);
+            assert!(partial.candidates > 0);
         }
         let before = repo.observe_profile_work().unwrap();
         match boundary {
+            "partial_parent" => {
+                // Referencing a staged candidate invalidates the scan.
+                // A later unrelated message cannot revive it.
+                repo.append(&event(
+                    &author,
+                    13,
+                    vec![profiles[0].id],
+                    13,
+                    EventKind::Message,
+                ))
+                .unwrap();
+            }
             "profile" | "stale" => {
                 repo.append(&event(&author, 13, vec![], 13, EventKind::Profile))
                     .unwrap();
@@ -1655,6 +1670,25 @@ fn profile_scan_checkpoints_once_per_bounded_run() {
         Ok(())
     })
     .unwrap();
+    // A regular append between background turns must not spend the
+    // second page deleting the first page's 30 staged candidates.
+    let message = event(&author, 67, vec![], 67, EventKind::Message);
+    repo.append(&message).unwrap();
+    let carried = repo.observe_profile_work().unwrap();
+    let job = carried.job.unwrap();
+    assert_eq!(job.revision, carried.source_revision);
+    assert_eq!(job.cursor_tag, saved.job.unwrap().cursor_tag);
+    assert_eq!(
+        repo.step_profile_maintenance(token, page(32))
+            .unwrap()
+            .state,
+        MaintenanceState::Stale
+    );
+    assert_eq!(
+        repo.apply_profile_maintenance(token).unwrap().state,
+        MaintenanceState::Stale
+    );
+    let token = repo.begin_profile_maintenance().unwrap();
     let before = changes();
     let second = repo.step_profile_maintenance(token, page(32)).unwrap();
     assert_eq!((second.examined, second.candidates), (32, 62));
@@ -1662,4 +1696,5 @@ fn profile_scan_checkpoints_once_per_bounded_run() {
     assert_eq!((first_changes, changes() - before), (33, 37));
     assert_eq!(finish(&repo, token).candidates, 64);
     assert_eq!(repo.apply_profile_maintenance(token).unwrap().dropped, 64);
+    assert!(repo.has(&message.id).unwrap());
 }

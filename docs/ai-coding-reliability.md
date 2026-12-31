@@ -2314,8 +2314,11 @@ or permit increasing capacity without reviewing consumers.
 A completed negative decision can be reusable work too. Prove that the mutation
 preserves its inputs and can only move its threshold farther from eligibility;
 rebind it atomically with that mutation. Include indirect dependencies: referencing
-a protected leaf can change which older leaf is protected. Partial, stale or
-positive decisions retain their original invalidation and publication rules.
+a protected leaf can change which older leaf is protected. Carry unfinished
+work across a revision only if its ordering, eligibility and staged results
+remain valid. Require a fresh token and check current thresholds before apply.
+Exercise an intervening write in `profile_scan_checkpoints_once_per_bounded_run`.
+Stale jobs and completed positive decisions keep their invalidation rules.
 
 Create durable demand from changes to its actual inputs, not from a callback that
 can also report an unchanged round. Commit required demand before acknowledging

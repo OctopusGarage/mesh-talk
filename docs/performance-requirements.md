@@ -1017,8 +1017,12 @@ the final pair, cursor and counters with the candidate inserts before commit.
 A failed cursor update must roll back the whole batch. In
 `profile_scan_checkpoints_once_per_bounded_run`, two full runs of 32
 unreferenced leaves from one author require 33 and 37 SQLite row changes
-respectively, including replacement of the first protected pair. Measure
-physical I/O independently because several changes may share a page.
+respectively, including replacement of the first protected pair. Insert an
+unrelated message between runs. The old token must fail and a fresh token
+must advance from 30 to 62 candidates. The existing append statement may
+advance one matching job row without any extra queries. A Profile parent must
+still invalidate progress. Measure physical I/O independently because several
+changes may share a page.
 
 Limit background indexed Profile selection to 32 charged units (16 KiB of
 logical work) per transaction. Let other users of the shared connection run

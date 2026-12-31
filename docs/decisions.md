@@ -967,7 +967,11 @@ also wakes mailbox and expiry consumers and can immediately wake the scan
 itself. Restrict intermediate commits to the job cursor, protected leaves
 and candidates. Request changes, migration and publication keep ordinary
 source notifications. Revalidate a completed negative result under the
-database guard before skipping scan and apply.
+database guard before skipping scan and apply. Preserve an unfinished
+scan in the append transaction when the previous revision matches and
+neither the new event nor any direct parent is a Profile. The scan inputs
+are unchanged, so an unrelated message need not restart candidate collection.
+Require a fresh token and use the current domain size for the deletion gate.
 
 ## Bound reception cleanup by the committed retirement cursor
 
