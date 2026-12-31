@@ -226,6 +226,10 @@ On a wide tablet, choose a chat in the list on the left. The conversation
 opens alongside it. Narrowing the window keeps your current chat and draft.
 Tap a message notification to open its chat after unlocking. A test
 notification has no chat attached.
+On iPhone and iPad, the system may reopen the app without identifying
+the tapped alert. If only one chat has a fresh alert, returning to the
+Chats list within three minutes can open that chat, even from the Home
+Screen icon. With several new alerts, choose a chat from the list.
 
 **Contacts** shows verified people from the computer, including offline
 contacts with history and a usable signed identity. Hidden or deleted contacts

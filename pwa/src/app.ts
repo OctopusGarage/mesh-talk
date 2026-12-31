@@ -11,7 +11,7 @@ import {
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
-import { notificationSettings, notificationTarget } from "./notifications.js";
+import { notificationSettings, notificationTarget, watchNoticeWake } from "./notifications.js";
 import { prepareOfflineLaunch } from "./offline.js";
 import { hostedOffice, installControls } from "./install.js";
 import { chatNavigation } from "./chat-navigation.js";
@@ -90,12 +90,19 @@ if (history.state?.sheet)
 const alertFragment = /^#alert=([a-f0-9]{32})$/;
 let notification: string | undefined;
 let consumeNotification = () => {};
+let inferred: { token: string; issuedAt: number } | undefined;
+let explicitAt = 0, relocking = false;
+function tapped(token: string) {
+  explicitAt = Date.now();
+  inferred = undefined;
+  notification = token;
+  consumeNotification();
+}
 function takeFragment() {
   const token = alertFragment.exec(location.hash)?.[1];
   if (!token) return false;
   history.replaceState(history.state, "", location.pathname + location.search);
-  notification = token;
-  consumeNotification();
+  tapped(token);
   return true;
 }
 let scan = takeFragment() ? "" : location.hash;
@@ -105,9 +112,13 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
       event.data?.type !== "open-notification" ||
       typeof event.data.token !== "string" || !/^[a-f0-9]{32}$/.test(event.data.token))
     return;
-  notification = event.data.token;
-  consumeNotification();
+  tapped(event.data.token);
 });
+watchNoticeWake((hint) => {
+  if (hint.issuedAt <= explicitAt || notification) return;
+  inferred = hint;
+  consumeNotification();
+}, () => relocking);
 
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 
@@ -984,7 +995,7 @@ try {
     await privacy(t, () => {
       // A tap may be queued while iPadOS resumes a suspended, expired
       // window. Hand it to the new document through the normal launch path.
-      consumeNotification = () => {};
+      relocking = true;
       if (notification) history.replaceState(null, "", "#alert=" + notification);
     });
     notices = notificationSettings(t, () => ({
@@ -5874,13 +5885,21 @@ if (linked && history.state?.preferences) {
 }
 // The existing document may be resumed before it is visible. Never replace an
 // editor during submission, a passkey prompt or another pending selection.
+const canInferChat = () =>
+  screen === "choose" && rootIndex === 0 && !$("chat-search").value &&
+  !field.value && !editor?.dirty && !contactList.inert && !sending &&
+  !document.querySelector("dialog[open]");
 consumeNotification = () => {
-  if (!notification || restoring || document.hidden || sending ||
+  if (relocking || restoring || document.hidden) return;
+  const hint = inferred;
+  inferred = undefined;
+  if (!notification && (!hint || !canInferChat() || Date.now() - hint.issuedAt > 180000)) return;
+  if (sending ||
       contactList.inert || document.querySelector("dialog[open]")) return;
   const binding = linked;
-  const token = notification;
+  const token = notification ?? hint?.token;
   notification = undefined;
-  if (!binding || screen === "link") return;
+  if (!token || !binding || screen === "link") return;
   void withRecipientSelection(async () => {
     const directory = await directoryForRefresh<Directory>(
       "directory/" + hex(binding.certificate.signature),
@@ -5888,6 +5907,8 @@ consumeNotification = () => {
     if (directory?.denied) return;
     const peer = await notificationTarget(binding, token, directory?.contacts ?? []);
     if (!peer || notification || binding !== linked) return;
+    if (hint && (screen !== "choose" || rootIndex || $("chat-search").value ||
+        document.hidden || document.querySelector("dialog[open]"))) return;
     if (document.hidden || document.querySelector("dialog[open]")) {
       notification = token;
       return;

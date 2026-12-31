@@ -2912,6 +2912,12 @@ Hand off only the opaque token and resolve it locally after unlock. Cold
 launch, warm delivery and fragment navigation must reach the same eligible
 device. Keep the original draft and reject self-tests and stale targets.
 
+Some installed WebKit apps resume without a click event. From the idle
+Chats list, allow a single fresh, locally verified notification target
+to open after unlock, including when the user returned through the icon.
+Never guess between targets or switch an editor on an inferred wake.
+See [notification recovery](network/post-office-federation.md#mobile-alerts-and-verification).
+
 ## Keep phone message actions compatible with desktop text chat
 
 Search only the visible conversation previews and the loaded message window.

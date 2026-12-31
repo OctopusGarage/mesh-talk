@@ -62,7 +62,7 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
-            "name": "A notification tap resolves to one authorized conversation after unlock on both reused and newly opened pages. Tablet layout changes preserve the editor, draft and selected peer. Offline list returns retain local trust and trigger no automatic desktop challenge.",
+            "name": "A notification tap resolves to one authorized conversation after unlock on both reused and newly opened pages. Without a tap event only a unique fresh target may open from idle Chats. Tablet layout changes preserve the editor, draft and selected peer. Offline list returns retain local trust and trigger no automatic desktop challenge.",
             "reference": "docs/decisions.md#keep-one-conversation-across-installed-window-sizes"
           },
           {

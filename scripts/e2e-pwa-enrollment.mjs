@@ -1079,7 +1079,8 @@ try {
   });
   await checkRuntime("MT-PWA-013", "browser_runtime", async () => {
     await setup.locator("button").click();
-    await setup.getByText(/Scan a fresh code/).waitFor();
+    // The certificate guidance also mentions scanning another code.
+    await setup.getByRole("status").filter({ hasText: /Scan a fresh code/ }).waitFor();
     assert.ok(await page.locator("#pair button").isHidden());
     assert.ok(await setup.locator("a").isVisible());
   });

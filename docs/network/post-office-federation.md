@@ -2311,8 +2311,25 @@ contacts and unknown tokens do not create a chat. A click focuses one
 controlled app window and passes it the opaque token. A new document
 consumes the fragment when no window is available. The app resolves
 the target after unlock and preserves the previous editor's draft.
-Roster changes reuse the
-existing directory event. An office passkey requires user confirmation.
+An explicit tap takes priority over inferred activity.
+
+A [WebKit issue](https://bugs.webkit.org/show_bug.cgi?id=268797#c41)
+can bring a Home Screen app forward without a click event. On those
+installations, sample displayed notifications at launch and on return.
+The installed worker also remembers the two latest distinct random tags
+and local display times in one disposable, scope-specific cache entry.
+Use a Web Lock for updates and consumption. No chat content, identities
+or subscriptions belong in the cache. An absent entry is safe. Ignore
+events older than three minutes or predating the last departure, and
+reclaim hints on their next read or replacement.
+
+Only infer a target on the idle Chats list. Require exactly one fresh
+target, resolve it against the authorized directory after unlock and
+consume the observation once. This can open the same chat when launched
+from the icon. Avoid navigating from another chat, a draft, a search or
+an open sheet. No notification can authorize contact access or prove
+recipient delivery. Roster changes reuse the existing directory event.
+An office passkey requires user confirmation.
 The Worker queues only on fresh recipient custody, including scoped bridges,
 account bridges, authorized federation and direct copies addressed to this
 device. Pure LAN traffic with no copy at this provider cannot produce a

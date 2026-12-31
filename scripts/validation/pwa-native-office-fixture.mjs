@@ -1382,17 +1382,25 @@ export async function verifyNativeOffice({
       "Connect · " + new URL(office).host,
     );
     await page.evaluate(() => {
+      // A background directory refresh can use the same endpoint. Keep the
+      // simulated outage in force for the full failed interaction.
       const original = window.fetch;
-      window.fetch = (...args) => {
+      let rejected = 0;
+      window.restoreOfficeRefresh = () => {
+        window.fetch = original;
+        delete window.restoreOfficeRefresh;
+        return rejected;
+      };
+      window.fetch = (input, ...args) => {
         if (
           ["/v1/gateways", "/v1/account-chat"].includes(
-            new URL(args[0]).pathname,
+            new URL(input.url ?? input, location.href).pathname,
           )
         ) {
-          window.fetch = original;
+          rejected++;
           return Promise.reject(new TypeError("PC unavailable"));
         }
-        return original(...args);
+        return original.call(window, input, ...args);
       };
     });
     await page.locator("#refresh-offices").click();
@@ -1401,6 +1409,7 @@ export async function verifyNativeOffice({
       .filter({ hasText: "Couldn’t update" })
       .waitFor();
     assert.equal(await choices.count(), 2);
+    assert.ok(await page.evaluate(() => window.restoreOfficeRefresh()) > 0);
     await page.locator("#refresh-offices").click();
     await page.getByText("Office list updated.", { exact: true }).waitFor();
     console.log(

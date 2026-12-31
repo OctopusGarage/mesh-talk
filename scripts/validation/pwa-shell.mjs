@@ -498,6 +498,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           context.serviceWorkers().find(w => w.url().startsWith(home));
         if (!useWebKit) assert.ok(worker, "Expected the installed worker");
         await verifyTablet(page, home, worker);
+        await verifyNoticeResume(page, home);
         await verifyTapAtLockExpiry(page);
       }
     } finally {
@@ -541,6 +542,8 @@ export async function verifyPrivatePush(page, home) {
     self.navigator.setAppBadge = async () => {
       throw Error("badge unavailable");
     };
+    const name = self.registration.scope + ".notice-wake";
+    const cache = await caches.open(name);
     try {
       for (const data of [
         "{",
@@ -553,33 +556,37 @@ export async function verifyPrivatePush(page, home) {
       ]) {
         await dispatch(new PushEvent("push", { data }));
       }
-      for (const data of [{ token: "../other" }, shown[0]?.data]) {
+      for (const data of [{ token: "../other" }, shown[0]?.data, undefined]) {
         const click = new ExtendableEvent("notificationclick");
         Object.defineProperty(click, "notification", {
-          value: { data, close: () => closed++ },
+          value: { data, tag: token, close: () => closed++ },
         });
         await dispatch(click);
       }
-      return { shown, opened, closed };
+      const { hints } = await (await cache.match(name)).json();
+      return { shown, opened, closed, hints };
     } finally {
+      await caches.delete(name);
       delete self.clients.matchAll;
       delete self.registration.showNotification;
       delete self.clients.openWindow;
       delete self.navigator.setAppBadge;
     }
   }, token);
+  assert.ok(Number.isSafeInteger(result.shown[0].data.issuedAt));
   assert.deepEqual(result, {
+    hints: [result.shown[0].data],
     shown: [
       {
         title: "Mesh Talk",
         body: "New chat activity",
         icon: home + "icon-192.png",
         tag: token,
-        data: { token },
+        data: { token, issuedAt: result.shown[0].data.issuedAt },
       },
     ],
-    opened: [home + "#alert=" + token],
-    closed: 2,
+    opened: [home + "#alert=" + token, home + "#alert=" + token],
+    closed: 3,
   });
   console.log(
     "Installed worker rejected malformed pushes and opened only the opaque mailbox alert.",
@@ -734,6 +741,63 @@ export async function verifyTablet(page, home, worker) {
   await page.goto(home + "#alert=" + token);
   await checkChat("River", "");
   console.log("Passed tablet layout, notification targets, isolated drafts and offline returns.");
+}
+
+// Simulate an installed WebKit scene that resumes but never fires a click.
+// No OS notification, synthetic service worker message or hash navigation.
+export async function verifyNoticeResume(page, home) {
+  await page.locator("#return").click();
+  await page.locator("#chat-placeholder").waitFor();
+  await page.locator("#chats-tab").click();
+  await page.evaluate(home => {
+    Object.defineProperty(window, "Notification", {
+      value: { permission: "granted" }, configurable: true,
+    });
+    navigator.serviceWorker.getRegistration = async () => ({
+      scope: home, getNotifications: async () => window.shown,
+    });
+    window.wake = async (codes, stale, stored) => {
+      const name = home + ".notice-wake";
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise(requestAnimationFrame);
+      const issuedAt = Date.now() - (stale ? 181000 : 0);
+      const hints = codes.map(code => ({ token: code.repeat(16), issuedAt }));
+      window.shown = stored ? [] : hints.map(data => ({ tag: data.token, data }));
+      const cache = await caches.open(name);
+      if (stored) await cache.put(name, Response.json({ hints }));
+      delete document.hidden;
+      window.resumed = Date.now();
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+  }, home);
+  const resume = async (codes, stale = false, stored = false) => {
+    await page.evaluate(args => window.wake(...args), [codes, stale, stored]);
+    await page.waitForFunction(async name =>
+      (await (await caches.match(name))?.json())?.seen >= window.resumed &&
+      !document.querySelector("#contacts").inert, home + ".notice-wake");
+  };
+  const list = page.locator("#chat-placeholder");
+  await resume(["08", "07"]);
+  assert.ok(await list.isVisible(), "Ambiguous alerts must leave the list alone");
+  await resume(["09"]);
+  assert.ok(await list.isVisible(), "A self-test is not a conversation");
+  await resume(["08"], true, true);
+  assert.ok(await list.isVisible(), "Old notifications must not reopen a chat");
+  for (const stored of [true, false]) {
+    await resume(["08"], false, stored);
+    await page.locator("#compose").waitFor();
+    assert.equal(await page.locator("#title").textContent(), "River");
+    if (stored) {
+      await page.locator("#message-text").fill("Keep this edit");
+      await resume(["07"]);
+      assert.equal(await page.locator("#message-text").inputValue(), "Keep this edit");
+      await page.locator("#message-text").fill("");
+      await page.locator("#return").click();
+      await list.waitFor();
+    }
+  }
+  console.log("Passed missing click recovery with one, multiple, stale and self-test notifications.");
 }
 
 // Last test in this disposable profile. Use synthetic credentials to exercise

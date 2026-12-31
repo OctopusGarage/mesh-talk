@@ -2417,6 +2417,12 @@ offline with a local directory, repeated returns must make zero automatic
 desktop challenge requests. Preserve local trust and note data. Verify
 these transitions in the [shell fixture](../scripts/validation/pwa-shell.mjs).
 
+Installed WebKit notification recovery runs at launch and on visible
+transitions with permission. A displayed push can update one scoped
+record containing two distinct opaque hints at most. Ignore hints after
+three minutes, consume them once and replace them on subsequent activity.
+No idle timer, network read or background chat decryption is needed.
+
 Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget and
 measure uncontrolled and controlled navigation separately (under 2 s and

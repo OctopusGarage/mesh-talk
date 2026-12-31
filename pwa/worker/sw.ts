@@ -169,6 +169,24 @@ worker.addEventListener("message", (event) => {
     ),
   );
 });
+// Only installed clients that need wake recovery create this separate cache.
+// The two newest distinct targets are enough to distinguish one from many.
+// Never store the payload, a mailbox, a peer id or the notification text.
+async function rememberNotice(hint: { token: string; issuedAt: number }) {
+  const name = scope + ".notice-wake";
+  if (!(await caches.has(name))) return;
+  await worker.navigator.locks.request(name, async () => {
+    const cache = await caches.open(name);
+    const last = await (await cache.match(name))?.json();
+    const seen = last?.seen ?? 0;
+    if (hint.issuedAt <= seen) return;
+    const prior: typeof hint[] = last?.hints ?? [];
+    const hints = [hint, ...prior.filter(h =>
+      h.token !== hint.token && h.issuedAt > hint.issuedAt - 180000,
+    )].sort((a, b) => b.issuedAt - a.issuedAt).slice(0, 2);
+    await cache.put(name, Response.json({ seen, hints }));
+  });
+}
 worker.addEventListener("push", (event) => {
   let token: unknown;
   try {
@@ -177,6 +195,7 @@ worker.addEventListener("push", (event) => {
     return;
   }
   if (typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token)) return;
+  const data = { token, issuedAt: Date.now() };
   event.waitUntil(
     Promise.all([
       worker.navigator.setAppBadge?.().catch(() => {}),
@@ -186,8 +205,8 @@ worker.addEventListener("push", (event) => {
           : "New chat activity",
         icon: new URL("icon-192.png", scope).href,
         tag: token,
-        data: { token },
-      }),
+        data,
+      }).then(() => rememberNotice(data).catch(() => {})),
     ]),
   );
 });
@@ -216,8 +235,8 @@ async function openNotification(token: string) {
     opened.postMessage({ type: "open-notification", token });
 }
 worker.addEventListener("notificationclick", (event) => {
+  const token: unknown = event.notification.data?.token ?? event.notification.tag;
   event.notification.close();
-  const token: unknown = event.notification.data?.token;
   if (typeof token === "string" && /^[a-f0-9]{32}$/.test(token))
     event.waitUntil(openNotification(token));
 });

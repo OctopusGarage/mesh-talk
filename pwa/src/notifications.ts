@@ -34,6 +34,58 @@ const id = (peer: Contact) => peer.account + "/" + peer.device;
 const provider = (office: Office) => office.key + "/" + office.url;
 const random = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 
+// WebKit 268797: an installed app can resume without a click event. Snapshot
+// before waiting for the app lock, while the OS may still list the alert.
+// The worker's bounded hint also covers an alert removed during activation.
+type NoticeHint = { token: string; issuedAt: number };
+export function watchNoticeWake(
+  accept: (hint: NoticeHint) => void,
+  retired: () => boolean,
+) {
+  if (!(navigator as Navigator & { standalone?: boolean }).standalone ||
+      !navigator.serviceWorker) return;
+  let away = 0, turn = 0;
+  async function resume() {
+    const run = ++turn;
+    if (document.hidden) {
+      away = Date.now();
+      return;
+    }
+    if (globalThis.Notification?.permission !== "granted") return;
+    const now = Date.now();
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration || registration.scope !== new URL("./", location.href).href) return;
+    const name = registration.scope + ".notice-wake";
+    const shown = await registration.getNotifications().catch(() => []);
+    const current = () => turn === run && !document.hidden && !retired();
+    await navigator.locks.request(name, async () => {
+      if (!current()) return;
+      const cache = await caches.open(name);
+      const stored = await (await cache.match(name))?.json();
+      const since = Math.max(away - 1, now - 180000, stored?.seen ?? 0);
+      const candidates: NoticeHint[] = [...(stored?.hints ?? [])];
+      for (const { data, tag } of shown) {
+        if (data?.token === tag) candidates.push(data);
+      }
+      if (!candidates.length || !current()) return;
+      const fresh = candidates.filter(h =>
+        Number.isSafeInteger(h.issuedAt) && h.issuedAt > since && h.issuedAt <= now,
+      );
+      if (!fresh.length && !stored?.hints?.length) return;
+      // Make a claim once across reloads. A newer push belongs to the next
+      // wake, never to an already visible session.
+      await cache.put(name, Response.json({
+        seen: now, hints: candidates.filter(h => h.issuedAt > now).slice(0, 2),
+      }));
+      if (current() && new Set(fresh.map(h => h.token)).size === 1 &&
+          /^[a-f0-9]{32}$/.test(fresh[0].token)) accept(fresh[0]);
+    });
+  }
+  const observe = () => void resume().catch(() => {});
+  document.addEventListener("visibilitychange", observe);
+  observe();
+}
+
 export async function notificationTarget(
   binding: Binding,
   token: string,
