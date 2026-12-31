@@ -692,7 +692,11 @@ fn configured_announcement(host: &Node, port: u16) -> Option<Announce> {
 
 // A full host must advertise the same proof on discovery, renewal and Noise.
 // Finish reading the host's configuration before taking the observer's lock.
-fn advertise_configured_peer(observer: &Node, host: &Node, address: std::net::SocketAddr) {
+pub(in crate::node) fn advertise_configured_peer(
+    observer: &Node,
+    host: &Node,
+    address: std::net::SocketAddr,
+) {
     let announcement = configured_announcement(host, address.port())
         .expect("the fixture must advertise the configured listener");
     observer

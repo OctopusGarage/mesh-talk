@@ -177,6 +177,9 @@ the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
 before an explicit fixture role pull. When two requesters share an owner,
 [each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+Reference membership actions use the same two acknowledgements after the
+final topology is ready. This preserves the real request and result paths
+without spending the action deadline on an earlier route failure.
 For selected-source receipts, [publish the signed Inventory](ai-coding-reliability.md#deterministic-stalls-and-recovery)
 with the configured member proofs before the first Directory read. The role
 exchange cannot establish which Inventory the receiver imported.

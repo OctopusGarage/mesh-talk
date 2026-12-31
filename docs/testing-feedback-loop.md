@@ -884,7 +884,8 @@ Modern self-control fixtures use one absolute thirty-second cold-setup owner,
 starting before archive preparation. The exact archive ID must reach every
 physical source through real history before reference enrollment; the same
 remaining budget covers authenticated old Member provenance, final topology,
-capabilities and the original held read. Cached endpoint observations distinguish
+capabilities, each sender's authenticated startup WakeAck from its selected
+sibling and the original held read. Cached endpoint observations distinguish
 present, missing, pending and unobserved archive state. Setup does not restart its
 budget at a phase transition and cannot certify a late synchronous observation.
 This is functional fixture preparation, not an operation latency claim.
@@ -1392,12 +1393,13 @@ and require the client's matching SessionReady before the snapshot. Closing the
 peer must interrupt that same client task and publish a document error. Keep the
 original snapshot clean and join both sides before reporting the result.
 
-Modern self-control fixtures observe validated Directory and Control scope
-completions in both directions for the selected full peer identities. These
-observations reset before final requester enrollment. The aggregate device sync
-phase includes unrelated lanes and is not a prerequisite for group admission.
-Keep the original role, capability and retained-membership proofs alongside these
-scope completions; the observations neither issue requests nor stop workers.
+Modern self-control fixtures track Directory and Control completions in both
+directions. Clear the observations before a real topology withdrawal. Admission
+requires the requester's settled Control input, both exact protocol routes,
+the role, capabilities and retained membership. Release the pair's existing
+Wake publishers at that point and recheck those conditions after both senders
+receive their own acknowledgements. Directory and reverse Control completion
+remain diagnostic. Keep the listeners and ordinary pulls running throughout.
 
 Same-source partial-page fixtures prepare their immutable signed prefix before
 arming the held request. Every participating node must hold the exact current

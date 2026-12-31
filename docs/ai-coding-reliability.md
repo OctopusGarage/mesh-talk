@@ -4470,6 +4470,11 @@ and negotiate exact identities, routes and capabilities in both directions.
 Before that requester creates an operation, reverse whole-Control convergence is
 not an admission input; retain canonical authority and the actual request/result
 assertions instead of waiting on that unrelated digest.
+In the [self-control fixtures](../crates/mesh-talk-core/src/node/channels/account_self_control.rs),
+discovery must advertise the listener's signed proof. Start the selected pair's
+Wake publishers after those final routes and capabilities are ready. Require
+both exact Wake acknowledgements within the same cold deadline. A successful
+pull can coexist with a failed outgoing Wake whose cooldown outlasts the action.
 A prepared inventory can become dirty before or during an exchange.
 In the linked browser fixture without a digest worker, keep both listeners
 alive for `PreparationPending` and `Store(StaleCursor)`. Let the requester
