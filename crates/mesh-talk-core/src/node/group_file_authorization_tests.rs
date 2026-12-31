@@ -2134,6 +2134,29 @@ async fn group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs() {
         );
         crate::node::test_support::settle_group_metadata(node, fixture.channel);
     }
+    use crate::node::filebook::indexed::OWNER_CHECKS;
+    node.group_file_delivery.jobs.lock().unwrap().clear();
+    for &(manifest, file) in &offers {
+        for peer in &fixture.peers {
+            node.files
+                .lock()
+                .unwrap()
+                .settle_attachment_custody(file, manifest, &peer.public(), None)
+                .unwrap();
+        }
+    }
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    let before = OWNER_CHECKS.get();
+    node.refill_group_file_delivery().unwrap();
+    assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
+    assert_eq!(OWNER_CHECKS.get() - before, 2, "15 settled pairs then 5");
+    let before = OWNER_CHECKS.get();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        OWNER_CHECKS.get(),
+        before,
+        "quiet EOF must not probe custody"
+    );
     for (manifest, file) in offers {
         for peer in &fixture.peers {
             let proof = node.historical_author(&peer.public().ed25519_pub).unwrap();

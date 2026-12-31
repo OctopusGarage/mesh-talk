@@ -451,6 +451,8 @@ const counters = [
   "receive_due", "receive_signal", "receive_network", "receive_available",
   "receive_channel", "receive_route", "receive_repair",
   "dm_loaded", "dm_unresolved", "dm_held", "dm_receipt", "dm_unopened",
+  "dm_receipt_held", "dm_receipt_no_proof", "dm_receipt_own",
+  "dm_receipt_rejected", "dm_receipt_missing", "dm_receipt_mismatch",
   "custody_live_changes", "custody_migration_pages",
   "custody_gap_pages", "custody_repair_pages",
   ...backgroundCounters,

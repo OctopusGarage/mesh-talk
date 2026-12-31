@@ -497,10 +497,18 @@ notifications and independent lease, contention and repair deadlines. An
 exhausted or invalidated page returns to ordinary admission for a fresh
 check before any request or source mutation.
 
+Retained receipt retries reuse the receive queue's existing wakes. Keep
+the [bounded waits](../performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+with the delivery owner. A new proof, original or outbox transition releases
+the relevant wait on the next selection. Expiration needs no separate timer.
+
 Group file discovery retains its existing cursor, wake subscriptions and
 repair deadline. Each bounded transcript page advances over all examined
 ordinals and loads bodies only for indexed manifest candidates. The scheduler
 still verifies the decoded manifest and current authorization before enqueueing.
+Read historical dispatch facts only for open consent decisions on the same
+bounded page. Discard the scheduling snapshot on suspension or a mismatch
+in the offer or pending devices. The transfer rechecks live authority.
 A blocked manifest retains the examined prefix for the next retry. Storage
 rewrites and changed discovery authority invalidate that prefix. With a ready kind
 index, ordinary message, reaction, read-marker and profile appends leave the

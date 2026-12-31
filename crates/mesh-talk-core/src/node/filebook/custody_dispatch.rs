@@ -43,6 +43,39 @@ pub(super) const DISPATCH_STATE_SQL: &str = "
         AND d.demand IS CAST(?6 AS BLOB)
     WHERE o.account=CAST(?1 AS BLOB) AND o.file=CAST(?2 AS BLOB) AND o.event=CAST(?3 AS BLOB)";
 
+#[derive(Clone, Copy)]
+pub(in crate::node) struct DispatchCheck<'a> {
+    pub file: ConversationId,
+    pub manifest: EventId,
+    pub recipient: &'a PublicIdentity,
+    pub demand: Option<EventId>,
+}
+
+// Only the bounded slot numbers are interpolated. All identifiers and
+// nullable demands are bound as values. EXISTS preserves the point read's
+// any-matching-ordinal rule, including repeated input keys. Cast the
+// account parameter just as in DISPATCH_STATE_SQL so a binding change
+// does not recompile the entire VALUES statement on SQLCipher.
+pub(super) fn dispatch_page_sql(count: usize) -> String {
+    use std::fmt::Write;
+    let mut sql = String::from("WITH requests(idx,file,manifest,ed,x,demand) AS (VALUES ");
+    for i in 0..count {
+        if i != 0 {
+            sql.push(',');
+        }
+        write!(&mut sql, "({i},?,?,?,?,?)").expect("format SQL into string");
+    }
+    sql.push_str(
+        ")
+        SELECT r.idx FROM requests r WHERE EXISTS(
+            SELECT 1 FROM file_book_offers o INDEXED BY file_book_event_offers
+            JOIN file_book_custody_dispatch d ON d.account=o.account AND d.ordinal=o.ordinal
+              AND d.recipient_ed=r.ed AND d.recipient_x=r.x AND d.demand IS r.demand
+            WHERE o.account=CAST(? AS BLOB) AND o.event=r.manifest AND o.file=r.file)",
+    );
+    sql
+}
+
 pub(super) fn initialize_on(c: &Connection) -> Result<(), LogError> {
     let present: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='file_book_custody_dispatch')",
@@ -93,6 +126,51 @@ impl IndexedFileBook {
         demand: Option<EventId>,
     ) -> Result<bool, LogError> {
         Ok(self.dispatch_state(file, manifest, recipient, demand)? == Some(true))
+    }
+
+    /// Same scheduling fact as attachment_custody_settled, for one bounded
+    /// admission page. Closed recipients are excluded by the consent owner.
+    pub(in crate::node) fn attachment_custody_page(
+        &self,
+        checks: &[DispatchCheck<'_>],
+    ) -> Result<Vec<bool>, LogError> {
+        if checks.len() > crate::node::file_consent_store::FileConsentStore::ADMISSION_BATCH {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if checks.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let [check] = checks {
+            return Ok(vec![self.attachment_custody_settled(
+                check.file,
+                check.manifest,
+                check.recipient,
+                check.demand,
+            )?]);
+        }
+        let sql = dispatch_page_sql(checks.len());
+        let mut values = Vec::with_capacity(5 * checks.len() + 1);
+        for check in checks {
+            values.extend([
+                Some(check.file.as_bytes().as_slice()),
+                Some(check.manifest.as_bytes().as_slice()),
+                Some(check.recipient.ed25519_pub.as_slice()),
+                Some(check.recipient.x25519_pub.as_slice()),
+                check.demand.as_ref().map(|id| id.as_bytes().as_slice()),
+            ]);
+        }
+        values.push(Some(self.account.as_slice()));
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            let mut settled = vec![false; checks.len()];
+            let mut statement = c.prepare_cached(&sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(values))?;
+            while let Some(row) = rows.next()? {
+                let slot: usize = row.get(0)?;
+                settled[slot] = true;
+            }
+            Ok(settled)
+        })
     }
 
     fn dispatch_state(

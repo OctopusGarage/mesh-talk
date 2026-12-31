@@ -2,7 +2,7 @@
 use super::channel::{ChannelMembershipProjection, checkpoint::ChannelSource};
 use super::file_consent::Decision;
 use super::file_consent_store::{DecisionSnapshot, FileConsentStore};
-use super::filebook::CustodySettlement;
+use super::filebook::{CustodySettlement, DispatchCheck};
 use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
@@ -541,13 +541,16 @@ struct AttemptOffer {
 
 type GroupFileDiscoveryInput = ([u8; 32], bool, u64, u64);
 
+type GroupOffer = (EventId, ConversationId);
+type AdmissionSnapshot = Result<Option<CustodyConsent>, LogError>;
+
 /// Synchronous scheduling hints only. Consume the transcript in its original
 /// order even when the header query returns an unordered subset.
 struct GroupFileDiscoveryPage {
     headers: Vec<EventHeader>,
-    order: Vec<EventId>,
+    order: Vec<GroupOffer>,
     recipients: Vec<PublicIdentity>,
-    decisions: std::vec::IntoIter<(EventId, Vec<DecisionSnapshot>)>,
+    decisions: std::vec::IntoIter<(GroupOffer, Vec<AdmissionSnapshot>)>,
 }
 
 impl GroupFileDiscoveryPage {
@@ -558,12 +561,12 @@ impl GroupFileDiscoveryPage {
     fn admission(
         &mut self,
         node: &Node,
-        manifest: EventId,
+        offer: GroupOffer,
         channel: ConversationId,
         pending: &[PublicIdentity],
-    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+    ) -> Result<Vec<AdmissionSnapshot>, LogError> {
         if let Some((id, snapshots)) = self.decisions.next()
-            && id == manifest
+            && id == offer
             && self.recipients == pending
         {
             return Ok(snapshots);
@@ -574,7 +577,7 @@ impl GroupFileDiscoveryPage {
         self.decisions = Default::default();
         let limit = FileConsentStore::ADMISSION_BATCH / pending.len();
         let author = node.identity.public();
-        let manifests = {
+        let offers = {
             let jobs = node
                 .group_file_delivery
                 .jobs
@@ -583,14 +586,14 @@ impl GroupFileDiscoveryPage {
             self.order
                 .iter()
                 .copied()
-                .skip_while(|id| *id != manifest)
+                .skip_while(|id| *id != offer)
                 .take(limit)
-                .take_while(|&id| {
+                .take_while(|&(id, _)| {
                     self.header(id).is_some_and(|header| {
                         header.kind == EventKind::FileManifest
                             && header.conversation == channel
                             && header.author.ed25519_pub() == &author.ed25519_pub
-                            && (id == manifest
+                            && (id == offer.0
                                 || pending
                                     .iter()
                                     .all(|peer| !jobs.contains_key(&(id, peer.ed25519_pub))))
@@ -598,17 +601,15 @@ impl GroupFileDiscoveryPage {
                 })
                 .collect::<Vec<_>>()
         };
-        let store = node.file_consent.lock().expect("file consent lock");
-        if manifests.len() < 2 {
-            return store.admission_snapshots(manifest, pending);
+        if offers.len() < 2 {
+            return node.group_file_admission(&[offer], pending);
         }
-        let mut decisions = store.admission_page(&manifests, pending)?.into_iter();
-        drop(store);
+        let mut decisions = node.group_file_admission(&offers, pending)?.into_iter();
         self.recipients.clear();
         self.recipients.extend_from_slice(pending);
         let mut next = || decisions.by_ref().take(pending.len()).collect();
         let first = next();
-        self.decisions = manifests
+        self.decisions = offers
             .into_iter()
             .skip(1)
             .map(|id| (id, next()))
@@ -1317,7 +1318,7 @@ impl Node {
                     .ok()
                     .map(|headers| GroupFileDiscoveryPage {
                         headers,
-                        order: ids,
+                        order: batch.iter().map(|row| (row.1, row.2)).collect(),
                         recipients: Vec::new(),
                         decisions: Default::default(),
                     })
@@ -1427,6 +1428,76 @@ impl Node {
         }
     }
 
+    // Read signed consent first and release its guard before consulting
+    // the file book. Return each error at its transcript/recipient position.
+    fn group_file_admission(
+        &self,
+        offers: &[GroupOffer],
+        pending: &[PublicIdentity],
+    ) -> Result<Vec<AdmissionSnapshot>, LogError> {
+        let decisions: Vec<DecisionSnapshot> = {
+            let store = self.file_consent.lock().expect("file consent lock");
+            if let [(id, _)] = offers {
+                store.admission_snapshots(*id, pending)?
+            } else {
+                let ids = offers.iter().map(|&(id, _)| id).collect::<Vec<_>>();
+                store.admission_page(&ids, pending)?
+            }
+        };
+        let mut results = Vec::with_capacity(decisions.len());
+        let mut checks = Vec::new();
+        let mut positions = Vec::new();
+        for (i, decision) in decisions.into_iter().enumerate() {
+            let (manifest, file) = offers[i / pending.len()];
+            let recipient = &pending[i % pending.len()];
+            let consent = decision.map(|d| self.classify_custody_consent(file, recipient, d));
+            match consent {
+                Ok(CustodyConsent::Closed) => results.push(Ok(None)),
+                Err(error) => results.push(Err(error)),
+                Ok(open) => {
+                    positions.push(i);
+                    checks.push(DispatchCheck {
+                        file,
+                        manifest,
+                        recipient,
+                        demand: open.demand(),
+                    });
+                    results.push(Ok(Some(open)));
+                }
+            }
+        }
+        if !checks.is_empty() {
+            let files = self.files.lock().expect("files lock");
+            match files.attachment_custody_page(&checks) {
+                Ok(settled) => {
+                    for (i, done) in positions.into_iter().zip(settled) {
+                        if done {
+                            results[i] = Ok(None);
+                        }
+                    }
+                }
+                // An error in a later row must not strand the prefix. Retry
+                // point checks in scan order, without inferring any success.
+                Err(_) if checks.len() > 1 => {
+                    for (i, check) in positions.into_iter().zip(checks) {
+                        match files.attachment_custody_settled(
+                            check.file,
+                            check.manifest,
+                            check.recipient,
+                            check.demand,
+                        ) {
+                            Ok(true) => results[i] = Ok(None),
+                            Ok(false) => {}
+                            Err(error) => results[i] = Err(error),
+                        }
+                    }
+                }
+                Err(error) => results[positions[0]] = Err(error),
+            }
+        }
+        Ok(results)
+    }
+
     fn queue_group_file_delivery_progress(
         &self,
         file: ConversationId,
@@ -1494,12 +1565,9 @@ impl Node {
                 && pending.len() == page.iter().filter(|peer| **peer != own).count()
                 && let Some(page) = hints.as_deref_mut()
             {
-                page.admission(self, manifest, channel, &pending)?
+                page.admission(self, (manifest, file), channel, &pending)?
             } else {
-                self.file_consent
-                    .lock()
-                    .expect("file consent lock")
-                    .admission_snapshots(manifest, &pending)?
+                self.group_file_admission(&[(manifest, file)], &pending)?
             };
             for (recipient, snapshot) in pending.into_iter().zip(snapshots) {
                 let key = (manifest, recipient.ed25519_pub);
@@ -1516,19 +1584,10 @@ impl Node {
                         continue;
                     }
                 }
-                let consent = self.classify_custody_consent(file, &recipient, snapshot?);
-                if consent == CustodyConsent::Closed {
+                let Some(consent) = snapshot? else {
                     continue;
-                }
+                };
                 let demand = consent.demand();
-                if self
-                    .files
-                    .lock()
-                    .expect("files lock")
-                    .attachment_custody_settled(file, manifest, &recipient, demand)?
-                {
-                    continue;
-                }
                 // Settled and already queued recipients need no new admission.
                 // Hydrate the signed group only if this scan can actually enqueue.
                 if !authority_checked {

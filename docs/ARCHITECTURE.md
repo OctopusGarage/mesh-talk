@@ -3347,8 +3347,14 @@ message page, `dm_loaded` counts verified bodies read, including receipts.
 `dm_held` counts body reads skipped while the same session is waiting.
 At retained admission, `dm_receipt` counts the receipt branch and
 `dm_unopened` counts unsuccessful opens after any eligible sibling fallback.
-These are attempts and skips. They may cross window boundaries and do not
-measure distinct events, message loss or failed sends. Retain no event,
+Within the retained receipt branch, `dm_receipt_no_proof` counts missing
+announcements. Failed opens split into `dm_receipt_own` for a matching local
+account and `dm_receipt_rejected` for other failures. An opened receipt
+without applicable outbox work increments `dm_receipt_missing`. A mismatch
+against a reconstructed delivery increments `dm_receipt_mismatch`.
+`dm_receipt_held` counts receipts skipped before loading their bodies.
+These attempts and skips may cross window boundaries. They cannot establish
+distinct events, message loss or failed sends. Retain no event,
 peer, account or session identifiers.
 
 The sparse desktop counter `custody_live_changes` counts changed journal

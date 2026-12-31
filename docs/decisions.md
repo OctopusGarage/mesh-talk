@@ -1112,7 +1112,9 @@ reclaiming its private snapshot leave group offers and replicas intact.
 Group file discovery checks the durable consent source once for up to 16
 manifest and recipient pairs. Only adjacent manifests from the same group
 and sender can share a page. Match the pending devices again at consumption.
-Keep signed decisions and errors specific to each pair.
+Keep signed decisions and errors specific to each pair. Batch historical
+dispatch checks for open pairs on the same page, matching the file, manifest,
+both recipient keys and exact demand. Drop these hints with the admission pass.
 Mailbox replay already knows the peer. Use that device and the
 exact event ID to validate a decision even when other recipients have replied
 to the same offer. A discovery result may enqueue work but cannot authorize a
@@ -3646,9 +3648,13 @@ in that exchange. Indexed private-file dispatch uses its known manifest to selec
 the recipient's identity supplement. Peer-wide discovery stays with the shared
 reconciliation owner. See [incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
-A retained, authenticated receipt waiting for its original keeps a bounded hint
-in the profile delivery owner. When either delivery key appears, authenticate
-again before committing its outcome. See [desktop resource limits](performance-requirements.md).
+A retained receipt may wait for a changed author binding or changed outbox
+evidence. Keep only bounded, expiring retry hints in the profile delivery
+owner. The session and delivery owners share a bounded admission rule
+with separate state. Overflow runs normally without displacing every
+earlier wait on the next rotation. A hit leaves the durable queue untouched.
+Reopen and authenticate before committing any outcome. An unresolved storage
+failure cannot establish a wait. See [desktop resource limits](performance-requirements.md).
 
 Private file retry pacing may reuse an unchanged scheduling observation
 to defer a failed destination or continue a clean, admitted transfer on

@@ -1200,6 +1200,9 @@ impl Node {
             activity(Activity::DmReceipt);
             if let Some(proof) = proof {
                 self.process_delivery_control(ReceiptSource::Retained(retained), proof, store);
+            } else {
+                activity(Activity::DmReceiptNoProof);
+                store.defer_retained_receipt(retained, None, None);
             }
             return Ok(None);
         }
@@ -1969,13 +1972,23 @@ impl Node {
     ) {
         #[cfg(test)]
         self.trace_account_client(&proof.public(), || "delivery_receipt_open".into());
+        use crate::storage::work_summary::{Activity, activity};
         let event = source.event();
-        let Some(opened) = super::delivery_receipt::open_receipt_source(
-            &self.identity,
-            &self.account_id(),
-            proof,
-            source,
-        ) else {
+        let account = self.account_id();
+        let Some(opened) =
+            super::delivery_receipt::open_receipt_source(&self.identity, &account, proof, source)
+        else {
+            if let ReceiptSource::Retained(retained) = source {
+                activity(if proof.account_id().as_ref() == Some(&account) {
+                    Activity::DmReceiptOwn
+                } else {
+                    Activity::DmReceiptRejected
+                });
+                // An invalid or unrelated proof cannot establish a stable binding.
+                if proof.public().ed25519_pub == *event.author.ed25519_pub() && proof.verify() {
+                    store.defer_retained_receipt(retained, Some(proof), None);
+                }
+            }
             return;
         };
         if store
@@ -2006,16 +2019,21 @@ impl Node {
             }
         };
         let Some(message) = message else {
-            if matches!(source, ReceiptSource::Retained(_)) {
-                store.defer_retained_receipt(
-                    event.id,
-                    opened.logical_id(),
-                    opened.original_event_id(),
-                );
+            // Missing or invalid referenced log entries must retry, even
+            // if the outbox itself has not changed.
+            if let ReceiptSource::Retained(retained) = source
+                && store.completed_work(canonical).is_none()
+            {
+                activity(Activity::DmReceiptMissing);
+                store.defer_retained_receipt(retained, Some(proof), Some(&opened));
             }
             return;
         };
         let Some(authenticated) = opened.authenticate(&message) else {
+            if let ReceiptSource::Retained(retained) = source {
+                activity(Activity::DmReceiptMismatch);
+                store.defer_retained_receipt(retained, Some(proof), Some(&opened));
+            }
             return;
         };
         // Persist the signed control evidence before exposing the durable status.
@@ -5214,8 +5232,32 @@ mod diagnostic_tests {
             pending.push(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
         }
+        // A signed receipt envelope may be queued even though the current
+        // account binding cannot supply a recipient receipt.
+        let mut blocked = Vec::new();
+        for seq in 1..=44 {
+            let control = Event::new(
+                &remote,
+                receipts,
+                seq,
+                vec![],
+                seq,
+                seq,
+                EventKind::Message,
+                vec![7; 32],
+            );
+            blocked.push(control.id);
+            node.log.lock().unwrap().append_durable(control).unwrap();
+        }
         let check_pending = || {
             let log = node.log.lock().unwrap();
+            assert_eq!(
+                log.repository()
+                    .unwrap()
+                    .pending_receive_ids(receipts, 128, 8 * 1024 * 1024)
+                    .unwrap(),
+                blocked
+            );
             assert_eq!(
                 log.repository()
                     .unwrap()
@@ -5260,6 +5302,9 @@ mod diagnostic_tests {
         let before = reads();
         node.emit_new_messages(dm);
         assert_eq!(reads() - before, pending.len());
+        let before = reads();
+        node.emit_new_messages(receipts);
+        assert_eq!(reads() - before, blocked.len());
         check_pending();
         for _ in 0..2 {
             let before = reads();
@@ -5271,7 +5316,7 @@ mod diagnostic_tests {
             assert_eq!(
                 reads() - before,
                 0,
-                "quiet offices must not reload blocked sibling ciphertext"
+                "quiet offices must not reload blocked messages or receipt envelopes"
             );
         }
         let advance = sender

@@ -19,6 +19,7 @@ pub(in crate::node) use group_file::GroupFileWitness;
 use super::account_group::operations::journal::OperationReference;
 use super::dm_envelope::DmEnvelope;
 use super::dm_ratchet::{DmRatchet, PreparedRatchet};
+use super::receive_waits::ReceiveWaits;
 use super::received_log::{ReceivedEntry, ReceivedLog};
 use super::sentlog::SentEntry;
 #[cfg(test)]
@@ -732,6 +733,19 @@ struct OnlineRetryScan {
 
 const RETRY_WINDOW_MS: u64 = 10 * 24 * 60 * 60 * 1000;
 
+// A missing announcement differs from a signed device without an account.
+#[derive(PartialEq)]
+struct ReceiptAuthor {
+    author: [u8; 32],
+    binding: Option<(PublicIdentity, Option<String>)>,
+}
+
+struct ReceiptTarget {
+    logical: EventId,
+    original: EventId,
+    owner: Option<EventId>,
+}
+
 /// One owner per profile, protected by the Node's delivery transaction guard.
 /// The append-only outbox contains no plaintext or historical ratchet keys.
 /// Completing a transaction rewrites only the small secret journal, not the
@@ -775,8 +789,7 @@ pub(crate) struct DeliveryStore {
     outbox_records: usize,
     needs_sync: bool,
     deferred_profile_binding: bool,
-    // Authenticated retained receipts awaiting either of their immutable delivery keys.
-    deferred_receipts: VecDeque<(EventId, EventId, EventId)>,
+    deferred_receipts: ReceiveWaits<ReceiptAuthor, Option<ReceiptTarget>>,
     // Covers only the installed messages and receipts of this in-memory replay.
     // Insertions extend or invalidate it. Removals preserve it. WAL intents
     // remain independently qualified before each recovery.
@@ -1218,7 +1231,7 @@ impl DeliveryStore {
             outbox_records: records.len(),
             needs_sync: false,
             deferred_profile_binding: false,
-            deferred_receipts: VecDeque::new(),
+            deferred_receipts: ReceiveWaits::new(),
             validated_outbox_owner: None,
             staged_chains: VecDeque::new(),
             #[cfg(test)]
@@ -2195,46 +2208,60 @@ impl DeliveryStore {
         self.messages.get(&id)
     }
 
-    fn lacks_receipt_original(&self, logical: EventId, original: EventId) -> bool {
-        !self.messages.contains_key(&logical)
-            && !self.completed.contains_key(&logical)
-            && !self.work_events.contains_key(&original)
-    }
-
     pub(super) fn defer_retained_receipt(
         &mut self,
-        receipt: EventId,
-        logical: EventId,
-        original: EventId,
+        retained: &crate::eventlog::repository::VerifiedRetainedEvent,
+        proof: Option<&crate::discovery::Announce>,
+        opened: Option<&super::delivery_receipt::OpenedReceipt>,
     ) {
-        if self.lacks_receipt_original(logical, original)
-            && !self
-                .deferred_receipts
-                .iter()
-                .any(|entry| entry.0 == receipt)
-        {
-            if self.deferred_receipts.len() == 128 {
-                self.deferred_receipts.pop_front();
-            }
-            self.deferred_receipts
-                .push_back((receipt, logical, original));
+        if self.needs_sync || !self.pending.is_empty() {
+            return;
         }
+        let event = retained.event();
+        let author = *event.author.ed25519_pub();
+        let conversation = event.conversation_id;
+        let binding = proof.map(|p| (p.public(), p.account_id()));
+        let target = opened.map(|r| ReceiptTarget {
+            logical: r.logical_id(),
+            original: r.original_event_id(),
+            owner: self.logical_for_original(r.original_event_id()),
+        });
+        self.deferred_receipts.remember(
+            conversation,
+            event.id,
+            ReceiptAuthor { author, binding },
+            target,
+        );
     }
 
-    pub(super) fn receipt_waits_for_original(&mut self, receipt: EventId) -> bool {
-        let Some(index) = self
-            .deferred_receipts
-            .iter()
-            .position(|entry| entry.0 == receipt)
-        else {
-            return false;
-        };
-        let (_, logical, original) = self.deferred_receipts[index];
-        if self.lacks_receipt_original(logical, original) {
-            return true;
-        }
-        self.deferred_receipts.remove(index);
-        false
+    // Resolve the author once per selected receipt conversation. This can
+    // only suppress retries. Every fresh attempt reads its own current proof.
+    pub(super) fn refresh_receipt_waits(
+        &mut self,
+        conversation: ConversationId,
+        lookup: impl FnOnce(&[u8; 32]) -> Option<crate::discovery::Announce>,
+    ) {
+        let ready = !self.needs_sync && self.pending.is_empty();
+        self.deferred_receipts.refresh(
+            conversation,
+            |scope| {
+                ready
+                    && scope.binding == lookup(&scope.author).map(|p| (p.public(), p.account_id()))
+            },
+            |key| {
+                key.as_ref().is_none_or(|target| {
+                    self.work_events.get(&target.original).copied() == target.owner
+                })
+            },
+        );
+    }
+
+    pub(super) fn receipt_waits_for_input(
+        &self,
+        conversation: ConversationId,
+        id: EventId,
+    ) -> bool {
+        self.deferred_receipts.binding(conversation, id).is_some()
     }
 
     pub(crate) fn logical_for_original(&self, original: EventId) -> Option<EventId> {
@@ -3235,6 +3262,12 @@ impl DeliveryStore {
             _ => None,
         };
         if let Some(id) = changed {
+            // A changed completion or destination can make the very next
+            // queued receipt relevant, including within this same receive turn.
+            self.deferred_receipts.retain_targets(|key| {
+                key.as_ref()
+                    .is_none_or(|target| target.logical != id && target.owner != Some(id))
+            });
             if let Some(m) = self.messages.get(&id) {
                 if let Some(account) = &m.recipient_account
                     && m.conversation

@@ -104,7 +104,7 @@ fn page_limit(rows: usize, bytes: usize, charge: usize) -> Result<i64, LogError>
 
 #[cfg(test)]
 thread_local! {
-    static OWNER_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(in crate::node) static OWNER_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static OFFER_PAGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1229,6 +1229,25 @@ mod tests {
         );
         assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
         assert_eq!(database.successful_write_commits(), commits);
+        let check = super::super::DispatchCheck {
+            file,
+            manifest: entry.event_id,
+            recipient: &recipient,
+            demand,
+        };
+        assert_eq!(
+            f.book
+                .attachment_custody_page(&[
+                    check,
+                    super::super::DispatchCheck {
+                        demand: None,
+                        ..check
+                    },
+                    check
+                ])
+                .unwrap(),
+            vec![true, false, true]
+        );
         let Fixture {
             root,
             device,
@@ -1252,7 +1271,9 @@ mod tests {
 
     #[test]
     fn group_custody_dispatch_queries_seek_the_exact_offer_and_file() {
-        use super::super::custody_dispatch::{CARD_CUSTODY_SQL, DISPATCH_STATE_SQL};
+        use super::super::custody_dispatch::{
+            CARD_CUSTODY_SQL, DISPATCH_STATE_SQL, DispatchCheck, dispatch_page_sql,
+        };
         use rusqlite::StatementStatus;
 
         let f = Fixture::new();
@@ -1287,6 +1308,50 @@ mod tests {
         let file = manifest.file_conv();
         let missing = ConversationId::new([99; 32]);
         let unknown = EventId::new([100; 32]);
+        let hit = DispatchCheck {
+            file,
+            manifest: entry.event_id,
+            recipient: &recipient,
+            demand: None,
+        };
+        let mut checks = [hit; 16];
+        checks[0].file = missing;
+        checks[1].manifest = unknown;
+        checks[2].demand = Some(unknown);
+        let mut other_x = recipient.clone();
+        other_x.x25519_pub[0] ^= 1;
+        checks[3].recipient = &other_x;
+        let mut other_ed = recipient.clone();
+        other_ed.ed25519_pub[0] ^= 1;
+        checks[4].recipient = &other_ed;
+        let before = OWNER_CHECKS.get();
+        let commits = db.successful_write_commits();
+        assert!(f.book.attachment_custody_page(&[]).unwrap().is_empty());
+        assert!(matches!(
+            f.book.attachment_custody_page(&[hit; 17]),
+            Err(LogError::InvalidPageBudget)
+        ));
+        assert_eq!(OWNER_CHECKS.get(), before);
+        let mut expected = (0..16).map(|slot| slot >= 5).collect::<Vec<_>>();
+        for _ in 0..2 {
+            assert_eq!(f.book.attachment_custody_page(&checks).unwrap(), expected);
+            checks.rotate_left(5);
+            expected.rotate_left(5);
+        }
+        assert_eq!(OWNER_CHECKS.get() - before, 2);
+        assert_eq!(db.successful_write_commits(), commits);
+        db.read(|c| {
+            let query = c.prepare_cached(&dispatch_page_sql(16))?;
+            assert_eq!(query.get_status(StatementStatus::Run), 2);
+            assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+            let steps = query.get_status(StatementStatus::VmStep);
+            assert!(
+                steps < 2 * 1200,
+                "{steps} steps for two pages of sixteen indexed pairs"
+            );
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             f.book.custody_dispatch_status(file, &event.author).unwrap(),
             (true, Some(entry.event_id))
@@ -1533,6 +1598,16 @@ mod tests {
         assert!(matches!(
             f.book
                 .settle_attachment_custody(file, entry.event_id, &recipient, None),
+            Err(LogError::StaleCursor)
+        ));
+        let check = super::super::DispatchCheck {
+            file,
+            manifest: entry.event_id,
+            recipient: &recipient,
+            demand: None,
+        };
+        assert!(matches!(
+            f.book.attachment_custody_page(&[check; 2]),
             Err(LogError::StaleCursor)
         ));
         let other = IndexedFileBook::open(f.book.profile.clone()).unwrap();

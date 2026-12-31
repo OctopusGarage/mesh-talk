@@ -965,6 +965,39 @@ async fn authenticated_receipt_retirement_irrelevance_preserves_status_and_remai
             case == "unknown_original",
             "{case}: only known-completed irrelevant controls may retire scheduling"
         );
+        if case != "unknown_original" {
+            let reads = || {
+                f.sender
+                    .log
+                    .lock()
+                    .unwrap()
+                    .repository()
+                    .unwrap()
+                    .body_read_counts()
+                    .0
+            };
+            if case == "wrong_time" {
+                f.sender
+                    .log
+                    .lock()
+                    .unwrap()
+                    .fail_read_for(Some(before.remaining[0].event_id));
+                f.sender.emit_new_messages(control.conversation_id);
+                f.sender.log.lock().unwrap().fail_read_for(None);
+            }
+            let before_retry = reads();
+            f.sender.emit_new_messages(control.conversation_id);
+            assert!(
+                reads() > before_retry,
+                "{case}: an incomplete lookup must retry"
+            );
+            let baseline = reads();
+            for _ in 0..3 {
+                f.sender.emit_new_messages(control.conversation_id);
+            }
+            assert_eq!(reads() - baseline, 0, "{case}: unchanged receipt inputs");
+            assert_eq!(f.pending(), pending, "{case}: keep the retry eligible");
+        }
         assert_eq!(
             f.sender.delivery_status(f.logical),
             Some(crate::node::DeliveryStatus::Delivered)
@@ -979,4 +1012,193 @@ async fn authenticated_receipt_retirement_irrelevance_preserves_status_and_remai
             "{case}: terminal scheduling must not grant status or retire remaining fanout"
         );
     }
+}
+
+#[tokio::test]
+async fn retained_receipt_rechecks_rebound_account_and_expires_without_sliding() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let wrong = crate::discovery::Announce::new_with_account(
+        &f.recipient.identity,
+        &crate::identity::account::Account::generate(),
+        "Rebound",
+        9,
+    );
+    let replace = |proof: &crate::discovery::Announce| {
+        let mut roster = f.sender.roster.lock().unwrap();
+        *roster = Default::default();
+        roster.update(proof, "127.0.0.1".parse().unwrap(), &f.sender.user_id());
+    };
+    replace(&wrong);
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    tokio::time::pause();
+    let before = reads();
+    retry();
+    assert_eq!(reads() - before, 1);
+    assert_eq!(f.pending(), vec![f.receipt.id]);
+    tokio::time::advance(std::time::Duration::from_secs(1799)).await;
+    retry();
+    assert_eq!(
+        reads() - before,
+        1,
+        "the same proof cannot open this receipt"
+    );
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    retry();
+    assert_eq!(
+        reads() - before,
+        2,
+        "a hit must not extend the repair interval"
+    );
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+    replace(&f.recipient_proof);
+    retry();
+    assert!(f.pending().is_empty());
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
+}
+
+#[tokio::test]
+async fn retained_receipt_wait_keeps_fresh_evidence_eligible() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let mut payload = open_receipt(
+        &f.sender.identity,
+        &f.sender.account_id(),
+        &f.recipient_proof,
+        &f.receipt,
+    )
+    .unwrap()
+    .payload;
+    payload.original_wall_clock += 1;
+    let mismatch = Event::new(
+        &f.recipient.identity,
+        f.receipt.conversation_id,
+        2,
+        vec![],
+        2,
+        payload.confirmed_at,
+        EventKind::Message,
+        payload.seal(&f.recipient.identity).unwrap(),
+    );
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(mismatch.clone())
+        .unwrap();
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    retry();
+    let before = reads();
+    retry();
+    assert_eq!(reads(), before);
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    retry();
+    assert_eq!(reads() - before, 1, "a new receipt must run immediately");
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
+    assert_eq!(f.pending(), vec![mismatch.id]);
+    retry();
+    assert_eq!(
+        reads() - before,
+        2,
+        "the original changed from pending to completed"
+    );
+    retry();
+    assert_eq!(reads() - before, 2);
+    assert_eq!(f.pending(), vec![mismatch.id]);
+}
+
+#[tokio::test]
+async fn retained_receipt_without_announcement_rechecks_when_proof_arrives() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let peer = f.recipient_proof.public();
+    f.sender
+        .account_devices
+        .lock()
+        .unwrap()
+        .insert(crate::node::account_devices::AccountDevice {
+            certificate: f.sender.account.certify(&peer.ed25519_pub),
+            public: peer.clone(),
+        })
+        .unwrap();
+    *f.sender.roster.lock().unwrap() = Default::default();
+    assert!(f.sender.historical_author(&peer.ed25519_pub).is_none());
+    assert!(f.sender.certified_sibling(&peer));
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    let before = reads();
+    retry();
+    retry();
+    assert_eq!(reads() - before, 1);
+    assert_eq!(f.pending(), vec![f.receipt.id]);
+    f.sender.roster.lock().unwrap().update(
+        &f.recipient_proof,
+        "127.0.0.1".parse().unwrap(),
+        &f.sender.user_id(),
+    );
+    retry();
+    assert!(f.pending().is_empty());
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
 }

@@ -1109,6 +1109,24 @@ impl fmt::Display for Summary {
             ("dm_held", w.work[Activity::DmHeld as usize]),
             ("dm_receipt", w.work[Activity::DmReceipt as usize]),
             ("dm_unopened", w.work[Activity::DmUnopened as usize]),
+            ("dm_receipt_held", w.work[Activity::DmReceiptHeld as usize]),
+            (
+                "dm_receipt_no_proof",
+                w.work[Activity::DmReceiptNoProof as usize],
+            ),
+            ("dm_receipt_own", w.work[Activity::DmReceiptOwn as usize]),
+            (
+                "dm_receipt_rejected",
+                w.work[Activity::DmReceiptRejected as usize],
+            ),
+            (
+                "dm_receipt_missing",
+                w.work[Activity::DmReceiptMissing as usize],
+            ),
+            (
+                "dm_receipt_mismatch",
+                w.work[Activity::DmReceiptMismatch as usize],
+            ),
             (
                 "custody_live_changes",
                 w.work[Activity::CustodyLiveChange as usize],
@@ -1647,6 +1665,12 @@ pub(crate) enum Activity {
     DmHeld,
     DmReceipt,
     DmUnopened,
+    DmReceiptHeld,
+    DmReceiptNoProof,
+    DmReceiptOwn,
+    DmReceiptRejected,
+    DmReceiptMissing,
+    DmReceiptMismatch,
     CustodyLiveChange,
     CustodyMigrationPage,
     CustodyGapPage,
@@ -2359,6 +2383,12 @@ mod tests {
             (Activity::DmHeld, 171),
             (Activity::DmReceipt, 2),
             (Activity::DmUnopened, 54),
+            (Activity::DmReceiptHeld, 132),
+            (Activity::DmReceiptNoProof, 3),
+            (Activity::DmReceiptOwn, 4),
+            (Activity::DmReceiptRejected, 5),
+            (Activity::DmReceiptMissing, 6),
+            (Activity::DmReceiptMismatch, 7),
         ] {
             window.record_activity(activity, n);
         }
@@ -2366,6 +2396,7 @@ mod tests {
         assert!(
             text.contains(" dm_loaded=57 dm_unresolved=1 dm_held=171 dm_receipt=2 dm_unopened=54")
         );
+        assert!(text.contains(" dm_receipt_held=132 dm_receipt_no_proof=3 dm_receipt_own=4 dm_receipt_rejected=5 dm_receipt_missing=6 dm_receipt_mismatch=7"));
         let quiet = window.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!quiet.contains(" dm_"));
     }

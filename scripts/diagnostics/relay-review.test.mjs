@@ -400,7 +400,7 @@ test("client separates account and replay progress from cursor admissions", () =
 test("client distinguishes retained DM attempts from skips without including event IDs", () => {
   const { totals } = client([
     desktop("12:00:30", "dm_loaded=57 dm_unresolved=1 dm_receipt=2 dm_unopened=54 dm_id=999"),
-    desktop("12:01:00", "dm_held=171"),
+    desktop("12:01:00", "dm_held=171 dm_receipt_held=132 dm_receipt_no_proof=3 dm_receipt_own=4 dm_receipt_rejected=5 dm_receipt_missing=6 dm_receipt_mismatch=7"),
     desktop("12:01:30", "probes=1"),
   ]);
   assert.equal(totals.dm_loaded, 57);
@@ -408,6 +408,12 @@ test("client distinguishes retained DM attempts from skips without including eve
   assert.equal(totals.dm_receipt, 2);
   assert.equal(totals.dm_unopened, 54);
   assert.equal(totals.dm_held, 171);
+  assert.equal(totals.dm_receipt_held, 132);
+  assert.equal(totals.dm_receipt_no_proof, 3);
+  assert.equal(totals.dm_receipt_own, 4);
+  assert.equal(totals.dm_receipt_rejected, 5);
+  assert.equal(totals.dm_receipt_missing, 6);
+  assert.equal(totals.dm_receipt_mismatch, 7);
   assert.equal(totals.dm_id, undefined);
 });
 

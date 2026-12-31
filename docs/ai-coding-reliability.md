@@ -2328,10 +2328,17 @@ checks SQL mutations, committed writes and body reads together.
 Reusing a pending ID page can still reopen every body once per relay. When
 a verified event cannot open, tie any retry hint to the exact immutable ID,
 public binding, eligible receive paths and the session commit owner. Check
-both ordinary and sibling commits, expiry, eviction and restart. Count reads
+both ordinary and sibling commits, expiry, overflow and restart. Exercise
+at least two complete rotations at capacity plus one. FIFO eviction can
+cause every item in a cyclic read to miss. Count reads
 across several quiet offices, then install missing state and require one
 real delivery. See the [receive budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
 and `deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed`.
+Count every control type sharing the queue. A receipt can depend on a
+different author binding and outbox index from an ordinary message. Force
+a proof change, a new receipt and a referenced-body read failure before
+accepting a negative retry hint. Check `retained_receipt_wait_keeps_fresh_evidence_eligible`
+and `authenticated_receipt_retirement_irrelevance_preserves_status_and_remaining`.
 When both the scoped queue and its undiscovered commit suffix are empty, check
 the current owner and return through indexed reads. On the next wake, an append
 must enter bounded discovery even when the preceding poll found nothing.
@@ -2347,6 +2354,12 @@ exact key, including holes. A failed batch must preserve the original error
 order and resumable prefix. Exercise this at the discovery boundary in
 `group_file_sparse_repair_batches_authored_headers_in_transcript_order`
 and `group_file_repair_keeps_prefix_before_retiring_header`.
+Trace each downstream lookup after a batch. Closed decisions can hide
+per-recipient storage reads in a test. Exercise a whole page of open,
+already settled recipients. Change the bound values and assert owner checks,
+indexed work and zero SQLite statement recompilations in
+`group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs` and
+`group_custody_dispatch_queries_seek_the_exact_offer_and_file`.
 The [file recovery regressions](../crates/mesh-talk-core/src/node/serving.rs)
 count real offer/scope queries across multiple peers and retain direct fallback,
 read failure recovery, replica opt-out, membership removal and source rotation.

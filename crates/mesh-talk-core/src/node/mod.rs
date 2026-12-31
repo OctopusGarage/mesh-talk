@@ -159,6 +159,7 @@ pub(crate) mod recall;
 mod temporary;
 pub use recall::policy::{RecallDecision, RecallPolicy};
 pub use temporary::{TemporaryChat, TemporaryChatInfo};
+mod receive_waits;
 pub(crate) mod received_log;
 pub(crate) mod recovered_sent_ids;
 pub(crate) mod recovery;

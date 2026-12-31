@@ -3252,3 +3252,64 @@ fn legacy_manifest_in_transaction_keeps_completion_binding() {
     assert!(file.transfer_mode.is_encrypted());
     assert!(file.completion_binding == binding);
 }
+
+#[tokio::test]
+async fn retained_receipt_wait_bounds_scopes_and_ids_without_retiring_work() {
+    use super::super::delivery_runtime_tests::ReceiptRetirementFixture;
+    use crate::node::receive_waits::{IDS as RECEIPT_WAIT_IDS, SCOPES as RECEIPT_WAIT_SCOPES};
+    let f = ReceiptRetirementFixture::new(false).await;
+    let mut store = f.sender.delivery.lock().unwrap();
+    let mut log = f.sender.log.lock().unwrap();
+    let mut defer = |peer: &DeviceIdentity, seq: u64| {
+        let conv = super::super::delivery_receipt::delivery_conversation_id(
+            &f.sender.identity.public(),
+            &peer.public(),
+        );
+        let event = Event::new(
+            peer,
+            conv,
+            seq,
+            vec![],
+            seq,
+            seq,
+            EventKind::Message,
+            vec![0; 32],
+        );
+        let id = event.id;
+        log.append_durable(event).unwrap();
+        let retained = log.get_verified_retained(&id).unwrap().unwrap();
+        store.defer_retained_receipt(&retained, None, None);
+        if conv == f.receipt.conversation_id {
+            assert_eq!(
+                store.receipt_waits_for_input(conv, id),
+                seq <= RECEIPT_WAIT_IDS as u64
+            );
+        }
+        id
+    };
+    let expected: BTreeSet<_> = (0..=RECEIPT_WAIT_IDS)
+        .map(|i| defer(&f.recipient.identity, i as u64 + 1))
+        .collect();
+    assert_eq!(expected.len(), RECEIPT_WAIT_IDS + 1);
+    for _ in 0..RECEIPT_WAIT_SCOPES {
+        defer(&DeviceIdentity::generate(), 1);
+    }
+    assert_eq!(
+        expected
+            .iter()
+            .filter(|&&id| store.receipt_waits_for_input(f.receipt.conversation_id, id))
+            .count(),
+        RECEIPT_WAIT_IDS
+    );
+    drop(log);
+    drop(store);
+    // Discovery advances 128 commits at a time, including the outgoing
+    // original. Cover the second discovery page and one full queue rotation.
+    let mut observed = BTreeSet::new();
+    for _ in 0..3 {
+        let page = f.pending();
+        assert!(page.len() <= 128);
+        observed.extend(page);
+    }
+    assert_eq!(observed, expected);
+}

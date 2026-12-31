@@ -2910,6 +2910,7 @@
       "id": "core-ratchet",
       "paths": [
         "crates/mesh-talk-core/src/ratchet/",
+        "crates/mesh-talk-core/src/node/receive_waits.rs",
         "crates/mesh-talk-core/src/node/dm_ratchet.rs"
       ],
       "rust": [
@@ -2917,6 +2918,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "ratchet::",
+            "node::receive_waits::tests::",
             "quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change",
             "deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed",
             "dm_messages_are_forward_secret_over_the_ratchet"
@@ -4564,6 +4566,7 @@
         "crates/mesh-talk-core/src/node/search.rs",
         "crates/mesh-talk-core/src/node/search_tests.rs",
         "crates/mesh-talk-core/src/node/delivery_receipt.rs",
+        "crates/mesh-talk-core/src/node/receive_waits.rs",
         "crates/mesh-talk-core/src/node/delivery_receipt_tests.rs",
         "crates/mesh-talk-core/src/node/queries.rs",
         "crates/mesh-talk-core/src/node/delivery_runtime.rs",
@@ -4596,6 +4599,9 @@
             "node::conversation::tests::",
             "receipt_retirement",
             "retained_receipt_waits_for_original_then_authenticates_again",
+            "retained_receipt_wait_bounds_scopes_and_ids_without_retiring_work",
+            "node::receive_waits::tests::",
+            "quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change",
             "node::delivery_receipt::tests::",
             "node::transcript_repository::tests::",
             "node::delivery_runtime::lock_order_tests::",

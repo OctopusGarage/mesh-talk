@@ -4672,8 +4672,13 @@ impl Node {
             };
             use crate::storage::work_summary::{Activity, activity_count};
             let (mut loaded, mut unresolved, mut held) = (0, 0, 0);
+            let mut receipt_held = 0;
+            if !candidates.is_empty() {
+                delivery.refresh_receipt_waits(conv, |author| self.historical_author(author));
+            }
             for id in candidates {
-                if delivery.receipt_waits_for_original(id) {
+                if delivery.receipt_waits_for_input(conv, id) {
+                    receipt_held += 1;
                     continue;
                 }
                 if self.receive_waits_for_session(conv, id) {
@@ -4712,6 +4717,7 @@ impl Node {
                 (Activity::DmLoaded, loaded),
                 (Activity::DmUnresolved, unresolved),
                 (Activity::DmHeld, held),
+                (Activity::DmReceiptHeld, receipt_held),
             ] {
                 if count > 0 {
                     activity_count(activity, count);

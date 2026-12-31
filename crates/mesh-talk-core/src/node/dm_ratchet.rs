@@ -4,14 +4,12 @@
 //! receiver bootstraps (`init_bob`); simultaneous init is resolved by a user-id
 //! tie-break. The wire payload frames the ratchet header + ciphertext.
 
+use super::receive_waits::ReceiveWaits;
 use crate::eventlog::{ConversationId, EventId, LogError};
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use crate::node::ratchet_sessions::RatchetSessions;
 use crate::ratchet::{Header, init_alice};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use std::time::Duration;
-use tokio::time::Instant;
 
 /// Derive the shared root secret from the two identities' X25519 keys (symmetric).
 fn shared_root(me: &DeviceIdentity, peer: &PublicIdentity) -> Result<[u8; 32], LogError> {
@@ -47,22 +45,7 @@ fn unframe(wire: &[u8]) -> Option<(Header, &[u8])> {
 /// Owns the durable session store + this node's identity; manages per-peer ratchets.
 pub struct DmRatchet {
     sessions: RatchetSessions,
-    deferred: VecDeque<DeferredReceive>,
-}
-
-// Match the receive selector's eight hot pages of 128 IDs. Only a failed
-// open of an immutable retained event earns a hint. No payload, permission,
-// session secret or durable completion is retained here.
-const DEFERRED_PEERS: usize = 8;
-const DEFERRED_IDS: usize = 128;
-const RECEIVE_RECHECK: Duration = Duration::from_secs(30 * 60);
-
-struct DeferredReceive {
-    conversation: ConversationId,
-    peer: PublicIdentity,
-    sibling: bool,
-    retry_at: Instant,
-    ids: VecDeque<EventId>,
+    deferred: ReceiveWaits<(PublicIdentity, bool), ()>,
 }
 
 /// Secret transition intended only for encrypted local transaction journals.
@@ -83,7 +66,7 @@ impl DmRatchet {
     pub fn new(sessions: RatchetSessions) -> Self {
         Self {
             sessions,
-            deferred: VecDeque::new(),
+            deferred: ReceiveWaits::new(),
         }
     }
 
@@ -95,38 +78,8 @@ impl DmRatchet {
         peer: &PublicIdentity,
         sibling: bool,
     ) {
-        let now = Instant::now();
-        self.deferred.retain(|page| {
-            page.retry_at > now
-                && (page.conversation != conversation
-                    || (page.peer == *peer && page.sibling == sibling))
-        });
-        let page = match self
-            .deferred
-            .iter_mut()
-            .find(|page| page.conversation == conversation)
-        {
-            Some(page) => page,
-            None => {
-                if self.deferred.len() == DEFERRED_PEERS {
-                    self.deferred.pop_front();
-                }
-                self.deferred.push_back(DeferredReceive {
-                    conversation,
-                    peer: peer.clone(),
-                    sibling,
-                    retry_at: now + RECEIVE_RECHECK,
-                    ids: VecDeque::new(),
-                });
-                self.deferred.back_mut().expect("just inserted")
-            }
-        };
-        if !page.ids.contains(&id) {
-            if page.ids.len() == DEFERRED_IDS {
-                page.ids.pop_front();
-            }
-            page.ids.push_back(id);
-        }
+        self.deferred
+            .remember(conversation, id, (peer.clone(), sibling), ());
     }
 
     pub(super) fn deferred_receive(
@@ -134,12 +87,7 @@ impl DmRatchet {
         conversation: ConversationId,
         id: EventId,
     ) -> Option<(PublicIdentity, bool)> {
-        let page = self
-            .deferred
-            .iter()
-            .find(|page| page.conversation == conversation)?;
-        (page.retry_at > Instant::now() && page.ids.contains(&id))
-            .then(|| (page.peer.clone(), page.sibling))
+        self.deferred.binding(conversation, id).cloned()
     }
 
     /// Encrypt `plaintext` to `peer`. Establishes the session (as initiator) on first
@@ -284,7 +232,8 @@ impl DmRatchet {
             .peer
             .strip_prefix(SENT_COPY_PREFIX)
             .unwrap_or(&prepared.peer);
-        self.deferred.retain(|page| page.peer.user_id() != peer);
+        self.deferred
+            .retain_bindings(|(device, _)| device.user_id() != peer);
         Ok(())
     }
 
@@ -304,6 +253,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn deferred_receive_is_bounded_expires_and_follows_only_its_peer() {
+        use crate::node::receive_waits::{
+            IDS as DEFERRED_IDS, RECHECK as RECEIVE_RECHECK, SCOPES as DEFERRED_PEERS,
+        };
+        use std::time::Duration;
         let dir = tempfile::tempdir().unwrap();
         let local = DeviceIdentity::generate();
         let peer = DeviceIdentity::generate().public();
@@ -314,7 +267,12 @@ mod tests {
         for index in 0..=DEFERRED_IDS {
             sessions.defer_receive(conv, id(index as u8), &peer, false);
         }
-        assert!(sessions.deferred_receive(conv, id(0)).is_none());
+        assert!(sessions.deferred_receive(conv, id(0)).is_some());
+        assert!(
+            sessions
+                .deferred_receive(conv, id(DEFERRED_IDS as u8))
+                .is_none()
+        );
         assert_eq!(
             sessions.deferred_receive(conv, id(1)),
             Some((peer.clone(), false))
@@ -335,10 +293,18 @@ mod tests {
         for index in 1..=DEFERRED_PEERS {
             sessions.defer_receive(ConversationId::new([index as u8; 32]), id(1), &other, false);
         }
-        assert_eq!(sessions.deferred.len(), DEFERRED_PEERS);
-        assert!(sessions.deferred_receive(conv, id(2)).is_none());
+        assert!(
+            sessions
+                .deferred_receive(ConversationId::new([DEFERRED_PEERS as u8; 32]), id(1))
+                .is_none()
+        );
+        assert!(sessions.deferred_receive(conv, id(2)).is_some());
         drop(sessions);
-        assert!(manager(dir.path(), "local").deferred.is_empty());
+        assert!(
+            manager(dir.path(), "local")
+                .deferred_receive(conv, id(2))
+                .is_none()
+        );
     }
 
     #[test]

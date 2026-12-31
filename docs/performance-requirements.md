@@ -3125,7 +3125,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    with indexed lookups. Group consecutive offers only for the same author,
    channel and ordered recipients. Release the database guard before verification.
    Four manifests for five peers need two checks per repair and none at a
-   quiet end of scan. Exercise
+   quiet end of scan. For open pairs, batch the exact dispatch lookups
+   under a separate file-book owner check after releasing consent. The
+   same 20 pairs need two dispatch reads instead of 20, with zero writes
+   and zero reads for an entirely closed page. A page of 16 checks against
+   64 offers must average fewer than 1,200 SQLite VM steps with zero
+   statement recompilations across changed bindings in
+   `group_custody_dispatch_queries_seek_the_exact_offer_and_file`.
+   Exercise
    `group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs` and
    `admission_page_bounds_pairs_and_isolates_errors_in_manifest_order`.
    Discard unused rows on suspension. Preserve per-recipient errors in scan
@@ -4260,7 +4267,7 @@ sibling eligibility and a fixed 30-minute recheck deadline. On existing
 receive wakes, skip a repeat only while these inputs and both session chains
 are unchanged. A durable session advance, including a recovered send or a
 sibling copy, releases that peer's hints. A new event bypasses the wait.
-Eviction, expiration and restart return to ordinary admission. Never defer
+Expiration and restart return to ordinary admission. Never defer
 on a storage error or infer processing, permission or delivery from a hint.
 
 In `quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change`,
@@ -4272,11 +4279,27 @@ delivers the response once. Queue selection and control projection still run.
 Measure actual host reads separately using the
 [aggregate receive counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
-An opened retained receipt whose original is absent can retain its three immutable
-IDs in the profile delivery owner (at most 128 entries). Receive turns consult
-current delivery indexes before loading the body again. Finding the original
-requires authentication again. Eviction or reopening resumes normal processing.
-Only a durable terminal outcome retires the pending receipt.
+When several relays return the same receipt work, consult one current author
+binding per waiting conversation before reading any retained body. The delivery
+owner can defer at most 128 exact IDs in each of eight conversations for up to
+30 minutes from the first observation. Hold no payload or delivery authority.
+Recheck on proof or account changes, original mapping changes, and delivery
+or remaining-destination updates. Do not defer a failed storage operation,
+an incomplete referenced event lookup, a new ID, or an incoming direct control.
+Expiry and restart restore ordinary admission. Keep the pending queue
+and its fair rotation. Only durable terminal evidence retires work.
+
+Both receive owners use the same bounded admission rule, with independent
+storage and invalidation. On overflow, process excess work normally and
+leave unexpired waits intact. A cyclic scan of nine conversations with 129
+IDs each should revisit only the 137 overflow entries on each warm pass.
+Exercise `cyclic_overflow_rechecks_only_excess_work_and_reclaims_expired_pages`.
+
+In `quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change`,
+three quiet offices must add zero body reads for 44 previously examined
+receipt envelopes. Check expiry, proof replacement, missing originals, fresh
+evidence and errors in the `retained_receipt_` and `receipt_retirement` tests.
+The test counts body loads separately from selection and control work.
 
 Receipt collection can retain its authenticated stream across the same finite
 four-turn continuation batch. It releases the stream on completion, Limited,
