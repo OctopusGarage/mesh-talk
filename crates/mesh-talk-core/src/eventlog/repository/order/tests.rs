@@ -253,11 +253,37 @@ fn published_generation_observes_committed_source_and_retirement() {
         (1, 1),
         "a missing order without fresh metadata needs the ordinary lookup"
     );
+    // Directory and access checks share raw inputs, with one real metadata
+    // query on a cold observation and none on the next fifteen checks.
+    let selected = || repo.ordered_selection_source(conv);
+    for _ in 0..16 {
+        let (revision, current) = selected().unwrap();
+        assert_eq!(revision, appended.source_revision);
+        assert_eq!(current.unwrap().generation, appended);
+    }
+    assert_eq!(read_metadata_runs(), 1);
+
+    // DDL invalidates MAIN without a row write. A missing index must be
+    // reported even if the same order is still published.
+    let schema = |sql: &str| {
+        repo.database
+            .transaction(|c| {
+                c.execute_batch(sql)?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    schema("ALTER TABLE participant_kind_revisions RENAME TO missing_kinds");
+    assert!(selected().is_err());
+    schema("ALTER TABLE missing_kinds RENAME TO participant_kind_revisions");
+    assert_eq!(selected().unwrap().1.unwrap().generation, appended);
+
     // An earlier independent event withdraws the published order. Even
     // after rebuilding it, the old job no longer authorizes this view.
     let late = event(&signer, 3, vec![], 0, EventKind::Message);
     repo.append(&late).unwrap();
     assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
+    assert!(selected().unwrap().1.is_none());
     finish(&repo, &conv, CausalOrder::Logical);
     assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
     let rebuilt = repo
@@ -265,8 +291,10 @@ fn published_generation_observes_committed_source_and_retirement() {
         .unwrap()
         .unwrap();
     assert_ne!(rebuilt.job, appended.job);
+    assert_eq!(selected().unwrap().1.unwrap().generation, rebuilt);
     validate(rebuilt).unwrap();
     repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(selected(), Err(LogError::ConversationRetiring)));
     assert!(matches!(validate(rebuilt), Err(LogError::StaleCursor)));
     assert!(matches!(
         repo.order_generation(&conv, CausalOrder::Logical),

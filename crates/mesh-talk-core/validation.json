@@ -1256,6 +1256,7 @@
         "crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs",
         "crates/mesh-talk-core/src/node/queries.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/account_group/access/view.rs",
         "crates/mesh-talk-core/src/node/account_group/access/view/directory.rs",
         "crates/mesh-talk-core/src/discovery/roster.rs",
         "crates/mesh-talk-core/src/node/account_devices.rs"
@@ -1288,6 +1289,8 @@
             "node::account_profile_io::tests::group_inventory_releases_channels_before_profile_lookup",
             "inventory_profile_names_deduplicate_accounts_and_recheck_each_publication",
             "inventory_profile_name_page_rebinds_and_recovers_after_storage_failure",
+            "warm_group_views_check_each_source_once_and_refuse_stale_publication",
+            "published_generation_observes_committed_source_and_retirement",
             "node::account_profile_io::tests::profile_publication_releases_store_before_channel_delivery",
             "node::account_profile_io::tests::unchanged_profile_publication_reuses_retained_events_across_retries_and_reopen",
             "node::account_profile_io::tests::publication_avatar_reuses_exact_projection_and_repairs_conflicts",
@@ -1301,6 +1304,10 @@
         "summary": "Share exact-ID descriptive group inventory across certified account devices without fabricating group authority.",
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
+          {
+            "name": "Directory and authorization selectors share only raw committed metadata for one published logical order. Keep distinct control sets, schema validation, final source checks, retirement and fallback behavior.",
+            "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
+          },
           {
             "name": "A private availability transition queues one directed pull and wakes the account owner through its watch once. Independent pull requests retain their own notification. An early account maintenance notification can reuse committed revision numbers only on an unchanged leased source. Recheck live inputs on every wake and observe storage for due work and completion.",
             "reference": "docs/performance-requirements.md#account-channel-invalidations"

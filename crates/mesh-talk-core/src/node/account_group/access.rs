@@ -1565,6 +1565,114 @@ mod raw_view_tests {
         panic!("bounded directory preparation failed to complete")
     }
     #[test]
+    fn warm_group_views_check_each_source_once_and_refuse_stale_publication() {
+        use crate::eventlog::LogError;
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node) = directory_test_node();
+        let group = crate::channel::new_channel_id();
+        let mut log = node.log.lock().unwrap();
+        let control = Event::new(
+            &node.identity,
+            group,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::ChannelLeave,
+            vec![],
+        );
+        let parent = control.id;
+        log.append(control).unwrap();
+        let authorization = authorization_view(&node, &log, group).unwrap();
+        let view = finish_directory(&node, &log, group);
+        // Creating the directory tables also changes MAIN's schema version.
+        assert_eq!(
+            authorization_view(&node, &log, group).unwrap(),
+            authorization
+        );
+        let schemas = raw_view::SCHEMA_CHECKS.get();
+        let repo = log.repository().unwrap();
+        let bodies = repo.body_read_counts();
+        let mut directory_guards = 0;
+        let mut authorization_guards = 0;
+        for _ in 0..8 {
+            let before = READ_GUARDS.get();
+            let current = node.directory_observation(&log, group).unwrap();
+            assert_eq!(current.fingerprint, view.fingerprint);
+            // Inventory checks the retained observation again after assembling the page.
+            current.check(repo).unwrap();
+            directory_guards += READ_GUARDS.get() - before;
+            let before = READ_GUARDS.get();
+            assert_eq!(
+                authorization_view(&node, &log, group).unwrap(),
+                authorization
+            );
+            authorization_guards += READ_GUARDS.get() - before;
+        }
+        assert_eq!(raw_view::SCHEMA_CHECKS.get(), schemas);
+        let schema = |sql: &str| {
+            node.storage
+                .database()
+                .transaction(|c| {
+                    c.execute_batch(sql)?;
+                    Ok(())
+                })
+                .unwrap()
+        };
+        // A warm lookup with an intact small frontier still fails closed if
+        // a different table in this owner becomes incompatible.
+        let ddl: String = node
+            .storage
+            .database()
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT sql FROM sqlite_master WHERE name='group_raw_control_receipt_rows'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        schema("DROP TABLE group_raw_control_receipt_rows");
+        assert!(authorization_view(&node, &log, group).is_err());
+        schema(&ddl);
+        assert_eq!(
+            authorization_view(&node, &log, group).unwrap(),
+            authorization
+        );
+        assert_eq!(raw_view::SCHEMA_CHECKS.get(), schemas + 2);
+        assert_eq!(repo.body_read_counts(), bodies);
+        // Even an ultimately rejected raw control invalidates directory evidence.
+        let rename = Event::new(
+            &node.identity,
+            group,
+            2,
+            vec![parent],
+            2,
+            2,
+            EventKind::ChannelRename,
+            vec![255],
+        );
+        log.append(rename).unwrap();
+        assert!(matches!(
+            view.check(log.repository().unwrap()),
+            Err(LogError::StaleCursor)
+        ));
+        let changed = finish_directory(&node, &log, group);
+        assert_ne!(view.fingerprint, changed.fingerprint);
+        let repo = log.repository().unwrap();
+        repo.begin_retirement(&group).unwrap();
+        assert!(matches!(
+            changed.check(repo),
+            Err(LogError::ConversationRetiring)
+        ));
+        assert!(matches!(
+            authorization_view(&node, &log, group),
+            Err(LogError::ConversationRetiring)
+        ));
+        assert_eq!((directory_guards, authorization_guards), (8 * 4, 8 * 2));
+    }
+
+    #[test]
     fn directory_selector_preserves_hex_digest_raw_rejections_and_authorization_cache() {
         let (_directory, node) = directory_test_node();
         let group = crate::channel::new_channel_id();

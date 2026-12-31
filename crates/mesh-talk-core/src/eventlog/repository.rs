@@ -116,6 +116,21 @@ struct PublishedOrder {
     generation: order::OrderGeneration,
 }
 
+/// Raw facts for one published logical order. Consumers select their own
+/// event kinds. A matching source never grants access to a conversation.
+#[derive(Clone, Copy)]
+pub(crate) struct OrderedSelection {
+    pub(crate) generation: order::OrderGeneration,
+    pub(crate) kinds: [i64; 32],
+    pub(crate) destructive: i64,
+}
+
+struct SelectionObservation {
+    source: CommittedSource,
+    conversation: ConversationId,
+    selection: OrderedSelection,
+}
+
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
@@ -134,6 +149,7 @@ pub(crate) struct EventRepository {
     last_active_event: std::sync::Mutex<Option<(CommittedSource, EventId, ConversationId)>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
+    last_selection: std::sync::Mutex<Option<SelectionObservation>>,
     rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
     receive_owner: std::sync::OnceLock<receiving::ReceiveOwner>,
     #[cfg(test)]
@@ -251,6 +267,7 @@ impl EventRepository {
             last_active_event: Default::default(),
             history_binding: Default::default(),
             published_order: Default::default(),
+            last_selection: Default::default(),
             rank_headers: Default::default(),
             receive_owner: Default::default(),
             #[cfg(test)]

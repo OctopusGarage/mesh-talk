@@ -14,6 +14,8 @@ type CachedAuthorization = (Vec<u8>, i64, Vec<u8>);
 #[cfg(test)]
 thread_local! { static COLD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
+thread_local! { pub(super) static SCHEMA_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
 pub(super) fn cold_reads() -> usize {
     COLD_READS.with(std::cell::Cell::get)
 }
@@ -65,36 +67,37 @@ const CONTROL_KINDS: [EventKind; 7] = [
 fn cache_key(
     repository: &crate::eventlog::repository::EventRepository,
     group: ConversationId,
-    revision: i64,
-) -> Result<Vec<u8>, crate::eventlog::LogError> {
-    selected_cache_key(repository, group, revision, &CONTROL_KINDS)
+    scoped: bool,
+) -> Result<(i64, Option<Vec<u8>>), crate::eventlog::LogError> {
+    if scoped {
+        return Ok((repository.metadata(&group)?.map_or(0, |m| m.revision), None));
+    }
+    let (revision, key) = selected_cache_key(repository, group, &CONTROL_KINDS)?;
+    Ok((revision, Some(key)))
 }
 fn selected_cache_key(
     repository: &crate::eventlog::repository::EventRepository,
     group: ConversationId,
-    revision: i64,
     kinds: &[EventKind],
-) -> Result<Vec<u8>, crate::eventlog::LogError> {
-    if let Some(revisions) = repository.raw_kind_revisions(group)?
-        && let Some(generation) = repository.order_generation(&group, CausalOrder::Logical)?
-    {
+) -> Result<(i64, Vec<u8>), crate::eventlog::LogError> {
+    let (revision, selection) = repository.ordered_selection_source(group)?;
+    if let Some(selection) = selection {
         let control = kinds
             .iter()
-            .map(|kind| revisions[*kind as usize])
+            .map(|kind| selection.kinds[*kind as usize])
             .max()
             .unwrap_or(-1);
-        let destructive = repository.destructive_policy_revision()?;
         let mut key = Vec::with_capacity(33);
         key.push(1);
-        key.extend_from_slice(&generation.job);
+        key.extend_from_slice(&selection.generation.job);
         key.extend_from_slice(&control.to_be_bytes());
-        key.extend_from_slice(&destructive.to_be_bytes());
-        return Ok(key);
+        key.extend_from_slice(&selection.destructive.to_be_bytes());
+        return Ok((revision, key));
     }
     let mut key = Vec::with_capacity(9);
     key.push(0);
     key.extend_from_slice(&revision.to_be_bytes());
-    Ok(key)
+    Ok((revision, key))
 }
 
 fn invalid() -> crate::eventlog::LogError {
@@ -110,15 +113,51 @@ fn clear_marks(node: &Node) -> Result<(), crate::eventlog::LogError> {
     Ok(())
 }
 
-pub(super) fn read(
+// Schema validation belongs to this open profile. Check the SQLite schema
+// version alongside the lookup so an ordinary warm read needs no transaction.
+// Never hold the directory work mutex while acquiring the connection.
+fn cached_authorization(
     node: &Node,
-    log: &PersistentEventLog,
     group: ConversationId,
-    scope: Option<&crate::node::channel::ChannelMembershipProjection>,
-) -> Result<RawAuthorizationView, crate::eventlog::LogError> {
-    let repository = log.repository()?;
-    let revision = repository.metadata(&group)?.map_or(0, |meta| meta.revision);
-    node.storage.database().transaction(|c| {
+    key: Option<&[u8]>,
+) -> Result<Option<CachedAuthorization>, crate::eventlog::LogError> {
+    use crate::eventlog::LogError;
+    use rusqlite::Connection;
+    let schema_version = |c: &Connection| -> Result<i64, LogError> {
+        Ok(c.prepare_cached("PRAGMA main.schema_version")?
+            .query_row([], |r| r.get(0))?)
+    };
+    let lookup = |c: &Connection| -> Result<Option<CachedAuthorization>, LogError> {
+        let Some(key) = key else { return Ok(None) };
+        Ok(c.prepare_cached(
+            "SELECT v.fingerprint,v.event_count,v.frontier FROM group_raw_control_views v
+             JOIN group_raw_control_inputs i ON i.channel=v.channel
+             WHERE v.channel=?1 AND i.source_key=?2",
+        )?
+        .query_row(params![group.as_bytes().as_slice(), key], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?)
+    };
+    let db = node.storage.database();
+    let known = node
+        .raw_group_views
+        .lock()
+        .expect("raw group view work mutex")
+        .authorization_schema;
+    if let Some(version) = known
+        && let Some(hit) = db.read(|c| {
+            if schema_version(c)? != version {
+                return Ok(None);
+            }
+            lookup(c).map(Some)
+        })?
+    {
+        return Ok(hit);
+    }
+    let (version, cached) = db.transaction(|c| {
+        #[cfg(test)]
+        SCHEMA_CHECKS.set(SCHEMA_CHECKS.get() + 1);
         let exists: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='group_raw_control_views')",
             [],
@@ -145,52 +184,66 @@ pub(super) fn read(
         if !receipts {
             c.execute_batch(RECEIPT_SCHEMA)?;
         }
-        crate::storage::profile::manifest::validate_ddl(c, RECEIPT_SCHEMA)
+        crate::storage::profile::manifest::validate_ddl(c, RECEIPT_SCHEMA)?;
+        Ok((schema_version(c)?, lookup(c)?))
     })?;
-    if scope.is_none() {
-        let source_key = cache_key(repository, group, revision)?;
-        let cached: Option<CachedAuthorization> = node.storage.database().read(|c| {
-            c.query_row("SELECT v.fingerprint,v.event_count,v.frontier FROM group_raw_control_views v JOIN group_raw_control_inputs i ON i.channel=v.channel WHERE v.channel=?1 AND i.source_key=?2", params![group.as_bytes().as_slice(),source_key], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(Into::into)
-        })?;
-        if let Some((fingerprint, count, bytes)) = cached {
-            if bytes.len() % 32 != 0 || bytes.len() / 32 > MAX_ACCESS_FRONTIER + 1 {
-                return Err(invalid());
-            }
+    node.raw_group_views
+        .lock()
+        .expect("raw group view work mutex")
+        .authorization_schema = Some(version);
+    Ok(cached)
+}
+
+pub(super) fn read(
+    node: &Node,
+    log: &PersistentEventLog,
+    group: ConversationId,
+    scope: Option<&crate::node::channel::ChannelMembershipProjection>,
+) -> Result<RawAuthorizationView, crate::eventlog::LogError> {
+    let repository = log.repository()?;
+    let (revision, source_key) = cache_key(repository, group, scope.is_some())?;
+    let cached = cached_authorization(node, group, source_key.as_deref())?;
+    if let (Some(source_key), Some((fingerprint, count, bytes))) = (source_key, cached) {
+        if bytes.len() % 32 != 0 || bytes.len() / 32 > MAX_ACCESS_FRONTIER + 1 {
+            return Err(invalid());
+        }
+        let frontier = if bytes.len() / 32 <= MAX_ACCESS_FRONTIER {
+            Some(
+                bytes
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(EventId::new)
+                    .collect(),
+            )
+        } else {
+            // An older truncated cache cannot stand in for the complete
+            // physical receipt. Rebuild it from retained metadata once.
             let receipt_count: Option<i64> = node.storage.database().read(|c| {
-                c.query_row("SELECT event_count FROM group_raw_control_receipts WHERE channel=?1 AND source_key=?2",params![group.as_bytes().as_slice(),source_key], |r| r.get(0)).optional().map_err(Into::into)
-            })?;
-            let frontier = if bytes.len() / 32 <= MAX_ACCESS_FRONTIER {
-                Some(
-                    bytes
-                        .as_chunks::<32>()
-                        .0
-                        .iter()
-                        .copied()
-                        .map(EventId::new)
-                        .collect(),
+                c.query_row(
+                    "SELECT event_count FROM group_raw_control_receipts
+                     WHERE channel=?1 AND source_key=?2",
+                    params![group.as_bytes().as_slice(), source_key],
+                    |r| r.get(0),
                 )
-            } else {
-                // An older truncated cache cannot stand in for the complete
-                // physical receipt. Rebuild it from retained metadata once.
-                receipt_count
-                    .map(|count| {
-                        receipt_frontier(
-                            node,
-                            group,
-                            usize::try_from(count).map_err(|_| invalid())?,
-                        )
-                    })
-                    .transpose()?
-            };
-            if let Some(frontier) = frontier {
-                return Ok((
-                    frontier,
-                    (
-                        fingerprint.try_into().map_err(|_| invalid())?,
-                        usize::try_from(count).map_err(|_| invalid())?,
-                    ),
-                ));
-            }
+                .optional()
+                .map_err(Into::into)
+            })?;
+            receipt_count
+                .map(|count| {
+                    receipt_frontier(node, group, usize::try_from(count).map_err(|_| invalid())?)
+                })
+                .transpose()?
+        };
+        if let Some(frontier) = frontier {
+            return Ok((
+                frontier,
+                (
+                    fingerprint.try_into().map_err(|_| invalid())?,
+                    usize::try_from(count).map_err(|_| invalid())?,
+                ),
+            ));
         }
     }
     #[cfg(test)]
@@ -305,16 +358,16 @@ pub(super) fn read(
         }
     }
     clear_marks(node)?;
-    if repository.metadata(&group)?.map_or(0, |meta| meta.revision) != revision {
+    let (current, source_key) = cache_key(repository, group, scope.is_some())?;
+    if current != revision {
         return Err(crate::eventlog::LogError::StaleCursor);
     }
     let frontier: Vec<_> = frontier.into_iter().collect();
-    if scope.is_none() {
+    if let Some(source_key) = source_key {
         let bytes: Vec<_> = frontier
             .iter()
             .flat_map(|id| id.as_bytes().iter().copied())
             .collect();
-        let source_key = cache_key(repository, group, revision)?;
         node.storage.database().transaction(|c| {
             c.execute("INSERT INTO group_raw_control_receipts VALUES(?1,?2,?3) ON CONFLICT(channel) DO UPDATE SET source_key=excluded.source_key,event_count=excluded.event_count",params![group.as_bytes().as_slice(),&source_key,receipt_count as i64])?;
             c.execute("INSERT INTO group_raw_control_inputs VALUES(?1,?2) ON CONFLICT(channel) DO UPDATE SET source_key=excluded.source_key",params![group.as_bytes().as_slice(),source_key])?;

@@ -4561,6 +4561,28 @@ This bounds binding lookups only. It does not cap the number of history refreshe
 
 ### Group evidence and direct offer reads
 
+Use one read guard for the revision, kind index, published order and
+destructive revision of a raw group selection. Keep at most one complete
+observation per open repository, bound to the exact conversation, writer
+epoch and MAIN version. Replace it on another complete observation and
+release it with the repository. Unavailable evidence requires fresh reads.
+Retain one schema version per open node after successful validation.
+No startup scan, timer, persisted record or authorization decision is needed.
+
+In `warm_group_views_check_each_source_once_and_refuse_stale_publication`,
+eight warm directory reads including the final inventory checks must use
+32 read guards (formerly 112). Eight authorization views with an inline
+frontier must use 16 (formerly 48) with no schema validation transactions
+or event body reads. Check [SQLite's schema version](https://www.sqlite.org/pragma.html#pragma_schema_version)
+alongside the lookup. A missing companion table must still fail the read.
+Preserve the separate receipt lookup for wide frontiers. Test a changed
+raw control, retirement and repair. Across 16 unchanged repository source
+checks, require a single metadata query including the cold observation.
+Exercise index loss, order withdrawal and rebuild in
+`published_generation_observes_committed_source_and_retirement`.
+These limits cover synchronous local work. Attribute installed-app traffic
+and physical I/O independently.
+
 For a local group observation, reuse the directory proofs in history and
 owner lookup. Check the visibility mode once under the privacy guard.
 Keep only eligible roster additions and, in invisible mode, the full

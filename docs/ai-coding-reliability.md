@@ -4329,6 +4329,13 @@ the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
 Count statement executions inside a shared guard. Each completed autocommit
 statement can end a WAL read even when the connection mutex stays locked.
+Include schema validation and fallback receipt reads in warm measurements.
+Within an open profile, recheck the schema version under the same guard as
+the lookup. Exercise a missing companion table and retry after repair.
+For selectors with different control sets, share only the raw observations
+and recheck the committed source at each use. Exercise
+`warm_group_views_check_each_source_once_and_refuse_stale_publication` and
+`published_generation_observes_committed_source_and_retirement`.
 When a consumer advances only through a consecutive prefix, stop dependent
 lookups at its first gap. A sequence of one-item advances can reread every
 suffix of an eagerly loaded page. Count executions across the entire sequence

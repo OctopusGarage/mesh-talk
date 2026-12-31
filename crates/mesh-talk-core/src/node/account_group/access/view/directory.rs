@@ -28,6 +28,7 @@ CREATE TABLE group_raw_selected_frontiers(selector INTEGER NOT NULL CHECK(select
 #[derive(Default)]
 pub(in crate::node) struct RawViewCache {
     initialized: bool,
+    pub(super) authorization_schema: Option<i64>,
     active: VecDeque<Preparation>,
 }
 pub(in crate::node) struct DirectoryView {
@@ -104,12 +105,7 @@ fn source_key(
     repository: &EventRepository,
     group: ConversationId,
 ) -> Result<Vec<u8>, crate::eventlog::LogError> {
-    super::selected_cache_key(
-        repository,
-        group,
-        repository.metadata(&group)?.map_or(0, |m| m.revision),
-        &DIRECTORY_KINDS,
-    )
+    super::selected_cache_key(repository, group, &DIRECTORY_KINDS).map(|(_, key)| key)
 }
 fn initialize(node: &Node) -> Result<(), crate::eventlog::LogError> {
     node.storage.database().transaction(|c| {
@@ -153,24 +149,49 @@ fn cached(
     group: ConversationId,
     source: &[u8],
 ) -> Result<Option<DirectoryView>, crate::eventlog::LogError> {
-    let row:Option<StoredDirectory>=node.storage.database().read(|c|c.query_row("SELECT fingerprint,event_count,frontier_count,controls FROM group_raw_selected_views WHERE selector=?1 AND channel=?2 AND source_key=?3",params![SELECTOR,group.as_bytes().as_slice(),source],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(Into::into))?;
-    let Some((fingerprint, count, frontier_count, control_bytes)) = row else {
+    use crate::node::account_documents::MAX_LOCAL_FRONTIER;
+    // Read the receipt and its bounded frontier together. Release storage
+    // before encoding controls and checking the source a second time.
+    let cached = node.storage.database().read(|c| {
+        let row: Option<StoredDirectory> = c.prepare_cached(
+            "SELECT fingerprint,event_count,frontier_count,controls FROM group_raw_selected_views
+             WHERE selector=?1 AND channel=?2 AND source_key=?3",
+        )?.query_row(params![SELECTOR,group.as_bytes().as_slice(),source], |r| {
+            Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        }).optional()?;
+        let Some(row) = row else { return Ok(None) };
+        let count = usize::try_from(row.2).map_err(|_| invalid())?;
+        if count > MAX_LOCAL_FRONTIER {
+            return Err(invalid());
+        }
+        let required = count
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(WIRE_IDS * 64))
+            .ok_or_else(invalid)?;
+        if required > BYTES {
+            return Err(crate::eventlog::LogError::PageBudgetTooSmall { required });
+        }
+        let mut q = c.prepare_cached(
+            "SELECT event FROM group_raw_selected_frontiers
+             WHERE selector=?1 AND channel=?2 ORDER BY event LIMIT ?3",
+        )?;
+        let mut rows = q.query(params![
+            SELECTOR,
+            group.as_bytes().as_slice(),
+            MAX_LOCAL_FRONTIER as i64
+        ])?;
+        let mut frontier = Vec::with_capacity(count);
+        while let Some(row) = rows.next()? {
+            frontier.push(id(row.get(0)?)?);
+        }
+        if frontier.len() != count {
+            return Err(invalid());
+        }
+        Ok(Some((row, frontier)))
+    })?;
+    let Some(((fingerprint, count, frontier_count, control_bytes), frontier)) = cached else {
         return Ok(None);
     };
-    // This explicit final output keeps the pre-existing local receipt bound;
-    // wire witnesses below remain limited to 512 identities.
-    let frontier=node.storage.database().read(|c|{
-        let count=frontier_count;
-        if count<0 || count as usize>crate::node::account_documents::MAX_LOCAL_FRONTIER {return Err(invalid());}
-        let required=(count as usize).checked_mul(32).and_then(|n|n.checked_add(WIRE_IDS*64)).ok_or_else(invalid)?;
-        if required>BYTES {return Err(crate::eventlog::LogError::PageBudgetTooSmall{required});}
-        let mut q=c.prepare("SELECT event FROM group_raw_selected_frontiers WHERE selector=?1 AND channel=?2 ORDER BY event LIMIT ?3")?;
-        let mut rows=q.query(params![SELECTOR,group.as_bytes().as_slice(),crate::node::account_documents::MAX_LOCAL_FRONTIER as i64])?;
-        let mut frontier=Vec::with_capacity(count as usize);
-        while let Some(row)=rows.next()? {frontier.push(id(row.get(0)?)?);}
-        if frontier.len()!=count as usize {return Err(invalid());}
-        Ok(frontier)
-    })?;
     let (chunks, remainder) = control_bytes.as_chunks::<32>();
     if !remainder.is_empty()
         || chunks.len() != usize::try_from(count).map_err(|_| invalid())?.min(WIRE_IDS)

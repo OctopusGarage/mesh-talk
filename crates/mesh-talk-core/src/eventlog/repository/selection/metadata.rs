@@ -115,15 +115,17 @@ impl EventRepository {
     /// owner advances this stamp at logical retirement or destructive rewrite,
     /// before physical deletion; ordinary appends leave finite views usable.
     pub(crate) fn destructive_policy_revision(&self) -> Result<i64, LogError> {
-        self.database.read(|c| {
-            let revision: Option<i64> = c
-                .prepare_cached(
-                    "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
-                )?
-                .query_row([self.domain.0.as_slice()], |row| row.get(0))
-                .optional()?;
-            nonnegative(revision.unwrap_or(0))
-        })
+        self.database
+            .read(|c| self.destructive_policy_revision_on(c))
+    }
+    fn destructive_policy_revision_on(&self, c: &Connection) -> Result<i64, LogError> {
+        let revision: Option<i64> = c
+            .prepare_cached(
+                "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
+            )?
+            .query_row([self.domain.0.as_slice()], |row| row.get(0))
+            .optional()?;
+        nonnegative(revision.unwrap_or(0))
     }
     /// Incoming traversal survives classified Profile leaf retirement.
     /// Reuse the receipt's committed observation, including both counter
@@ -246,17 +248,96 @@ impl EventRepository {
         &self,
         conversation: ConversationId,
     ) -> Result<Option<[i64; 32]>, LogError> {
+        self.database
+            .read(|c| self.raw_kind_revisions_on(c, conversation))
+    }
+
+    fn raw_kind_revisions_on(
+        &self,
+        c: &Connection,
+        conversation: ConversationId,
+    ) -> Result<Option<[i64; 32]>, LogError> {
+        let ready: bool = c
+            .prepare_cached(
+                "SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s
+                 JOIN event_domains d ON d.domain=s.domain WHERE s.domain=?1",
+            )?
+            .query_row([self.domain.0.as_slice()], |r| r.get(0))?;
+        if !ready {
+            return Ok(None);
+        }
+        let mut revisions = [-1; 32];
+        let mut stmt = c.prepare_cached(
+            "SELECT kind,ordinal FROM participant_kind_revisions WHERE domain=?1 AND conversation=?2 ORDER BY kind",
+        )?;
+        let mut rows = stmt.query(params![
+            self.domain.0.as_slice(),
+            conversation.as_bytes().as_slice()
+        ])?;
+        while let Some(row) = rows.next()? {
+            let kind = usize::try_from(row.get::<_, i64>(0)?)
+                .map_err(|_| corrupt("invalid event kind revision"))?;
+            *revisions
+                .get_mut(kind)
+                .ok_or_else(|| corrupt("unsupported event kind revision"))? =
+                nonnegative(row.get(1)?)?;
+        }
+        Ok(Some(revisions))
+    }
+
+    /// The directory and authorization frontiers use different subsets of
+    /// these raw inputs. Check MAIN and the leased writer on every use and
+    /// retain only a fully published observation. A missing order or a
+    /// partial index must be retried even without another event append.
+    pub(crate) fn ordered_selection_source(
+        &self,
+        conversation: ConversationId,
+    ) -> Result<(i64, Option<OrderedSelection>), LogError> {
         self.database.read(|c| {
-            let ready:bool=c.query_row("SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s JOIN event_domains d ON d.domain=s.domain WHERE s.domain=?1",[self.domain.0.as_slice()],|r|r.get(0))?;
-            if !ready { return Ok(None); }
-            let mut revisions=[-1;32];
-            let mut stmt=c.prepare("SELECT kind,ordinal FROM participant_kind_revisions WHERE domain=?1 AND conversation=?2 ORDER BY kind")?;
-            let mut rows=stmt.query(params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()])?;
-            while let Some(row)=rows.next()? {
-                let kind=usize::try_from(row.get::<_,i64>(0)?).map_err(|_|corrupt("invalid event kind revision"))?;
-                *revisions.get_mut(kind).ok_or_else(||corrupt("unsupported event kind revision"))?=nonnegative(row.get(1)?)?;
+            let committed = self.committed_source_on(c)?;
+            if let Some(source) = committed
+                && let Ok(last) = self.last_selection.try_lock()
+                && let Some(last) = last.as_ref()
+                && last.source == source
+                && last.conversation == conversation
+            {
+                return Ok((
+                    last.selection.generation.source_revision,
+                    Some(last.selection),
+                ));
             }
-            Ok(Some(revisions))
+            let metadata = self.metadata_on(c, &conversation)?;
+            let Some(kinds) = self.raw_kind_revisions_on(c, conversation)? else {
+                return Ok((metadata.map_or(0, |m| m.revision), None));
+            };
+            let Some(metadata) = metadata else {
+                return Ok((0, None));
+            };
+            let Some(generation) = self.published_order_on(
+                c,
+                &conversation,
+                order::CausalOrder::Logical,
+                committed,
+                Some(metadata),
+            )?
+            else {
+                return Ok((metadata.revision, None));
+            };
+            let selection = OrderedSelection {
+                generation,
+                kinds,
+                destructive: self.destructive_policy_revision_on(c)?,
+            };
+            if let Some(source) = committed
+                && let Ok(mut last) = self.last_selection.try_lock()
+            {
+                *last = Some(SelectionObservation {
+                    source,
+                    conversation,
+                    selection,
+                });
+            }
+            Ok((metadata.revision, Some(selection)))
         })
     }
     // Explicit BLOB expressions keep STAT4 from recompiling these fixed lookups

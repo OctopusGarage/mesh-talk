@@ -1369,6 +1369,17 @@ a suspended drain. Charge a late scheduler yield locally only if it began
 with time remaining. Preserve the deadline for a sent query and the fairness
 cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
+## Share the raw source of group control selections
+
+Compute the conversation revision, event kind revisions, logical order and
+destructive revision together. The open event repository may keep one
+fully published observation for the same conversation and committed database
+source. Directory and authorization readers choose their own control kinds.
+Keep the existing fallback key for incomplete orders or indexes, and check
+the current source again before publication. The node can remember a
+successfully validated authorization schema until the SQLite schema version
+changes. See [group evidence](performance-requirements.md#group-evidence-and-direct-offer-reads).
+
 ## Resolve group inventory names by account
 
 Preserve the selected device order and its independently verified bindings.
