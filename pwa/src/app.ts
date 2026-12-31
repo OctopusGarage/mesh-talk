@@ -472,7 +472,7 @@ function viewport() {
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1) return;
   const messages = $("history");
-  const pinned = !messages.closest("[hidden]") && tools.nearEnd();
+  const pinned = $("lookup").hidden && !messages.closest("[hidden]") && tools.nearEnd();
   const root = document.documentElement.style;
   root.setProperty("--visible-height", viewport.height + "px");
   root.setProperty(
@@ -587,6 +587,7 @@ let returning = false,
   returnDevice: string | undefined;
 function show(next: string) {
   resetEdge();
+  if (next === "link") $("directory-warning").hidden = true;
   if (next !== "chat") ($("older-history") as HTMLDialogElement).close();
   voice.reset();
   returning = screen === "chat" && next === "choose";
@@ -1960,6 +1961,9 @@ function refreshNetworkDirectory() {
           const projected = await phoneNotes(binding, local, false, guard);
           guard();
           refreshChatProfile(projected);
+        } else if (local && !local.denied && directoryProofFailed(error)) {
+          // Keep the warning with the directory, outside the conversation.
+          $("directory-warning").hidden = false;
         }
       }
     })
@@ -2012,6 +2016,19 @@ function refreshChatProfile(contacts: Contact[]) {
     icon.textContent = Array.from(current.name.trim())[0]?.toUpperCase() || "?";
     drawAvatar(icon, recipient);
   }
+}
+function directoryProofFailed(error: unknown) {
+  return error instanceof Error && [
+    "Gateway identity changed",
+    "Paired account changed",
+    "Desktop changed during directory refresh",
+    "Recipient identity mismatch",
+    "Recipient signature verification failed",
+    "Invalid desktop directory",
+    "Incomplete desktop directory",
+    "Invalid desktop origin",
+    "Invalid desktop response",
+  ].includes(error.message);
 }
 function temporaryFailure(error: unknown) {
   const status = httpStatus(error);
@@ -2099,6 +2116,7 @@ async function syncDirectory(
     ? { projection, contacts: projected, online }
     : undefined;
   if (projected !== contacts) onChatRefresh?.(projected);
+  $("directory-warning").hidden = true;
   return projected;
 }
 async function applyDirectory(
@@ -2374,6 +2392,7 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
       if (!temporaryFailure(error)) {
         if (!local) throw error;
         renderDirectory(previous, true, false, preserve);
+        if (directoryProofFailed(error)) $("directory-warning").hidden = false;
         if (!background) $("recipient-status").textContent = describe(error);
         return;
       }
@@ -2386,6 +2405,7 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
       guard();
       if (recovered) {
         fromOffice = true;
+        $("directory-warning").hidden = true;
         await localPreference(key, { ...recovered, noteLinks: local?.noteLinks });
         guard();
         refreshInbox(previous, recovered.contacts);
@@ -2419,6 +2439,7 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
     if (error instanceof Error && error.name === "AbortError" && preserve) return;
     $("recent").removeAttribute("data-listed");
     contactList.replaceChildren();
+    $("directory-warning").hidden = true;
     hint.dataset.state = "failed";
     hint.hidden = false;
     hint.classList.remove("directory-label");
@@ -2802,17 +2823,6 @@ function project(entry: Recent, peer = recipient) {
     })
     .catch(() => {});
 }
-function anchor() {
-  const top = $("history").getBoundingClientRect().top;
-  for (const node of $("reply-list").querySelectorAll<HTMLElement>(
-    ":scope > *",
-  )) {
-    if (!node.dataset.message) continue;
-    const rect = node.getBoundingClientRect();
-    if (rect.bottom > top)
-      return { id: node.dataset.message, offset: Math.round(rect.top - top) };
-  }
-}
 function savePosition() {
   clearTimeout(readingTimer);
   if (
@@ -2829,7 +2839,7 @@ function savePosition() {
     ...readingState.last,
     incoming: readingState.incoming,
     unread: readingState.unread,
-    anchor: pinned ? undefined : anchor(),
+    anchor: pinned ? undefined : tools.anchor(),
   });
   showUnread();
 }
@@ -3014,11 +3024,13 @@ function paint(rows: View, bottom = false, opening = false) {
   if (changed && dialog.open && !$("connections").hidden) void checkSentCopy();
   const history = $("history"),
     list = $("reply-list");
-  const follow = bottom || tools.nearEnd();
+  // A match near the end does not indicate that new replies have been read.
+  const searching = !$("lookup").hidden;
+  const follow = !searching && (bottom || tools.nearEnd());
   $("empty").hidden = !!rows.length;
   const last = rows.at(-1);
   const saved = opening ? recents.get(chatKey(recipient)) : undefined;
-  const position = opening ? saved?.anchor : !follow ? anchor() : undefined;
+  const position = opening ? saved?.anchor : !follow ? tools.anchor() : undefined;
   // Count arrivals by verified identity. An older message can arrive late,
   // and a sent row can change projection during desktop reconciliation.
   const previous = opening ? saved : readingState;
@@ -3086,11 +3098,13 @@ function paint(rows: View, bottom = false, opening = false) {
       ? ""
       : state === "delivered"
         ? t("Delivered", "已送达")
-        : state === "accepted" || state === "held"
-          ? t("Sent · awaiting delivery", "已发出 · 等待送达")
-          : sending
-            ? t("Sending…", "发送中…")
-            : t("Saved on this device", "待发送 · 已存本机");
+        : state === "accepted"
+          ? t("Accepted by computer", "电脑已接收 · 待送达")
+          : state === "held"
+            ? t("Held by post office", "邮局已暂存 · 待送达")
+            : sending
+              ? t("Sending…", "发送中…")
+              : t("Saved on this device", "待发送 · 已存本机");
     if (time || delivery) {
       const note = document.createElement("small");
       const late =
@@ -3129,7 +3143,7 @@ function paint(rows: View, bottom = false, opening = false) {
       prior.classList.add("grouped");
     items.push(row);
   }
-  if (!$("lookup").hidden) tools.match(items);
+  if (searching) tools.match(items);
   if (
     items.length === list.children.length &&
     items.every((node, i) => tools.sameRow(list.children[i], node))
@@ -3159,15 +3173,8 @@ function paint(rows: View, bottom = false, opening = false) {
       preventScroll: true,
     });
   }
-  const target =
-    position && items.find((node) => node.dataset.message === position.id);
-  if (target)
-    history.scrollTop +=
-      target.getBoundingClientRect().top -
-      history.getBoundingClientRect().top -
-      position.offset;
-  else if (follow) history.scrollTop = history.scrollHeight;
-  if (readingState && tools.nearEnd()) readingState.unread = [];
+  if (!tools.restoreAnchor(position) && follow) history.scrollTop = history.scrollHeight;
+  if (!searching && readingState && tools.nearEnd()) readingState.unread = [];
   showUnread();
   savePosition();
   tools.update();
@@ -4879,7 +4886,7 @@ window.addEventListener("online", () => {
   discoverAccountOffices();
 });
 function resize() {
-  const pinned = tools.nearEnd();
+  const pinned = $("lookup").hidden && tools.nearEnd();
   field.style.height = "auto";
   field.style.height = field.scrollHeight + 2 + "px";
   $("send").disabled = !field.value.trim() || sending;

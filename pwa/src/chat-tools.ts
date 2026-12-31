@@ -148,12 +148,38 @@ export function chatTools(
     $("older").disabled = $("newer").disabled = count < 2;
     return count;
   }
+  // Reading and search share one anchor format. An older message can
+  // arrive ahead of the visible row while the user is searching.
+  function anchor() {
+    const top = scroller.getBoundingClientRect().top;
+    for (const row of list.querySelectorAll<HTMLElement>(
+      ":scope > [data-message]",
+    )) {
+      const rect = row.getBoundingClientRect();
+      if (row.dataset.message && rect.bottom > top)
+        return { id: row.dataset.message, offset: Math.round(rect.top - top) };
+    }
+  }
+  function restoreAnchor(position: ReturnType<typeof anchor>) {
+    if (!position) return false;
+    const row = Array.from(list.children).find(
+      (item) => item.getAttribute("data-message") === position.id,
+    );
+    if (!row) return false;
+    scroller.scrollTop +=
+      row.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      position.offset;
+    return true;
+  }
   let readingTop = 0;
+  let beforeSearch: ReturnType<typeof anchor>;
   function toggle(open: boolean) {
     if (open) {
       resetSwipe();
       actions.clearHint();
       readingTop = scroller.scrollTop;
+      beforeSearch = anchor();
       onSearchOpened?.();
     }
     lookup.hidden = !open;
@@ -163,7 +189,8 @@ export function chatTools(
     match(list.children);
     if (open) query.focus();
     else {
-      scroller.scrollTop = readingTop;
+      if (!restoreAnchor(beforeSearch)) scroller.scrollTop = readingTop;
+      beforeSearch = undefined;
       $("find").focus({ preventScroll: true });
       onSearchClosed();
     }
@@ -450,6 +477,8 @@ export function chatTools(
     cancelInteraction,
     filter,
     match,
+    anchor,
+    restoreAnchor,
     nearEnd,
     sameRow,
     localize,

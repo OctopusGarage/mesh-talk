@@ -729,7 +729,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
 
     await page
       .locator('#reply-list li.own[data-delivery="held"]')
-      .filter({ hasText: "Sent · awaiting delivery" })
+      .filter({ hasText: "Held by post office" })
       .last()
       .waitFor();
     await openChatConnections(page);

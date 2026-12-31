@@ -1393,6 +1393,15 @@ main.returning {
 #choose .search-box:focus-within {
   border-color: var(--accent);
 }
+#directory-warning {
+  padding: 10px 12px;
+  margin-block: 8px;
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
 #choose:not(.directory) #recent,
 #choose:not(.directory) #contacts {
   background: transparent;
@@ -1435,9 +1444,7 @@ main.returning {
   padding-block: 12px;
 }
 #details .bar {
-  background: var(--lens);
-  -webkit-backdrop-filter: var(--mist);
-  backdrop-filter: var(--mist);
+  background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
 #details #chat-info :is(#refresh, #chat-connection) {
@@ -1514,9 +1521,9 @@ main[data-view="chat"] header {
   height: var(--top-bar);
   min-height: var(--top-bar);
   padding-block: 4px;
-  background: var(--lens);
-  -webkit-backdrop-filter: var(--mist);
-  backdrop-filter: var(--mist);
+  /* Reserve the full row below the safe area. Message text must never
+     scroll into the title or become a hit target behind its controls. */
+  background: var(--paper);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 main[data-view="chat"]:has(#lookup:not([hidden])) header {
@@ -1526,13 +1533,6 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
   position: relative;
   z-index: 2;
   --foot-overlap: calc(54px + var(--safe-foot));
-}
-#chat:has(#lookup[hidden]) {
-  margin-top: calc(-1 * var(--top-bar));
-}
-#chat:has(#lookup[hidden]) #history {
-  padding-top: calc(12px + var(--top-bar));
-  scroll-padding-top: calc(12px + var(--top-bar));
 }
 #lookup {
   padding: 6px 4px 6px 12px;

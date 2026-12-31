@@ -1371,11 +1371,10 @@ main[data-view="choose"] #title {
 #choose {
   padding: 0 max(16px, 4%) calc(18px + env(safe-area-inset-bottom));
   max-width: none;
-  scroll-padding-top: 74px;
+  scroll-padding-top: 8px;
 }
 #choose .search-box {
-  position: sticky;
-  top: 0;
+  position: relative;
   background: var(--paper);
   z-index: 1;
   margin: 0;

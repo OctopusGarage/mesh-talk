@@ -2900,6 +2900,17 @@ return activates the directory. Keep navigation and selection local. Pointer
 use preserves focus without drawing a keyboard ring. Restore visible keyboard
 focus on the next key and retain forced-color indicators.
 
+Reserve the chat header's own row below the system safe area. Keep the
+message scroller outside it, including while dragging back or opening the
+keyboard. The directory search field scrolls with its rows. Search restores
+the original message and its viewport offset, with a pixel fallback after
+eviction. A match near the tail does not acknowledge new arrivals.
+
+Show a failed directory proof alongside the last verified contacts until a
+trusted refresh succeeds. Keep this warning out of chat. Distinguish local
+queueing, computer acceptance, office custody and recipient delivery in the
+message status without exposing addresses or route controls there.
+
 ## Keep mobile reading state private to the installed client
 
 Use the existing encrypted IndexedDB identity store for up to 32 unsent

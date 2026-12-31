@@ -1505,6 +1505,7 @@ try {
       reply.records[0].name += " forged";
       return reply;
     }, invalidSignature);
+    assert.ok(await page.locator("#directory-warning").isVisible());
     await capture("forged-contact");
     await rejectedDirectory((reply) => {
       reply.records[0].avatarRevision = "999";
@@ -1545,6 +1546,7 @@ try {
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   await contact.waitFor();
+  assert.ok(await page.locator("#directory-warning").isHidden());
   let recipientRequests = 0;
   page.on("request", (request) => {
     if (request.url() === recipientUrl) recipientRequests++;
@@ -2321,6 +2323,13 @@ try {
   await capture("chat");
   await page.setViewportSize({ width: 320, height: 510 });
   await checkRuntime("MT-PWA-003", "browser_runtime", async () => {
+    await page.locator("#history").evaluate((el) => { el.scrollTop = 0; });
+    const readingOffset = () => page.evaluate(() => {
+      const pane = document.querySelector("#history").getBoundingClientRect();
+      const first = document.querySelector("#reply-list [data-message]");
+      return Math.round(first.getBoundingClientRect().top - pane.top);
+    });
+    const original = await readingOffset();
     await page.locator("#find").click();
     await page.locator("#query").fill("signed message");
     await page.getByText("2 / 2", { exact: true }).waitFor();
@@ -2339,12 +2348,42 @@ try {
     );
     await page.locator("#query").fill("no such message");
     await page.locator("#matches").getByText("None").waitFor();
+    // Model a late insertion above the original reading row. A saved pixel
+    // offset alone would move that row down by the height of the insertion.
+    await page.locator("#reply-list").evaluate((list) => {
+      const earlier = document.createElement("li");
+      earlier.id = "late-fixture";
+      earlier.style.height = "60px";
+      earlier.style.flexShrink = "0";
+      list.prepend(earlier);
+    });
+    await page.locator("#end-find").click();
+    assert.ok(Math.abs(await readingOffset() - original) <= 1);
+    await page.locator("#late-fixture").evaluate((node) => node.remove());
+    await page.locator("#find").click();
   });
   await page.locator("#query").fill("[.*]");
   assert.equal(await page.locator("#reply-list mark").count(), 0);
   await page.locator("#end-find").click();
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
+  for (const [width, height] of [[667, 375], [320, 510]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction(() => {
+      const chat = document.querySelector("main[data-view=chat]");
+      return chat && Math.abs(chat.clientHeight - visualViewport.height) < 2;
+    });
+    assert.ok(await page.evaluate(() => {
+      const bar = document.querySelector("main header");
+      const log = document.querySelector("#history");
+      const message = log.querySelector("[data-message] button");
+      log.scrollTop += message.getBoundingClientRect().top - log.getBoundingClientRect().top - 5;
+      const rect = message.getBoundingClientRect();
+      return bar.getBoundingClientRect().bottom <= log.getBoundingClientRect().top &&
+        message.contains(document.elementFromPoint(rect.left + 12, rect.top + 12));
+    }), "The first scrolled message must be below the header and receive taps");
+  }
+  await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await capture("latest");
   await page.evaluate(async () => {
     const { localPreference } = await import("./outbox.js");

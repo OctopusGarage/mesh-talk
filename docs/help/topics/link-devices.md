@@ -438,9 +438,10 @@ separately under the name.
 Back closes the panel first, then returns to **Chats**.
 Find device IDs and the option to link again under **Devices and pairing**.
 
-Type a message and tap **Send**. **Sent · awaiting delivery** means a
-computer or office accepted the message. **Delivered** confirms receipt
-by the recipient.
+Type a message and tap **Send**. **Accepted by computer** means your computer
+accepted the message for forwarding. **Held by post office** means a post
+office stored it for pickup. In both cases, wait for **Delivered** to
+confirm receipt by the recipient.
 The other person replies in the usual conversation. Keep the chat open to
 check for replies. The chat shows the latest 32 messages. Tap **Earlier messages**
 when available to browse up to 256 older messages saved on this installation,
@@ -507,7 +508,7 @@ name after an update, it checks once with the paired computer while the
 office chat is open. Messages can still travel through the office while the
 computer is offline. After changing your account name, open
 a chat through **My PC** to refresh it. Putting the app in the background stops renewal. An office can hold a
-copy while the message shows **Sent · awaiting delivery**. If both people sent
+copy while the message shows **Held by post office**. If both people sent
 before either received the first message, keep the chat open while it recovers.
 After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.

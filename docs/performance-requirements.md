@@ -2372,6 +2372,9 @@ listeners on completion, including failure. Keep the inline recovery entry usabl
 when either sheet stalls. The first frame can schedule one check at 600 ms.
 Only a frozen animation clock needs the remaining four-second repair deadline.
 Cancel the pending deadline at load. Never keep a launch timer running on idle.
+Reserve header space in layout. Search reuses the bounded recent rows and
+keeps one in-memory reading anchor only while open. Neither a directory
+warning nor a delivery label schedules a read, retry or layout observer.
 
 Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget and

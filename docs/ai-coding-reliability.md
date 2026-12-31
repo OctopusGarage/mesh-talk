@@ -3183,6 +3183,11 @@ Recheck the menu after zooming in and restoring scale in `MT-PWA-004`.
 For directional gestures, test a reversal across many small movements as well
 as one large movement. Check the computed stationary cue under reduced motion
 in `MT-PWA-032`, since focus styles can override it.
+Check the actual scroll port against the header after scrolling and after
+keyboard or orientation changes. Top padding can protect the first paint
+while later rows still scroll behind a translucent header. In `MT-PWA-003`,
+insert content before the reading anchor during search and check the original
+message and offset on exit.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the

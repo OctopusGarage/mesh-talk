@@ -414,12 +414,15 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         }
         console.log("Passed both public install codes and margins.");
       }
-      await page.locator("#close").click();
+      await page.locator("#close").tap();
       await page.waitForFunction(() => !history.state?.view);
       assert.equal(
         await page.evaluate(() => document.activeElement.id),
         "settings",
       );
+      assert.equal(await page.locator("#settings").evaluate(
+        (button) => getComputedStyle(button).outlineStyle,
+      ), "none", "Returning from settings by touch must not leave a ring");
       const metrics = await page.evaluate(() => window.measurements);
       console.log(
         "Lab launch and controls",

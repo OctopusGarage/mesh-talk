@@ -579,7 +579,7 @@ export async function phoneProfiles(browser, origin) {
       await first.reload();
       await first.locator("#message-text").fill("Waiting for the other phone");
       await first.locator("#send").click();
-      await first.locator('#reply-list [data-delivery="held"]').filter({hasText: "Sent · awaiting delivery"}).first().waitFor();
+      await first.locator('#reply-list [data-delivery="held"]').filter({hasText: "Held by post office"}).first().waitFor();
       await second.context().setOffline(false);
       await second.reload();
       const incoming = second.getByText("Waiting for the other phone", {
