@@ -2322,6 +2322,13 @@ try {
   );
   await capture("chat");
   await page.setViewportSize({ width: 320, height: 510 });
+  // The visual viewport owner applies the smaller height on the next frame.
+  // Capture the user's position at the same size as the search interaction.
+  const waitForChatViewport = () => page.waitForFunction(() => {
+    const chat = document.querySelector("main[data-view=chat]");
+    return chat && Math.abs(chat.clientHeight - visualViewport.height) < 2;
+  });
+  await waitForChatViewport();
   await checkRuntime("MT-PWA-003", "browser_runtime", async () => {
     await page.locator("#history").evaluate((el) => { el.scrollTop = 0; });
     const readingOffset = () => page.evaluate(() => {
@@ -2369,10 +2376,7 @@ try {
   await page.locator("#latest").waitFor();
   for (const [width, height] of [[667, 375], [320, 510]]) {
     await page.setViewportSize({ width, height });
-    await page.waitForFunction(() => {
-      const chat = document.querySelector("main[data-view=chat]");
-      return chat && Math.abs(chat.clientHeight - visualViewport.height) < 2;
-    });
+    await waitForChatViewport();
     assert.ok(await page.evaluate(() => {
       const bar = document.querySelector("main header");
       const log = document.querySelector("#history");

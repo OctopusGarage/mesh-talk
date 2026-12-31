@@ -3187,7 +3187,9 @@ Check the actual scroll port against the header after scrolling and after
 keyboard or orientation changes. Top padding can protect the first paint
 while later rows still scroll behind a translucent header. In `MT-PWA-003`,
 insert content before the reading anchor during search and check the original
-message and offset on exit.
+message and offset on exit. Wait for the app shell to adopt the new visual
+viewport before taking a reading baseline. Resizing the browser can return
+before the app's next layout frame.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the
