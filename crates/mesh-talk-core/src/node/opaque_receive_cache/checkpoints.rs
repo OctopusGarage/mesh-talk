@@ -980,12 +980,14 @@ impl OpaqueReceiveCache {
     }
 
     /// Verify a bounded, consecutive prefix under fresh retained-log authority.
+    /// Repair must still examine an explicit dependency to update its recipe.
     pub(in crate::node) fn retained_seen_prefix(
         &self,
         mailbox: ConversationId,
         ids: &[EventId],
         log: &PersistentEventLog,
         scope_hint: &mut Option<ConversationId>,
+        required: Option<&HashSet<EventId>>,
     ) -> Result<usize, LogError> {
         let Some(source) = &self.source else {
             return Ok(0);
@@ -1009,6 +1011,7 @@ impl OpaqueReceiveCache {
                     .next()?
                     .map(|row| id(row, 0))
                     .transpose()
+                    .map(|id| id.filter(|inner| !required.is_some_and(|set| set.contains(inner))))
             };
             if let Some(repo) = shared {
                 // A mapping may outlive the inner event. Stop at the first
@@ -2939,7 +2942,7 @@ mod tests {
         for start in 0..ids.len() - 1 {
             assert_eq!(
                 cache
-                    .retained_seen_prefix(mailbox, &ids[start..], &log, &mut scope)
+                    .retained_seen_prefix(mailbox, &ids[start..], &log, &mut scope, None)
                     .unwrap(),
                 0
             );
@@ -2993,9 +2996,23 @@ mod tests {
         let fail = second.id;
         log.append_durable(second).unwrap();
         let prefix = |log: &PersistentEventLog, ids: &[EventId]| {
-            cache.retained_seen_prefix(mailbox, ids, log, &mut None)
+            cache.retained_seen_prefix(mailbox, ids, log, &mut None, None)
         };
         log.fail_read_for(Some(fail));
+        // Stop before even reading a mapped dependency. The repair owner
+        // needs the ordinary admission path and its declaration checks.
+        assert_eq!(
+            cache
+                .retained_seen_prefix(
+                    mailbox,
+                    &[a, b],
+                    &log,
+                    &mut None,
+                    Some(&HashSet::from([fail]))
+                )
+                .unwrap(),
+            1
+        );
         assert_eq!(prefix(&log, &[a, stale, b]).unwrap(), 1);
         assert_eq!(prefix(&log, &[a, unmapped, b]).unwrap(), 1);
         assert!(matches!(prefix(&log, &[a, b]), Err(LogError::Io(_))));

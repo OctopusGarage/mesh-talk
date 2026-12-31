@@ -3383,6 +3383,128 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
 }
 
 #[tokio::test]
+async fn incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let peer = remote.public();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let keys = DeviceIdentity::generate().secret_bytes();
+    let account = Account::generate().secret_bytes();
+    let reopen = || {
+        super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(account),
+            &proof,
+        )
+        .0
+    };
+    let node = reopen();
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &peer);
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let message = |seq, parents| {
+        Event::new(
+            &remote,
+            conversation,
+            seq,
+            parents,
+            seq,
+            0,
+            EventKind::Message,
+            vec![7; 128],
+        )
+    };
+    let gap = message(18, vec![]);
+    let late = message(19, vec![]);
+    let child = message(20, vec![gap.id, late.id]);
+    // The child starts repair before ordinary receipt processing reaches the gap.
+    office.ingest(mailbox.wrap(&child).unwrap()).unwrap();
+    let mut hints = Vec::new();
+    for seq in 1..=17 {
+        let event = message(seq, vec![]);
+        let outer = mailbox.wrap(&event).unwrap();
+        hints.push((outer.id, event.id));
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        office.ingest(outer).unwrap();
+    }
+    // The second prefix has one retained event followed by a stale mapping.
+    let outer = mailbox.wrap(&gap).unwrap();
+    hints.push((outer.id, gap.id));
+    office.ingest(outer).unwrap();
+    node.opaque_receive_cache
+        .lock()
+        .unwrap()
+        .remember(mailbox.id(), &hints);
+    let recovered = Arc::new(AtomicBool::new(false));
+    let observed = recovered.clone();
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, stage| {
+        if stage == "mailbox_parent_recovered" {
+            observed.store(true, Ordering::Relaxed);
+        }
+    }));
+    let before = office.state.body_read_counts().0;
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    let reads = office.state.body_read_counts().0 - before;
+    eprintln!("repair body reads: {reads}");
+    assert!(
+        recovered.load(Ordering::Relaxed),
+        "repair itself must recover the gap"
+    );
+    // Allow the incoming child, its scan and retry, a scalar tail and the gap.
+    assert!(
+        (2..=5).contains(&reads),
+        "unexpected body fetches during repair: {reads}"
+    );
+    assert!(node.log.lock().unwrap().has(&gap.id).unwrap());
+    assert!(!node.log.lock().unwrap().has(&child.id).unwrap());
+    drop(node);
+
+    let node = reopen();
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let before = office.state.body_read_counts().0;
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    let reads = office.state.body_read_counts().0 - before;
+    eprintln!("repair body reads: {reads}");
+    assert!(
+        (1..=2).contains(&reads),
+        "only the pending child needs rechecking: {reads}"
+    );
+    assert!(!node.log.lock().unwrap().has(&child.id).unwrap());
+    let quiet = office.state.body_read_counts();
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    assert_eq!(office.state.body_read_counts(), quiet);
+
+    office.ingest(mailbox.wrap(&late).unwrap()).unwrap();
+    exchange_receive_only(&node, office, &relay, &peer).await;
+    assert!(node.log.lock().unwrap().has(&late.id).unwrap());
+    assert!(node.log.lock().unwrap().has(&child.id).unwrap());
+}
+
+#[tokio::test]
 async fn incremental_receive_restart_preserves_child_pending_and_repairs_missing_inner() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();

@@ -1186,6 +1186,13 @@ the 15 multi-ID turns must execute 15 mapping lookups and take 15 read
 guards. Check SQLite execution counts and separate-owner fallback in
 `retained_prefix_stops_mapping_reads_at_first_missing_event` and
 `retained_prefix_checks_each_consumed_event_and_its_repository`.
+For an active missing-parent scan, verify up to 16 consecutive unrelated
+wrappers using the same retained-log check. Save one repair offset before
+yielding. Keep the normal body path for a required parent, the owner, a
+pending or deferred entry, a missing inner event and any uncertain lookup.
+Do not advance the ordinary receive cursor. Exercise
+`incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart`
+on loopback, including a stale mapping and a late second parent.
 For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.

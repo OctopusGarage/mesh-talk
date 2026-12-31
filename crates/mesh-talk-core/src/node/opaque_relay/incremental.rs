@@ -2500,9 +2500,13 @@ impl Node {
             let ids = &active.incoming.make_contiguous()[..count];
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
             let log = self.log.lock().expect("log lock");
-            let Ok(retained) =
-                cache.retained_seen_prefix(mailbox, ids, &log, &mut active.retained_scope_hint)
-            else {
+            let Ok(retained) = cache.retained_seen_prefix(
+                mailbox,
+                ids,
+                &log,
+                &mut active.retained_scope_hint,
+                None,
+            ) else {
                 return Ok(None);
             };
             // Claim only the first proven miss, before releasing the hint and
@@ -2923,6 +2927,43 @@ impl Node {
         state_mut(p).repair_generation = None;
         Ok(())
     }
+    /// A captured repair scan can pass already retained, unrelated wrappers.
+    /// The first unknown entry or dependency still needs individual admission.
+    fn retained_repair_prefix(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+        ids: &[EventId],
+        required: &HashSet<EventId>,
+    ) -> usize {
+        let receipt = &state(p).receipt;
+        let repair = receipt.repair.as_ref().expect("repair marker");
+        let count = ids
+            .iter()
+            .take(RETAINED_PREFIX_LIMIT)
+            .take_while(|id| {
+                **id != repair.owner
+                    && repair.focus.is_none_or(|(_, outer)| outer != **id)
+                    && !receipt.pending.contains(id)
+                    && !p.deferred_events.contains(id)
+            })
+            .count();
+        if count < 2 {
+            return 0;
+        }
+        let mailbox = p.mailbox.id();
+        let cache = self.opaque_receive_cache.lock().expect("opaque cache");
+        let log = self.log.lock().expect("log lock");
+        cache
+            .retained_seen_prefix(
+                mailbox,
+                &ids[..count],
+                &log,
+                &mut state_mut(p).retained_scope_hint,
+                Some(required),
+            )
+            .unwrap_or(0)
+    }
+
     fn retry_recovery_child(
         &self,
         p: &mut OpaqueMailboxProgress,
@@ -3388,10 +3429,16 @@ impl Node {
                 .expect("repair page")
                 .clone();
             if let Some(outer) = page.ids.get(page.next).copied() {
-                #[cfg(test)]
-                self.trace_account_client(&p.recipient, || "mailbox_repair_body_admitted".into());
-                let wrappers =
-                    mailbox::get(channel, p.mailbox.id(), &page.cursor, &[outer]).await?;
+                let retained = self.retained_repair_prefix(p, &page.ids[page.next..], &required);
+                let wrappers = if retained == 0 {
+                    #[cfg(test)]
+                    self.trace_account_client(&p.recipient, || {
+                        "mailbox_repair_body_admitted".into()
+                    });
+                    mailbox::get(channel, p.mailbox.id(), &page.cursor, &[outer]).await?
+                } else {
+                    Vec::new()
+                };
                 if !self.incremental_receive_allowed(p) {
                     return Err(LogError::AdmissionRejected(
                         "mailbox receive permission revoked".into(),
@@ -3408,11 +3455,14 @@ impl Node {
                         self.admit_recovery_wrapper(p, wrapper, &mut required, child.id)?;
                     }
                 }
+                // Recheck the child even after a retained run. Another route
+                // may have supplied its parent while this scan was pending.
                 if self.retry_recovery_child(p, &child, &mut required)? {
                     self.finish_mailbox_repair(p)?;
                     return Ok(());
                 }
                 p.processed_events.retain(|id, _| *id == child.id);
+                let next = page.next + retained.max(1);
                 state_mut(p)
                     .receipt
                     .repair
@@ -3421,9 +3471,9 @@ impl Node {
                     .page
                     .as_mut()
                     .expect("repair page")
-                    .next += 1;
-                // Durable/volatile progress follows body classification, including
-                // offsets inside a page slower than the exchange watchdog.
+                    .next = next;
+                // There is no suspension between checking a retained prefix
+                // and saving its offset. A fetched body still advances alone.
                 self.save_mailbox_receipt(p)?;
                 state(p)
                     .lease
@@ -3433,11 +3483,7 @@ impl Node {
                     .repair_progress = std::time::Instant::now();
                 #[cfg(test)]
                 self.trace_account_client(&p.recipient, || {
-                    format!(
-                        "mailbox_repair_frontier {} {}",
-                        page.cursor.after,
-                        page.next + 1
-                    )
+                    format!("mailbox_repair_frontier {} {}", page.cursor.after, next)
                 });
                 tokio::task::yield_now().await;
                 continue;

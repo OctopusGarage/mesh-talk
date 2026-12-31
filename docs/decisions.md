@@ -955,6 +955,14 @@ lookup checks the leased connection and committed version. Keep live
 account, channel, policy and protocol checks with their respective owners.
 Neither observation survives reopening the profile.
 
+## Retain the pending child while advancing a repair scan
+
+A repair page can encounter a run of wrappers already admitted locally.
+Use the ordinary bounded retention check for unrelated entries, retry the
+child and save one offset before yielding. Stop at the first uncertainty
+or dependency. A transport-only hint cannot establish local retention.
+The repair offset never advances the ordinary receipt cursor.
+
 ## Share the committed mailbox repair revision
 
 Mailbox receipts and network authority use the same repair and source

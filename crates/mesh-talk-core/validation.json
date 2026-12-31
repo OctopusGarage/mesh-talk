@@ -5277,6 +5277,7 @@
             "incremental_receive_retired_mailbox_preserves_durable_progress",
             "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
             "incremental_receive_batches_retained_prefix_and_preserves_completed_drain",
+            "incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart",
             "incremental_receive_reuses_probed_miss_only_under_exact_body_claim",
             "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
             "modern_relay_receive_",

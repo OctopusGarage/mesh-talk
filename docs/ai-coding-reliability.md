@@ -4381,6 +4381,10 @@ When a consumer advances only through a consecutive prefix, stop dependent
 lookups at its first gap. A sequence of one-item advances can reread every
 suffix of an eagerly loaded page. Count executions across the entire sequence
 as in `retained_prefix_stops_mapping_reads_at_first_missing_event`.
+When a recovery scan reuses that proof, stop before an explicit dependency.
+Preserve the pending owner and recheck its lease and scope before saving
+each uninterrupted run. Exercise a stale mapping, restart and a late
+parent in `incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart`.
 Test paired cache misses separately from a hit on just one side. Reuse
 only facts actually read under the current authority, never a frozen
 cursor's earlier metadata. A read path that installs a write authorizer
