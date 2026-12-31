@@ -4374,8 +4374,12 @@ before admitting writers. Only direct-key legacy stores need an atomic
 record migration. Keep device signing and exchange identities stable.
 The live page owns the shared IndexedDB connection and key handles. Do not
 cache mutable ratchets across writers. Read the last committed checkpoint
-under the existing conversation lock. See [PWA app lock](network/post-office-federation.md#pwa-app-lock). Trigger private mailbox alerts only from new
-bridge deposits. Commit native alert deadlines with new custody and use
+under the existing conversation lock. See [PWA app lock](network/post-office-federation.md#pwa-app-lock).
+A slide or tap only starts verification. Changing protection always requires
+an explicit button. Keep legacy per-chat alerts scoped to bridge deposits.
+An account-authorized phone can separately opt into device alerts for its
+exact conversation mailboxes, including direct and federated ingress. Pin
+that provider across chat route changes. Commit native alert deadlines with new custody and use
 the HTTP listener lifetime for sending. Preserve the subscription revision
 across handoffs and guard completion against replacement. Treat notification
 delivery as advisory. See

@@ -11,6 +11,7 @@ import {
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
+import { notificationSettings, notificationTarget } from "./notifications.js";
 import { prepareOfflineLaunch } from "./offline.js";
 import { hostedOffice, installControls } from "./install.js";
 import { chatNavigation } from "./chat-navigation.js";
@@ -418,6 +419,7 @@ function updateNodes(report = true) {
 // a refusal, invalid proof or other failure requires explicit user action.
 const recoveryDelays = [1500, 3000, 6000, 12000];
 let recoveryStep: number | null = null;
+let notices: ReturnType<typeof notificationSettings> | undefined;
 let recipient: Contact | undefined,
   accountEndpoint: Contact | undefined,
   accountOffices: Office[] = [],
@@ -920,6 +922,17 @@ try {
       ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
     await privacy(t);
+    notices = notificationSettings(t, () => ({
+      binding: linked,
+      source: accountEndpoint,
+      peer: recipient,
+      offices: [...accountOffices, ...backups, ...(officeRoute ? [officeRoute] : [])]
+        .filter(o => addressScope(o.url) === "public" && !o.availabilityOnly &&
+          !o.notesOnly && !o.participantOnly && !o.transitOnly),
+    }), page => {
+      detailPage(page);
+      $("close").focus({preventScroll:true});
+    });
     alerts(t, () => ({
       peer: recipient,
       office:
@@ -1023,6 +1036,7 @@ async function bind(binding: Binding, fresh = false) {
   onlineUntil.clear();
   setPermissions([]);
   linked = binding;
+  void notices?.bind(binding);
   clearTrust();
   nearby.clear();
   pendingNearby.clear();
@@ -1324,6 +1338,8 @@ function detailPage(page: string) {
   const linking = page === "link";
   const network = page === "nodes";
   $("chat-info").hidden = page !== "chat";
+  $("notifications").hidden = page !== "notifications";
+  notices?.show(page);
   $("connections").hidden = !network;
   $("app-updates").hidden = !linking && page !== "app-updates";
   $("public-link").hidden = !linking && page !== "public-link";
@@ -2098,7 +2114,10 @@ async function syncDirectory(
     refreshInbox(previous, contacts);
   }
   guard();
-  if (onChatRefresh) setPermissions(contacts);
+  if (onChatRefresh) {
+    setPermissions(contacts);
+    notices?.directory(contacts);
+  }
   onChatRefresh?.(contacts);
   if (!onChatRefresh || local.contacts === contacts) {
     const replication = directoryExchange(
@@ -2188,6 +2207,7 @@ function renderDirectory(
   quiet: boolean,
 ) {
   setPermissions(contacts);
+  notices?.directory(contacts);
   const hint = $("contact-hint");
   const current = contacts.find((p) => p.account === recipient?.account);
   const recent = $("recent");
@@ -4850,6 +4870,7 @@ document.addEventListener("visibilitychange", () => {
   }
   connection();
   if (!document.hidden) {
+    notices?.resume();
     if (
       linked &&
       screen === "choose" &&
@@ -4868,6 +4889,7 @@ document.addEventListener("visibilitychange", () => {
   discoverAccountOffices();
 });
 window.addEventListener("offline", () => {
+  notices?.resume();
   discovery = undefined;
   suspendListener();
   historyCheck = undefined;
@@ -4877,6 +4899,7 @@ window.addEventListener("offline", () => {
   clearTimeout(timer);
 });
 window.addEventListener("online", () => {
+  notices?.resume();
   void resumeSentHistory(linked).catch(() => {});
   panel.reset();
   listener.networkChanged();
@@ -5635,15 +5658,18 @@ async function restore() {
         scanned = next;
         displayScan();
       } else {
-        const peer = notification
-          ? await localPreference<Contact>("push-target/" + notification)
-          : await localPreference<Contact>("last-recipient");
         const stored = await directoryForRefresh<Directory>(
           "directory/" + hex(binding.certificate.signature),
         ).catch(() => undefined);
         const directory = stored?.denied ? undefined : stored;
+        const peer = notification
+          ? await notificationTarget(binding, notification, directory?.contacts ?? [])
+          : await localPreference<Contact>("last-recipient");
         const home = !peer || (!notification && !reloadChat);
-        if (directory) setPermissions(directory.contacts);
+        if (directory) {
+          setPermissions(directory.contacts);
+          notices?.directory(directory.contacts);
+        }
         if (peer) {
           const current = directory?.contacts.find(
             (p) => p.account === peer.account,

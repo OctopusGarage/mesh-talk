@@ -550,7 +550,12 @@ try {
       return;
     }
     if (directoryGate && req.method === "POST" && req.url === "/v1/contacts") {
-      await directoryGate.promise;
+      const gate = directoryGate;
+      // A background refresh can start after the test sees an enabled button
+      // but before Playwright completes its hit test. Only hold the manual read.
+      if (!gate.manual || !(await page.locator("#reload-contacts").evaluate(
+        button => button.hasAttribute("data-automatic"),
+      ))) await gate.promise;
     }
     if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
     if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
@@ -1233,6 +1238,7 @@ try {
   await page.locator("#reload-contacts:enabled").waitFor();
   const verifiedRow = await contact.elementHandle();
   directoryGate = Promise.withResolvers();
+  directoryGate.manual = true;
   try {
     const blocked = page.waitForRequest(
       (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
@@ -1240,6 +1246,7 @@ try {
     await page.locator("#reload-contacts").click();
     await blocked;
     assert.ok(await page.locator("#reload-contacts").isDisabled());
+    assert.equal(await page.locator("#reload-contacts").getAttribute("data-automatic"), null);
     assert.ok(await contact.isEnabled());
     await search.fill("not-a-known-contact");
     assert.ok(await page.locator("#no-results").isVisible());
@@ -1269,6 +1276,13 @@ try {
     await page.locator("#app-build").textContent(),
   );
   await capture("settings-tab");
+  await page.locator('[data-detail="notifications"]').click();
+  await page.locator("#notifications").waitFor();
+  assert.equal(await page.locator("#details-title").textContent(), "Notifications");
+  assert.equal(await page.locator("#notify-switch").getAttribute("aria-checked"), "false");
+  assert.ok(await page.locator("#notify-test").isHidden());
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
   const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
   assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
   const navigation = await page.evaluate(async (cycles) => {

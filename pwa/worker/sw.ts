@@ -182,8 +182,8 @@ worker.addEventListener("push", (event) => {
       worker.navigator.setAppBadge?.().catch(() => {}),
       worker.registration.showNotification("Mesh Talk", {
         body: /^zh/i.test(navigator.language)
-          ? "邮箱有新动态"
-          : "New mailbox activity",
+          ? "聊天有新动态"
+          : "New chat activity",
         icon: new URL("icon-192.png", scope).href,
         tag: token,
         data: { token },

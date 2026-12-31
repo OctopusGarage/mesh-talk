@@ -196,11 +196,120 @@
         ><button id="newer-page" data-zh="更新">Newer</button>
       </footer>
     </dialog>
-    <dialog id="privacy-gate">
-      <h2>Mesh Talk</h2>
-      <p id="privacy-status" role="status"></p>
-      <button id="privacy-action" data-zh="重新打开">Reopen</button
-      ><button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+    <dialog
+      id="privacy-gate"
+      aria-labelledby="privacy-title"
+      aria-describedby="privacy-status"
+    >
+      <div class="lock-screen">
+        <svg
+          class="art lock-silk"
+          aria-hidden="true"
+          viewBox="0 0 440 380"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient id="silk-blue" x1="0" y1="0" x2=".28" y2="1">
+              <stop stop-color="#28aaff" stop-opacity=".64" />
+              <stop offset="1" stop-color="#71cffc" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="silk-jade" x1=".65" y1="0" x2=".34" y2="1">
+              <stop stop-color="#00d9ac" stop-opacity=".65" />
+              <stop offset="1" stop-color="#8cfff5" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M-10 32C115 50 200 300 460 152V350H-10Z"
+            fill="url(#silk-jade)"
+          />
+          <path
+            d="M-10 138C180 318 237 6 460 44V300H-10Z"
+            fill="url(#silk-blue)"
+          />
+          <path
+            d="M-10 191C200 230 300 12 460 89V310H-10Z"
+            fill="url(#silk-blue)"
+            opacity=".62"
+          />
+          <path
+            d="M-10 87C140 88 245 327 460 128V345H-10Z"
+            fill="url(#silk-jade)"
+          />
+          <path
+            d="M-10 87C140 88 245 327 460 128"
+            fill="none"
+            stroke="#ffffff85"
+          />
+        </svg>
+        <div class="lock-identity">
+          <svg class="art lock-gem" aria-hidden="true" viewBox="0 0 168 176">
+            <defs>
+              <linearGradient id="shackle" x1=".08" y1="0" x2=".86" y2=".76">
+                <stop stop-color="#05968d" />
+                <stop offset=".32" stop-color="#51ede1" />
+                <stop offset=".64" stop-color="#05acca" />
+                <stop offset="1" stop-color="#0867c8" />
+              </linearGradient>
+              <linearGradient id="lock-face" x1="0" y1=".2" x2=".95" y2=".85">
+                <stop stop-color="#1ee4be" />
+                <stop offset=".46" stop-color="#02b9b9" />
+                <stop offset="1" stop-color="#117adc" />
+              </linearGradient>
+              <linearGradient id="lock-rim" x1=".18" y1="0" x2=".68" y2="1">
+                <stop stop-color="white" stop-opacity=".82" />
+                <stop offset=".43" stop-color="white" stop-opacity="0" />
+                <stop offset=".91" stop-color="#003d94" stop-opacity=".25" />
+                <stop offset="1" stop-color="#6af8ff" stop-opacity=".55" />
+              </linearGradient>
+              <path
+                id="lock-shape"
+                d="M23 94Q23 65 54 65H114Q145 65 145 94V119Q145 150 114 150H77L55 164Q49 168 49 160V149Q23 146 23 119Z"
+              />
+            </defs>
+            <g fill="none" stroke="url(#shackle)" stroke-width="16">
+              <path d="M49 77V54a35 35 0 1 1 70 0v23" />
+              <path
+                d="M43 69V54a41 41 0 1 1 82 0v15"
+                stroke="white"
+                opacity=".63"
+                stroke-width="2"
+              />
+            </g>
+            <use href="#lock-shape" fill="url(#lock-face)" />
+            <use
+              href="#lock-shape"
+              fill="url(#lock-rim)"
+              stroke="url(#lock-rim)"
+              stroke-width="2"
+            />
+            <path
+              d="M27 96Q27 69 55 69H111Q133 69 139 86C97 72 66 118 27 110Z"
+              fill="white"
+              opacity=".19"
+            />
+            <g fill="white">
+              <circle cx="58" cy="109" r="7" />
+              <circle cx="84" cy="109" r="7" />
+              <circle cx="110" cy="109" r="7" />
+            </g>
+          </svg>
+          <h2 id="privacy-title" tabindex="-1" autofocus>Mesh Talk</h2>
+          <p class="lock-caption" data-zh="聊天已锁定">Chats are locked</p>
+        </div>
+        <div class="lock-controls">
+          <p id="privacy-status" role="status"></p>
+          <button id="privacy-action">
+            <span class="lock-thumb" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+            </span>
+            <span id="privacy-label" data-zh="重新打开">Reopen</span>
+            <small class="lock-tap" data-zh="也可轻点验证"
+              >Or tap to verify</small
+            >
+          </button>
+          <button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+        </div>
+      </div>
     </dialog>
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
       <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
@@ -572,6 +681,19 @@
         </div>
         <h2 data-zh="应用">App</h2>
         <div class="pref-group">
+          <button data-detail="notifications">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M18 9a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8ZM10 20q2 2 4 0"
+              />
+            </svg>
+            <span
+              ><strong data-zh="新消息通知">Notifications</strong>
+              <small id="notify-summary" data-zh="在此设备上接收提醒"
+                >Alerts on this device</small
+              ></span
+            >
+          </button>
           <small id="storage-status" role="status" hidden></small>
           <button id="app-lock">
             <svg aria-hidden="true"><use href="#lock" /></svg
@@ -865,7 +987,20 @@
           </div>
           <small id="nickname-result" role="status"></small>
         </form>
+        <p id="mute-status" role="status"></p>
         <div class="pref-group">
+          <button
+            class="notice-switch"
+            id="mute-chat"
+            role="switch"
+            aria-checked="false"
+            hidden
+          >
+            <span data-zh="消息免打扰">Mute notifications</span>
+          </button>
+          <button id="chat-notifications" hidden>
+            <span data-zh="新消息通知">Notifications</span>
+          </button>
           <button id="chat-find">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <circle cx="10" cy="10" r="7" />
@@ -1010,6 +1145,7 @@
               Public office alerts and passkeys
             </summary>
             <p
+              id="legacy-explanation"
               data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
             >
               Private alerts for this chat’s mailbox activity, including
@@ -1132,6 +1268,40 @@
           <div id="network-roots"></div>
         </section>
       </div>
+      <section id="notifications" hidden>
+        <h2 hidden data-zh="新消息通知">Notifications</h2>
+        <div class="notice-preview" aria-hidden="true">
+          <div>
+            <img src="./icon-192.png" alt="" width="40" height="40" />
+            <strong>Mesh Talk</strong>
+            <small data-zh="现在">now</small>
+            <span data-zh="聊天有新动态">New chat activity</span>
+          </div>
+        </div>
+        <div class="pref-group">
+          <button
+            class="notice-switch"
+            id="notify-switch"
+            role="switch"
+            aria-checked="false"
+          >
+            <span data-zh="接收新消息通知">Allow notifications</span>
+          </button>
+          <button id="notify-test" hidden data-zh="发送测试通知">
+            Send test notification
+          </button>
+        </div>
+        <p id="notify-status" role="status"></p>
+        <button id="notify-repair" hidden></button>
+        <p
+          class="notice-privacy"
+          data-zh="通知隐藏联系人和正文。仅提醒到达公网邮局的聊天动态，可能包括回执。可在聊天详情中开启免打扰。"
+        >
+          Alerts hide names and messages. Only activity reaching the public post
+          office can trigger them, including receipts. Mute a chat in chat
+          details.
+        </p>
+      </section>
       <section id="app-updates">
         <h2 data-zh="版本与离线资源">Updates and offline access</h2>
         <small id="app-build"></small>

@@ -134,10 +134,21 @@ export async function startOfficeAuthenticator() {
 
 // Isolate simulated provider changes and WebAuthn from the enrolled account.
 export async function checkMobileControls(browser, site) {
-  const { page, ready } = await install(browser, "iPhone 13", "https://example.org", false, site);
+  const { page, ready } = await install(
+    browser,
+    "iPhone 13",
+    "https://example.org",
+    false,
+    site,
+  );
   try {
-    await checkRuntime("MT-PWA-031", "browser_runtime", () => checkAppLock(page, ready));
-    await checkRuntime("MT-PWA-030", "browser_runtime", () => checkProviderSwitch(page));
+    await checkRuntime("MT-PWA-031", "browser_runtime", () =>
+      checkAppLock(page, ready),
+    );
+    await checkRuntime("MT-PWA-030", "browser_runtime", async () => {
+      await checkProviderSwitch(page);
+      await checkDeviceNotifications(page);
+    });
   } finally {
     await page.close();
   }
@@ -176,9 +187,29 @@ async function checkAppLock(page, ready) {
 
   await page
     .locator("#privacy-action")
-    .filter({ hasText: "Unlock" })
+    .filter({ hasText: "Slide right to verify" })
     .waitFor();
   await assert.rejects(read(), /Locked/);
+  const action = page.locator("#privacy-action");
+  const bounds = await action.boundingBox();
+  assert.ok(bounds && bounds.height >= 44);
+  assert.equal(
+    await action.evaluate((el) => getComputedStyle(el).outlineStyle),
+    "none",
+  );
+  const slide = async (fraction) => {
+    const x = bounds.x + bounds.height / 2,
+      y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + (bounds.width - bounds.height) * fraction, y, {
+      steps: 5,
+    });
+    await page.mouse.up();
+  };
+  await slide(0.38);
+  await assert.rejects(read(), /Locked/);
+  assert.equal(await page.locator("#privacy-status").textContent(), "");
   // Exercise cancellation without mutating the virtual authenticator's
   // persistent verification state.
   await page.evaluate(() => {
@@ -187,12 +218,12 @@ async function checkAppLock(page, ready) {
       throw new DOMException("Cancelled", "NotAllowedError");
     };
   });
-  await page.locator("#privacy-action").click();
+  await action.tap();
   await page.waitForFunction(
     () => document.querySelector("#privacy-status").textContent.length > 0,
   );
   await assert.rejects(read(), /Locked/);
-  await page.locator("#privacy-action").click();
+  await slide(0.9);
   await ready();
   assert.equal(await read(), "original");
   assert.deepEqual(await ciphertext(), original);
@@ -364,7 +395,7 @@ export async function checkMobile(request, { push = true } = {}) {
     await change();
     await page
       .locator("#privacy-action")
-      .filter({ hasText: "Unlock" })
+      .filter({ hasText: "Slide right to verify" })
       .waitFor();
     await client.send("WebAuthn.setUserVerified", {
       authenticatorId,
@@ -381,7 +412,10 @@ export async function checkMobile(request, { push = true } = {}) {
     });
     await client.send("WebAuthn.clearCredentials", { authenticatorId });
     await page.reload();
-    await page.locator("#privacy-action").filter({ hasText: "Unlock" }).click();
+    await page
+      .locator("#privacy-action")
+      .filter({ hasText: "Slide right to verify" })
+      .click();
     await page
       .locator("#privacy-status")
       .filter({ hasText: "Your data was kept" })
@@ -544,7 +578,7 @@ export async function checkStorage(browser) {
     await page.evaluate(() => document.querySelector("#app-lock").click());
     const action = page.locator("#privacy-action");
     await action.filter({ hasText: "Turn on" }).click();
-    await action.filter({ hasText: "Unlock" }).waitFor();
+    await action.filter({ hasText: "Slide right to verify" }).waitFor();
     await assert.rejects(inspect(), /Locked/);
     await action.click();
     await ready();
@@ -668,5 +702,292 @@ export async function checkStorage(browser) {
     );
   } finally {
     await page.context().close();
+  }
+}
+
+// The browser signs real account requests. Substitute only the OS permission,
+// push service and HTTPS transport. No notification leaves the test process.
+export async function checkDeviceNotifications(page) {
+  const root = "../../services/public-post-office/";
+  const { openOfficeStorage } = await import(root + "node-office-storage.mjs");
+  const { accountClass, office } = await import(root + "office-core.mjs");
+  const { checks } = await import(root + "node-office-verifier.mjs");
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const storage = openOfficeStorage(":memory:");
+  const issuer = generateKeyPairSync("ed25519");
+  const account = issuer.publicKey
+    .export({ type: "spki", format: "der" })
+    .subarray(-32);
+  const origin = new URL(page.url()).origin;
+  const device = await page.evaluate(async () => {
+    const { loadDevice } = await import("./device.js");
+    const phone = await loadDevice();
+    return [
+      ...new Uint8Array(
+        await crypto.subtle.exportKey("raw", phone.signing.publicKey),
+      ),
+    ];
+  });
+  const signature = sign(
+    null,
+    Buffer.concat([
+      Buffer.from("mesh-talk-device-cert-v1"),
+      account,
+      Buffer.from(device),
+    ]),
+    issuer.privateKey,
+  );
+  const push = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const vapid = push.publicKey
+    .export({ type: "spki", format: "der" })
+    .subarray(-65)
+    .toString("base64url");
+  const Account = accountClass(
+    class {
+      constructor(ctx) {
+        this.ctx = ctx;
+      }
+    },
+    checks,
+  );
+  const env = {
+    ACCOUNT_KEYS: account.toString("hex"),
+    PWA_ORIGIN: origin,
+    NODE_SIGNING_PKCS8: issuer.privateKey
+      .export({ type: "pkcs8", format: "der" })
+      .toString("hex"),
+    VAPID_SUBJECT: origin,
+    VAPID_PUBLIC_KEY: vapid,
+    VAPID_PRIVATE_KEY: "never-send",
+    MAIL: { getByName: () => box },
+  };
+  const box = new Account({ storage, getWebSockets: () => [] }, env);
+  const url = "https://office.test";
+  const rows = () => storage.sql.exec("SELECT * FROM alerts").toArray();
+  let requests = 0,
+    dropReply = false;
+  try {
+    await box.handle("grant", { account: env.ACCOUNT_KEYS, role: "account" });
+    await page.route(url + "/**", async (route) => {
+      const req = route.request();
+      const response = await office.fetch(
+        new Request(req.url(), {
+          method: req.method(),
+          headers: { ...req.headers(), origin },
+          body: req.postData() ?? undefined,
+        }),
+        env,
+        checks,
+      );
+      if (req.method() === "POST" && req.url().endsWith("/mobile")) {
+        requests++;
+        if (
+          dropReply &&
+          JSON.parse(req.postDataJSON().packet).op === "subscribe"
+        ) {
+          dropReply = false;
+          return route.abort();
+        }
+      }
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    });
+    await page.evaluate(
+      async ({ account, device, signature, url, vapid }) => {
+        const { notificationSettings, notificationTarget } =
+          await import("./notifications.js");
+        const contact = async (id) => {
+          const pub = async (name, usage) => [
+            ...new Uint8Array(
+              await crypto.subtle.exportKey(
+                "raw",
+                (await crypto.subtle.generateKey(name, true, usage)).publicKey,
+              ),
+            ),
+          ];
+          return {
+            name: id,
+            account: id,
+            device: id,
+            public: {
+              ed25519_pub: await pub("Ed25519", ["sign", "verify"]),
+              x25519_pub: await pub("X25519", ["deriveBits"]),
+            },
+          };
+        };
+        const [source, peer, second] = await Promise.all(
+          ["pc", "first", "second"].map(contact),
+        );
+        const binding = {
+          source: source.public,
+          certificate: {
+            account_ed25519_pub: account,
+            device_ed25519_pub: device,
+            signature,
+          },
+        };
+        const state = {
+          source,
+          peer,
+          binding,
+          offices: [
+            {
+              key: account.map((b) => b.toString(16).padStart(2, "0")).join(""),
+              url,
+            },
+          ],
+        };
+        let subscription;
+        const manager = {
+          getSubscription: async () => subscription,
+          async subscribe(options) {
+            subscription = {
+              options,
+              toJSON: () => ({
+                endpoint: "https://web.push.apple.com/fake",
+                keys: { auth: "A".repeat(22), p256dh: vapid },
+              }),
+            };
+            return subscription;
+          },
+        };
+        Object.defineProperty(navigator, "serviceWorker", {
+          configurable: true,
+          value: {
+            getRegistration: async () => ({ pushManager: manager }),
+          },
+        });
+        Object.defineProperty(window, "PushManager", {
+          configurable: true,
+          value: class {},
+        });
+        let permission = "denied",
+          prompts = 0;
+        Object.defineProperty(window, "Notification", {
+          configurable: true,
+          value: {
+            get permission() {
+              return permission;
+            },
+            requestPermission: async () => {
+              prompts++;
+              return (permission = "granted");
+            },
+          },
+        });
+        const notices = notificationSettings(
+          (en) => en,
+          () => state,
+          show,
+        );
+        function show(name) {
+          const dialog = document.querySelector("#details");
+          if (!dialog.open) dialog.showModal();
+          for (const child of dialog.children)
+            if (child.matches("details,section"))
+              child.hidden = child.id !== name;
+          document.querySelector("#details-title").textContent =
+            name === "notifications" ? "Notifications" : "Chat details";
+          notices.show(name === "chat-info" ? "chat" : name);
+        }
+        window.fixture = {
+          show,
+          prompts: () => prompts,
+          allow: () => (permission = "default"),
+          target: async (token) =>
+            (await notificationTarget(binding, token, [peer, second]))?.device,
+          directory: () => notices.directory([second, peer]),
+          lose: () => (subscription = undefined),
+        };
+        await notices.bind(binding);
+        notices.directory([peer, second]);
+        show("notifications");
+      },
+      { account: [...account], device, signature: [...signature], url, vapid },
+    );
+    const toggle = page.locator("#notify-switch");
+    assert.ok(
+      await toggle.evaluate((button) => {
+        const track = getComputedStyle(button, "::after");
+        return (
+          getComputedStyle(button).display === "flex" &&
+          track.display !== "inline" &&
+          parseFloat(track.width) >= 44 &&
+          parseFloat(track.height) >= 24
+        );
+      }),
+      "The notification switch track must render inside the sheet",
+    );
+    const status = page.locator("#notify-status");
+    await status.filter({ hasText: "system settings" }).waitFor();
+    assert.ok(await toggle.isDisabled());
+    assert.equal(await page.evaluate(() => window.fixture.prompts()), 0);
+    await page.evaluate(() => {
+      window.fixture.allow();
+      window.fixture.show("notifications");
+    });
+    await toggle.click();
+    await page.locator("#notify-test").waitFor();
+    assert.equal(rows().length, 3);
+    assert.equal(await page.evaluate(() => window.fixture.prompts()), 1);
+    const token = rows().find(
+      (r) => JSON.parse(r.subscription).inbox === "chat",
+    ).token;
+    assert.equal(
+      await page.evaluate((t) => window.fixture.target(t), token),
+      "first",
+    );
+    await page.locator("#notify-test").click();
+    await status.filter({ hasText: "Test queued" }).waitFor();
+    assert.equal(rows().filter((r) => r.attempts === -1).length, 1);
+    const before = requests;
+    await page.evaluate(() => {
+      window.fixture.directory();
+      window.fixture.show("chat-info");
+    });
+    assert.equal(requests, before);
+    const mute = page.locator("#mute-chat");
+    await mute.click();
+    await page.locator('#mute-chat[aria-checked="true"]').waitFor();
+    assert.equal(rows().length, 2);
+    assert.equal(
+      await page.evaluate((t) => window.fixture.target(t), token),
+      undefined,
+    );
+    dropReply = true;
+    await mute.click();
+    await page
+      .locator("#mute-status")
+      .filter({ hasText: "Could not update" })
+      .waitFor();
+    assert.equal(rows().length, 3);
+    await page.evaluate(() => window.fixture.show("notifications"));
+    await page.locator("#notify-test").waitFor();
+    await page.evaluate(() => {
+      window.fixture.lose();
+      window.fixture.show("notifications");
+    });
+    await status.filter({ hasText: "renewed" }).waitFor();
+    await toggle.click();
+    await page.locator('#notify-switch[aria-checked="false"]').waitFor();
+    assert.equal(rows().length, 0);
+    await page.locator("#close").click();
+    console.log(
+      "Device notifications, permission, mute, opaque routing, lost reply repair and removal passed",
+    );
+  } catch (e) {
+    console.log(
+      "Notification setting",
+      await page.locator("#notify-status").textContent(),
+      requests,
+      rows().length,
+    );
+    throw e;
+  } finally {
+    await page.unroute(url + "/**");
+    storage.close();
   }
 }

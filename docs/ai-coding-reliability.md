@@ -5206,6 +5206,12 @@ Distinguish an unavailable API from a confirmed empty subscription. The
 the selected office during lookup and counts platform mutations on
 cancellation, denied changes and retry.
 
+Treat permission, a live browser subscription, an accepted device map and
+an OS notification as separate observations. Lose the response after a
+committed mute change and check that reopening settings reconciles the
+existing revision. Also check the actual switch track in the dialog.
+An ARIA state can be correct when a shared button rule hides its indicator.
+
 For session cache regressions, navigate through views where the feature is
 unavailable. Also [unmount the entire page](../frontend/src/features/chat/useConversationTranslation.test.ts)
 with work in flight and prove that changing the account retires pending writes.

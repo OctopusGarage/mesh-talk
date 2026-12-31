@@ -2285,9 +2285,37 @@ revision before sending and fences each result by revision. Network requests
 have an eight-second deadline and cannot follow redirects. Revocation deletes
 the subscription together with the device credential and sealed contacts.
 
-From a chat on the public route, open connection details, Post-office access,
-then Public office alerts and passkeys. Enable alerts per chat. On iOS, open
-the installed Home Screen app first. Notifications reveal mailbox activity
+On iOS, open the installed Home Screen app. Select **Settings → Notifications**
+and enable alerts explicitly on each installation. Use **Send test notification**
+to queue a private check. The queue result cannot confirm delivery to the OS.
+Use **Chat details → Mute notifications** to silence one account on this
+device. This does not mark messages as read, stop delivery or change other
+devices. When the OS blocks permission, restore it in system settings first.
+
+An account-authorized phone uses the paired source mailbox for signed
+`mobile` operations with `inbox: 1`. The Worker advertises support on the
+requested status only. A single subscription update binds the previous
+revision, random replacement token, push subscription and exact list of
+at most 96 mailbox/token pairs to the verified request and any office
+passkey. A control row supports tests even when every chat is muted. The
+Worker checks account access, origin, device, bridge roles, revision and
+capacity before replacing the set atomically. It retains pending work for
+unchanged chats. A user must confirm replacing legacy per-chat settings.
+Native providers without this extension keep their per-chat behavior.
+
+Only the chosen provider receives these targets. Changing the foreground
+route never moves them. After local unlock, an encrypted device preference
+maps tokens to the verified directory. It holds one active map and at most
+one pending replacement for reconciliation after a lost response. Removed
+contacts and unknown tokens do not create a chat. Roster changes reuse the
+existing directory event. An office passkey requires user confirmation.
+The Worker queues only on fresh recipient custody, including scoped bridges,
+account bridges, authorized federation and direct copies addressed to this
+device. Pure LAN traffic with no copy at this provider cannot produce a
+remote notification. Reconnect to retrieve messages from durable cursors.
+
+For legacy alerts, open connection details in a chat, Post-office access,
+then Public office alerts and passkeys. Notifications reveal mailbox activity
 only. An opaque bridge deposit can include a receipt. The office cannot infer
 unread chat counts. A notification tap resolves a random token locally after
 unlock. To change providers, stop the previous subscription before enabling
@@ -2609,7 +2637,8 @@ a phone can publish a route. The host supplies a live route count only when
 `phone_route` requests one. A full table rejects a new route with HTTP 507.
 Within the same transaction, `public_deposit` selects receipt reuse, usage
 lookup, rejection or insertion. Only a new scoped bridge deposit can schedule
-an alert. The host checks subscription eligibility and commits notification
+a legacy alert. The Worker also checks an explicitly enrolled inbox on a
+fresh account-bridge insert. The host checks subscription eligibility and commits notification
 work with the mail. A rejected deposit must not publish a pending route.
 
 Both public hosts and the local Node test adapter use the same Rust rules
@@ -2639,7 +2668,9 @@ local Workers runtime.
 
 ### PWA app lock
 
-The PWA app lock is independent. Enable it in Settings and keep the local
+The PWA app lock is independent. Slide right or tap to start verification.
+A short drag, cancellation or failed assertion keeps the gate closed. Only
+successful local key recovery opens the chats. Enable the lock in Settings and keep the local
 passkey available. A platform authenticator with PRF is required. Close other
 app windows before changing the lock. New installations encrypt local records
 with a random data key. The PRF-derived key or a local non-exportable key

@@ -2,7 +2,7 @@ import { AccountChallenges } from "./challenges.mjs";
 import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
   transitState, transitCapacity, transitNetwork, transitRoutes, transitPage, transitEcho, withdrawTransit } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
-import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+import { setup, clear, mobile, arm, enqueue, enqueueInbox, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
   signOfficeMessage as nodeSignature,
@@ -278,6 +278,7 @@ async function signReply(checks, env, action, body, status, value) {
 
 function pruneAlerts(sql) {
   if (!sql.exec("SELECT 1 FROM account_access").toArray().length) {
+    sql.exec("DELETE FROM alerts WHERE json_extract(subscription,'$.inbox') IS NOT NULL");
     sql.exec(
       "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
     );
@@ -1525,6 +1526,8 @@ export function accountClass(Base, checks) {
         if (publish &&
             publishTransit(sql,b,network,receipt.expires,receipt.cursor)) wake(true);
         if (decision === "AppendAndNotify") enqueue(sql, b);
+        else if (writer === "AccountBridge")
+          enqueueInbox(sql, b, recipient?.device);
         return [201, { id, ...receipt }];
       });
       if (member && !forwarded && answer[0] === 202)
@@ -1631,7 +1634,8 @@ export function accountClass(Base, checks) {
         }
         if (!data || typeof data !== "object") return [400, {}];
         return mobile(this.ctx, this.config, b, data,
-          () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin);
+          () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin,
+          () => permitted && !explicit() && accountAccess() && this.writer(b) === "AccountPhone");
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {

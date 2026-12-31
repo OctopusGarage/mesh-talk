@@ -1779,6 +1779,16 @@ their own bounded work budgets and progress evidence.
 
 ### Mobile conversation checks
 
+Device notifications reuse verified directory changes. Opening a chat or
+reordering an unchanged directory must send zero subscription requests.
+Keep at most 96 mailbox targets plus one test row per device within the
+existing account quota. Use one pending local replacement, one account
+transaction and the existing coalescing alarm. Reclaim removed rows on
+replacement, unsubscribe or revocation. Never poll for push delivery or
+start a passkey ceremony on an idle timer. The browser regression in
+[mobile controls](../scripts/validation/pwa-mobile.mjs) counts requests
+and checks response loss, subscription expiry and removal.
+
 A foreground audio call has one 20-second budget including any TURN request,
 ICE gathering, signaling and microphone startup. Use at most one live grant
 request per attempt. Send a usable relay candidate without waiting for every

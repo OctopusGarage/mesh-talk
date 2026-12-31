@@ -708,6 +708,7 @@
       "name": "Office alerts and access controls",
       "subject_file": "pwa/src/alerts.ts",
       "context_files": [
+        "pwa/src/notifications.ts",
         "pwa/src/office.ts",
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
@@ -718,6 +719,7 @@
       "scenario": "Office alerts and access controls. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "Alert consent is explicit, notifications omit message content, and the user can mute alerts.",
+        "Device alerts are pinned to a verified provider. Distinguish permission, server registration, test queueing and actual OS delivery. Recover a lost update response without changing other devices.",
         "Office passkeys are described separately from the local app lock. Failure does not report a successful subscription."
       ],
       "captures": [
@@ -741,6 +743,7 @@
       "scenario": "App lock and settings. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "Check lock, unlock, cancellation and removal in the supplied source. Changing lock access requires explicit action.",
+        "A drag can be cancelled. A tap or keyboard activation starts the same verification. No gesture alone reveals data or changes the lock.",
         "Settings expose language, paired devices and build information without requiring a message send."
       ],
       "captures": [

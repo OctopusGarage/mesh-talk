@@ -91,6 +91,7 @@ export function mailRequest(
   after: number,
 ): Promise<{ items: unknown[] }>;
 export interface MobileReply {
+  inbox?: { version: number; revision: string | null; count: number; legacy: boolean };
   id?: string;
   challenge?: string;
   enabled?: boolean;

@@ -563,7 +563,7 @@ export async function verifyPrivatePush(page, home) {
     shown: [
       {
         title: "Mesh Talk",
-        body: "New mailbox activity",
+        body: "New chat activity",
         icon: home + "icon-192.png",
         tag: token,
         data: { token },

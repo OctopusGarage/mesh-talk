@@ -4120,7 +4120,7 @@ for (const role of ["bridge", "account-bridge"]) {
 
 test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
-  const { setup, enqueue, mobile, drain, clear } = await import("./mobile.mjs");
+  const { setup, enqueue, enqueueInbox, mobile, drain, clear } = await import("./mobile.mjs");
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const sql = {
@@ -4218,6 +4218,44 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(unavailable[1].enabled, false);
   const get = () => db.prepare("SELECT * FROM alerts").get();
   const expected = structuredClone(p.subscription);
+  // Opting in is separate from legacy per-chat consent. A signed account
+  // phone can replace exactly its own group, with one compare-and-set.
+  const anchor = {device: "other-phone", mailbox: "4d544633" + "aa".repeat(28)};
+  const target = "4d544633" + "bb".repeat(28);
+  const update = {...p, inbox: 1, previous: null, targets: [[target, "cd".repeat(16)]]};
+  const group = (data, verified = true, origin = env.PWA_ORIGIN, limits = checks) =>
+    mobile(ctx, both, anchor, {inbox: 1, ...data}, () => true, limits, origin, () => verified);
+  assert.equal((await group(update, false))[0], 403);
+  assert.equal((await group({...update, targets: [...update.targets, ...update.targets]}))[0], 400);
+  assert.equal((await group({...update, targets: Array(97).fill(update.targets[0])}))[0], 400);
+  assert.equal((await group(update, true, undefined, {...checks, mobileRecordLimit: 2}))[0], 507);
+  assert.equal((await group(update))[0], 200);
+  assert.equal((await group(update))[0], 409);
+  assert.equal((await group({op:"status"}, true, second))[0], 403);
+  assert.deepEqual((await group({op:"status"}))[1].inbox,
+    {version:1, revision:update.token, count:1, legacy:false});
+  const arrived = () => db.prepare("SELECT due FROM alerts WHERE device=? AND mailbox=?")
+    .get(anchor.device, target)?.due;
+  enqueueInbox(sql, {device:"sender", mailbox:"box"}, "phone");
+  assert.equal(get().due, null);
+  enqueueInbox(sql, {device:"sender", mailbox:target}, "different-phone");
+  enqueueInbox(sql, {device:anchor.device, mailbox:target});
+  assert.equal(arrived(), null);
+  enqueueInbox(sql, {device:"sender", mailbox:target}, anchor.device);
+  const initialDue = arrived();
+  assert.ok(initialDue > Date.now());
+  enqueueInbox(sql, {device:"bridge", mailbox:target});
+  assert.equal(arrived(), initialDue);
+  const renew = {...update, previous:update.token, token:"ee".repeat(16)};
+  assert.equal((await group(renew))[0], 200);
+  assert.equal(arrived(), initialDue);
+  const mute = {...renew, previous:renew.token, token:"ff".repeat(16), targets:[]};
+  assert.equal((await group(mute))[0], 200);
+  enqueueInbox(sql, {device:"bridge", mailbox:target});
+  assert.equal(arrived(), undefined);
+  assert.equal((await group({op:"unsubscribe",previous:renew.token}))[0], 409);
+  assert.equal((await group({op:"unsubscribe",previous:mute.token}))[0], 200);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM alerts").get().n, 1);
   p.subscription.extra = "x".repeat(9000);
   p.subscription.keys.extra = "unused";
   assert.equal((await call())[0], 200);
@@ -5343,6 +5381,48 @@ test("federated custody survives restart and fences prior policy and membership"
     const address = async (id, device) =>
       hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
     const to = await address(recipient.account, recipient.device);
+    await t.test("a direct copy wakes only the subscribed recipient and a retry cannot rearm it", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const sender = openOfficeStorage(":memory:"), receiver = openOfficeStorage(":memory:");
+      try {
+        const inbox = new Account({storage:receiver, getWebSockets:()=>[]}, bindings);
+        const outbox = new Account({storage:sender, getWebSockets:()=>[]}, {
+          ...bindings, MAIL:{getByName(key) {
+            assert.equal(key, recipient.account);
+            return inbox;
+          }},
+        });
+        const dispatch = async (action, body, expected = 200) => {
+          const owner = body.account === account ? outbox : inbox;
+          const [status, result] = await owner.handle(action, body);
+          assert.equal(status, expected, action);
+          return result;
+        };
+        for (const value of [account, recipient.account])
+          await dispatch("grant",{account:value, role:"account"});
+        for (const [store, device] of [
+          [sender, sibling.device], [receiver, recipient.device], [receiver, other.device],
+        ]) store.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", device, mailbox,
+          JSON.stringify({inbox:"chat"}), "ab".repeat(16), crypto.randomUUID());
+        const pending = store => store.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
+          .toArray().map(row => row.device);
+        const wire = await envelope();
+        const receipt = await request(phone, "deposit", wire, 201, {to}, dispatch);
+        assert.deepEqual(pending(sender), []);
+        assert.deepEqual(pending(receiver), [recipient.device]);
+        await request(recipient, "read", null, 200, {after:receipt.cursor}, dispatch);
+        assert.deepEqual(pending(receiver), []);
+        await request(phone, "deposit", wire, 200, {to}, dispatch);
+        assert.deepEqual(pending(receiver), []);
+        await dispatch("revoke",{account:recipient.account,role:"account"});
+        assert.equal(receiver.sql.exec("SELECT COUNT(*) AS n FROM alerts").one().n, 0);
+      } finally {
+        sender.close();
+        receiver.close();
+      }
+    });
     await t.test("a pending transit wake keeps the new mailbox urgent without losing repair", async () => {
       const Account = accountClass(class {
         constructor(ctx) { this.ctx = ctx; }
@@ -5386,6 +5466,21 @@ test("federated custody survives restart and fences prior policy and membership"
         await deposit();
         assert.deepEqual(current, ["changed/" + mailbox, "mail/" + mailbox]);
         assert.deepEqual(legacy, ["changed", "changed/" + mailbox]);
+        // A member forwarding to the account partition must also wake a
+        // device subscription. Preserve the old scoped-bridge restriction.
+        for (const [device, subscription] of [[phone.device, {inbox:"chat"}],[sibling.device, {}]])
+          storage.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", device, mailbox,
+            JSON.stringify(subscription), "ab".repeat(16), crypto.randomUUID());
+        const fromRelay = async (action, body, expected) => {
+          const [status, result] = action === "challenge"
+            ? await network.handle(action, body)
+            : await writer.handle(action, body, false, null, {id:scope});
+          assert.equal(status, expected ?? 200, action);
+          return result;
+        };
+        await request(relay, "deposit", await envelope(recipient), 201, {}, fromRelay);
+        assert.deepEqual(storage.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
+          .toArray().map(row => row.device), [phone.device]);
       } finally {
         storage.close();
         networkStorage.close();
