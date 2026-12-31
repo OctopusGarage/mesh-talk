@@ -4621,6 +4621,9 @@ authority change. Match the exact cut before reusing a cursor. A live
 finite prefix can survive an append even when it no longer covers the
 current source. Count metadata rows as well as probes in
 `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`.
+For a bounded change journal, test both a single gap beyond capacity and
+a sequence of covered intervals that together exceed capacity. Keep the
+original completion evidence separate from the last checked position.
 Include work done before refusal. A scheduling hint may predict that a
 page cannot fit only from a committed, gap-free export of the same order.
 Invalidate on reset and test rollback and filtered ranks in

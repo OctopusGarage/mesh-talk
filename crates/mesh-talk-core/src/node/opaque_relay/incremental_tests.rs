@@ -5061,16 +5061,21 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
             .read(|c| Ok(c.total_changes()))
             .unwrap()
     };
-    for turn in 0..8 {
+    for turn in 0..9 {
         if turn == 5 {
             let before = stamp();
             record(&other, "Renamed", 11);
             assert_ne!(stamp(), before, "persisted V3 must still observe the port");
         }
         if turn == 6 {
+            // The previous pass already checked one unrelated change. An
+            // entire journal of NEW changes is still covered after eviction.
             node.displace_history_uploads_for_test();
+            for port in 12..=43 {
+                record(&other, "Renamed", port);
+            }
         }
-        if turn == 7 {
+        if turn == 8 {
             node.opaque_upload_cache.lock().unwrap().clear();
         }
         if (1..=3).contains(&turn) {
@@ -5151,8 +5156,10 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
     assert_eq!(rows[5], 0, "unrelated port must not restart a warm replay");
     assert_eq!(rows[6], 0, "a displaced warm receipt needs no metadata");
     assert_eq!(work[6], work[4], "a displaced retry stays settled");
+    assert_eq!(rows[7], 0, "no further changes after advancing the check");
+    assert_eq!(work[7], work[4], "no new evidence to publish");
     assert!(
-        rows[7] >= count,
+        rows[8] >= count,
         "cold V3 must still require an exact match"
     );
 }

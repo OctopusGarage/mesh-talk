@@ -4323,20 +4323,21 @@ and linked devices retain invalidation. The peer's exact roster digest,
 current policy, routing revision and the persisted history stamp remain
 independent checks. The selection revision exists only in memory.
 
-For a target-free control replay, a completed publication can carry the
-directory revision captured at its final exact check in the warm receipt.
-After a route change, validate the current V3 inputs twice as usual. Require
-the same remote binding and nonregressing floors, a settled exclusive
-lease, drained control and receive queues, no pending final probe and an
-unbroken journal covering every change since that revision.
-Reject any selection change, reset, gap or update to the local device, peer
-or relay. Substituting the earlier revision into the current observation
-must reproduce the original V3 fingerprint byte for byte. This permits
-leaving the completed selection and its receipt untouched on this turn. Process controls and
-deltas normally. Do not replace the stored receipt or certify a quiet
-publication. Profile publication, file dispatch, explicit targets and
-duplex exchanges use their existing exact checks. The extra revision is
-never serialized or reconstructed from a cold checkpoint.
+For a target-free control replay, a warm completion remembers the directory
+revision at its final exact check and the last revision checked for unrelated
+changes. Both start at the same revision. After a route change, validate the
+current V3 inputs twice as usual. Require the same remote binding and
+nonregressing floors, a settled exclusive lease, drained control and receive
+queues, no pending final probe and an unbroken journal since the last check.
+Reject selection changes since the original revision, resets, gaps and
+updates to the local device, peer or relay. Substituting the original revision
+into the current observation must reproduce the original V3 fingerprint
+byte for byte. Only advance the last checked revision on the matching warm
+receipt. Keep the completed selection and its original proof intact. Process
+controls and deltas normally. Do not replace the stored receipt or certify
+a quiet publication. Profile publication, file dispatch, explicit targets and
+duplex exchanges use their existing exact checks. Neither revision is
+serialized or reconstructed from a cold checkpoint.
 
 Optional checkpoints and inner-to-wrapper mappings live on the existing
 encrypted profile connection. Checkpoints are locally signed and bind the full

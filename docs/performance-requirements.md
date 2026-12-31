@@ -974,8 +974,14 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
-The existing hot publication receipt can retain one optional directory
-revision. Its lifetime and eviction follow the same bounded receipt cache.
+A hot publication receipt retains the original directory revision and
+the last continuously checked revision until eviction. Only a settled,
+exclusively held background replay can advance the latter. Verify every
+new interval against the 32-entry journal and compare the original stamp.
+After checking one unrelated change, displace the view, then check 32 more.
+Require zero history metadata rows, probes and SQL changes on that retry
+and the next unchanged turn. A single gap of 33 still needs fresh selection.
+Both revisions are absent on cold load.
 No startup read, new task, database visit or timer is required. A mismatch
 can cost one additional in-memory fingerprint and at most 32 journal entries.
 In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,

@@ -117,7 +117,9 @@ existing writer lock. Exact roster checks and persisted completion stamps
 keep their full evidence. See the [network contract](network-design-reference.md).
 
 A completed background control replay may keep the original receipt when
-the full change journal proves that only unrelated ordinary routes refreshed.
+each consecutive journal interval proves that only unrelated ordinary
+routes refreshed. Keep the last checked revision on the same warm receipt.
+Always compare the original revision when checking the completion stamp.
 Recheck the original history inputs and remote floors. Never carry this
 scheduling decision into explicit confirmation, profile credit or a new
 completion. A cold receipt uses the full directory revision.

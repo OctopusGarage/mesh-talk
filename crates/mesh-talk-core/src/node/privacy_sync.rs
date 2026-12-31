@@ -16,7 +16,7 @@ mod network;
 pub(in crate::node) mod prepared_views;
 pub(in crate::node) type PreparedSyncCache =
     prepared_views::PreparedCache<network::RetainedSelection>;
-pub(in crate::node) use network::{HistorySyncStamp, HistoryUpload};
+pub(in crate::node) use network::{HistoryDirectory, HistorySyncStamp, HistoryUpload};
 mod principal;
 
 #[cfg(test)]

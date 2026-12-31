@@ -8,7 +8,7 @@ mod confirmation;
 mod controls;
 mod repair_quiet;
 use crate::node::{
-    privacy_sync::{HistorySyncStamp, HistoryUpload},
+    privacy_sync::{HistoryDirectory, HistorySyncStamp, HistoryUpload},
     session::{self, mailbox},
 };
 use crate::storage::work_summary::BudgetCursor;
@@ -1328,9 +1328,9 @@ impl State {
 
     // Only the same warm, finished mailbox may suppress a background
     // replay. A paused selection or repair always gets its normal turn.
-    fn replay_directory(&self) -> Option<(&HistorySyncStamp, u64)> {
+    fn replay_directory(&self) -> Option<(&HistorySyncStamp, HistoryDirectory)> {
         let completed = self.receipt.completed.as_ref()?;
-        let before = completed.directory_revision?;
+        let directory = completed.directory?;
         // A write still needs a final remote probe. Keep the exact path
         // whenever another delta can reset the binding in this exchange.
         if self.wrote
@@ -1345,26 +1345,40 @@ impl State {
         {
             return None;
         }
-        Some((&completed.local, before))
+        Some((&completed.local, directory))
     }
 
-    fn replay_is_settled(&self) -> bool {
-        let entry = self.lease.0.lock().expect("upload entry");
-        if entry.active_leases != 1 || entry.displaced_prefix.is_some() {
+    fn keep_settled_replay(&self, directory: HistoryDirectory) -> bool {
+        let mut entry = self.lease.0.lock().expect("upload entry");
+        if entry.active_leases != 1
+            || entry.displaced_prefix.is_some()
+            || self.saved.as_ref() != Some(&self.receipt)
+            || entry.receipt.as_ref() != Some(&self.receipt)
+        {
             return false;
         }
+        let Some(proof) = self.receipt.completed.as_ref() else {
+            return false;
+        };
         if entry.complete {
-            // Even finished views retain acknowledged ranks for a future
-            // append. Only the exact view behind this receipt may keep them.
-            return self
-                .receipt
-                .completed
-                .as_ref()
-                .is_some_and(|proof| entry.stamp.as_ref() == Some(&proof.local));
+            // Even a finished view retains acknowledged ranks for a future append.
+            if entry.stamp.as_ref() != Some(&proof.local) {
+                return false;
+            }
+        } else if entry.view.is_some()
+            || entry.has_history_cursor()
+            || entry.pending_dispatch.is_some()
+        {
+            // Eviction may leave the warm receipt alone. Never skip interrupted work.
+            return false;
         }
-        // Eviction can leave the warm receipt without a view. Exclude any
-        // interrupted selection or progress awaiting its next turn.
-        entry.view.is_none() && !entry.has_history_cursor() && entry.pending_dispatch.is_none()
+        // Advance only the hot copy, scoped to this relay, recipient and mailbox.
+        // Keep the saved and in-flight receipts equal so this costs no SQL write.
+        let Some(hot) = entry.receipt.as_mut().and_then(|r| r.completed.as_mut()) else {
+            return false;
+        };
+        hot.directory = Some(directory);
+        true
     }
 
     // Predict only the next page of this stream's contiguous, acknowledged
@@ -1479,7 +1493,7 @@ struct CompletedUpload {
     // Issued with the final exact observation. Never recover this from
     // a signed checkpoint, even if loaded by the same process.
     #[serde(skip)]
-    directory_revision: Option<u64>,
+    directory: Option<HistoryDirectory>,
     remote: RemoteBinding,
     upper: i64,
     revision: i64,
@@ -3935,8 +3949,8 @@ impl Node {
                 } else {
                     p.uploaded.clone()
                 };
-                let directory_revision = if p.intent == MailboxIntent::HistoryPublication {
-                    observed.directory_revision
+                let directory = if p.intent == MailboxIntent::HistoryPublication {
+                    observed.directory_revision.map(HistoryDirectory::new)
                 } else {
                     None
                 };
@@ -3945,7 +3959,7 @@ impl Node {
                 active.receipt.sparse = active.sparse.take().filter(|s| !s.runs.is_empty());
                 active.receipt.completed = Some(CompletedUpload {
                     local,
-                    directory_revision,
+                    directory,
                     remote,
                     upper,
                     revision,
@@ -4045,12 +4059,12 @@ impl Node {
             let prior = if p.history_replay == HistoryReplay::Background {
                 state(p)
                     .replay_directory()
-                    .map(|(stamp, revision)| (stamp, revision, &p.relay))
+                    .map(|(stamp, directory)| (stamp, directory, &p.relay))
             } else {
                 None
             };
             let checked = store.publication_observation(&conv, prior)?;
-            let unrelated_refresh = checked.as_ref().is_some_and(|o| o.unrelated_refresh);
+            let unrelated_refresh = checked.as_ref().and_then(|o| o.unrelated_refresh);
             let stamp = checked.map(|o| o.stamp);
             // Exactly one reason per evaluated completion miss. This only
             // observes existing predicates; unknown evidence still fails closed.
@@ -4075,7 +4089,7 @@ impl Node {
             };
             let keep = completion_miss == Some(reason::COMPLETION_LOCAL_CHANGED)
                 && unrelated_refresh
-                && state(p).replay_is_settled();
+                    .is_some_and(|directory| state(p).keep_settled_replay(directory));
             if let Some(reason) = completion_miss
                 && !keep
             {
@@ -5176,7 +5190,7 @@ mod upload_admission_tests {
         let mut receipt = node.load_mailbox_receipt(b"victim", conversation).unwrap();
         receipt.completed = Some(CompletedUpload {
             local: stamp.clone(),
-            directory_revision: None,
+            directory: None,
             remote: RemoteBinding {
                 store_uuid: [1; 16],
                 conversation,
