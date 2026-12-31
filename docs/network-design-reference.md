@@ -540,6 +540,15 @@ cannot extend the preference. Once the observation expires or is removed,
 the next valid directory name can replace it. Direct renames and changes
 to the binding, role or port still take their ordinary admission path.
 
+When only directories introduce the device, the supplying relay retains
+its name against a different relay while its own committed public lease
+is fresh. An equal copy does not move that preference. Renew each route
+independently. A missing lease, expired lease or removed route gives no
+preference. The supplying relay may rename immediately. A direct
+observation still takes precedence. After verification, an otherwise
+identical announcement with a different outer signature can renew routes
+while the roster and peer directory retain their existing complete proofs.
+
 A gateway hint contains a port on the responding office's host. Combine it
 with the authenticated socket IP only when the exact winning endpoint has direct
 route evidence. Another direct address for the same office is insufficient.

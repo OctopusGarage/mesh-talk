@@ -1,6 +1,6 @@
 //! The roster: the set of currently-known peers, keyed by `user_id`.
 
-use crate::discovery::announce::Announce;
+use crate::discovery::announce::{Announce, same_verified_contents};
 use crate::identity::device::PublicIdentity;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
@@ -295,39 +295,51 @@ pub(crate) struct RelayedRollback {
     public: PublicIdentity,
     previous: Vec<(usize, PeerEndpoint)>,
     staged: PeerEndpoint,
-    pub(crate) kept_direct_name: bool,
+    pub(crate) display: RelayDisplay,
 }
 
-// Only the signed proof contributes to exported metadata. The most recent
-// endpoint to supply it directly can resolve a display conflict while fresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RelayDisplay {
+    Accepted,
+    KeptDirectName,
+    KeptRelayName,
+    ReusedSignature,
+}
+
+// Only the proof contributes to exported metadata. The source identifies
+// which still-live observation may resolve a name-only conflict.
 struct LiveAnnouncement {
     proof: Announce,
-    direct: Option<(SocketAddr, RouteSource)>,
+    origin: (SocketAddr, RouteSource),
 }
 
 impl LiveAnnouncement {
-    fn prefers_direct_display(
+    fn source_is_fresh(&self, routes: &[PeerEndpoint], now: Instant) -> bool {
+        routes.iter().any(|route| {
+            (route.addr, route.source) == self.origin
+                && route
+                    .public_presence_deadline()
+                    .is_some_and(|deadline| deadline > now)
+        })
+    }
+
+    fn prefers_current_display(
         &self,
         incoming: &Announce,
+        relay: SocketAddr,
         routes: &[PeerEndpoint],
         now: Instant,
     ) -> bool {
-        let Some((addr, source)) = self.direct else {
-            return false;
-        };
-        // update_relayed has already verified the incoming proof and both keys.
+        // Both proofs and device keys were checked by update_relayed.
+        // Another directory cannot replace this source's current name.
+        // The same relay can rename immediately. With no committed public
+        // deadline a directory entry has no preference over another entry.
         !self.proof.post_office
             && self.proof.account_cert == incoming.account_cert
             && self.proof.tcp_port != 0
             && self.proof.tcp_port == incoming.tcp_port
-            && routes.iter().any(|route| {
-                route.addr == addr
-                    && route.source == source
-                    && route.is_direct()
-                    && route
-                        .public_presence_deadline()
-                        .is_some_and(|deadline| deadline > now)
-            })
+            && self.origin != (relay, RouteSource::PostOffice)
+            && self.source_is_fresh(routes, now)
     }
 }
 
@@ -446,13 +458,20 @@ impl Roster {
         Ok(digest)
     }
 
-    fn store_live(&mut self, announce: &Announce, direct: Option<(SocketAddr, RouteSource)>) {
+    fn store_live(
+        &mut self,
+        announce: &Announce,
+        origin: (SocketAddr, RouteSource),
+        routes: &[PeerEndpoint],
+        now: Instant,
+    ) {
         if let Some(live) = self.announcements.get_mut(&announce.user_id)
-            && live.proof == *announce
+            && same_verified_contents(&live.proof, announce)
         {
-            // An identical relay copy neither grants nor erases direct evidence.
-            if direct.is_some() {
-                live.direct = direct;
+            // An identical copy cannot take ownership of a fresh observation.
+            // A direct observation can always supersede a directory copy.
+            if origin.1 != RouteSource::PostOffice || !live.source_is_fresh(routes, now) {
+                live.origin = origin;
             }
             return;
         }
@@ -461,7 +480,7 @@ impl Roster {
             announce.user_id.clone(),
             LiveAnnouncement {
                 proof: announce.clone(),
-                direct,
+                origin,
             },
         );
     }
@@ -478,7 +497,11 @@ impl Roster {
     }
 
     fn store_history(&mut self, announce: &Announce) {
-        if self.historical.get(&announce.user_id) != Some(announce) {
+        if self
+            .historical
+            .get(&announce.user_id)
+            .is_none_or(|old| !same_verified_contents(old, announce))
+        {
             self.invalidate_metadata();
             self.historical
                 .insert(announce.user_id.clone(), announce.clone());
@@ -1029,12 +1052,11 @@ impl Roster {
             self.peers.remove(&oldest);
             self.remove_live(&oldest);
         }
-        // A relay can refresh its own route without replacing a fresh direct
+        // A relay can refresh its own route without replacing another fresh
         // name. Keep the entire signed proof together, including across staging.
-        let preferred = self
-            .announcements
-            .get(&announce.user_id)
-            .filter(|live| name_changed && live.prefers_direct_display(announce, &routes, now));
+        let preferred = self.announcements.get(&announce.user_id).filter(|live| {
+            name_changed && live.prefers_current_display(announce, relay, &routes, now)
+        });
         let name_changed = name_changed && preferred.is_none();
         let name = if let Some(live) = preferred {
             live.proof.name.clone()
@@ -1043,7 +1065,7 @@ impl Roster {
             {
                 self.store_history(announce);
             }
-            self.store_live(announce, None);
+            self.store_live(announce, (relay, RouteSource::PostOffice), &routes, now);
             announce.name.clone()
         };
         let direct = preferred_route(&routes).map(|route| route.addr);
@@ -1111,12 +1133,24 @@ impl Roster {
                 })
             })
             .collect();
+        let live = self.announcements.get(&announce.user_id)?;
+        let display = if accepted.name != announce.name {
+            if live.origin.1 == RouteSource::PostOffice {
+                RelayDisplay::KeptRelayName
+            } else {
+                RelayDisplay::KeptDirectName
+            }
+        } else if live.proof.sig != announce.sig {
+            RelayDisplay::ReusedSignature
+        } else {
+            RelayDisplay::Accepted
+        };
         Some(RelayedRollback {
             user_id: announce.user_id.clone(),
             public: announce.public(),
             previous,
             staged,
-            kept_direct_name: accepted.name != announce.name,
+            display,
         })
     }
 
@@ -1269,7 +1303,7 @@ impl Roster {
             self.peers.remove(&oldest);
             self.remove_live(&oldest);
         }
-        self.store_live(announce, Some((addr, source)));
+        self.store_live(announce, (addr, source), &routes, now);
         self.peers.insert(
             announce.user_id.clone(),
             PeerRecord {
@@ -2069,7 +2103,7 @@ mod routed_tests {
         );
         assert!(!changed.has_changed().unwrap());
         let undo = roster.stage_relayed(&other, relay, "self").unwrap();
-        assert!(undo.kept_direct_name);
+        assert_eq!(undo.display, RelayDisplay::KeptDirectName);
         assert!(changed.has_changed().unwrap(), "the relay route is new");
         assert_eq!(roster.get(id).unwrap().routes.len(), 2);
         assert_eq!(roster.get(id).unwrap().name, direct.name);

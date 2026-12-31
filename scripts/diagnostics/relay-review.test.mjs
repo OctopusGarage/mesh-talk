@@ -589,6 +589,8 @@ test("client retains additive host counters and separates partial progress from 
   ];
   for (const key of ["partial_loaded", "history_skipped", "fanout_account_deferred", "publication_reject_session"])
     assert.ok(labels.includes(key), key);
+  for (const key of ["relay_direct_name_kept", "relay_source_name_kept", "relay_signature_reused"])
+    assert.ok(labels.includes(key), key);
   const line = desktop("12:00:30", labels.map((key, i) => key + "=" + (i + 1)).join(" "));
   const { totals, duplicates } = client([
     line, line,
@@ -656,6 +658,23 @@ test("control replay distinguishes changed inputs, coalescing, sweeps and outcom
   assert.equal(legacy.totals.replay_full_directory, 0);
   assert.equal(legacy.totals.proof_snapshot_port, 0);
   assert.equal(legacy.totals.relay_direct_name_kept, 0);
+});
+
+test("relay staging counts stay separate from committed proofs across host versions", () => {
+  const prior = desktop("12:00:30", "relay_direct_name_kept=2 proof_snapshot_display=3");
+  const legacy = client([prior]);
+  assert.equal(legacy.totals.relay_source_name_kept, 0);
+  assert.equal(legacy.totals.relay_signature_reused, 0);
+  const staged = desktop("12:01:00", "relay_source_name_kept=5 relay_signature_reused=7 relay_address=11 relay_name=13");
+  const { totals, duplicates } = client([prior, staged, staged]);
+  assert.equal(duplicates, 1);
+  assert.equal(totals.relay_direct_name_kept, 2);
+  assert.equal(totals.relay_source_name_kept, 5);
+  assert.equal(totals.relay_signature_reused, 7);
+  assert.equal(totals.proof_snapshot_display, 3);
+  assert.equal(totals.proof_peer_display, 0);
+  assert.equal(totals.relay_address, undefined);
+  assert.equal(totals.relay_name, undefined);
 });
 
 test("desktop group continuations retain measured phases without inferring older samples", () => {

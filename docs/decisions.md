@@ -135,7 +135,12 @@ A relay can carry a different signed name from the one currently observed
 directly. Prefer the complete direct proof for the same certified endpoint
 during its public observation lease. Resolve the conflict in the roster
 before persistence so an alternating directory copy cannot repeatedly
-rewrite the encrypted proof file. Preserve durable commits for real changes.
+rewrite the encrypted proof file. Apply the same rule between two different
+offices only while the current office has a committed public lease for
+that peer. Accept an immediate rename from the supplying office. Independent
+valid signatures can cover identical announcement contents. Authenticate
+each new signature before comparing all other fields, including the exact
+device certificate. Preserve the complete stored proof on equality.
 
 ## Pace historical checks by acknowledged uploads
 

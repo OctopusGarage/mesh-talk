@@ -990,6 +990,17 @@ announcement, discarded with it. No timer or stored address is added.
 Exercise expiry, invalid input, route rollback and port reuse in
 `relayed_display_yields_only_to_the_current_fresh_direct_proof`.
 
+Require the same zero-replacement bound for eight rounds of competing
+relay copies while the supplying route has a fresh public lease. Check
+both leases, a rename by the supplier and takeover after expiry in
+`discovery_snapshot_alternating_relay_names_preserve_a_fresh_proof`.
+In `discovery_snapshot_resigned_contents_`, two independently valid
+CryptoKit signatures over identical fields must leave the encrypted file,
+directory revision and roster metadata epoch unchanged. Still admit
+the second route. Invalid signatures never install a route or a record.
+Measure the two cases separately from committed display updates. Neither
+case adds a timer, a new proof cache or an additional persisted field.
+
 Apply the same two rolling limits independently to the runtime profile
 publisher. The two concurrent attempts share capacity across peers and
 retries. A refusal keeps the current revision pending until the actual

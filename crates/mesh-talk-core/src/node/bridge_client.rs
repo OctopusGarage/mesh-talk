@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::discovery::Announce;
-use crate::discovery::roster::{PeerRecord, RelayedRollback, RouteSource};
+use crate::discovery::roster::{PeerRecord, RelayDisplay, RelayedRollback, RouteSource};
 use crate::node::bridge_directory;
 use futures_util::{StreamExt, stream};
 use std::collections::{HashMap, HashSet};
@@ -526,6 +526,8 @@ impl Node {
         let own_id = self.user_id();
         let mut changed_route = false;
         let mut kept_direct_names = 0;
+        let mut kept_relay_names = 0;
+        let mut reused_signatures = 0;
         let snapshot = {
             let mut roster = self.roster.lock().expect("roster lock not poisoned");
             let mut gateway_peer = None;
@@ -562,7 +564,12 @@ impl Node {
                 });
                 if let Some(undo) = roster.stage_relayed(&proof, relay.addr, &own_id) {
                     changed_route |= !known;
-                    kept_direct_names += u64::from(undo.kept_direct_name);
+                    match undo.display {
+                        RelayDisplay::KeptDirectName => kept_direct_names += 1,
+                        RelayDisplay::KeptRelayName => kept_relay_names += 1,
+                        RelayDisplay::ReusedSignature => reused_signatures += 1,
+                        RelayDisplay::Accepted => {}
+                    }
                     staged.rollback.push(undo);
                     staged.peers.insert(proof.user_id, received);
                 }
@@ -578,9 +585,15 @@ impl Node {
                 })
                 .unzip()
         };
-        if kept_direct_names != 0 {
-            use crate::storage::work_summary::{Activity, activity_count};
-            activity_count(Activity::RelayDirectNameKept, kept_direct_names);
+        use crate::storage::work_summary::{Activity, activity_count};
+        for (event, count) in [
+            (Activity::RelayDirectNameKept, kept_direct_names),
+            (Activity::RelaySourceNameKept, kept_relay_names),
+            (Activity::RelaySignatureReused, reused_signatures),
+        ] {
+            if count != 0 {
+                activity_count(event, count);
+            }
         }
         self.persist_captured_peers_async(snapshot).await.ok()?;
         let mut bridge_peers = self

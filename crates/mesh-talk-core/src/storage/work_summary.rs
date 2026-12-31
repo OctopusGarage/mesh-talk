@@ -1073,6 +1073,14 @@ impl fmt::Display for Summary {
                 "relay_direct_name_kept",
                 w.work[Activity::RelayDirectNameKept as usize],
             ),
+            (
+                "relay_source_name_kept",
+                w.work[Activity::RelaySourceNameKept as usize],
+            ),
+            (
+                "relay_signature_reused",
+                w.work[Activity::RelaySignatureReused as usize],
+            ),
             ("view_reused", w.work[Activity::ViewReused as usize]),
             ("view_not_cached", w.work[Activity::ViewNotCached as usize]),
             ("view_changed", w.work[Activity::ViewChanged as usize]),
@@ -1778,6 +1786,8 @@ pub(crate) enum Activity {
     MetaDirectoryRefresh,
     HistoryDirectoryRefresh,
     RelayDirectNameKept,
+    RelaySourceNameKept,
+    RelaySignatureReused,
     ViewReused,
     ViewNotCached,
     ViewChanged,
@@ -3404,7 +3414,6 @@ mod tests {
         w.record_activity(Activity::ViewDirectoryRefresh, 3);
         w.record_activity(Activity::MetaDirectoryRefresh, 4);
         w.record_activity(Activity::HistoryDirectoryRefresh, 5);
-        w.record_activity(Activity::RelayDirectNameKept, 6);
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(
             text.contains(" view_reject_policy=1 view_changed_files=1 view_changed_controls=2")
@@ -3417,8 +3426,25 @@ mod tests {
         let next = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!next.contains("view_changed_") && !next.contains("view_reject_"));
         assert!(!next.contains("directory_refresh="));
-        assert!(text.contains(" relay_direct_name_kept=6"));
+    }
+
+    #[test]
+    fn relay_staging_counters_are_sparse_and_independent_of_proof_writes() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.record_activity(Activity::RelayDirectNameKept, 6);
+        w.record_activity(Activity::RelaySourceNameKept, 2);
+        w.record_activity(Activity::RelaySourceNameKept, 5);
+        w.record_activity(Activity::RelaySignatureReused, u64::MAX);
+        w.record_activity(Activity::RelaySignatureReused, 1);
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" relay_direct_name_kept=6 relay_source_name_kept=7 "));
+        assert!(text.contains(&format!(" relay_signature_reused={}", u64::MAX)));
+        assert!(!text.contains(" proof_snapshot_") && !text.contains(" proof_peer_"));
+        let next = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(!next.contains("relay_direct_name_kept="));
+        assert!(!next.contains("relay_source_name_kept="));
+        assert!(!next.contains("relay_signature_reused="));
     }
 
     #[test]

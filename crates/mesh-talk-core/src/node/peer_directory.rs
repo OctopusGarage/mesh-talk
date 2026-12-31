@@ -598,7 +598,9 @@ impl PeerDirectory {
                 // An office lease advertises its own port. Keep the signed
                 // mailbox identity when the same browser renews presence.
                 // Explicit rehomes and linked-device changes still win.
-                if existing == announce
+                // record_bound verified the new signature and the live binding
+                // above. A second valid encoding of the same claims adds no fact.
+                if crate::discovery::announce::same_verified_contents(existing, announce)
                     || (!accept_account_change
                         && !browser
                         && existing.tcp_port == 0

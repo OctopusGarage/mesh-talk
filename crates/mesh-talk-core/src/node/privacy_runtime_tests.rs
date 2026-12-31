@@ -1666,6 +1666,179 @@ fn rejected_discovery_proof_does_not_hide_successfully_persisted_peer() {
     );
 }
 
+// Public interoperability fixture from two standard CryptoKit signatures
+// over the same phone announcement. Only the outer signatures differ.
+fn resigned_phone_announcements() -> [Announce; 2] {
+    use crate::identity::account::DeviceCertificate;
+    fn bytes<const N: usize>(value: &str) -> [u8; N] {
+        hex::decode(value).unwrap().try_into().unwrap()
+    }
+    let ed = bytes("6371c655dd1bedb7bd42ccdf557a62225f5ed17f79a0a28416c2999c81fdfab4");
+    let original = Announce {
+        user_id: "cb847c406025c52967eee2a5856a1c15".into(),
+        ed25519_pub: ed,
+        x25519_pub: bytes("ce77b22d9ea3c448a792234e377c09fb78ee673ff4c368bbb2a6b221e555ec35"),
+        name: "Phone".into(),
+        tcp_port: 443,
+        post_office: false,
+        account_cert: Some(DeviceCertificate {
+            account_ed25519_pub: bytes("18141bd10c655c6ee7afc03a17d25b2f4c9ff1c194d05d986739711ebfd1dda8"),
+            device_ed25519_pub: ed,
+            signature: bytes("e21d723cf8e2afb5f315272205c607acbf18c51de5226c5ea87d927d9b9b99c41a48b5320e15adbcf0d9e291ce6792af442b349036df9071c14ca4568ef72707"),
+        }),
+        sig: hex::decode("f9fb33870473ea24cbaa5e224a2a3c97aa180019df4f6421a17d3f030b1279c9e7cf24157df64690759654482a2b9445624364321d2a1bea6794a076ce94e90a").unwrap(),
+    };
+    let renewed = Announce {
+        sig: hex::decode("07c9ef12d7ec8844820165f81d9e71b9de6c9139f715ca72258f28e5a792f32c932957b98063340981132b108263c1da1c79718f725540227eaf044667845f0e").unwrap(),
+        ..original.clone()
+    };
+    assert_ne!(original, renewed);
+    assert!(original.valid_presence() && renewed.valid_presence());
+    [original, renewed]
+}
+
+#[test]
+fn discovery_snapshot_resigned_contents_preserve_the_encrypted_directory() {
+    let [initial, fresh] = resigned_phone_announcements();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proofs");
+    let mut directory = PeerDirectory::open(&path, "pw").unwrap();
+    directory.record(&initial).unwrap();
+    let before = directory.revision();
+    let encrypted = std::fs::read(&path).unwrap();
+    let mut invalid = fresh.clone();
+    invalid.sig.clear();
+    assert!(directory.record(&invalid).is_err());
+    for _ in 0..8 {
+        directory.record(&fresh).unwrap();
+        directory.record(&initial).unwrap();
+    }
+    assert_eq!(directory.revision() - before, 0);
+    assert_eq!(std::fs::read(&path).unwrap(), encrypted);
+    assert_eq!(
+        PeerDirectory::open(&path, "pw")
+            .unwrap()
+            .by_id(&initial.user_id),
+        Some(&initial)
+    );
+}
+
+#[test]
+fn discovery_snapshot_resigned_contents_keep_metadata_and_refresh_routes() {
+    let [initial, fresh] = resigned_phone_announcements();
+    let mut roster = crate::discovery::Roster::default();
+    let first = "127.0.0.1:47479".parse().unwrap();
+    let second = "127.0.0.2:47479".parse().unwrap();
+    let id = &initial.user_id;
+    roster.stage_relayed(&initial, first, "self").unwrap();
+    let epoch = roster.metadata_epoch();
+    let mut invalid = fresh.clone();
+    invalid.sig.clear();
+    assert!(roster.stage_relayed(&invalid, second, "self").is_none());
+    assert_eq!(roster.get(id).unwrap().routes.len(), 1);
+    let renewed = roster.stage_relayed(&fresh, second, "self").unwrap();
+    assert_eq!(
+        renewed.display,
+        crate::discovery::roster::RelayDisplay::ReusedSignature
+    );
+    assert_eq!(roster.get(id).unwrap().routes.len(), 2);
+    assert_eq!(roster.metadata_epoch(), epoch);
+    assert_eq!(roster.announcement(&fresh.public()), Some(&initial));
+    assert_eq!(roster.historical_by_id(id), Some(&initial));
+}
+
+#[test]
+fn discovery_snapshot_alternating_relay_names_preserve_a_fresh_proof() {
+    use crate::discovery::roster::{PUBLIC_PRESENCE_TTL, RouteSource};
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (bob, _) = node(dir.path());
+    bob.configure_privacy(
+        dir.path(),
+        "pw",
+        &bob.signed_announce("Bob", 1234),
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let device = DeviceIdentity::generate();
+    let account = crate::identity::account::Account::generate();
+    let sign = |name| Announce::new_with_account(&device, &account, name, 47475);
+    let first = sign("Alice");
+    let other = sign("Carol");
+    let renamed = sign("Ellen");
+    let id = &first.user_id;
+    let primary = "127.0.0.1:47479".parse().unwrap();
+    let alternate = "127.0.0.2:47479".parse().unwrap();
+    let path = dir.path().join("peer-proofs");
+    let publish = |proof: &Announce, relay, origin_secs| {
+        // As in bridge publication, accept the route before persistence and
+        // publish its public lease only after the snapshot succeeds.
+        bob.roster
+            .lock()
+            .unwrap()
+            .stage_relayed(proof, relay, &bob.user_id())
+            .unwrap();
+        let peers = bob.cached_peer_snapshot().unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].public, device.public());
+        bob.roster.lock().unwrap().set_directory_expiry(
+            id,
+            relay,
+            Instant::now() + PUBLIC_PRESENCE_TTL,
+            origin_secs,
+        );
+    };
+    let revision = || {
+        bob.privacy
+            .state
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .proofs
+            .revision()
+    };
+    let assert_saved = |expected: &Announce| {
+        let saved = PeerDirectory::open(&path, "pw").unwrap();
+        assert_eq!(saved.by_id(id), Some(expected));
+    };
+
+    publish(&first, primary, 1);
+    let initial = revision();
+    let encrypted = std::fs::read(&path).unwrap();
+    for origin_secs in 2..=9 {
+        publish(&other, alternate, origin_secs);
+        publish(&first, primary, origin_secs);
+    }
+    assert_eq!(revision() - initial, 0);
+    assert_eq!(std::fs::read(&path).unwrap(), encrypted);
+    {
+        let roster = bob.roster.lock().unwrap();
+        let peer = roster.get(id).unwrap();
+        assert_eq!(peer.name, first.name);
+        assert_eq!(roster.announcement(&device.public()), Some(&first));
+        for addr in [primary, alternate] {
+            assert!(peer.routes.iter().any(|r| {
+                r.source == RouteSource::PostOffice
+                    && r.addr == addr
+                    && r.presence_origin_expires_at == Some(9)
+            }));
+        }
+    }
+
+    publish(&renamed, primary, 10);
+    assert_eq!(revision(), initial + 1);
+    assert_saved(&renamed);
+    bob.roster
+        .lock()
+        .unwrap()
+        .set_directory_expiry(id, primary, Instant::now(), 10);
+    publish(&other, alternate, 11);
+    assert_eq!(revision(), initial + 2);
+    assert_saved(&other);
+}
+
 #[tokio::test]
 async fn relay_discovery_cache_does_not_block_async_executor() {
     let dir = tempfile::tempdir().unwrap();

@@ -3272,18 +3272,34 @@ saturating counters to 88 bytes per window and 512 extra serialized bytes.
 Count committed proof writes separately. The `proof_peer_*` fields cover
 remembering a peer during a connection. The `proof_snapshot_*` fields
 cover persisting a discovery snapshot. Each write contributes once to
-`display` (same certified route), `port` (changed port, possibly also a
-name) or `other` (new or reclassified binding). These six sparse counts
-exclude unchanged proofs, failed writes and other writers such as local
-presence. They never include names, keys or endpoints. Aggregate per
+`display` (same keys, certificate, role and nonzero advertised port),
+`port` (changed port, possibly also a name) or `other` (new or reclassified
+binding). In particular, `proof_snapshot_display` includes post offices.
+Older builds could count a change to the outer signature alone, so this
+field cannot establish how many peers renamed themselves. The six sparse
+counts exclude unchanged proofs, failed writes and other writers such as
+local presence. They never include names, keys or endpoints. Aggregate per
 writer guard and report after release. Multiple writes can share a wake.
 A write and the resulting scheduling decision can fall in different windows.
 
-The sparse `relay_direct_name_kept` counter records accepted directory
-introductions that retained a different fresh direct display proof during
-staging. Report one aggregate after releasing the roster guard. This single
-saturating counter contains no identifiers or names. Staging can roll back,
-so this count proves neither a committed introduction nor a saved write.
+Count accepted bridge directory entries separately during staging.
+
+- `relay_direct_name_kept` counts a conflicting name that yielded to a
+  fresh signed announcement from a direct route.
+- `relay_source_name_kept` counts a conflicting name from a different
+  relay for the same certified device and advertised port. The roster kept
+  the current relay's signed announcement while that relay's committed
+  public presence deadline was still in the future.
+- `relay_signature_reused` counts a verified incoming announcement whose
+  signed fields and certificate matched the retained announcement exactly.
+  Only the outer signature differed. The roster kept the existing valid
+  announcement after verifying the incoming proof.
+
+Report aggregate counts after releasing the roster guard. These three
+saturating counters use 24 bytes per window and at most 132 serialized
+bytes. Omit zero counts and never include identities, names, signatures
+or addresses. Staging can roll back. The counters establish neither a
+committed introduction nor the number of disk writes avoided.
 
 The sparse `replay_paced` counts office or sibling changes deferred by
 the history limit or endpoint cooldown. A member route in the same

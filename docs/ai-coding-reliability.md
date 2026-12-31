@@ -4736,6 +4736,11 @@ preference to the exact winning proof and its own live endpoint. Recheck
 expiry without extending it on relay or socket activity. Exercise changed
 ports and a returning previously used port in
 `relayed_display_yields_only_to_the_current_fresh_direct_proof`.
+Keep exact signature bytes in the verification key. After successful
+verification compare the actual announcement fields before invalidating
+metadata or rewriting a proof. Exercise a second valid signature and a
+rejected signature over unchanged fields in
+`discovery_snapshot_resigned_contents_preserve_the_encrypted_directory`.
 
 For a rotating owner pool with a bounded queue of reusable hints, decide
 admission before taking the incoming hint and take it before publishing
