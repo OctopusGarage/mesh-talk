@@ -1315,8 +1315,26 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
       );
     });
     expect(scroller.scrollTop).toBe(182);
-    const requestedFrames = nextFrame;
     const readBounds = vi.spyOn(row, "getBoundingClientRect");
+    // Before the new height is published, the window can replace the
+    // decoded predecessor with its old padding estimate and mount it again.
+    await act(async () => {
+      rowDocumentTop -= 80;
+      predecessor.remove();
+    });
+    expect(scroller.scrollTop).toBe(102);
+    expect(readBounds).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      rowDocumentTop += 80;
+      list.prepend(predecessor);
+    });
+    expect(scroller.scrollTop).toBe(182);
+    expect(readBounds).toHaveBeenCalledTimes(2);
+    readBounds.mockClear();
+    await act(async () => row.firstElementChild!.append("caption"));
+    expect(readBounds).not.toHaveBeenCalled();
+
+    const requestedFrames = nextFrame;
     await act(async () => {
       scroller.scrollTop += 80;
       predecessor.dataset.knownSize = "355";
@@ -1332,6 +1350,7 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
     await act(async () => {
       viewport.stopRestoring();
       scroller.scrollTop -= 60;
+      list.prepend(document.createElement("div"));
       predecessor.dataset.knownSize = "355";
     });
     expect(readBounds).not.toHaveBeenCalled();

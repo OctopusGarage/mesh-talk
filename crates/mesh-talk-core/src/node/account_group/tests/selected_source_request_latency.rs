@@ -17,6 +17,18 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
     let first = tokio::spawn(async {});
     let retry = tokio::spawn(async {});
     let mut profiles = SelectedPeerRecovery::default();
+    let complete = "page_end scope=Control outcome=ok completed=true";
+    profiles.other.observe(complete, Some(first.id()));
+    profiles.selected.observe(
+        "page_end scope=Directory domain=DeviceHostname outcome=transport completed=false",
+        Some(first.id()),
+    );
+    // A Directory error can outlive a successful Control exchange without
+    // interrupting any Optional profile. Both live status rows still matter.
+    profiles.selected.observe(complete, Some(retry.id()));
+    assert!(!profiles.settled(true, false));
+    assert!(!profiles.settled(false, true));
+    assert!(profiles.settled(true, true));
     let state = &mut profiles.selected;
     let start = "negotiation_begin domain=Some(PublicProfile)";
     let success = "page_end scope=Optional outcome=ok completed=true domain=GroupActivity";
@@ -42,7 +54,6 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
     assert!(!profiles.settled(true, false));
     assert!(profiles.settled(true, true));
     let retryable = "page_end scope=Control domain=GroupControl outcome=transport pending=true group_retry=true completed=false";
-    let complete = "page_end scope=Control outcome=ok completed=true";
     profiles.other.observe(retryable, Some(first.id()));
     profiles.selected.observe(complete, Some(retry.id()));
     profiles.other.observe(success, Some(retry.id()));
@@ -55,18 +66,18 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
         profiles.control_failed(),
         "a later success cannot clear a hard failure"
     );
-    assert!(!profiles.receipt_settled(false, true));
-    assert!(!profiles.receipt_settled(true, false));
-    assert!(profiles.receipt_settled(true, true));
+    assert!(!profiles.settled(false, true));
+    assert!(!profiles.settled(true, false));
+    assert!(profiles.settled(true, true));
     profiles.other.control_completed = false;
     assert!(
-        !profiles.receipt_settled(true, true),
+        !profiles.settled(true, true),
         "startup completion cannot satisfy the held read"
     );
     profiles.selected.observe(complete, Some(retry.id()));
-    assert!(!profiles.receipt_settled(true, true));
+    assert!(!profiles.settled(true, true));
     profiles.other.observe(complete, Some(retry.id()));
-    assert!(profiles.receipt_settled(true, true));
+    assert!(profiles.settled(true, true));
     first.await.unwrap();
     retry.await.unwrap();
 }
@@ -158,20 +169,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
         addresses.push(address);
         listeners.push((target.clone(), listener));
     }
-    for left in [&owner, &reference, &external, &other] {
-        for (right, address) in [&owner, &reference, &external, &other]
-            .into_iter()
-            .zip(&addresses)
-        {
-            if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Mandatory control fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
-            }
-        }
-    }
+    cache_selected_source_peers(&listeners).await;
     // Observe producer admission before startup. The later hold hook still
     // arms only after bootstrap; this bounded weak ledger never blocks setup.
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));

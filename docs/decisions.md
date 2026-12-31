@@ -122,21 +122,35 @@ certified sibling's next Wake directly over a fresh authenticated socket.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
+The pair-retirement and paid-pair controls use the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+for replacement. A direct duplicate can finish while that publisher still
+owes the same revision. The late receive-key control waits for the worker
+to commit the first History sweep because plaintext is visible during import.
+Use that same boundary before a linked device deletes the imported message.
+An erase can invalidate an active export and trigger the ordinary retry
+backoff. Keep the recovery budget and check the erase again on a fresh sweep.
 An unsuccessful startup Wake can also leave the same route cooling down
 across a later measurement. The held-History custody and held-peer inventory
 fixtures share the same startup rule. Both directions must finish their
 mandatory pages before the first source Wake. Custody also requires its
 own signed report. Keep the [publisher ordering](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
-specific to each fixture, including the single-executor setup. Preserve
+specific to each fixture. In the single-executor interruption control, the
+requester starts its publisher after the scheduler retires the pair. A
+successful partial page can still have a continuation competing for that
+socket. The ordinary case retains concurrent startup at admission. Preserve
 production cooldowns and never retry a measured operation.
 
 In the [sibling custody scenario](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
 with the external holder initially offline, observe each sibling's first
 terminal Control and Directory pages before the message competes for their
-sockets. Use the original channel setup budget. The first source Wake follows
-the signed report and the sibling's receipt of the message. Keep automatic
-propagation and explicit replay checks separate so background work cannot
-supply the result attributed to a manual pull.
+sockets. Use the original channel setup budget. Let the sibling's first
+automatic History pull open its connection only once the exact outgoing
+event is readable at the source. An earlier pull can finish against an
+empty history, and live fanout only promises a best-effort attempt.
+The first source Wake follows the signed report and the sibling's receipt
+of the message. Keep automatic propagation and explicit replay checks
+separate so background work cannot supply the result attributed to a
+manual pull.
 The simulated peer retains its profile across a pause. Its pooled sockets
 belong to the retiring reactor, including any returned during shutdown.
 
@@ -154,6 +168,9 @@ the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
 before an explicit fixture role pull. When two requesters share an owner,
 [each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+For selected-source receipts, [publish the signed Inventory](ai-coding-reliability.md#deterministic-stalls-and-recovery)
+with the configured member proofs before the first Directory read. The role
+exchange cannot establish which Inventory the receiver imported.
 The periodic repair cadence and remote failure cooldown stay unchanged.
 
 The [reference action fixture](ai-coding-reliability.md#connection-state-and-fixture-preconditions)
@@ -1402,8 +1419,9 @@ the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
 against reverse movement when the virtualizer mounts or remeasures rows
-between wheel steps. A late size update must preserve the settled reading
-position. Round the scroll request and keep the same reader offset across
+between wheel steps. Preserve the settled reading position when a row
+leaves or reenters the virtual window, even before its size update arrives.
+Round the scroll request and keep the same reader offset across
 fractional remeasurements until the first visible row or reader intent changes.
 See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
@@ -1601,7 +1619,10 @@ coverage while rebuilding version consumers and running security checks. See
 Record main push outcomes by first-parent commit. Preserve the first failed
 workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
-time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+time to green. For merged PRs, compare costs across the full branch lifetime
+from opening to merge, keeping incomplete samples visible. Count the macOS
+collector's rejection of a failed Host once with its upstream cause and retain
+both execution costs. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
 Allow one targeted PR retry when GitHub confirms a lost runner during Linux
 archive production and the dependent tests never started. Also allow a confirmed
@@ -1628,6 +1649,9 @@ local to their OS. Reserve complete cross-platform timing for explicit dispatch.
 A native Host cache hit still rebuilt the archive producer’s uninstrumented
 dependencies. Give the producer its own main-push cache, excluding workspace
 outputs after publication. Keep test binaries in the sealed one-day artifact.
+In the consolidated lane, populate the macOS dependency cache only from
+successful main pushes that ran both Host and inline remaining tests. This
+keeps partial builds from occupying the immutable key.
 
 ## Keep first-pass Rust evidence independent across platforms
 

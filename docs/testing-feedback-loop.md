@@ -202,8 +202,14 @@ fixture. Each invocation runs one exact case serially under the backend
 supervisor and checks its complete stdout and exit status. Use the printed
 UUID to inspect a running or failed case. Linked-device stderr contributes
 only the first elapsed time per allowlisted phase. Other scenarios expose
-the outcome of their existing assertions after success. Missing observations
-remain null. A milestone alone cannot certify delivery. An interrupted writer
+the outcome of their existing assertions after success. The linked device
+must read the original channel message and observe the exact sibling's
+matching record followed by a committed sweep at the enabled policy revision
+within the same 15 seconds. Only then may it erase the local copy. Source
+readiness and delivery of the next message share a separate 15-second budget.
+After the policy reset, require the erased record to be offered again at
+the new revision and verify that the local deletion survives.
+Missing observations remain null. A milestone alone cannot certify delivery. An interrupted writer
 may leave an incomplete record. Inspect process retirement before retrying.
 
 Reports under `target/validation/native-scenarios/` retain no raw output,
@@ -752,8 +758,11 @@ The custody scenario's independent eight-second assertions remain unchanged.
 When the external holder starts offline, let both linked hosts finish their
 first successful terminal Control and Directory pages before sending the
 message. Observe the exact peer in each direction under the same thirty-second
-deadline as channel preparation. Keep the source's Wake publisher gated and
-let the other workers run normally. No message or custody report exists yet.
+deadline as channel preparation. Keep the source's Wake publisher gated.
+Park only the sibling's first automatic History pull from the source before
+socket admission. Release it when the source can read the exact outgoing
+row, inside the same eight seconds allowed for sibling delivery. Leave both
+hosts' document and recovery workers running. Never add a pull or resend.
 Keep the first source Wake behind the exact outgoing History row on the
 sibling and the source's signed report for that sibling. Charge the report
 wait to the existing custody window.
@@ -1219,9 +1228,14 @@ budget. Only then create the new group. One local notification must still
 deliver its signed inventory and archived presentation within eight seconds.
 
 In the single-executor partial Control scenarios only, start the requester's
-Wake publisher inside the eight-second operation budget. The owner publishes
-the tail through the existing authenticated setup path. Keep both live
-checkpoints and the original cancellation, receipt and recovery assertions.
+Wake publisher inside the eight-second operation budget. The ordinary case
+starts it at admission. In the interrupted-preparation regression, ignore
+earlier pair retirements and wait for the scheduler to retire both comparisons
+after the live hold. A partial page still needs that peer's socket for the
+next turn. Reject failed pages even if a retry succeeds, and require the owner
+to receive the real Wake within that same budget. Preserve status polling
+from admission, the authenticated tail, both checkpoints, cancellation,
+private receipt and post-release recovery.
 
 The modern Leave Noise-fault fixture has an explicit preparation boundary: finish
 both genuine mandatory Directory passes inside cold setup before admitting its
@@ -1297,6 +1311,26 @@ sibling direction to finish its active Directory and Optional setup pages.
 An immediate continuation still owns the pass. A deferred retry does not.
 Keep this check inside the existing cold budget. No idle condition applies
 to the held read, operation admission, private receipt or recovery.
+
+In the selected executor pair-retirement control, publish each of the two
+requester revisions once through the normal Wake loop. For each revision,
+require B's committed receipt and the requester's validated acknowledgement
+of the same revision, including when a batch covers the publication. Retire
+the post-receipt setup work before requesting the natural read. The held
+replacement must be a live paired child dispatched after B receives the
+second Wake. Keep B intent absent throughout this control.
+In the separate paid-pair test, hold only A's outgoing Wake publisher until
+the initial corpus and active passes are ready. Verify B received A's first
+Wake within cold setup. Apply the same acknowledgement rule for A's new tail
+while B holds the original read. Keep the protected partial prefix, exact
+resume and incoming requester handoff under their existing deadlines.
+
+For late receive-key repair, keep both History workers and the source Wake
+publisher live. The first message's exact import, the matching policy
+revision's subsequent sweep commit and both peers' terminal Control and
+Directory pages must fit the existing initial History window. Then require
+real ciphertext delivery and a later signed key snapshot while the new
+History header is held. Plaintext must remain absent until release.
 
 In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for
@@ -2303,6 +2337,23 @@ Required terminal and green use the current strict main bindings, exact app
 IDs and observed Actions jobs. They cannot reconstruct historic policy or
 replace GitHub acceptance. The window can truncate a PR's observed lifetime.
 Measure merge groups, pushes and retries separately before claiming savings.
+
+For a merged PR into main, run
+`node scripts/ci/timing-report.mjs OWNER/REPO --pr-cost NUMBER`. The report
+looks up pull-request runs created between opening and merge on the source
+branch. It checks the source repository and PR number, requiring a commit
+in the final PR history if the provider omitted the PR number. A missing
+fork, ambiguous source, truncated history or changing run inventory prevents
+a reliable sample. `jobs.runnerMinutes` counts known intervals across attempts.
+Use `prCost.runnerMinutes` for comparisons only when available. Report the
+number of incomplete PRs alongside comparable samples, including scope and
+cache conditions. Match the merge commit to its main push separately.
+
+For a single first-pass ASan archive with all eight successful shards,
+`candidates[].asan` reports the first and last shard starts and the final
+completion relative to the end of the producer. These intervals include matrix
+limits and runner dispatch. Compare them with the actual overlap (`peak`) and
+summed execution (`runnerSeconds`) before moving tests between shards.
 
 Runner cost uses completed assigned intervals, including cancelled work.
 Peak concurrency uses half-open intervals. Dispatch can include dependencies.

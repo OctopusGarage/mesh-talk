@@ -328,9 +328,10 @@ capture preserves the stationary reader anchor before geometry publication. Acti
 wheel/touch gestures retain virtualizer compensation authority. When virtual rows
 mount, unmount or publish a measured size between scroll events, the viewport
 corrects only a reversal of the retained row during an active wheel gesture.
-After settlement, recheck the retained offset when Virtuoso publishes a new
-`data-known-size` on a direct list item. The list may already have resized
-and the viewport may already have compensated for the image. New input
+After settlement, recheck the retained offset once per batch when Virtuoso
+adds or removes direct list items or publishes their `data-known-size`.
+An unmounted image can leave its old padding estimate in place after the
+viewport has already compensated for the decoded height. New input
 awaiting its scroll event takes priority. Touch momentum retains control
 while recent scroll events extend the interaction window. The virtualizer
 scrolling context defers corrections to provisional legacy frames until the

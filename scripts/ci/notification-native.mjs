@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { command, verifyLayout } from "./windows-coverage.mjs";
+import { macHostBuildArgs } from "./native-workspace.mjs";
 import { readVersion } from "../release/version.mjs";
 
 export const nativeCase = "notifications::tests::mac_packaged_permission_and_delivery";
@@ -57,7 +58,7 @@ async function main() {
   try {
     assert.equal((await run("git", ["rev-parse", "HEAD"])).trim(), env.GITHUB_SHA, "Native control source changed");
     assert.equal((await run("git", ["status", "--porcelain", "--untracked-files=no"])).trim(), "", "Native control tracked source is dirty");
-    const metadata = JSON.parse(await run("cargo", ["nextest", "list", "--locked", "-p", "mesh-talk", "--lib", "--message-format", "json", "--list-type", "binaries-only", "--user-config-file", "none", "--profile", "default"]));
+    const metadata = JSON.parse(await run("cargo", ["nextest", "list", ...macHostBuildArgs(env.MESH_TALK_TEST_TIMING === "1"), "--lib", "--message-format", "json", "--list-type", "binaries-only", "--user-config-file", "none", "--profile", "default"]));
     const binary = selectNotificationBinary(metadata, { target, packageDirectory: path.join(root, "src-tauri"), version: readVersion(root) });
     const libdir = metadata["rust-build-meta"]?.platforms?.host?.libdir;
     assert.equal(libdir?.status, "available", "Missing native Rust dynamic library path");

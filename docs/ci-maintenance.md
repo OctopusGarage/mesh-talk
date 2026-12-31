@@ -109,7 +109,11 @@ workflow with the failed CI run ID. Read the downloaded run JSON through
 `MESH_FAILED_RUN` and match its ID to the dispatch input. GitHub owns the
 dispatch payload at `GITHUB_EVENT_PATH`. The recovery summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
-Nextest case names from a bounded log scan. Test assertions need investigation
+Nextest case names from a bounded log scan. The scan includes both the Host
+coverage step and the remaining cases on that same Mac. Attribute a failed
+native-only collector guard to the failed Host only when it is the collector's
+sole error in that attempt. Keep collector runtime in the cost report and
+investigate other collector failures independently. Test assertions need investigation
 on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the
@@ -905,7 +909,15 @@ Each matrix-owning scope reads queued and in-progress runs once in parallel,
 with a shared five-second deadline and at most 100 results per state. Public
 fork PRs read the base repository's public inventory without credentials.
 Private forks, missing access, rate limits and partial results select the
-smallest limits. Monday starts in UTC are CI at 06:00, Sanitizers at
+smallest limits. The selector logs the reason without branch names or payloads.
+A queued feature-branch CI push can outlive the
+[GitHub Actions execution limit](https://docs.github.com/en/actions/reference/limits).
+Ignore it only for this scheduling estimate after 35 days on the first attempt
+with identical creation, start and update timestamps. Main, maintenance,
+release and merge-group work keep priority. A retry, a changed timestamp or
+a run in the in-progress inventory still consumes capacity.
+
+Monday starts in UTC are CI at 06:00, Sanitizers at
 07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
 00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
 repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
@@ -1155,6 +1167,10 @@ archiving pass the same manifest-bound Cargo override for unoptimized
 `mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
 line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
 producer plus slowest shard and verify actual LCOV reports and complete inventories.
+The regular macOS Host also uses the Core-only test override. Keep Host
+discovery, execution and the signed notification control on the same
+instrumented library. Explicit diagnostic timing retains the standalone
+workspace coverage profile, including notification rediscovery.
 Standalone Backend E2E uses the same core test override through
 `backend-runner.mjs --ci-profile` and the separate large-folder command. Keep
 the four real CLI suites and exact large-folder test serial on each platform.
@@ -1200,8 +1216,10 @@ exit before the consumer exports its LCOV report.
 Linux retains complete instrumented default and ignored coverage through the
 shared archive flow below.
 
-Keep `workspace-checks-checks` for Ubuntu and native macOS. The native Host
-checks and instrumented tests cannot supply all uninstrumented test dependencies.
+Keep `workspace-checks-checks` for Ubuntu and native macOS. On macOS only
+a successful main push running both Host and inline remaining cases may
+publish dependencies. An immutable entry from a Host-only run would leave
+the uninstrumented tests cold. Keep PRs and diagnostic runs read-only.
 Use `macos-remaining-deps` for the archive producer. Only a successful main
 push may populate it. Exclude workspace crates and installed tools through
 the cache action. Consumers restore no Cargo cache. Restore before applying

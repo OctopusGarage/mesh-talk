@@ -363,13 +363,13 @@ impl Drop for OperationTrace<'_> {
 
 // Requests and results are separate local publications. A successful pull or
 // a WakeAck in one direction says nothing about the other publisher's route.
-pub(super) struct ColdReferencePair<'a> {
+pub(in crate::node) struct ColdReferencePair<'a> {
     requester: ColdReferenceTrace<'a>,
     executor: ColdReferenceTrace<'a>,
 }
 
 impl<'a> ColdReferencePair<'a> {
-    pub(super) fn install(requester: &'a Node, executor: &'a Node) -> Self {
+    pub(in crate::node) fn install(requester: &'a Node, executor: &'a Node) -> Self {
         Self {
             requester: ColdReferenceTrace::install(requester, executor),
             executor: ColdReferenceTrace::install(executor, requester),
@@ -383,7 +383,7 @@ impl<'a> ColdReferencePair<'a> {
         ]
     }
 
-    pub(super) fn ready(&self) -> bool {
+    pub(in crate::node) fn ready(&self) -> bool {
         self.acknowledgements() == [true, true]
     }
 }

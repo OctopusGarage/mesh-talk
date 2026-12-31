@@ -2239,6 +2239,7 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let custody_trace_omitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let first_source_wake = std::sync::Arc::new(std::sync::OnceLock::new());
+    let first_sibling_history = std::sync::Arc::new(std::sync::OnceLock::new());
     let (setup, mut startup) = tokio::sync::watch::channel(SiblingStartup::default());
     for (label, current, peer, direction) in [
         ("source", &a, sibling.identity.public(), Some(0)),
@@ -2252,6 +2253,7 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         let omitted = custody_trace_omitted.clone();
         let important = custody_important.clone();
         let first_wake = first_source_wake.clone();
+        let first_history = first_sibling_history.clone();
         *current.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |observed, phase| {
                 if observed == peer
@@ -2263,6 +2265,9 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
                 }
                 if label == "source" && observed == peer && phase.starts_with("wake_send_begin ") {
                     let _ = first_wake.set(phase.clone());
+                }
+                if label == "sibling" && observed == peer && phase.starts_with("history_begin ") {
+                    let _ = first_history.set(());
                 }
                 if !phase.starts_with("custody_probe_")
                     && !phase.starts_with("history_wire_failed")
@@ -2318,6 +2323,13 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
             assert!(observer.routing_peer(&bob.user_id()).is_none());
         }
     }
+    // The first source Wake depends on the sibling's History row. If the cold
+    // pull reads an empty source and live fanout misses, neither can progress.
+    let start_history = (!external_online).then(|| {
+        let (start, gate) = tokio::sync::oneshot::channel();
+        *sibling.account_history_start_gate.lock().unwrap() = Some((a.identity.public(), gate));
+        start
+    });
     for server in servers.iter_mut().flatten() { server.launch(); }
     drop(setup);
     if !external_online {
@@ -2353,6 +2365,13 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         + Duration::from_secs(if external_online { 30 } else { 8 });
     let event = wait_custody_source_event(&a, channel, text, source_deadline)
         .await.expect("the exact outgoing source event must become readable within the existing preparation or delivery budget");
+    if let Some(start) = start_history {
+        assert!(
+            first_sibling_history.get().is_none(),
+            "the sibling's first History request must see the committed outgoing event"
+        );
+        start.send(()).expect("the sibling's History worker must remain live");
+    }
     if external_online {
         // Sender acceptance is not receiver projection completion. Its actual
         // independent host owns reception; share the existing cold setup bound
@@ -6254,7 +6273,7 @@ pub(super) fn group_inventory_legacy_fixture(
     settle_group_metadata(source, id);
     id
 }
-pub(super) fn group_inventory_source_document(
+pub(in crate::node) fn group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
 ) -> AccountDocument {

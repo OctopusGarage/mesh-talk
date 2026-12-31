@@ -1332,6 +1332,66 @@ fn executor_setup_lanes_idle(
         .all(|direction| direction.lock().unwrap().setup_lanes_idle())
 }
 
+// The two hooks select the same authenticated publisher and executor.
+// Receipt precedes the pull, while the sender validates the echoed epoch
+// and revision before reporting an acknowledgement.
+#[derive(Default)]
+struct ExecutorWake {
+    received: Option<(u64, std::time::Instant)>,
+    acknowledged: u64,
+}
+
+impl ExecutorWake {
+    fn observe_executor(&mut self, phase: &str) {
+        if let Some(revision) = phase
+            .strip_prefix("wake_received revision=")
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|revision| *revision != 0)
+            && self.received.is_none_or(|(seen, _)| revision > seen)
+        {
+            self.received = Some((revision, std::time::Instant::now()));
+        }
+    }
+
+    fn observe_publisher(&mut self, phase: &str) {
+        if let Some(revision) = phase
+            .strip_prefix("wake_send_ack revision=")
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            self.acknowledged = self.acknowledged.max(revision);
+        }
+    }
+
+    fn confirmed_at(&self, published: u64) -> Option<std::time::Instant> {
+        let (revision, received_at) = self.received?;
+        (revision >= published && self.acknowledged == revision).then_some(received_at)
+    }
+}
+
+#[test]
+fn executor_setup_requires_the_publishers_matching_wake_ack() {
+    let mut wake = ExecutorWake::default();
+    wake.observe_executor("wake_received revision=4");
+    wake.observe_executor("wake_send_ack revision=4");
+    wake.observe_publisher("wake_send_begin revision=4");
+    wake.observe_publisher("wake_send_ack revision=invalid");
+    wake.observe_publisher("wake_send_ack revision=3");
+    assert!(wake.confirmed_at(4).is_none());
+    wake.observe_publisher("wake_send_ack revision=4");
+    let first = wake.confirmed_at(4).unwrap();
+    wake.observe_executor("wake_received revision=4");
+    wake.observe_executor("wake_received revision=3");
+    assert_eq!(wake.confirmed_at(4), Some(first));
+    assert!(wake.confirmed_at(5).is_none());
+    wake.observe_executor("wake_received revision=6");
+    assert!(wake.confirmed_at(5).is_none());
+    wake.observe_publisher("wake_send_ack revision=6");
+    assert!(
+        wake.confirmed_at(5).is_some(),
+        "a batch can cover revision 5"
+    );
+}
+
 #[test]
 fn executor_setup_waits_for_both_directions_before_the_natural_hold() {
     let requester = Mutex::new(ColdControlScope::default());
@@ -1490,12 +1550,16 @@ async fn hold_original_pair_resume(
     executor: &Arc<Node>,
     requester: &Arc<Node>,
     partial_keys: &Arc<Mutex<Vec<crate::node::AccountDocumentKey>>>,
-    source_control: (ConversationId, &Mutex<ColdControlScope>),
+    source_control: (
+        ConversationId,
+        &Mutex<ColdControlScope>,
+        &Mutex<ExecutorWake>,
+    ),
     trace: &BTrace,
     clock: std::time::Instant,
 ) -> PaidPairBoundary {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    let (group, source_scope) = source_control;
+    let (group, source_scope, source_wake) = source_control;
     super::cold_account_setup(super::observe_account_fixture_condition(|| {
         // This fault owns Control inputs and pair retirement. Optional document
         // lanes can remain busy without changing the paid-page precondition.
@@ -1873,18 +1937,27 @@ async fn hold_original_pair_resume(
             crate::eventlog::ConversationId::new([68; 32]),
         ),
     );
+    // The normal publisher already owes this revision. A second direct Wake
+    // can occupy the socket that the replacement prefix needs.
     source.note_account_local_change();
-    send_boundary_wake(source, executor).await;
-    super::cold_account_setup(prefix_arrived.acquire())
-        .await
-        .unwrap_or_else(|error| {
-            panic!(
-                "the real protected prefix must arrive: {error:?}; evidence={:?}",
-                gates.evidence.lock().unwrap()
-            )
+    let (_, revision) = source.account_wake_token_for_test();
+    super::cold_account_setup(async {
+        super::observe_account_fixture_condition(|| {
+            source_wake.lock().unwrap().confirmed_at(revision).is_some()
         })
-        .unwrap()
-        .forget();
+        .await;
+        prefix_arrived.acquire().await
+    })
+    .await
+    .unwrap_or_else(|error| {
+        let acknowledged = source_wake.lock().unwrap().confirmed_at(revision).is_some();
+        panic!(
+            "the real publisher must receive the executor's WakeAck and the protected prefix must arrive: {error:?}; acknowledged={acknowledged}; evidence={:?}",
+            gates.evidence.lock().unwrap()
+        )
+    })
+    .unwrap()
+    .forget();
     // The original socket is now cancelled. Close its obsolete responder gate
     // so it cannot consume an endpoint permit while the real resume is served.
     gates.original.close();
@@ -2183,13 +2256,16 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let mut servers = tokio::task::JoinSet::new();
     let requester_boot = reference.account_wake_token_for_test();
     let mut requester_start = None;
+    let mut paid_owner_start = None;
     for (target, listener) in listeners {
-        if !other_selected && Arc::ptr_eq(&target, &reference) {
-            // Both single-executor cases publish the owner's tail during setup.
-            // Start the reverse publisher at admission so a cold failure cannot
-            // put the measured request into the earlier route's cooldown.
+        let gated_requester = !other_selected && Arc::ptr_eq(&target, &reference);
+        if gated_requester || (paid_boundary && Arc::ptr_eq(&target, &owner)) {
             let (start, gate) = oneshot::channel();
-            requester_start = Some(start);
+            if gated_requester {
+                requester_start = Some(start);
+            } else {
+                paid_owner_start = Some(start);
+            }
             servers.spawn(async move {
                 Box::pin(target.run_accept_loop_with_wake_gate(listener, gate)).await;
             });
@@ -2211,6 +2287,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     };
     let cold = super::cold_account_setup(async {
         let required = (prefix_metadata.len(), prefix_metadata.len());
+        let mut paid_boot = None;
         loop {
             let counts = current_prefix_counts();
             let mut all_ready = true;
@@ -2240,7 +2317,22 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                     node.request_sibling_pull_for_test(&peer.identity.public());
                 }
             }
-            if all_ready {
+            // B needs A's real publisher to replace the held natural read
+            // later. A rejected cold dial would cool that route for the
+            // entire test. Start it once the competing passes have drained.
+            if all_ready && let Some(start) = paid_owner_start.take() {
+                paid_boot = Some(owner.account_wake_token_for_test());
+                start
+                    .send(())
+                    .expect("the source publisher must still be live");
+            }
+            if all_ready
+                && paid_boot.is_none_or(|token| {
+                    other
+                        .as_ref()
+                        .is_some_and(|executor| executor.received_wake_for_test(&owner, token))
+                })
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -2358,7 +2450,8 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         Default::default()
     };
     let b_requester_pages = Arc::new(Mutex::new(ControlTestPages::default()));
-    let b_requester_wake = Arc::new(Mutex::new(None));
+    let b_requester_wake = Arc::new(Mutex::new(ExecutorWake::default()));
+    let b_source_wake = Arc::new(Mutex::new(ExecutorWake::default()));
     if let Some(other) = &other {
         let previous = other.account_client_test_hook.lock().unwrap().clone();
         *other.account_client_test_hook.lock().unwrap() = Some(Arc::new({
@@ -2370,21 +2463,22 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             let scope = b_requester_scope.clone();
             let pages = b_requester_pages.clone();
             let wake = b_requester_wake.clone();
+            let source_wake = b_source_wake.clone();
             move |peer, phase| {
                 if let Some(previous) = &previous {
                     previous(peer.clone(), phase.clone());
                 }
                 let side = if peer == requester {
-                    if let Some(revision) = phase
-                        .strip_prefix("wake_received revision=")
-                        .and_then(|revision| revision.parse::<u64>().ok())
-                    {
-                        *wake.lock().unwrap() = Some((revision, std::time::Instant::now()));
+                    if held_executor_preparation && phase.starts_with("wake_") {
+                        wake.lock().unwrap().observe_executor(&phase);
                     }
                     scope.lock().unwrap().observe(&phase, false);
                     pages.lock().unwrap().observe(&phase);
                     "B_to_requester"
                 } else if peer == source_a {
+                    if paid_boundary && phase.starts_with("wake_") {
+                        source_wake.lock().unwrap().observe_executor(&phase);
+                    }
                     "B_to_A"
                 } else if peer == own {
                     "B_publication"
@@ -2522,7 +2616,9 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         Arc::new(Mutex::new(None::<(tokio::task::Id, std::sync::Weak<()>)>));
     let preparation_cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let preparation_wake_acknowledged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let interrupted_pair_failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     *reference.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let interrupted_pair_failed = interrupted_pair_failed.clone();
         let classes = classes.clone();
         let aborts = aborts.clone();
         let held_pages = held_pages.clone();
@@ -2532,6 +2628,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         let exact_requester = reference.identity.public();
         let exact_other = other.as_ref().map(|other| other.identity.public());
         let requester_b_scope = requester_b_scope.clone();
+        let wake = b_requester_wake.clone();
         let b_trace = b_trace.clone();
         let b_critical = b_critical.clone();
         let b_active = b_active.clone();
@@ -2558,6 +2655,9 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 Some("requester_to_A")
             } else if exact_other.as_ref() == Some(&peer) {
                 if held_executor_preparation {
+                    if phase.starts_with("wake_") {
+                        wake.lock().unwrap().observe_publisher(&phase);
+                    }
                     requester_b_scope.lock().unwrap().observe(&phase, false);
                 }
                 Some("requester_to_B")
@@ -2625,6 +2725,16 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 );
             }
             if ends_page {
+                if preparation_wake
+                    && abort_window.load(std::sync::atomic::Ordering::Acquire)
+                    && !retired.load(std::sync::atomic::Ordering::Acquire)
+                    && !["outcome=ok", "scope=Control", "completed=true"]
+                        .iter()
+                        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+                {
+                    // A later retry cannot erase the interruption of either comparison.
+                    interrupted_pair_failed.store(true, std::sync::atomic::Ordering::Release);
+                }
                 *active_a_page.lock().unwrap() = None;
             }
             if phase.starts_with("control_turn_origin") || phase.starts_with("control_dispatch") {
@@ -2634,7 +2744,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 }
                 rows.push(phase);
             } else if phase == "control_pair_retired" {
-                retired.store(true, std::sync::atomic::Ordering::Relaxed);
+                retired.store(true, std::sync::atomic::Ordering::Release);
             } else if phase.starts_with("control_cancel task=")
                 && abort_window.load(std::sync::atomic::Ordering::Acquire)
                 && let Some((_, count)) =
@@ -2661,7 +2771,12 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         let active_operation = active_operation.clone();
         let trace = abort_trace.clone();
         let peer = reference.identity.public();
+        let executor = other.as_ref().map(|node| node.identity.public());
+        let source_wake = b_source_wake.clone();
         move |observed, phase| {
+            if paid_boundary && executor.as_ref() == Some(&observed) && phase.starts_with("wake_") {
+                source_wake.lock().unwrap().observe_publisher(&phase);
+            }
             if phase.starts_with("operation_owner ")
                 || phase.starts_with("operation_publication_owner ")
             {
@@ -3054,6 +3169,8 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         })
         .unwrap();
     if preparation_wake {
+        // Only retirement after this live, unpaired hold can release startup Wake.
+        retired.store(false, std::sync::atomic::Ordering::Release);
         let candidate = preparation_candidate.lock().unwrap();
         let (original, lifetime) = candidate
             .as_ref()
@@ -3147,13 +3264,18 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     }
     record_b_trace(&abort_trace, b_clock, "fixture", "A_admitted".into());
     let receipt = tokio::time::timeout(Duration::from_secs(8), async {
-        if let Some(start) = requester_start {
-            start
-                .send(())
-                .expect("requester must survive cold prefix preparation");
-        }
         let mut observed_committed = false;
         loop {
+            // A partial prefix still owes the original resume and its own
+            // suffix. Keep startup Wake off their shared peer socket until
+            // the scheduler retires both comparisons, inside the same budget.
+            if (!preparation_wake || retired.load(std::sync::atomic::Ordering::Acquire))
+                && let Some(start) = requester_start.take()
+            {
+                start
+                    .send(())
+                    .expect("requester must survive cold prefix preparation");
+            }
             let requester = reference
                 .account_group_operation_status(&account.account_id(), id)
                 .unwrap();
@@ -3175,6 +3297,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             }
             if let (Some(requester), Some(source)) = (requester, source)
                 && exact_private_receipt(&reference, &owner, group, id, &requester, &source)
+                && (!preparation_wake || owner.received_wake_for_test(&reference, requester_boot))
             {
                 break (requester, source);
             }
@@ -3374,27 +3497,25 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         // revision and again before holding the natural read.
                         let idle = || executor_setup_lanes_idle(&requester_b_scope, &b_requester_scope);
                         super::observe_account_fixture_condition(idle).await;
-                        // A fresh signed row witnesses the receiver comparison after
-                        // this setup revision. Older debounced Wakes are duplicates
-                        // once the receiver has acknowledged the new revision.
+                        // Let the normal publisher own the revision. A direct
+                        // duplicate can win the race while that sender is still
+                        // due, spending another socket during the next hold.
                         let setup_key = crate::node::account_documents::sync::seed_legacy_control_page_for_test(
                             &reference, ConversationId::new([71; 32]),
                         );
                         let setup_meta = reference.account_document_meta(&setup_key).unwrap();
                         reference.note_account_local_change();
-                        let (_, revision) = send_boundary_wake(&reference, other).await;
+                        let (_, revision) = reference.account_wake_token_for_test();
                         super::observe_account_fixture_condition(|| {
+                            let Some(received_at) = b_requester_wake.lock().unwrap().confirmed_at(revision) else {
+                                return false;
+                            };
                             if !idle()
                                 || other.account_document_meta(&setup_key).as_ref() != Some(&setup_meta)
                                 || !executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
                             {
                                 return false;
                             }
-                            let Some((_, received_at)) = b_requester_wake.lock().unwrap()
-                                .filter(|(seen_revision, _)| *seen_revision >= revision)
-                            else {
-                                return false;
-                            };
                             let pages = b_requester_pages.lock().unwrap();
                             pages.pages.iter().any(|page| page.dispatched_at >= received_at)
                                 && pages.origins.iter().all(|origin| {
@@ -3434,9 +3555,12 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         &reference, ConversationId::new([70; 32]),
                     );
                     reference.note_account_local_change();
-                    send_boundary_wake(&reference, other).await;
+                    let (_, paired_revision) = reference.account_wake_token_for_test();
+                    let mut paired_receipt = None;
                     super::cold_account_setup(super::observe_account_fixture_condition(|| {
-                        executor_paired_seen.load(std::sync::atomic::Ordering::Acquire)
+                        paired_receipt = b_requester_wake.lock().unwrap().confirmed_at(paired_revision);
+                        paired_receipt.is_some()
+                            && executor_paired_seen.load(std::sync::atomic::Ordering::Acquire)
                             && executor_paired_task.lock().unwrap().is_some()
                     }))
                     .await
@@ -3445,10 +3569,15 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         .lock()
                         .unwrap()
                         .expect("the actual paired request was captured");
-                    let live = b_requester_pages.lock().unwrap().is_active(task);
+                    let received_at = paired_receipt
+                        .expect("the publisher must have the executor's matching WakeAck before accepting the pair");
+                    let live = {
+                        let pages = b_requester_pages.lock().unwrap();
+                        pages.is_active(task) && pages.task(task).is_some_and(|page| page.dispatched_at >= received_at)
+                    };
                     assert!(
                         live,
-                        "the original executor ingestion child remains genuinely held"
+                        "the live executor pair must have been dispatched after the new Wake"
                     );
                     assert!(
                         receipt.is_ok(),
@@ -3592,6 +3721,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                                     })
                                     .expect("the executor has an exact source Control scope")
                                     .4,
+                                &b_source_wake,
                             ),
                             &b_trace,
                             b_clock,
@@ -4018,6 +4148,16 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         "the real source must commit while its prior read is held; abort_trace={:?}",
         abort_trace.lock().unwrap()
     );
+    if preparation_wake {
+        assert!(
+            !interrupted_pair_failed.load(std::sync::atomic::Ordering::Acquire),
+            "the interrupted preparation must repay both comparisons without a failed page"
+        );
+        assert!(
+            requester_wake_received,
+            "the real requester Wake must reach the source inside the same receipt budget"
+        );
+    }
     let (requester, source) = receipt.unwrap_or_else(|_| panic!("same-source pre-operation background read blocked its new private receipt: requester={:?} source={:?} abort_trace={:?}", before_release_requester.map(|status| status.phase), before_release_source.map(|status| status.phase), abort_trace.lock().unwrap()));
     assert_eq!(
         held_abort_counts.len(),

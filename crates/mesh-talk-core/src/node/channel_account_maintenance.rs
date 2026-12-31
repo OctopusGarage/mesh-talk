@@ -1817,6 +1817,55 @@ mod tests {
         );
     }
 
+    #[derive(Debug, Default)]
+    struct LateKeyPreparation {
+        source: crate::node::test_support::StartupDocumentPages,
+        target: crate::node::test_support::StartupDocumentPages,
+        history: crate::node::test_support::ChannelHistorySweep,
+    }
+
+    impl LateKeyPreparation {
+        fn observe_target(&mut self, event: &str, record: &str) {
+            self.target.observe(event);
+            self.history.observe(event, record);
+        }
+
+        fn ready(&self, revision: u64) -> bool {
+            self.source.ready()
+                && self.target.ready()
+                && self.history.included(revision) == Some(true)
+        }
+    }
+
+    #[test]
+    fn late_keys_require_both_startup_directions_and_the_matching_history_sweep() {
+        let mut setup = LateKeyPreparation::default();
+        let control = "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+        let directory = control.replace("Control", "Directory");
+        let record = "channel=a event=b";
+        let sweep = "history_sweep_committed revision=2";
+        for phase in [
+            control,
+            &directory,
+            sweep,
+            "history_channel_committed revision=2 channel=a event=b",
+            "history_sweep_committed revision=1",
+        ] {
+            setup.observe_target(phase, record);
+        }
+        setup.source.observe(control);
+        setup.source.observe(&directory);
+        assert!(
+            !setup.ready(2),
+            "an early or stale sweep cannot cover the record"
+        );
+        setup.observe_target(sweep, record);
+        assert!(setup.ready(2));
+        setup.source = Default::default();
+        setup.observe_target(control, record);
+        assert!(!setup.ready(2), "target pages cannot qualify the source");
+    }
+
     #[tokio::test]
     async fn late_initial_receive_keys_repair_an_already_present_message_through_history() {
         use bincode::Options;
@@ -1926,12 +1975,27 @@ mod tests {
         assert!(absent);
         // This is the ordinary account history worker, without channel recovery:
         // the source's first ReceiveKeys publication remains deliberately pending.
+        let old_message = source
+            .channel_history(channel, 20)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.text == b"before inheritance")
+            .unwrap()
+            .id;
+        let revision = target.device_sync_policy_snapshot().1;
+        let initial_record = format!("channel={channel_id} event={}", old_message.to_hex());
+        let preparation = Arc::new(Mutex::new(LateKeyPreparation::default()));
+        let source_startup = preparation.clone();
+        let target_startup = preparation.clone();
         let wake_ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed_wake = Arc::clone(&wake_ready);
         let sibling = target.identity.public();
         let trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let source_trace = Arc::clone(&trace);
         *source.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sibling {
+                source_startup.lock().unwrap().source.observe(&event);
+            }
             if peer == sibling && event.starts_with("wake_send_ack revision=") {
                 observed_wake.store(true, Ordering::Release);
             }
@@ -1945,7 +2009,14 @@ mod tests {
             trace.push_back(format!("source {event}"));
         }));
         let target_trace = Arc::clone(&trace);
-        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, event| {
+        let sender = source.identity.public();
+        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sender {
+                target_startup
+                    .lock()
+                    .unwrap()
+                    .observe_target(&event, &initial_record);
+            }
             if !event.starts_with("history_") && !event.starts_with("wake_") {
                 return;
             }
@@ -1980,11 +2051,15 @@ mod tests {
         .expect("the real source hint owner must complete its first authenticated sweep");
         let old_history = tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                if target
-                    .channel_history(channel, 20)
-                    .unwrap()
-                    .iter()
-                    .any(|row| row.text == b"before inheritance")
+                // Plaintext becomes visible during import. Wait for the same
+                // sweep and both mandatory document passes to finish before
+                // a second publication competes for the cold peer sockets.
+                if preparation.lock().unwrap().ready(revision)
+                    && target
+                        .channel_history(channel, 20)
+                        .unwrap()
+                        .iter()
+                        .any(|row| row.id == old_message && row.text == b"before inheritance")
                 {
                     break;
                 }
@@ -2005,15 +2080,11 @@ mod tests {
                     .await
                     .expect("history fixture owners must retire after abort");
             }
-            panic!("initial real history must arrive");
+            panic!(
+                "initial real history must settle: {:?}",
+                preparation.lock().unwrap()
+            );
         }
-        let old_message = source
-            .channel_history(channel, 20)
-            .unwrap()
-            .into_iter()
-            .find(|row| row.text == b"before inheritance")
-            .unwrap()
-            .id;
         let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let held_hook = Arc::clone(&held);
@@ -2584,6 +2655,50 @@ mod tests {
                 .current_event()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_rejects_inflight_legacy_invitation_after_migration() {
+        let group = Group::new().await;
+        let owner = &group.nodes[0];
+        let target = &group.nodes[3];
+        let channel = owner
+            .create_channel_invited("legacy invitation", vec![])
+            .await
+            .unwrap();
+        assert!(owner.channel_owner_account_id(channel).is_none());
+        let result = owner
+            .add_channel_member_if(channel, target.identity.public(), |commit| {
+                // The caller holds the policy read guard. Let maintenance win
+                // the membership lock after preparation and before commit.
+                {
+                    let _membership = owner.channel_membership_commit.lock().unwrap();
+                    owner.commit_account_maintenance(
+                        channel,
+                        &mut ChannelAccountMaintenance::default(),
+                    )?;
+                }
+                commit()
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(NodeError::Channel(reason)) if reason == "group authority changed; retry the account invitation"
+        ));
+        let migrated = owner.account_group_projection(channel).unwrap();
+        let account = target.account.public().ed25519_pub;
+        assert!(migrated.authority.current_event().is_some());
+        assert!(migrated.invited.is_empty());
+        assert!(migrated.authority.account_grant(&account).is_none());
+
+        // Only a fresh invitation can verify the target against account authority.
+        owner
+            .add_channel_member(channel, target.identity.public())
+            .await
+            .unwrap();
+        let invited = owner.account_group_projection(channel).unwrap();
+        assert_eq!(invited.invited.len(), 1);
+        assert!(invited.authority.account_grant(&account).unwrap().pending);
     }
 
     #[tokio::test]

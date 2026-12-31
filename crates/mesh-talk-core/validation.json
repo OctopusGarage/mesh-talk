@@ -929,6 +929,7 @@
             "another_selected_executor_overtakes_a_completed_operations_paired_background_page",
             "same_source_cold_preparation_replaces_a_retired_partial_candidate",
             "executor_setup_waits_for_both_directions_before_the_natural_hold",
+            "executor_setup_requires_the_publishers_matching_wake_ack",
             "selected_executor_preparation_waits_for_real_a_inputs_and_pair_retirement",
             "incoming_operation_wake_runs_after_paid_pair_pages_before_unrelated_continuation",
             "paid_pair_credit_is_spent_after_prefix_and_original_resume_without_followup_renewal",
@@ -990,7 +991,7 @@
             "reference": "docs/ai-coding-reliability.md#fixtures-that-bypass-production-paths"
           },
           {
-            "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal. The shutdown control snapshots health before closing the peer and verifies interruption of the same acknowledged Draft task afterward.",
+            "name": "The selected source signs the initial Inventory with configured member proofs before startup. Both peers acknowledge Wake before the explicit role pull and the receiver must match the signed Inventory before the hold. Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal. The shutdown control snapshots health before closing the peer and verifies interruption of the same acknowledged Draft task afterward.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1010,7 +1011,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Same-source prefix preparation requires exact current signed metadata and normally verified consumed-input hashes on every node, current directional capabilities and retired comparison-pair debt. Finish active Directory and Optional passes before role bootstrap without waiting for deferred retries. No redundant reverse full-scope digest equality, synthetic completions or cache marks qualify readiness. Queued publication retirement still requires current settlement. The five same-source Noise scenarios share the prepared partial corpus. Retain the lower-key receipt, both exact comparison checkpoints, live original child at admission, eight-second receipt, one owned cancellation and post-release recovery. Do not add a duplicate empty-corpus whole-host scenario whose setup assumes an earlier natural read survives unrelated bootstrap publication.",
+            "name": "Same-source prefix preparation requires exact current signed metadata and normally verified consumed-input hashes on every node, current directional capabilities and retired comparison-pair debt. Finish active Directory and Optional passes before role bootstrap without waiting for deferred retries. No redundant reverse full-scope digest equality, synthetic completions or cache marks qualify readiness. Queued publication retirement still requires current settlement. The five same-source Noise scenarios share the prepared partial corpus. The paid-pair source starts its publisher after initial passes, verifies startup Wake reception before role bootstrap and requires the executor's matching Wake receipt and acknowledgement before releasing the partial prefix. The ordinary single-executor case starts requester Wake at admission. Interrupted preparation requires fresh pair retirement without failed pages before starting requester Wake and verifies receipt of that Wake within the same operation budget. Retain the lower-key receipt, both exact comparison checkpoints, live original child at admission, eight-second receipt, one owned cancellation and post-release recovery. Do not add a duplicate empty-corpus whole-host scenario whose setup assumes an earlier natural read survives unrelated bootstrap publication.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1030,7 +1031,7 @@
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
-            "name": "Independent-executor overtaking prepares B's exact current and normally consumed A request/result heads and retires its unrelated requester comparison pair before B intent exists, while the requester's exact held A child stays live. The separate real held-pair control completes cold A preparation before arming its timed pair, rejects A-terminal-only readiness until actual pair retirement and never admits B. Original eight-second B receipt, status-query nonce load and separate deliberate paid-boundary coverage remain unchanged.",
+            "name": "Independent-executor overtaking prepares B's exact current and normally consumed A request/result heads and retires its unrelated requester comparison pair before B intent exists, while the requester's exact held A child stays live. The separate held-pair control requires the requester's normal publisher to receive B's matching WakeAck for setup and replacement. The held child must start after B receives the new Wake. A completion alone cannot satisfy readiness before pair retirement. This control never admits B. Original eight-second B receipt, status-query nonce load and separate deliberate paid-boundary coverage remain unchanged.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
@@ -1306,6 +1307,8 @@
             "unsupported_control_domains_do_not_pause_legacy_draft_updates",
             "unsupported_channel_custody_does_not_pause_v2_controls_or_legacy_drafts",
             "account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions",
+            "idle_publication_pair_receives_startup_wake_before_cold_history",
+            "phone_history_reaches_an_idle_sibling_before_periodic_repair",
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",
             "channel_custody_noop_",
@@ -1368,7 +1371,7 @@
       },
       "consumers": ["desktop-shared-channel-custody"],
       "escalation": [
-        "In channel_custody_never_counts_sender_sibling_as_other_member, require successful terminal Control and Directory pages from both linked directions before sending under the original channel setup deadline. Observe normal traffic without requiring an Optional pass or a Wake. Keep the first source Wake behind the exact sibling History row and signed source report within the existing deadlines. Require automatic import of that head or a newer signed observation and zero external copies. After the returning holder confirms, join the receiver and withdraw its route before explicit History policy and replay exchanges. Keep the original source recovery worker and all transport errors visible.",
+        "In channel_custody_never_counts_sender_sibling_as_other_member, require successful terminal Control and Directory pages from both linked directions before sending under the original channel setup deadline. Do not require an Optional pass or a Wake. Hold only the sibling's first automatic History pull from this source before socket admission until the exact outgoing row is readable at the source. Reject an early History start. Keep the first source Wake behind the exact sibling History row and signed source report within the existing deadlines. Require automatic import of that head or a newer signed observation and zero external copies. After the returning holder confirms, join the receiver and withdraw its route before explicit History policy and replay exchanges. Keep the original source recovery worker and all transport errors visible.",
         "Require real linked-sibling/other-member loopback evidence, holder-offline/restart and delayed confirmation/revocation convergence. A forced initial sibling confirmation failure plus a signed unavailable external route must still recover the original History and signed sibling report under the existing deadlines. The unavailable route must be fixture-owned: observe real initiator bytes and close before authentication or any Have/custody response, with a held exact-socket control requiring typed failure after release. Preserve the real failed initial send, empty observations and both eight-second observers without custody warmup. Retain bounded recovery/dial and endpoint evidence, restore prior hooks and retire owned work on success or unwind. This fault control does not prove the historical Windows timeout cause; competing report and replication turns must each rotate through every peer, including even-sized peer sets. Verify old optional-domain rejection preserves supported domains.",
         "Custody scenarios use independent two-worker peer runtimes. Prepare only the selected signed inventory/control documents and reciprocal exact-peer capabilities using existing local metadata owners and serial real account-document requests on inbound-only temporary peers within thirty seconds, then pause and join them before full-host startup. Remove global Optional/Custody/Wake settlement observers and helper-only held-inventory/recall scenarios; those are not custody accounting prerequisites. Network-only offline cuts pause and join actual producers and admitted work while preserving Node admission for relaunch; permanent retirement closes it. After actual startup, hold an independent Directory/DeviceHostname update through setup and fresh message/custody progress. Stop the real external holder after its source receipt and require source-authored sibling import so a direct query cannot satisfy the proof. Observe the exact positive source count through read-only custody notifications within the thirty-second setup watchdog before stopping a holder or changing its certificate binding; a successful send alone is not this receipt. Identify the exact outgoing source event by sender and body through the existing pending-aware history owner before custody observation, sharing that same thirty-second deadline; the already-offline branch instead shares its original first eight-second sibling delivery deadline. Retain a successful live external-history witness for its immediate assertion instead of issuing another unguarded query; keep the fresh post-retirement assertion. Exercise custody_source_history_observation_keeps_identity_and_original_deadline alongside both sibling branches and the held-directory scenario without resending or substituting a new send API. For an offline-holder proof, hold only the exact source-to-sibling custody response until the holder is stopped and drained, prove the signed source observation is still absent at that cut and the sibling has no independent holder route, then require that authentic captured or newer observation within the original custody deadline. Accept authentic superseding heads without waiting for obsolete metadata. Keep setup separate from custody timing and preserve mandatory-lane independence, source-offline restart and missing-state assertions. Keep intentional missing-blob repair in an independent real-holder fixture with no autonomous source worker during corruption; prove unknown state, authenticated repair without signed metadata churn and durable readability after reopen. Automatic holder-offline propagation must retain its original deadline without explicit pull or prior custody warmup. Controlled fault-path evidence must not be presented as proof of an unobserved historical timeout mechanism. Matching ASan execution is required when an instrumented failure exposed the fixture ordering."
       ]
@@ -1828,6 +1831,8 @@
     {
       "id": "core-account-file-availability",
       "paths": [
+        "crates/mesh-talk-core/src/node/node_tests.rs",
+        "crates/mesh-talk-core/src/node/test_support.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
         "crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs",
         "crates/mesh-talk-core/src/node/account_sync/attachment_selection.rs",
@@ -1845,6 +1850,9 @@
             "account_sync_attachment_preparation_releases_commit_guards_and_rechecks_changes",
             "account_sync_attachment_selection_does_not_park_document_scheduler",
             "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
+            "node::node::tests::linked_history_sweep_keeps_the_record_and_commit_in_policy_order",
+            "node::channel_account_maintenance::tests::late_keys_require_both_startup_directions_and_the_matching_history_sweep",
+            "node::channel_account_maintenance::tests::late_initial_receive_keys_repair_an_already_present_message_through_history",
             "indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names",
             "exact_file_page_seeks_past_unrelated_names_without_statistics",
             "account_history_failure_after_favorites_failure_retains_backoff",
@@ -1856,6 +1864,10 @@
         "summary": "Distinguish unavailable sibling file copies from transfer failures without starving ordinary history, documents or later available files.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "Before local erase the linked device must read the original record and finish its authenticated History sweep at the same policy revision. Replay requires a fresh offer and commit after reset, with the erased message still hidden.",
+            "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
+          },
           {
             "name": "On an initial history request with no known digest, a certified sibling can receive mutually enabled preferences before archive selection. An invalidated archive cannot publish history completion or advance the cursor.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
@@ -2056,6 +2068,14 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
+            "name": "Migration between invitation preparation and commit rejects the stale device invitation without a grant. A fresh verified account invitation creates one pending grant.",
+            "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
+          {
+            "name": "Late receive-key repair requires the exact first History import and its subsequent sweep commit at the same policy revision plus both directions' terminal Control and Directory pages. The second ciphertext must remain unreadable through a later signed key snapshot until the held History header is released.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
+          },
+          {
             "name": "Account maintenance does not recreate a completed reception lane after actual drain: existing account/source/generation/presentation qualification runs under the same log guard before preparation, while exhausted initial budgets and changed sources retain durable retry demand.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }
@@ -2123,7 +2143,7 @@
         ]
       },
       "escalation": [
-        "Run focused Noise loopback and restart tests, registered desktop admission tests and the history-settings browser scenario. Native cross-platform lifecycle gates and required CI remain separate acceptance evidence."
+        "Run the silent Noise loopback from account-owned creation through pending invitation and acceptance. Preserve the protected-content exclusions and silent history provenance. Run restart tests, registered desktop admission tests and the history-settings browser scenario. Native cross-platform lifecycle gates and required CI remain separate acceptance evidence."
       ]
     },
     {
@@ -4136,6 +4156,7 @@
         ]
       },
       "escalation": [
+        "For ordered reference forwarding, exercise the Control lifetime guard and both real roles. Verify the first nonempty signed export while neither request has reached the executor, then require ordered delivery and committed receipts within the original deadlines.",
         "Run the reference-only Owner/Member Noise regressions, text/file/merged delivery, source-policy, partial retry, retirement and restart checks. Public native admission and cross-device behavior require affected host review and protected CI; browser substitutes do not prove encrypted execution. The group loopback gives each submitted forwarding operation its existing functional convergence owner, including exact ordered remote history or consent and verified independent merged bytes. Two requests must not share a shorter outer watchdog than their receipt owners. Preserve operation identities, source-conversation isolation, normal TCP/flush/pull behavior and joined retirement before propagating the original failure; cached phase/file facts are diagnostic only."
       ]
     },
@@ -4422,6 +4443,7 @@
             "unresolved_complete_receive_pages_preserve_tickets_but_partial_pages_rotate",
             "node::node::participant_storage_tests::public_account_history_rejects_incomplete_ready_selector_without_hanging",
             "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect",
+            "node::node::tests::linked_history_sweep_keeps_the_record_and_commit_in_policy_order",
             "node::account_sync::selection_tests::fresh_preferences_survive_an_invalidated_history_export",
             "node::node::tests::auto_enrolls_certified_sibling_with_owner_signed_invitation",
             "node::account_sync::selection_tests::account_sync_pending_channel_requester_receives_no_archive_or_file_bytes",

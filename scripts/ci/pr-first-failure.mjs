@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 import {
-  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, macMatrix, unallocated,
+  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, macMatrix, macNativeGuard, unallocated,
 } from "./runner-recovery.mjs";
 
 const macShards = archiveProfile("macos-remaining").partitions;
@@ -70,7 +70,7 @@ function recoveryEvidence(run, job, jobs, other) {
         peers.length === 2 && unique(macArchive, "skipped") && unique(macMatrix, "skipped") &&
         peers.every(item => item.runner_id === null && item.runner_name === null && item.steps?.length === 0) &&
         unique("checks (macos-latest)", "failure") &&
-        failedOnlyAt(other[0], "Accept native-only macOS validation when remaining archive is unnecessary"))
+        failedOnlyAt(other[0], macNativeGuard))
       return allocationMessage;
     return;
   }
