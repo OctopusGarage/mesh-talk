@@ -905,7 +905,15 @@ Each matrix-owning scope reads queued and in-progress runs once in parallel,
 with a shared five-second deadline and at most 100 results per state. Public
 fork PRs read the base repository's public inventory without credentials.
 Private forks, missing access, rate limits and partial results select the
-smallest limits. Monday starts in UTC are CI at 06:00, Sanitizers at
+smallest limits. The selector logs the reason without branch names or payloads.
+A queued feature-branch CI push can outlive the
+[GitHub Actions execution limit](https://docs.github.com/en/actions/reference/limits).
+Ignore it only for this scheduling estimate after 35 days on the first attempt
+with identical creation, start and update timestamps. Main, maintenance,
+release and merge-group work keep priority. A retry, a changed timestamp or
+a run in the in-progress inventory still consumes capacity.
+
+Monday starts in UTC are CI at 06:00, Sanitizers at
 07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
 00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
 repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
