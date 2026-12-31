@@ -3729,9 +3729,14 @@ requires current support on both devices before admission. A signed role
 on the requester alone cannot prove the executor has negotiated the reverse
 operation. Keep the original commit deadline and verify the signed leave.
 For [ordered reference forwarding](../crates/mesh-talk-core/src/node/forwarding/tests.rs),
-verify Text and File support in both directions before blocking document
-reads on both peers. Preserve the first-leg-only publication check and
-require committed receipts for every leg after releasing the gate.
+wait for both authenticated Wake acknowledgements and the latest Control
+child in each direction to finish. An in-flight comparison can still retire
+support or read a newly published request. Under the same lock that records
+new children, recheck Text and File support both ways and hold dispatch
+before either peer opens a socket. Exercise missing, active and replacement
+children in `forwarding_hold_requires_both_control_children_to_retire_before_checking_support`.
+Verify that neither leg reached the executor, only the first leg was
+published and both legs receive committed receipts in order after release.
 Attach all participating listeners to their runtimes before starting outbound
 work. Observe both directions separately, including the cold state.
 

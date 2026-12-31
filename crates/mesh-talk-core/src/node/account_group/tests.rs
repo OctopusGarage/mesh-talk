@@ -21,6 +21,7 @@ mod member_voice;
 #[path = "tests/message_action_reference.rs"]
 mod message_action_reference;
 
+pub(in crate::node) use message_action_reference::ColdReferencePair;
 pub(in crate::node) use selected_same_source_control_latency::ControlTestPages;
 
 // Cold authenticated fixture arrival is established before operation admission.
