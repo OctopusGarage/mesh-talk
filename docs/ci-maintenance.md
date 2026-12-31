@@ -109,7 +109,11 @@ workflow with the failed CI run ID. Read the downloaded run JSON through
 `MESH_FAILED_RUN` and match its ID to the dispatch input. GitHub owns the
 dispatch payload at `GITHUB_EVENT_PATH`. The recovery summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
-Nextest case names from a bounded log scan. Test assertions need investigation
+Nextest case names from a bounded log scan. The scan includes both the Host
+coverage step and the remaining cases on that same Mac. Attribute a failed
+native-only collector guard to the failed Host only when it is the collector's
+sole error in that attempt. Keep collector runtime in the cost report and
+investigate other collector failures independently. Test assertions need investigation
 on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the

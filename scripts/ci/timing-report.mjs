@@ -299,10 +299,13 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
-  if (sha === "--window" && (flags.length === 1 || (flags.length === 3 && flags[1] === "--cache-evidence"))) {
-    const { collectWindow } = await import("./timing-window.mjs");
+  if (["--window", "--pr-cost"].includes(sha)) {
+    assert.ok(flags.length === 1 || (flags.length === 3 && flags[1] === "--cache-evidence"),
+      "Usage: timing-report.mjs OWNER/REPO (--window COUNT | --pr-cost NUMBER) [--cache-evidence FILE]");
+    const { collectWindow, collectPullRequestCost } = await import("./timing-window.mjs");
+    const collect = sha === "--pr-cost" ? collectPullRequestCost : collectWindow;
     const cache = flags[2] ? JSON.parse(readFileSync(flags[2], "utf8")) : [];
-    console.log(JSON.stringify(await collectWindow(repo, Number(flags[0]), githubGet, cache), null, 2));
+    console.log(JSON.stringify(await collect(repo, Number(flags[0]), githubGet, cache), null, 2));
     return;
   }
   if (sha === "--queue" && flags.length === 1) {

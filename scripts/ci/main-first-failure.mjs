@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { rustExecutionSteps } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 import {
   allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, unallocated,
@@ -30,13 +31,6 @@ const label = (value) =>
   String(value)
     .replace(/[\r\n]/g, " ")
     .replace(/[\\[\]<>&`*_]/g, (char) => `&#${char.charCodeAt(0)};`);
-
-const rustExecutionSteps = new Set([
-  "Execute the exact archive cohort",
-  "Execute validated four-worker partition",
-  "Test serial ASan partition",
-  "Run validated serial shard and export partial coverage",
-]);
 
 export function nextestFailures(log, failedSteps) {
   // GitHub rounds step boundaries to seconds. Adjacent steps can emit output

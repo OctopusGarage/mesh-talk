@@ -268,6 +268,13 @@ test("reports only bounded, structured failed Rust case identifiers and keeps th
   const result = inspect([rust], [], run, () => log);
   assert.equal(result.summary.split(name).length, 2);
   assert.doesNotMatch(result.summary, /private|_passing|_huge|_suite|_earlier|_later|intentional_asan_error/);
+  for (const step of ["Run native remaining cases alongside Host", "Test + coverage (macOS)"]) {
+    const host = { ...rust, name: "macOS native Host", steps: [{ ...rust.steps[0], name: step }] };
+    const native = inspect([host], [], run, () => log);
+    assert.equal(native.summary.split(name).length, 2, step);
+    assert.doesNotMatch(native.summary, /private|_passing|_huge|_earlier|_later/);
+    assert.equal(native.rerunJob, undefined);
+  }
   const missing = inspect([rust], [], run, () => {
     throw new Error("sensitive API output");
   });
