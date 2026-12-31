@@ -5070,13 +5070,16 @@ departure proof owns actual offline pause/relaunch and retry of the original
 signed event and parent cut. Do not chain unrelated controls and reconnection
 requirements onto an already complete invitation scenario.
 
-Desktop archive fixtures must use the same account-owned channel genesis as the
-desktop creation command and assert its owner before seeding content. Legacy
-device-only genesis starts a separately consented background authority migration;
-it cannot stand in for the desktop factory. The
-[cloud archive command regression](../src-tauri/src/google_drive/command_tests.rs)
-owns this production-path precondition and preserves real file/archive/restart
-acceptance; core channel-maintenance tests own legacy migration.
+Use the desktop account-owned channel factory for the
+[cloud archive command](../src-tauri/src/google_drive/command_tests.rs) and
+[silent join-history loopback](../crates/mesh-talk-core/src/node/join_history_tests.rs).
+Assert the owner account before seeding content. Keep the real file, archive
+and restart checks in the desktop regression. Local creation of a device-only
+group authorizes background migration, which can change the required invitation
+proof between preparation and commit. Exercise that transition separately in
+[`account_maintenance_rejects_inflight_legacy_invitation_after_migration`](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs).
+Require rejection without a grant, then verify that a fresh invitation remains
+pending until acceptance.
 
 A fixture with a live authoritative identity observer must not simulate account
 replacement by changing only a derived UI store. A later valid backend observation

@@ -2587,6 +2587,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn account_maintenance_rejects_inflight_legacy_invitation_after_migration() {
+        let group = Group::new().await;
+        let owner = &group.nodes[0];
+        let target = &group.nodes[3];
+        let channel = owner
+            .create_channel_invited("legacy invitation", vec![])
+            .await
+            .unwrap();
+        assert!(owner.channel_owner_account_id(channel).is_none());
+        let result = owner
+            .add_channel_member_if(channel, target.identity.public(), |commit| {
+                // The caller holds the policy read guard. Let maintenance win
+                // the membership lock after preparation and before commit.
+                {
+                    let _membership = owner.channel_membership_commit.lock().unwrap();
+                    owner.commit_account_maintenance(
+                        channel,
+                        &mut ChannelAccountMaintenance::default(),
+                    )?;
+                }
+                commit()
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(NodeError::Channel(reason)) if reason == "group authority changed; retry the account invitation"
+        ));
+        let migrated = owner.account_group_projection(channel).unwrap();
+        let account = target.account.public().ed25519_pub;
+        assert!(migrated.authority.current_event().is_some());
+        assert!(migrated.invited.is_empty());
+        assert!(migrated.authority.account_grant(&account).is_none());
+
+        // Only a fresh invitation can verify the target against account authority.
+        owner
+            .add_channel_member(channel, target.identity.public())
+            .await
+            .unwrap();
+        let invited = owner.account_group_projection(channel).unwrap();
+        assert_eq!(invited.invited.len(), 1);
+        assert!(invited.authority.account_grant(&account).unwrap().pending);
+    }
+
+    #[tokio::test]
     async fn account_maintenance_pending_tail_keeps_the_accepted_control_fanout() {
         let group = Group::new().await;
         let node = &group.nodes[0];

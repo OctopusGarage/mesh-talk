@@ -2058,6 +2058,10 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
+            "name": "Migration between invitation preparation and commit rejects the stale device invitation without a grant. A fresh verified account invitation creates one pending grant.",
+            "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
+          {
             "name": "Account maintenance does not recreate a completed reception lane after actual drain: existing account/source/generation/presentation qualification runs under the same log guard before preparation, while exhausted initial budgets and changed sources retain durable retry demand.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }
@@ -2125,7 +2129,7 @@
         ]
       },
       "escalation": [
-        "Run focused Noise loopback and restart tests, registered desktop admission tests and the history-settings browser scenario. Native cross-platform lifecycle gates and required CI remain separate acceptance evidence."
+        "Run the silent Noise loopback from account-owned creation through pending invitation and acceptance. Preserve the protected-content exclusions and silent history provenance. Run restart tests, registered desktop admission tests and the history-settings browser scenario. Native cross-platform lifecycle gates and required CI remain separate acceptance evidence."
       ]
     },
     {
