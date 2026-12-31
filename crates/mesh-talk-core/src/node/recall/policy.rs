@@ -789,15 +789,14 @@ impl Node {
         Ok(())
     }
     pub(in crate::node) fn dm_message_id(&self, peer: &str) -> Result<[u8; 32], LogError> {
-        let mut id = super::super::node::random_msg_id();
         let host = account_conversation_id(&self.account_id(), peer);
-        if let Some(round) = self.storage.database().read(|c| current(c, host))?
-            && !round.stopped
-            && let Some(grant) = round.accepted
-        {
-            id[..16].copy_from_slice(&grant);
-        }
-        Ok(id)
+        let grant = self
+            .storage
+            .database()
+            .read(|c| current(c, host))?
+            .filter(|round| !round.stopped)
+            .and_then(|round| round.accepted);
+        Ok(super::super::delivery_receipt::new_text_id(grant))
     }
     // A linked device may know the account grant without having a local
     // confirmation event. Add one encrypted reference before taking delivery.

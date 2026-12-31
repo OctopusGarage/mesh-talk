@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { checkRuntime } from "../evals/pwa-runtime.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
@@ -123,9 +124,105 @@ async function verifyFirstFrame(browser, options, home) {
   }
 }
 
+// Render the desktop QR at its actual CSS size and decode its pixels in
+// an isolated blank page. No camera permission or third-party QR service.
+export function phoneCode(link) {
+  const require = createRequire(
+    new URL("../../frontend/package.json", import.meta.url),
+  );
+  const managed = link.includes("&ca=");
+  const size = managed ? 387 : 340;
+  const svg = require("react-dom/server").renderToStaticMarkup(
+    require("react").createElement(require("qrcode.react").QRCodeSVG, {
+      value: link,
+      xmlns: "http://www.w3.org/2000/svg",
+      size,
+      minVersion: managed ? 26 : 15,
+      marginSize: 4,
+    }),
+  );
+  return { markup: svg, size, decoder: require.resolve("jsqr") };
+}
+
+async function verifyDesktopCode(browser, options, home) {
+  const page = await browser.newPage({
+    ...options, serviceWorkers: "block", viewport: { width: 1100, height: 790 },
+    isMobile: false, hasTouch: false, locale: "en-US",
+  });
+  const { Resvg } = createRequire(new URL("../../frontend/package.json", import.meta.url))("@resvg/resvg-js");
+  const gateway = "https://desktop.invalid:8877";
+  const fragment = "#link=" + ["aa".repeat(16), ...["ab", "bc", "cd"].map(x => x.repeat(32)), gateway].join(".");
+  const code = site => new Resvg(phoneCode(site + fragment).markup).render().asPng();
+  const requests = [];
+  try {
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (!url.startsWith(home) || route.request().method() !== "GET") {
+        requests.push(route.request().method());
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await page.goto(home);
+    await page.locator("#choose-qr").waitFor();
+    const instructions = await page.evaluate(async () => {
+      const { rootSetup } = await import("./root-setup.js");
+      const host = document.createElement("div");
+      const clean = rootSetup(host, { der: new Uint8Array(16), hash: "ab".repeat(32) },
+        en => en, () => { throw Error("No automatic connection"); });
+      const select = host.querySelector("select");
+      const text = {};
+      for (const mode of ["macos", "windows", "ios", "android"]) {
+        select.value = mode;
+        select.dispatchEvent(new Event("change"));
+        text[mode] = host.querySelector("ol").textContent;
+      }
+      clean();
+      return text;
+    });
+    assert.match(instructions.macos, /login keychain.*Always Trust.*SSL.*other sites/);
+    assert.match(instructions.windows, /Current User.*Trusted Root Certification Authorities/);
+    assert.match(instructions.ios, /Certificate Trust Settings/);
+    assert.match(instructions.android, /CA certificate/);
+    const file = page.locator("#qr-file");
+    const select = buffer => file.setInputFiles({ name: "crop.png", mimeType: "image/png", buffer });
+    const status = page.locator("#pair-status");
+    await select(Buffer.from("invalid file"));
+    await status.filter({ hasText: "PNG" }).waitFor();
+    await select(code("https://other.invalid/"));
+    await status.filter({ hasText: "Invalid desktop invitation" }).waitFor();
+    const image = code(home);
+    await select(image);
+    const verify = async () => {
+      await page.locator("#scan-host").filter({ hasText: gateway }).waitFor();
+      assert.ok(await page.locator("#pair button").isVisible());
+      assert.ok(!(await page.locator("#camera").evaluate(dialog => dialog.open)));
+      assert.equal(await file.inputValue(), "");
+      assert.equal(await page.locator("#invitation").inputValue(), "");
+      assert.equal(page.url(), home);
+      assert.deepEqual(requests, []);
+    };
+    await verify();
+    await page.locator("#rescan").click();
+    await page.locator("#choose-qr").waitFor();
+    await page.evaluate(bytes => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      const image = new File([new Uint8Array(bytes)], "clipboard.png", { type: "image/png" });
+      Object.defineProperty(event, "clipboardData", { value: { files: [image] } });
+      document.dispatchEvent(event);
+      if (!event.defaultPrevented) throw Error("Image paste was ignored");
+    }, [...image]);
+    await verify();
+    console.log("Passed desktop QR paste, file selection, origin refusal and explicit confirmation.");
+  } finally {
+    await page.close();
+  }
+}
+
 // An emulated display mode is not evidence of an OS installation.
-async function verifyDeviceUpgrades(browser, options, home) {
-  for (const fixture of ["desktop", "history", "direct", "orphan", "newer"]) {
+export async function verifyDeviceUpgrades(browser, options, home) {
+  await verifyDesktopCode(browser, options, home);
+  for (const fixture of ["desktop", "history", "first", "direct", "extractable", "orphan", "newer"]) {
     const page = await browser.newPage({ ...options, serviceWorkers: "block" });
     try {
       await page.route(home + "fixture.html", route =>
@@ -140,11 +237,17 @@ async function verifyDeviceUpgrades(browser, options, home) {
         const key = await crypto.subtle.generateKey(
           { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
         const sample = await protect(key, "legacy", "preserved");
-        const version = fixture === "newer" ? 6 : fixture === "history" ? 3 : 2;
+        const version = fixture === "newer" ? 6 : fixture === "history" ? 3 :
+          fixture === "first" ? 1 : 2;
+        const direct = ["first", "direct", "extractable"].includes(fixture);
+        const original = direct
+          ? await crypto.subtle.generateKey("X25519", fixture === "extractable", ["deriveBits"])
+          : exchange.storage;
         const request = indexedDB.open("mesh-talk-pwa-devices", version);
         request.onupgradeneeded = () => {
           const db = request.result;
           db.createObjectStore("identity");
+          if (version === 1) return;
           db.createObjectStore("sessions");
           db.createObjectStore("outbox", { keyPath: "eventId" });
           if (version >= 3) db.createObjectStore("sentHistory");
@@ -154,12 +257,22 @@ async function verifyDeviceUpgrades(browser, options, home) {
         const done = committed(write);
         const identity = write.objectStore("identity");
         if (fixture !== "orphan")
-          identity.put({
-            signing, exchange: fixture === "direct"
-              ? { publicKey: exchange.publicKey, privateKey: exchange.privateKey }
-              : exchange.storage,
-          }, "local");
-        identity.put(key, "message-storage-key");
+          identity.put({ signing, exchange: original }, "local");
+        if (version >= 2) identity.put(key, "message-storage-key");
+        if (fixture === "direct") {
+          const { startRatchet } = await import("./ratchet.js");
+          const { checkpoint } = await import("./message-storage.js");
+          await done;
+          const remote = await crypto.subtle.exportKey("raw", exchange.publicKey);
+          const state = await startRatchet({ ...original, storage: original }, new Uint8Array(remote), true);
+          const row = await checkpoint(key, "legacy", state, null, {
+            sequence: 1, messages: [{ text: "preserved", clock: 1 }],
+          });
+          const tx = old.transaction("sessions", "readwrite");
+          const saved = committed(tx);
+          tx.objectStore("sessions").put(row, "legacy");
+          await saved;
+        }
         if (fixture === "history") {
           identity.put({ gateway: "preserve" }, "binding");
           write.objectStore("sessions").put(sample, "session");
@@ -169,6 +282,24 @@ async function verifyDeviceUpgrades(browser, options, home) {
           });
         }
         await done;
+        if (direct && fixture !== "extractable") {
+          let readable = false;
+          try {
+            const stored = await new Promise((resolve, reject) => {
+              const get = old.transaction("identity").objectStore("identity").get("local");
+              get.onsuccess = () => {
+                try { resolve(get.result); } catch (error) { reject(error); }
+              };
+              get.onerror = () => reject(get.error);
+            });
+            readable = stored.exchange?.privateKey instanceof CryptoKey;
+          } catch { /* Some WebKit versions cannot restore a native X25519 key. */ }
+          if (readable) {
+            const publicBytes = [...new Uint8Array(await crypto.subtle.exportKey("raw", original.publicKey))];
+            old.close();
+            return { id: await deviceId({ signing }), version, publicBytes };
+          }
+        }
         if (fixture === "desktop") {
           const denied = await openDatabase().then(() => false,
             error => error instanceof DeviceDatabaseError && error.reason === "blocked");
@@ -203,11 +334,31 @@ async function verifyDeviceUpgrades(browser, options, home) {
       }, fixture);
       if (fixture === "history") continue;
       await page.goto(home);
-      if (fixture === "desktop") {
+      if (fixture === "desktop" || before.publicBytes) {
         for (let i = 0; i < 2; i++) {
           if (i) await page.reload();
           await page.locator("#scan").waitFor();
           assert.equal(await page.locator("#device-id").textContent(), before.id);
+          if (before.publicBytes) assert.deepEqual(await page.evaluate(async fixture => {
+            const { loadDevice, openDatabase } = await import("./device.js");
+            const { restore, result } = await import("./message-storage.js");
+            const { exchange } = await loadDevice();
+            if (exchange.privateKey.extractable) throw Error("Exportable key");
+            if (fixture === "direct") {
+              const db = await openDatabase();
+              try {
+                const tx = db.transaction(["identity", "sessions"]);
+                const [key, row] = await Promise.all([
+                  result(tx.objectStore("identity").get("message-storage-key")),
+                  result(tx.objectStore("sessions").get("legacy")),
+                ]);
+                const session = await restore(key, "legacy", row);
+                if (session.inbox.messages[0].text !== "preserved" || session.state.local.privateKey.extractable)
+                  throw Error("Unreadable legacy session");
+              } finally { db.close(); }
+            }
+            return [...new Uint8Array(await crypto.subtle.exportKey("raw", exchange.publicKey))];
+          }, fixture), before.publicBytes);
         }
       } else {
         await page.locator("#retry-launch").waitFor();
@@ -219,7 +370,7 @@ async function verifyDeviceUpgrades(browser, options, home) {
           const db = await result(indexedDB.open("mesh-talk-pwa-devices"));
           try {
             const store = db.transaction("identity").objectStore("identity");
-            if (fixture === "direct") {
+            if (["first", "direct", "extractable"].includes(fixture)) {
               // WebKit cannot deserialize this old key pair. Check its
               // original row by key without accessing the value.
               return { version: db.version, id: await result(store.getKey("local")) };
@@ -231,7 +382,7 @@ async function verifyDeviceUpgrades(browser, options, home) {
           }
         }, fixture);
         assert.deepEqual(after, { ...before,
-          id: fixture === "orphan" ? null : fixture === "direct" ? "local" : before.id });
+          id: fixture === "orphan" ? null : fixture === "newer" ? before.id : "local" });
       }
     } finally {
       await page.close();
@@ -712,11 +863,27 @@ export async function verifyPrivatePush(page, home) {
 
 async function verifyNoticeLabels(page, worker, token) {
   const test = "cd".repeat(16);
+  // Simulate an Apple Home Screen worker. An awake page can see IndexedDB
+  // while the background worker in the same installation cannot.
+  const inheritedStandalone = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const installed = navigator.standalone === true;
+    if (!installed) Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+    reg.pushManager.getSubscription = async () => ({
+      getKey: () => new Uint8Array(16).fill(13).buffer,
+      toJSON: () => ({ endpoint: "https://test.invalid/", keys: { auth: "auth", p256dh: "key" } }),
+    });
+    return installed;
+  });
   const publish = (mode) => page.evaluate(async ({ token, test, mode }) => {
-    const { presentation, publishNotice } = await import("./notification-preview.js");
+    const { presentation, publishNotice, subscriptionId } = await import("./notification-preview.js");
+    const reg = await navigator.serviceWorker.getRegistration();
     const peer = { account: "account", device: "device", name: "Example", remark: "Private\nAlias\u202e" };
     const targets = new Map(mode === "removed" ? [] : [["account/device", peer]]);
     const state = { active: { revision: test, tokens: { "account/device": token }, muted: [] } };
+    state.active.subscription = await subscriptionId(await reg.pushManager.getSubscription());
+    if (mode === "muted") state.active.muted.push("account");
+    if (mode === "pending") state.pending = state.active;
     if (mode !== "legacy") state.showSender = mode !== "hidden";
     if (mode === "name") peer.remark = null;
     if (mode === "disabled") delete state.active;
@@ -725,13 +892,42 @@ async function verifyNoticeLabels(page, worker, token) {
   }, { token, test, mode });
   const push = (token, fault) => worker.evaluate(async ({ token, fault }) => {
     const shown = [];
+    const wakes = [];
+    let attempts = 0;
     const original = self.indexedDB.open;
     const decode = self.crypto.subtle.decrypt;
+    const realNow = Date.now;
     try {
+      if (["asleep", "rotated", "expired"].includes(fault)) {
+        Object.defineProperty(self, "indexedDB", { value: undefined, configurable: true });
+        self.registration.pushManager.getSubscription = async () => ({
+          getKey: () => new Uint8Array(16).fill(fault === "rotated" ? 14 : 13).buffer,
+        });
+      }
+      if (fault === "expired") {
+        const now = Date.now();
+        Date.now = () => now + 8 * 86400000;
+      }
+      if (fault === "unlocked" || fault === "asleep")
+        Object.defineProperty(self.navigator, "locks", { value: undefined, configurable: true });
+      self.clients.matchAll = async () => [
+        { visibilityState: "visible", frameType: "top-level", url: self.registration.scope },
+        { visibilityState: "hidden", frameType: "top-level", url: self.registration.scope },
+        { visibilityState: "visible", frameType: "nested", url: self.registration.scope },
+        { visibilityState: "visible", frameType: "top-level", url: self.registration.scope + "repair.html" },
+      ].map(client => ({ ...client, postMessage: msg => wakes.push(msg) }));
       self.registration.showNotification = async (title, { body, tag, data }) =>
         shown.push({ title, body, tag, data });
       self.navigator.setAppBadge = async () => {};
       if (fault === "blocked") self.indexedDB.open = () => ({});
+      if (fault === "transient") self.indexedDB.open = (...args) => {
+        if (++attempts === 1) throw new DOMException("resuming", "InvalidStateError");
+        return original.apply(self.indexedDB, args);
+      };
+      if (fault === "cold") self.crypto.subtle.decrypt = async (...args) => {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        return decode.apply(self.crypto.subtle, args);
+      };
       if (fault === "damaged") self.crypto.subtle.decrypt = async () => { throw Error("damaged"); };
       const event = new PushEvent("push", {
         data: JSON.stringify({ token, sender: "spoof", title: "spoof", body: "never show" }),
@@ -740,8 +936,13 @@ async function verifyNoticeLabels(page, worker, token) {
       event.waitUntil = task => pending.push(task);
       self.dispatchEvent(event);
       await Promise.all(pending);
-      return shown;
+      return { shown, wakes, attempts };
     } finally {
+      delete self.clients.matchAll;
+      delete self.indexedDB;
+      delete self.navigator.locks;
+      delete self.registration.pushManager.getSubscription;
+      if (fault === "expired") Date.now = realNow;
       self.indexedDB.open = original;
       self.crypto.subtle.decrypt = decode;
       delete self.registration.showNotification;
@@ -749,11 +950,17 @@ async function verifyNoticeLabels(page, worker, token) {
     }
   }, { token, fault });
   async function expect(key, title, body, fault) {
-    const shown = await push(key, fault);
+    const { shown, wakes, attempts } = await push(key, fault);
+    assert.deepEqual(wakes, [{ type: "inbox-notice", token: key }]);
+    if (fault === "transient") assert.equal(attempts, 2);
     assert.equal(shown.length, 1);
     assert.ok(Number.isSafeInteger(shown[0].data.issuedAt));
     assert.deepEqual(shown[0], {
-      title, body, tag: key, data: { token: key, issuedAt: shown[0].data.issuedAt },
+      title, body, tag: key, data: {
+        token: key, issuedAt: shown[0].data.issuedAt,
+        ...(fault === "blocked" ? {fallback:"timeout"} :
+          fault === "damaged" ? {fallback:"unavailable"} : {}),
+      },
     });
   }
   try {
@@ -761,8 +968,21 @@ async function verifyNoticeLabels(page, worker, token) {
     await expect(token, "Mesh Talk", "New chat activity");
     await publish("name");
     await expect(token, "Example", "New message");
+    await expect(token, "Example", "New message", "asleep");
+    await expect(token, "Example", "New message", "unlocked");
+    await expect(token, "Example", "New message", "cold");
+    await expect(token, "Example", "New message", "transient");
     await publish("remark");
     await expect(token, "Private Alias", "New message");
+    await expect(token, "Private Alias", "New message", "asleep");
+    await expect(token, "Mesh Talk", "New chat activity", "rotated");
+    await expect(token, "Mesh Talk", "New chat activity", "expired");
+    const cacheName = worker.url().replace(/sw\.js$/, ".notice-labels");
+    const bytes = await page.evaluate(async name =>
+      (await caches.match(name, { cacheName: name }))?.text(), cacheName);
+    assert.ok(bytes && bytes.length < 33000);
+    for (const secret of [token, test, "Private", "account", "test.invalid"])
+      assert.ok(!bytes.includes(secret));
     await expect(test, "Mesh Talk", "Test notification received");
     await expect("ef".repeat(16), "Mesh Talk", "New chat activity");
     for (const failure of ["damaged", "blocked"])
@@ -770,12 +990,26 @@ async function verifyNoticeLabels(page, worker, token) {
     await publish("zh");
     await expect(token, "Private Alias", "有一条新消息");
     await expect(test, "Mesh Talk", "通知测试成功");
-    for (const mode of ["removed", "hidden"]) {
+    for (const mode of ["removed", "hidden", "pending", "muted", "disabled"]) {
+      await publish("remark");
       await publish(mode);
       await expect(token, "Mesh Talk", "New chat activity");
+      await expect(token, "Mesh Talk", "New chat activity", "asleep");
+      assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
     }
+    await publish("remark");
+    await page.evaluate(async () => {
+      const { localPreference } = await import("./message-storage.js");
+      await localPreference("directory/notice-test", { denied: true });
+    });
+    await expect(token, "Mesh Talk", "New chat activity", "asleep");
+    assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
   } finally {
     await publish("disabled");
+    await page.evaluate(async (installed) => {
+      if (!installed) delete navigator.standalone;
+      delete (await navigator.serviceWorker.getRegistration()).pushManager.getSubscription;
+    }, inheritedStandalone);
   }
 }
 
@@ -909,6 +1143,56 @@ export async function verifyTablet(page, home, worker) {
   });
   await page.reload();
   await page.locator("#new-chat").waitFor();
+  // WebKit can retain the last software keyboard frame after a tab switch
+  // or suspension. No matching visualViewport resize is guaranteed.
+  for (const [width, height] of [[390, 844], [1180, 788]]) {
+    await resize(width, height);
+    const geometry = await page.evaluate(async () => {
+      const view = visualViewport;
+      const frame = () => new Promise(requestAnimationFrame);
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const search = document.querySelector("#chat-search");
+      const root = document.documentElement.style;
+      const previous = root.getPropertyValue("--inset-top");
+      try {
+        root.setProperty("--inset-top", innerWidth < 900 ? "59px" : "24px");
+        search.focus();
+        Object.defineProperties(view, {
+          height: { configurable: true, value: innerHeight - 325 },
+          offsetTop: { configurable: true, value: 14 },
+        });
+        view.dispatchEvent(new Event("resize"));
+        await frame();
+        const panned = rect("main").top === 14 && rect("main").height === view.height;
+        document.querySelector("#prefs-tab").click();
+        search.blur();
+        await frame();
+        const afterBlur = rect("main").bottom;
+        document.dispatchEvent(new Event("visibilitychange"));
+        view.dispatchEvent(new Event("resize"));
+        await frame();
+        const dock = rect("#dock");
+        const action = document.querySelector('#preferences [data-detail="device-settings"]');
+        const first = action.getBoundingClientRect();
+        return {
+          panned, afterBlur, top: rect("main").top, bottom: rect("main").bottom,
+          dock: innerHeight - dock.bottom < 65,
+          first: first.top >= rect("#preferences").top &&
+            action.contains(document.elementFromPoint(first.left + 24, first.top + 20)),
+        };
+      } finally {
+        delete view.height;
+        delete view.offsetTop;
+        root.setProperty("--inset-top", previous);
+        document.querySelector("#destinations button").click();
+        view.dispatchEvent(new Event("resize"));
+        await frame();
+      }
+    });
+    assert.deepEqual(geometry, {
+      panned: true, afterBlur: height, top: 0, bottom: height, dock: true, first: true,
+    }, "Leaving search must release stale keyboard geometry on " + width);
+  }
   await resize(1180, 788);
   await checkTopEdge(page, true, 0);
   await page.locator("#start-chat").click();

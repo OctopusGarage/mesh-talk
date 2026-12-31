@@ -5,18 +5,11 @@ import { localPreference } from "./message-storage.js";
 import { mailRequest } from "./office.js";
 import type { Office } from "./office-request.js";
 import type { Contact } from "./recipient.js";
-import { fingerprint, hex, utf8 } from "./wire.js";
+import { hex } from "./wire.js";
 import {
-  contactId as id, presentation, publishNotice, type Notices, type Preference,
+  contactId as id, presentation, publishNotice, subscriptionId, type Notices, type Preference,
 } from "./notification-preview.js";
 
-function subscriptionId(sub: PushSubscription) {
-  const { endpoint, keys } = sub.toJSON();
-  return fingerprint(
-    "mesh-talk-push-v1",
-    utf8(JSON.stringify([endpoint, keys?.auth, keys?.p256dh])),
-  );
-}
 const key = (binding: Binding) =>
   "device-notices/" +
   hex(binding.certificate.device_ed25519_pub) +
@@ -32,6 +25,7 @@ type NoticeHint = { token: string; issuedAt: number };
 export function watchNoticeWake(
   accept: (hint: NoticeHint) => void,
   retired: () => boolean,
+  refresh: (token: string) => void,
 ) {
   if (!(navigator as Navigator & { standalone?: boolean }).standalone ||
       !navigator.serviceWorker) return;
@@ -68,8 +62,14 @@ export function watchNoticeWake(
       await cache.put(name, Response.json({
         seen: now, hints: candidates.filter(h => h.issuedAt > now).slice(0, 2),
       }));
-      if (current() && new Set(fresh.map(h => h.token)).size === 1 &&
-          /^[a-f0-9]{32}$/.test(fresh[0].token)) accept(fresh[0]);
+      if (!current()) return;
+      const tokens = new Set(fresh.map(h => h.token));
+      // Reconcile up to the same two scopes as the worker cache even when
+      // there is no unambiguous navigation target or a draft is being edited.
+      for (const token of [...tokens].slice(0, 2))
+        if (/^[a-f0-9]{32}$/.test(token)) refresh(token);
+      if (tokens.size === 1 && /^[a-f0-9]{32}$/.test(fresh[0].token))
+        accept(fresh[0]);
     });
   }
   const observe = () => void resume().catch(() => {});
@@ -663,6 +663,18 @@ export function notificationSettings(
       );
   };
   return {
+    // A push may expedite the existing inbox owner. It may not introduce
+    // an office, a recipient, or an unconfirmed subscription.
+    inbox(token: string) {
+      const active = saved.active;
+      if (!active || saved.pending || revoked || missing || !directory ||
+          active.revision === token) return;
+      const office = officeFor(saved);
+      if (!office) return;
+      const target = Object.keys(active.tokens).find(k => active.tokens[k] === token);
+      const peer = target && directory.get(target);
+      if (peer && !active.muted.includes(peer.account)) return { office, peer };
+    },
     async bind(binding: Binding) {
       const owner = ++generation;
       ++publication;

@@ -931,6 +931,7 @@ export async function checkDeviceNotifications(page) {
           allow: () => (permission = "default"),
           target: async (token) =>
             (await notificationTarget(binding, token, [peer, second]))?.device,
+          inbox: token => notices.inbox(token)?.peer.device ?? null,
           directory: () => notices.directory([second, peer]),
           rename: () => notices.directory([{ ...peer, remark: "Private nickname" }, second]),
           renameFromSibling: () =>
@@ -995,6 +996,9 @@ export async function checkDeviceNotifications(page) {
       "first",
     );
     const privacy = page.locator("#notify-preview");
+    assert.deepEqual(await page.evaluate(t => [
+      window.fixture.inbox(t), window.fixture.inbox("00".repeat(16)),
+    ], token), ["first", null]);
     const reads = requests;
     assert.equal(await privacy.getAttribute("aria-checked"), "false");
     assert.deepEqual((await page.evaluate(() => window.fixture.preview())).labels, {});
@@ -1017,6 +1021,7 @@ export async function checkDeviceNotifications(page) {
     assert.equal((await page.evaluate(() => window.fixture.preview())).labels[token], "Private nickname updated");
     await page.evaluate(() => window.fixture.revoke());
     await page.waitForFunction(async () => !(await window.fixture.preview()));
+    assert.equal(await page.evaluate(t => window.fixture.inbox(t), token), null);
     await page.evaluate(() => window.fixture.rebind());
     await page.waitForFunction(async token =>
       (await window.fixture.preview())?.labels[token] === "Private nickname", token);
@@ -1049,6 +1054,7 @@ export async function checkDeviceNotifications(page) {
       .waitFor();
     assert.equal(rows().length, 3);
     assert.equal(await page.evaluate(() => window.fixture.preview()), null, "lost response must hide stale labels");
+    assert.equal(await page.evaluate(t => window.fixture.inbox(t), token), null);
     await page.evaluate(() => window.fixture.show("notifications"));
     await page.locator("#notify-test").waitFor();
     await page.evaluate(() => {

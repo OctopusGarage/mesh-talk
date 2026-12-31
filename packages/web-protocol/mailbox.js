@@ -100,12 +100,16 @@ export async function federatedMailbox(device, peer) {
 // MTDE1 logical ids are private, application-level random ids. New authors
 // request silent delivery control without changing the old MTDE1 decoder.
 const request = utf8("MTQuiet1");
+// A native unlimited-recall agreement owns bytes 0..16. Its request
+// follows the entire grant, leaving 12 independent random bytes.
+const grantedRequest = hex(utf8("MTG1"));
 export function newMessageId() {
   return join(request, crypto.getRandomValues(new Uint8Array(24)));
 }
 export const deliveryFrame = (quiet) =>
   join(utf8("mesh-talk-dm-delivery-v1"), Uint8Array.of(1, +quiet), new Uint8Array(14));
-export const requestsQuiet = (id) => id.startsWith(hex(request));
+export const requestsQuiet = (id) =>
+  id.length === 64 && (id.startsWith(hex(request)) || id.startsWith(grantedRequest, 32));
 const quietFrame = deliveryFrame(true);
 
 // Read the signed inner event's fixed-int parent count, then its control

@@ -1861,7 +1861,7 @@
     "phoneRoot": "安裝前，請在手機上核對根憑證指紋",
     "phoneExpired": "配對碼已過期。可繼續安裝憑證，然後點選「連接手機」重新掃碼。",
     "gatewayFingerprint": "閘道憑證指紋",
-    "scanPhone": "請在兩分鐘內用手機相機掃碼，核對電腦位址後點選「連接此裝置」。請勿分享 QR 碼。",
+    "scanPhone": "請保持此視窗開啟。用手機掃碼，或將 QR 碼截圖貼到 Mesh Talk 網頁版。核對電腦位址，2 分鐘內確認連線。關閉視窗會使配對碼失效，請勿分享。",
     "syncTitle": "在本裝置上同步",
     "historySync": "訊息歷史",
     "historySyncDescription": "在關聯裝置間同步可用的訊息、草稿、已讀狀態和檔案資訊。",

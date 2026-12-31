@@ -1861,7 +1861,7 @@
     "phoneRoot": "Compare the root fingerprint on your phone before installing",
     "phoneExpired": "Pairing code expired. Finish installing the certificate, then choose Link a phone to scan a new code.",
     "gatewayFingerprint": "Gateway certificate fingerprint",
-    "scanPhone": "Scan with your phone camera within two minutes. Check the computer address and tap Link this phone. Keep this code private.",
+    "scanPhone": "Keep this window open. Scan the code or paste a screenshot of it into the Mesh Talk web app. Check the computer address and confirm within two minutes. Closing this window cancels the code. Keep it private.",
     "syncTitle": "Sync on this device",
     "historySync": "Message history",
     "historySyncDescription": "Share available messages, drafts, read state and file information across linked devices.",

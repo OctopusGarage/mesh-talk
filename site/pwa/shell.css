@@ -1072,10 +1072,70 @@ main header #avatar {
   padding: 18px;
   border-radius: 24px;
 }
-#link #scan {
+#link :is(#scan, #choose-qr) {
   border-radius: 28px;
   min-height: 54px;
   box-shadow: 0 7px 20px #08695726;
+}
+#link #scan:not(.primary) {
+  background: transparent;
+  box-shadow: none;
+  min-height: 44px;
+  margin-block: 8px;
+  color: var(--accent);
+}
+#link #qr-image small {
+  margin-top: 10px;
+}
+#link:has(#qr-image:not([hidden])):not(.confirming):not(:has(#manual[open])) #pair-privacy,
+#link.diagnosing.confirming #pair-privacy,
+#link:has(#qr-feedback:not([hidden])) .art {
+  display: none;
+}
+#qr-feedback {
+  padding: 16px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: var(--soft);
+}
+#qr-feedback p {
+  margin: 6px 0 0;
+  line-height: 1.45;
+}
+#pair-guide > details {
+  border-top: 1px solid var(--line);
+  padding-block: 4px;
+}
+#pair-guide code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+#pair-guide summary {
+  color: var(--accent);
+  font-weight: 600;
+}
+#link.confirming #scan-note {
+  color: var(--muted);
+  line-height: 1.5;
+}
+#link.diagnosing #scan-host {
+  margin-bottom: 12px;
+}
+#link:has(#qr-feedback:not([hidden])) #scan-guide > ol,
+#link:has(#qr-image:not([hidden])) #scan-guide > small,
+#contact-hint:not([data-state="failed"]) + #directory-retry,
+#contact-hint[hidden] + #directory-retry {
+  display: none;
+}
+#directory-retry {
+  width: calc(100% - 32px);
+  margin: 0 16px 12px;
+  background: var(--soft);
+  color: var(--accent);
+  border-radius: 16px;
 }
 #link .connection-guide {
   background: var(--paper);

@@ -17,12 +17,14 @@ import { hostedOffice, installControls } from "./install.js";
 import { chatNavigation } from "./chat-navigation.js";
 import { chatTools } from "./chat-tools.js";
 import { addressScope, routePanel, orderedOffices } from "./routes.js";
-import { scanCode } from "./scanner.js";
+import { readCodeImage, scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
 import {
   certificateHint,
   connectionGuide,
   ConnectionProblem,
+  desktopBrowser,
+  desktopConnectionGuide,
 } from "./connection.js";
 import {
   directoryExchange,
@@ -70,7 +72,7 @@ import {
   desktopSelector,
   type Gateway,
 } from "./recipient.js";
-import { enroll } from "./enroll.js";
+import { enroll, PairingDeclined } from "./enroll.js";
 import { DeviceDatabaseError, deviceId, loadDevice, savedBinding } from "./device.js";
 
 // A scan is untrusted input. Never enroll from navigation alone.
@@ -90,6 +92,14 @@ if (history.state?.sheet)
 const alertFragment = /^#alert=([a-f0-9]{32})$/;
 let notification: string | undefined;
 let consumeNotification = () => {};
+const noticeReads = new Map<string, number>();
+let flushNoticeReads = () => {};
+function requestNoticeRead(token: string) {
+  noticeReads.delete(token);
+  noticeReads.set(token, Date.now());
+  if (noticeReads.size > 2) noticeReads.delete(noticeReads.keys().next().value!);
+  flushNoticeReads();
+}
 let inferred: { token: string; issuedAt: number } | undefined;
 let explicitAt = 0, relocking = false;
 function tapped(token: string) {
@@ -109,16 +119,16 @@ let scan = takeFragment() ? "" : location.hash;
 window.addEventListener("hashchange", takeFragment);
 navigator.serviceWorker?.addEventListener("message", (event) => {
   if (!event.source || event.source !== navigator.serviceWorker.controller ||
-      event.data?.type !== "open-notification" ||
-      typeof event.data.token !== "string" || !/^[a-f0-9]{32}$/.test(event.data.token))
+      typeof event.data?.token !== "string" || !/^[a-f0-9]{32}$/.test(event.data.token))
     return;
-  tapped(event.data.token);
+  if (event.data.type === "inbox-notice") requestNoticeRead(event.data.token);
+  else if (event.data.type === "open-notification") tapped(event.data.token);
 });
 watchNoticeWake((hint) => {
   if (hint.issuedAt <= explicitAt || notification) return;
   inferred = hint;
   consumeNotification();
-}, () => relocking);
+}, () => relocking, requestNoticeRead);
 
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 
@@ -188,6 +198,7 @@ async function scannedInvitation(fragment: string) {
     tls,
     root: await readRoot(ca, gateway),
     scannedAt: Date.now(),
+    checkOnly: false,
     invitation: {
       version: 1,
       code,
@@ -500,18 +511,34 @@ function scheduleViewport() {
 function viewport() {
   viewportFrame = undefined;
   const viewport = window.visualViewport;
-  if (!viewport || viewport.scale !== 1) return tools.positionActions();
+  if (document.hidden) return;
+  const focus = document.activeElement;
+  const editing = focus instanceof HTMLElement &&
+    (focus.isContentEditable ||
+      focus.matches("textarea:read-write, input:read-write:not([type=checkbox],[type=radio])")) &&
+    !focus.closest("[hidden], [inert]");
+  // Home Screen WebKit may replay the keyboard-sized visual viewport after
+  // blur. Give sizing back to CSS until an editor actually owns the keyboard.
+  const fitWindow = document.documentElement.dataset.standalone === "apple" && !editing;
+  if (!fitWindow && (!viewport || viewport.scale !== 1)) return tools.positionActions();
   const messages = $("history");
   const pinned = $("lookup").hidden && !messages.closest("[hidden]") && tools.nearEnd();
   const root = document.documentElement.style;
-  root.setProperty("--visible-height", viewport.height + "px");
-  root.setProperty("--visible-top", viewport.offsetTop + "px");
-  root.setProperty(
-    "--keyboard-gap",
-    Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
-  );
-  required(document.querySelector("main")).style.height =
-    viewport.height + "px";
+  const main = required(document.querySelector("main"));
+  if (fitWindow || !viewport) {
+    root.removeProperty("--visible-height");
+    root.removeProperty("--visible-top");
+    root.removeProperty("--keyboard-gap");
+    main.style.removeProperty("height");
+  } else {
+    root.setProperty("--visible-height", viewport.height + "px");
+    root.setProperty("--visible-top", viewport.offsetTop + "px");
+    root.setProperty(
+      "--keyboard-gap",
+      Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
+    );
+    main.style.height = viewport.height + "px";
+  }
   if (pinned) messages.scrollTop = messages.scrollHeight;
   tools.update();
   // Resizing and pinning can both move the selected bubble.
@@ -521,7 +548,10 @@ window.visualViewport?.addEventListener("resize", scheduleViewport);
 window.visualViewport?.addEventListener("scroll", scheduleViewport);
 viewport();
 window.addEventListener("pageshow", scheduleViewport);
+window.addEventListener("resize", scheduleViewport);
+document.addEventListener("visibilitychange", scheduleViewport);
 document.addEventListener("focusin", scheduleViewport);
+document.addEventListener("focusout", scheduleViewport);
 const navigation = chatNavigation(
   $("choose"),
   $("dock"),
@@ -631,6 +661,7 @@ function selectRoot(index: number, reset = false) {
     tools.filter();
   }
   rootViews[index].scrollTop = offsets[index];
+  scheduleViewport();
 }
 destinations.forEach((button, i) => (button.onclick = () => selectRoot(i)));
 $("new-chat").onclick = () => {
@@ -764,6 +795,7 @@ function show(next: string) {
   if (!chatting) $("office-settings").open = false;
   $("recipient-status").textContent = "";
   if (next !== "link") {
+    cancelImage();
     manual.open = false;
     scanned = undefined;
     $("link").classList.remove("diagnosing");
@@ -959,7 +991,7 @@ function describe(error: unknown, office = false) {
     "Recipient signature verification failed":
       "对方身份验证失败，请在电脑上核实联系人。",
     "Desktop declined pairing. Request a fresh invitation.":
-      "邀请过期或已使用，请在电脑重新生成邀请。",
+      "电脑已连接，但未接受本次配对。请重新生成邀请并保持配对窗口打开。",
     "Invalid desktop directory": "无法验证电脑与邮局列表，已保留原有设置。",
     "Invalid desktop origin": "同账号电脑的地址无效。",
     "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
@@ -1029,8 +1061,9 @@ try {
       : error.reason === "newer"
         ? t("This window is running an older version. Close all Mesh Talk windows and reopen online. Keep site data.",
             "此窗口的版本过旧。请关闭所有 Mesh Talk 窗口，联网后重新打开。请保留网站数据。")
-        : t("This version can’t upgrade the saved device. Keep site data and open the latest version or contact support.",
-            "当前版本无法升级已保存的设备。请保留网站数据，使用最新版打开或联系支持。");
+        : t("This browser can’t upgrade the saved device. Keep site data and share this code with support.",
+            "浏览器无法升级已保存的设备。请保留网站数据，将此代码提供给支持人员。") +
+          " (" + error.detail + ")";
   } else {
     message.textContent =
       error instanceof Error && error.name === "NotSupportedError"
@@ -1123,7 +1156,9 @@ async function bind(binding: Binding, fresh = false) {
   onlineUntil.clear();
   setPermissions([]);
   linked = binding;
-  void notices?.bind(binding);
+  void notices?.bind(binding).then(() => {
+    if (linked === binding) flushNoticeReads();
+  });
   clearTrust();
   nearby.clear();
   pendingNearby.clear();
@@ -1610,6 +1645,7 @@ let scanned: Scan | undefined,
 const manual = $("manual"),
   linkButton = required(pair.querySelector("button"));
 function displayScan() {
+  $("qr-feedback").hidden = true;
   if (displayedRoot !== scanned?.root) {
     releaseRoot?.();
     displayedRoot = scanned?.root;
@@ -1620,7 +1656,7 @@ function displayScan() {
       t,
       async (action) => {
         if (!owner || owner !== scanned || linkButton.disabled) return "";
-        if (owner.invitation.code && Date.now() - owner.scannedAt < 120000) {
+        if (owner.checkOnly || (owner.invitation.code && Date.now() - owner.scannedAt < 120000)) {
           pair.requestSubmit();
           return "";
         }
@@ -1643,7 +1679,8 @@ function displayScan() {
       },
     );
   }
-  certificateHint($("gateway-certificate"), scanned?.tls, t);
+  certificateHint($("gateway-certificate"),
+    scanned?.tls === "none" && desktopBrowser() ? undefined : scanned?.tls, t);
   required($("pair-intro").querySelector("h1")).textContent =
     linked && scanned?.target
       ? t("Open the selected chat", "打开所选对话")
@@ -1660,6 +1697,8 @@ function displayScan() {
       );
   $("scan-guide").hidden = manual.hidden = !!scanned;
   $("rescan").hidden = !scanned && !$("link").classList.contains("diagnosing");
+  if (!$("qr-image").hidden)
+    $("rescan").textContent = t("Use a new QR code", "换一个二维码");
   $("link").classList.toggle("confirming", !!scanned);
   linkButton.hidden = !scanned && !manual.open;
   if (linked && scanned?.target)
@@ -1672,6 +1711,7 @@ function displayScan() {
     : "";
 }
 manual.ontoggle = () => {
+  cancelImage();
   displayScan();
   if (manual.open && !manual.hidden && screen === "link") {
     message.textContent = "";
@@ -1683,12 +1723,85 @@ $("rescan").onclick = () => {
   scanned = undefined;
   manual.open = false;
   $("invitation").value = "";
+  message.textContent = "";
   $("link").classList.remove("diagnosing");
   $("pair-guide").hidden = true;
   displayScan();
-  $("scan").click();
+  if ($("qr-image").hidden) $("scan").click();
+  else {
+    $("link").scrollTop = 0;
+    $("choose-qr").focus({ preventScroll: true });
+  }
 };
+async function acceptCode(text: string, current: () => boolean) {
+  if (text.length > 2304 || !text.startsWith(location.origin + location.pathname + "#link="))
+    throw Error("Invalid desktop invitation");
+  const next = await scannedInvitation(new URL(text).hash);
+  if (!current()) return;
+  scanned = next;
+  displayScan();
+  $("link").scrollTop = 0;
+}
+const imageFile = required(document.querySelector<HTMLInputElement>("#qr-file"));
+let imageRead: AbortController | undefined;
+function cancelImage() {
+  imageRead?.abort();
+  imageRead = undefined;
+}
+function canReadImage() {
+  return deviceReady && screen === "link" && !scanned && !linkButton.disabled &&
+    !$("qr-image").hidden && !$("scan-guide").hidden && !document.hidden &&
+    !document.querySelector("dialog[open]") && !manual.open;
+}
+async function readImage(file: File) {
+  if (!canReadImage() || imageRead) return;
+  const owner = imageRead = new AbortController();
+  const current = () => imageRead === owner && canReadImage();
+  const timeout = setTimeout(() => owner.abort(), 5000);
+  const retry = t(
+    "Choose a clear PNG or JPEG of just the pairing code (up to 4 MB).",
+    "请截取清晰完整的配对二维码，使用不超过 4 MB 的 PNG 或 JPEG。",
+  );
+  message.textContent = "";
+  $("qr-feedback").hidden = true;
+  $("qr-image").setAttribute("aria-busy", "true");
+  try {
+    const code = await readCodeImage(file, owner.signal).catch(() => null);
+    if (!current()) return;
+    if (!code || owner.signal.aborted) message.textContent = retry;
+    else await acceptCode(code, () => current() && !owner.signal.aborted);
+  } catch (error) {
+    if (current()) message.textContent = describe(error);
+  } finally {
+    clearTimeout(timeout);
+    if (imageRead === owner) {
+      if (message.textContent) message.scrollIntoView({ block: "nearest" });
+      cancelImage();
+    }
+    if (!imageRead) $("qr-image").removeAttribute("aria-busy");
+  }
+}
+$("choose-qr").onclick = () => {
+  if (manual.open) manual.open = false;
+  if (!imageRead) imageFile.click();
+};
+imageFile.onchange = () => {
+  const file = imageFile.files?.[0];
+  imageFile.value = "";
+  if (file) void readImage(file);
+};
+document.addEventListener("paste", event => {
+  if (!canReadImage()) return;
+  const file = event.clipboardData?.files[0];
+  if (!file?.type.startsWith("image/")) return;
+  event.preventDefault();
+  void readImage(file);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelImage();
+});
 $("scan").onclick = async () => {
+  cancelImage();
   message.textContent = "";
   try {
     $("scan").focus({ preventScroll: true });
@@ -1696,14 +1809,7 @@ $("scan").onclick = async () => {
     if ($("camera").open) rememberSheet($("camera"));
     const text = await scanning;
     if (!text || screen !== "link") return;
-    if (
-      text.length > 2304 ||
-      !text.startsWith(location.origin + location.pathname + "#link=")
-    )
-      throw Error("Invalid desktop invitation");
-    scanned = await scannedInvitation(new URL(text).hash);
-    displayScan();
-    $("link").scrollTop = 0;
+    await acceptCode(text, () => screen === "link");
   } catch (error) {
     message.textContent = describe(error);
     message.scrollIntoView({ block: "nearest" });
@@ -1716,15 +1822,60 @@ pair.addEventListener("submit", async (event) => {
   const pending = scanned;
   const target = pending?.target;
   if (
-    pending?.root &&
+    pending && !pending.checkOnly && (pending.root || desktopBrowser()) &&
     (!pending.invitation.code || Date.now() - pending.scannedAt >= 120000)
   ) {
     pending.invitation.code = "";
     linkButton.hidden = true;
-    message.textContent = t(
-      "Pairing code expired. Finish setup, then scan a new code from your computer.",
-      "配对码已过期。可继续安装证书，完成后请在电脑上生成新码并重新扫描。",
-    );
+    message.textContent = desktopBrowser()
+      ? t("Code expired. Choose Use a new QR code and keep the new code open on your computer.",
+          "配对码已过期。请选择「换一个二维码」，在电脑上生成新码并保持窗口打开。")
+      : t("Pairing code expired. Finish setup, then scan a new code from your computer.",
+          "配对码已过期。可继续安装证书，完成后请在电脑上生成新码并重新扫描。");
+    return;
+  }
+  if (pending?.checkOnly) {
+    // Retain the invitation while testing a fresh nonce. Never submit a code
+    // or enroll from a connection test, even when trust has just been fixed.
+    button.disabled = $("rescan").disabled = $("return").disabled = true;
+    pair.setAttribute("aria-busy", "true");
+    message.textContent = t("Checking this browser’s connection…", "正在检测当前浏览器的连接…");
+    try {
+      await gatewayChallenge(pending.invitation, 8000);
+      if (pending !== scanned || screen !== "link") return;
+      pending.checkOnly = false;
+      const expired = !pending.invitation.code || Date.now() - pending.scannedAt >= 120000;
+      if (expired) pending.invitation.code = "";
+      displayScan();
+      linkButton.hidden = expired;
+      if (!expired && !(linked && pending.target))
+        linkButton.textContent = t("Link this device", "连接此设备");
+      $("link").classList.remove("diagnosing");
+      $("pair-guide").hidden = true;
+      $("scan-note").hidden = false;
+      $("scan-note").textContent = expired
+        ? t("Computer verified. The code expired. Use a new QR code. Your certificate is working.",
+            "电脑身份已验证，证书可用。配对码已过期，请换一个二维码。")
+        : t("Computer verified. Confirm below to link this browser.",
+            "电脑身份已验证。请确认连接此浏览器。");
+      message.textContent = "";
+      $("link").scrollTop = 0;
+    } catch (error) {
+      if (pending !== scanned || screen !== "link") return;
+      if (error instanceof ConnectionProblem && error.status) {
+        connectionGuide($("pair-guide"), error, t, !!pending.root);
+        message.textContent = t("The computer responded. Check its settings.", "已连通电脑，请检查桌面端设置。");
+      } else {
+        if (error instanceof ConnectionProblem)
+          desktopConnectionGuide($("pair-guide"), error.origin, t, !!pending.root);
+        message.textContent = error instanceof ConnectionProblem
+          ? t("Still unable to connect. Check the steps below.", "仍未连通，请按下方提示排查。")
+          : describe(error);
+      }
+    } finally {
+      button.disabled = $("rescan").disabled = $("return").disabled = false;
+      pair.removeAttribute("aria-busy");
+    }
     return;
   }
   $("pair-guide").hidden = true;
@@ -1774,10 +1925,21 @@ pair.addEventListener("submit", async (event) => {
       if (scanned) linkButton.textContent = t("Retry connection", "重试连接");
       $("link").classList.add("diagnosing");
       $("rescan").hidden = false;
+      if (scanned && !error.status && desktopBrowser() &&
+          desktopConnectionGuide($("pair-guide"), error.origin, t, !!scanned.root)) {
+        scanned.checkOnly = true;
+        linkButton.textContent = t("Test connection", "检测连接");
+        message.textContent = t(
+          "This browser couldn’t reach the computer. Testing won’t use your pairing code.",
+          "当前浏览器未连通电脑。检测连接不会使用配对码。",
+        );
+        $("link").scrollTop = 0;
+        return;
+      }
       message.textContent = error.status
         ? t("Pairing paused.", "暂时无法连接。")
         : t(
-            "Could not reach the desktop gateway over HTTPS. The cause is unknown.",
+            "Could not reach the desktop gateway over HTTPS. Check the steps below.",
             "HTTPS 连接失败，请检查以下设置。",
           );
       connectionGuide($("pair-guide"), error, t, !!scanned?.root);
@@ -1801,6 +1963,13 @@ pair.addEventListener("submit", async (event) => {
       return;
     }
     displayScan();
+    if (pending && error instanceof PairingDeclined && !$("qr-image").hidden) {
+      message.textContent = "";
+      $("qr-feedback").hidden = false;
+      $("link").scrollTop = 0;
+      $("choose-qr").focus({ preventScroll: true });
+      return;
+    }
     message.textContent =
       t("Pairing failed. ", "连接失败。") +
       (error instanceof SyntaxError || error instanceof TypeError
@@ -1853,6 +2022,13 @@ function finishDirectoryRead() {
   contactList.removeAttribute("aria-busy");
 }
 reloadContacts.onclick = () => loadContacts(false, undefined, true);
+$("directory-retry").onclick = () => reloadContacts.click();
+function directoryFailureHint(unreachable: boolean) {
+  return unreachable
+    ? t("Paired. Contacts will load when your computer reconnects.",
+        "配对已保存，电脑恢复连接后会自动加载联系人。")
+    : t("Paired, but contacts couldn’t load.", "配对已保存，暂时无法加载联系人。");
+}
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
 const onlineUntil = new OnlineObservations();
@@ -2194,6 +2370,7 @@ async function syncDirectory(
         contactList.replaceChildren();
         $("recent").removeAttribute("data-listed");
         $("contact-hint").dataset.state = "failed";
+        delete $("contact-hint").dataset.unreachable;
         $("contact-hint").textContent = describe(error);
         tools.filter();
       }
@@ -2227,6 +2404,7 @@ async function syncDirectory(
   if (onChatRefresh) {
     setPermissions(contacts);
     notices?.directory(contacts);
+    flushNoticeReads();
   }
   onChatRefresh?.(contacts);
   if (!onChatRefresh || local.contacts === contacts) {
@@ -2348,6 +2526,7 @@ function renderDirectory(
   sidebarReady = besideChat();
   setPermissions(contacts);
   notices?.directory(contacts);
+  flushNoticeReads();
   const hint = $("contact-hint");
   const current = contacts.find((p) => p.account === recipient?.account);
   const recent = $("recent");
@@ -2360,6 +2539,7 @@ function renderDirectory(
     hint.dataset.cached = String(cached);
     hint.dataset.office = String(fromOffice);
     hint.dataset.state = contacts.length ? "ready" : "empty";
+    delete hint.dataset.unreachable;
     hint.classList.toggle("directory-label", !!peers.length);
     hint.textContent = peers.length
       ? t("Start a chat", "发起聊天")
@@ -2490,6 +2670,7 @@ function renderDirectory(
 async function loadContacts(background = false, initial?: Directory, manual = false) {
   const view = ++contactView;
   const hint = $("contact-hint");
+  const wasConnected = listener.ready(undefined);
   // Loading an initial directory and refreshing a usable one are different
   // states. A refresh owns the button, never the user's selection or filter.
   let preserve = hint.dataset.state === "ready" ||
@@ -2497,7 +2678,7 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
   reloadContacts.toggleAttribute("data-automatic", background);
   reloadContacts.setAttribute("aria-busy", "true");
   reloadContacts.disabled = true;
-  if (!background) $("recipient-status").textContent = "";
+  if (!background || hint.dataset.state === "failed") $("recipient-status").textContent = "";
   if (!preserve) {
     contactList.setAttribute("aria-busy", "true");
     $("clear-search").hidden = $("no-results").hidden = true;
@@ -2615,16 +2796,21 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
     hint.dataset.state = "failed";
     hint.hidden = false;
     hint.classList.remove("directory-label");
-    hint.textContent = t(
-      "This device is linked. Check your computer and refresh.",
-      "设备已连接。请检查电脑是否在线，然后刷新。",
-    );
-    $("recipient-status").textContent = describe(error);
+    const unreachable = error instanceof ConnectionProblem && !error.status;
+    hint.toggleAttribute("data-unreachable", unreachable);
+    hint.textContent = directoryFailureHint(unreachable);
+    $("recipient-status").textContent = unreachable ? "" : describe(error);
+    // If the first socket connected while the initial HTTPS read was still
+    // pending, consume that ready edge once. Never loop on a failed retry.
+    if (unreachable && !background && !wasConnected && listener.ready(undefined))
+      directoryDue = true;
   } finally {
     if (view === contactView) {
       finishDirectoryRead();
       tools.filter();
       restoreContactFocus();
+      if (hint.dataset.state === "failed" && hint.hasAttribute("data-unreachable") &&
+          !directoryTimer && listener.ready(undefined)) flushDirectoryChange();
     }
   }
 }
@@ -3143,6 +3329,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
     if (sending) releaseSendControls();
     longPoll.reset();
     dirty.clear();
+    noticeStandby = undefined;
     voice.reset();
     routeEpoch++;
     nextProbe = 0;
@@ -4154,6 +4341,7 @@ async function renderReplies(
 }
 let notified = false;
 const dirty = new Map<string | undefined, Endpoint>();
+let noticeStandby: Office | undefined;
 // Only the authenticated socket opening emits "ready". Pongs and stale
 // notifications from a previous conversation cannot promote a route.
 let desktopReadyEpoch: number | undefined;
@@ -4398,7 +4586,9 @@ const listener = officeListener(
             : Math.max(1200, gatewayNext - performance.now()),
         );
     }
-    if (!office && event === "directory") directoryDue = true;
+    if (!office && (event === "directory" ||
+        (event === "ready" && $("contact-hint").dataset.state === "failed" &&
+          $("contact-hint").hasAttribute("data-unreachable")))) directoryDue = true;
     if (
       ((!office && event === "ready" && directoryDue) ||
         event === "directory" ||
@@ -4609,6 +4799,7 @@ function suspendListener() {
   activeMailbox = undefined;
   longPoll.reset();
   dirty.clear();
+  noticeStandby = undefined;
   nearbySession++;
   clearTimeout(nearbyTimer);
   nearbyTimer = undefined;
@@ -4643,7 +4834,12 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
     if (id === via?.key) continue;
     guard();
     dirty.delete(id);
-    if (!listener.ready(office)) continue;
+    // A verified device-subscription hint also works during WSS recovery.
+    // Spend one normal authenticated HTTP read without switching routes.
+    const fromNotice = office && office.key === noticeStandby?.key &&
+      office.url === noticeStandby.url;
+    if (fromNotice) noticeStandby = undefined;
+    if (!fromNotice && !listener.ready(office)) continue;
     const observed = listener.desktopId();
     const restored = !office && desktopReadyEpoch === epoch;
     if (!office) desktopReadyEpoch = undefined;
@@ -4677,7 +4873,7 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
       }
       paint(rows);
       if (
-        office &&
+        office && !fromNotice &&
         retry.hidden &&
         listener.ready(via) &&
         Date.now() >= nextProbe &&
@@ -4816,6 +5012,7 @@ async function check(now = false) {
     dirty.has(undefined) &&
     listener.ready(undefined);
   if (!returningPC) dirty.delete(via?.key);
+  if (via && noticeStandby?.key === via.key) noticeStandby = undefined;
   notified = false;
   refresh.toggleAttribute("data-automatic", !now);
   reading = refresh.disabled = true;
@@ -5887,6 +6084,7 @@ async function restore() {
               avatarRevision: current.avatarRevision,
             });
           await openChat(peer, true, home);
+          if (launch) requestNoticeRead(launch);
         } else await loadRecents();
         if (home && screen === "choose" && linked === binding) {
           // Commit the recent row and its verified neighbors together before
@@ -5921,6 +6119,44 @@ if (linked && history.state?.preferences) {
   selectRoot(2);
   void loadContacts();
 }
+// Resolve only after unlock and only through the current local subscription
+// and directory. Arrival is independent of click/navigation and never reads
+// a message into a different editor or changes its read status.
+flushNoticeReads = () => {
+  const binding = linked;
+  if (!binding || !notices || restoring || relocking || document.hidden ||
+      !navigator.onLine || $("privacy-gate").open || screen === "link") return;
+  for (const [token, received] of noticeReads) {
+    if (Date.now() - received > 180000) {
+      noticeReads.delete(token);
+      continue;
+    }
+    const target = notices.inbox(token);
+    if (!target) continue;
+    noticeReads.delete(token);
+    const { peer, office } = target;
+    if (!approvedDirectoryNodes().some(o => o.key === office.key && o.url === office.url))
+      continue;
+    if (screen === "chat" && recipient && chatKey(peer) === chatKey(recipient)) {
+      if (office.key !== officeRoute?.key) noticeStandby = office;
+      invalidate(office);
+      continue;
+    }
+    const lookup = lookupInbox(binding);
+    void lookup.then(entries => {
+      const current = notices?.inbox(token);
+      if (binding !== linked || lookup !== inboxLookup || !current ||
+          current.office.key !== office.key || current.office.url !== office.url ||
+          chatKey(current.peer) !== chatKey(peer)) return;
+      for (const [mailbox, entry] of entries) {
+        if (chatKey(entry) === chatKey(peer)) return accountHint(office, mailbox, undefined, true);
+      }
+    }).catch(() => {});
+  }
+};
+window.addEventListener("online", flushNoticeReads);
+document.addEventListener("visibilitychange", flushNoticeReads);
+flushNoticeReads();
 // The existing document may be resumed before it is visible. Never replace an
 // editor during submission, a passkey prompt or another pending selection.
 const canInferChat = () =>
@@ -5951,8 +6187,9 @@ consumeNotification = () => {
       notification = token;
       return;
     }
-    if (screen === "chat" && recipient && chatKey(peer) === chatKey(recipient)) return;
-    await openChat(peer);
+    if (screen !== "chat" || !recipient || chatKey(peer) !== chatKey(recipient))
+      await openChat(peer);
+    if (!hint && linked === binding) requestNoticeRead(token);
   }, true);
 };
 document.addEventListener("visibilitychange", consumeNotification);
@@ -5997,10 +6234,7 @@ function changeLanguage() {
         "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
       );
     if (hint.dataset.state === "failed")
-      hint.textContent = t(
-        "This device is linked. Check your computer and refresh.",
-        "设备已连接。请检查电脑是否在线，然后刷新。",
-      );
+      hint.textContent = directoryFailureHint(hint.hasAttribute("data-unreachable"));
   }
   $("preferences").scrollTop = scroll;
   $("language-status").textContent = "";

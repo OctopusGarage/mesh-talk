@@ -89,6 +89,20 @@ export function installControls($: Lookup, t: Translate) {
       ? "ios"
       : "desktop";
   const steps = tip.querySelectorAll<HTMLElement>("[data-platform]");
+  if (platform === "desktop" && typeof createImageBitmap === "function") {
+    const mac = /Mac/.test(navigator.platform);
+    const capture = mac ? "⌃ ⇧ ⌘ 4" : /Win/.test(navigator.platform) ? "Win + Shift + S" : "";
+    const paste = mac ? "⌘ V" : "Ctrl + V";
+    $("qr-image").hidden = false;
+    $("scan").classList.remove("primary");
+    $("scan-instruction").textContent = t(
+      `Leave the QR window open. Capture just the code${capture ? " (" + capture + ")" : ""}. Paste here with ${paste} and confirm within two minutes.`,
+      `保持二维码窗口打开。${capture ? "按 " + capture + " " : ""}截取二维码，回到这里按 ${paste} 粘贴，2 分钟内确认连接。`,
+    );
+    $("install-tip").querySelector("summary")!.textContent = t(
+      "Install Mesh Talk on this computer", "在这台电脑上安装 Mesh Talk",
+    );
+  }
   for (const step of steps) step.hidden = step.dataset.platform !== platform;
   $("all-platforms").onclick = () => {
     for (const step of steps) step.hidden = false;

@@ -189,41 +189,84 @@ async function rememberNotice(hint: { token: string; issuedAt: number }) {
 }
 // Read only the disposable presentation record. Never create, migrate or
 // unlock the app database, open a conversation or fetch content on push.
-async function previewText(token: string) {
-  const slot = "notice-presentation-v1";
-  const record = await new Promise<{
+const previewSlot = "notice-presentation-v1";
+function previewRecord(signal: AbortSignal) {
+  return new Promise<{
     key: CryptoKey;
     payload: { encrypted: ArrayBuffer; iv: Uint8Array<ArrayBuffer> };
-  } | undefined>((resolve) => {
+  } | undefined>((resolve, reject) => {
     const open = indexedDB.open("mesh-talk-pwa-devices");
     open.onupgradeneeded = () => open.transaction?.abort();
-    open.onblocked = open.onerror = () => resolve(undefined);
+    open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const db = open.result;
       try {
-        const read = db.transaction("identity").objectStore("identity").get(slot);
-        read.onerror = () => resolve(undefined);
+        if (signal.aborted) return resolve(undefined);
+        const read = db.transaction("identity").objectStore("identity").get(previewSlot);
+        read.onerror = () => reject(read.error);
         read.onsuccess = () => {
           try {
             resolve(read.result);
-          } catch {
-            resolve(undefined);
+          } catch (error) {
+            reject(error);
           }
         };
-      } catch {
-        resolve(undefined);
+      } catch (error) {
+        reject(error);
       } finally {
         db.close();
       }
     };
   });
-  if (!record || record.payload.encrypted.byteLength > 32768) return;
+}
+async function backgroundLabels(signal: AbortSignal) {
+  const name = scope + ".notice-labels";
+  const response = await caches.match(name, { cacheName: name });
+  if (!response || signal.aborted) return;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length < 60 || bytes.length > 44 + 32768) return;
+  const sub = await worker.registration.pushManager.getSubscription();
+  const auth = sub?.getKey("auth");
+  if (!auth || auth.byteLength !== 16 || signal.aborted) return;
+  const utf8 = new TextEncoder();
+  const source = await crypto.subtle.importKey("raw", auth, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: bytes.subarray(0, 32),
+      info: utf8.encode("mesh-talk/local-labels/v1/" + name) },
+    source, { name: "AES-GCM", length: 256 }, false, ["decrypt"],
+  );
+  const clear = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: bytes.subarray(32, 44), additionalData: utf8.encode(name) },
+    key, bytes.subarray(44),
+  ).catch(() => undefined);
+  if (!clear || signal.aborted) return;
+  const view = JSON.parse(new TextDecoder().decode(clear));
+  const age = Date.now() - view.at;
+  if (Number.isSafeInteger(view.at) && age >= 0 && age < 7 * 86400000) return view;
+}
+async function readLabels(signal: AbortSignal) {
+  // An absent API on a background wake differs from a missing, damaged
+  // or cleared record. Never override an explicit local privacy decision.
+  if (!globalThis.indexedDB) return backgroundLabels(signal);
+  // A suspended WebKit storage connection can abort the first transaction.
+  // Reopen once for transient failures only. Absence is a privacy decision.
+  const record = await previewRecord(signal).catch(error => {
+    if (signal.aborted || !["AbortError", "InvalidStateError", "UnknownError"].includes(error?.name))
+      throw error;
+    return previewRecord(signal);
+  });
+  if (signal.aborted || !record || record.payload.encrypted.byteLength > 32768) return;
   const { key, payload } = record;
   const clear = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: payload.iv, additionalData: new TextEncoder().encode(slot) },
+    { name: "AES-GCM", iv: payload.iv, additionalData: new TextEncoder().encode(previewSlot) },
     key, payload.encrypted,
   );
-  const { test, labels, zh } = JSON.parse(new TextDecoder().decode(clear));
+  return JSON.parse(new TextDecoder().decode(clear));
+}
+async function previewText(token: string, signal: AbortSignal) {
+  const view = await readLabels(signal);
+  if (!view || signal.aborted) return;
+  const { test, labels, zh } = view;
   if (token === test) return {
     title: "Mesh Talk",
     body: zh ? "通知测试成功" : "Test notification received",
@@ -234,24 +277,53 @@ async function previewText(token: string) {
   return { title: "Mesh Talk", body: zh ? "聊天有新动态" : "New chat activity" };
 }
 async function displayNotice(data: { token: string; issuedAt: number }) {
-  // Safari needs a visible notification even when storage is busy, missing
-  // or unreadable. Only the winner may call showNotification.
+  // One budget for lock contention, cold storage and decryption. Release the
+  // shared lock even if WebKit never finishes opening the database.
+  const controller = new AbortController();
+  const { signal } = controller;
   let timer: number | undefined;
-  const preview = await Promise.race([
-    previewText(data.token).catch(() => undefined),
-    new Promise<undefined>(resolve => {
-      timer = setTimeout(() => resolve(undefined), 200);
-    }),
-  ]);
-  clearTimeout(timer);
+  const deadline = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, 1200);
+  });
+  let preview;
+  let fallback: "timeout" | "unavailable" | undefined;
+  try {
+    const read = () => Promise.race([previewText(data.token, signal), deadline]);
+    // A worker with no lock manager can still read a single atomic snapshot.
+    // Never bypass a busy lock or retry after an aborted request.
+    preview = await (worker.navigator.locks?.request
+      ? worker.navigator.locks.request(previewSlot, { mode: "shared", signal }, read)
+      : read());
+  } catch {
+    fallback = "unavailable";
+  } finally {
+    clearTimeout(timer);
+  }
+  if (signal.aborted) fallback = "timeout";
+  // Keep failure evidence on this notification only. Never include errors,
+  // a peer identifier, a permission setting, or the resolved label in data.
   await worker.registration.showNotification(preview?.title ?? "Mesh Talk", {
     body: preview?.body ?? (/^zh/i.test(navigator.language)
       ? "聊天有新动态" : "New chat activity"),
     icon: new URL("icon-192.png", scope).href,
     tag: data.token,
-    data,
+    data: fallback ? { ...data, fallback } : data,
   });
   await rememberNotice(data).catch(() => {});
+}
+// A hint expedites a normal authenticated read only in a visible client.
+// Background delivery never opens a chat or obtains a message key here.
+async function wakeInbox(token: string) {
+  for (const client of await worker.clients.matchAll({ type: "window" })) {
+    if (client.frameType !== "top-level" || client.visibilityState !== "visible") continue;
+    const url = new URL(client.url);
+    url.hash = "";
+    if (url.href === home || url.href === home + "index.html")
+      client.postMessage({ type: "inbox-notice", token });
+  }
 }
 worker.addEventListener("push", (event) => {
   let token: unknown;
@@ -265,6 +337,7 @@ worker.addEventListener("push", (event) => {
   event.waitUntil(
     Promise.all([
       worker.navigator.setAppBadge?.().catch(() => {}),
+      wakeInbox(token).catch(() => {}),
       displayNotice(data),
     ]),
   );

@@ -36,6 +36,22 @@ pub(super) use mesh_talk_protocol::mailbox::{
 
 pub(super) const RECEIPT_FRAMES: &[&[u8]] = &[&RECEIPT_FRAME, &QUIET_DELIVERY_FRAME];
 
+// MTDE1 logical IDs are shared by all copies and retries. A recall grant
+// owns the first 16 bytes. Keep its value and 96 random bits per grant.
+// Neither request marker authorizes recall or proves delivery.
+const GRANTED_REQUEST: &[u8; 4] = b"MTG1";
+
+pub(super) fn new_text_id(grant: Option<[u8; 16]>) -> [u8; 32] {
+    let mut id = super::node::random_msg_id();
+    if let Some(grant) = grant {
+        id[..16].copy_from_slice(&grant);
+        id[16..20].copy_from_slice(GRANTED_REQUEST);
+    } else {
+        id[..8].copy_from_slice(QUIET_RECEIPT_REQUEST);
+    }
+    id
+}
+
 fn unframe(wire: &[u8]) -> Option<&[u8]> {
     RECEIPT_FRAMES
         .iter()
@@ -192,12 +208,10 @@ impl ReceiptPayload {
     }
 
     fn requests_quiet(&self) -> bool {
+        let id = self.logical_id.as_bytes();
         self.original_kind == EventKind::Message
             && self.logical_id != self.original_event_id
-            && self
-                .logical_id
-                .as_bytes()
-                .starts_with(QUIET_RECEIPT_REQUEST)
+            && (id.starts_with(QUIET_RECEIPT_REQUEST) || &id[16..20] == GRANTED_REQUEST)
     }
 
     fn encode(&self) -> Result<Vec<u8>, DmError> {

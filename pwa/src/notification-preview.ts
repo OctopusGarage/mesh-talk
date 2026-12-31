@@ -4,11 +4,22 @@ import { borrowDatabase, releaseDatabase } from "./device.js";
 import {
   committed,
   localPreference,
+  noticeCache,
   noticeSlot as slot,
   protect,
+  retireNoticeCache,
   storageKey,
 } from "./message-storage.js";
 import type { Contact } from "./recipient.js";
+import { fingerprint, utf8 } from "./wire.js";
+
+export function subscriptionId(sub: PushSubscription) {
+  const { endpoint, keys } = sub.toJSON();
+  return fingerprint(
+    "mesh-talk-push-v1",
+    utf8(JSON.stringify([endpoint, keys?.auth, keys?.p256dh])),
+  );
+}
 
 export type Notices = {
   provider: string;
@@ -78,6 +89,43 @@ async function seal(view: NonNullable<View>) {
   return { key, payload: await protect(key, slot, view) };
 }
 
+// WebKit 283793: a background push can lack IndexedDB. Keep one local
+// encrypted projection, scoped to this live push subscription. Its random
+// salt, IV and ciphertext stay here. Never use a chat or identity key.
+async function backgroundView(view: NonNullable<View>, subscription: string, name: string) {
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration || registration.scope + ".notice-labels" !== name) return;
+  const sub = await registration.pushManager.getSubscription();
+  if (!sub || await subscriptionId(sub) !== subscription) return;
+  const auth = sub.getKey("auth");
+  if (!auth || auth.byteLength !== 16) return;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const source = await crypto.subtle.importKey("raw", auth, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: utf8("mesh-talk/local-labels/v1/" + name) },
+    source, { name: "AES-GCM", length: 256 }, false, ["encrypt"],
+  );
+  const { iv, encrypted } = await protect(key, name, { ...view, at: Date.now() });
+  if (encrypted.byteLength <= 32768) return new Response(new Blob([salt, iv, encrypted]));
+}
+
+async function cacheLabels(view: NonNullable<View>, active: Notices, current: () => boolean) {
+  const name = noticeCache();
+  if (!name || !Object.keys(view.labels).length) return;
+  // A sleeping registration must not hold the privacy lock indefinitely.
+  // Only the winner may write. A late subscription lookup has no authority.
+  let timer = 0;
+  try {
+    const response = await Promise.race([
+      backgroundView(view, active.subscription, name),
+      new Promise<undefined>(resolve => { timer = window.setTimeout(resolve, 900); }),
+    ]);
+    if (response && current()) await (await caches.open(name)).put(name, response);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Order local publication separately from the network subscription lock.
 // A delayed directory callback cannot resurrect an earlier privacy choice.
 export async function publishNotice(
@@ -97,6 +145,8 @@ export async function publishNotice(
     try {
       const preference =
         write && (await protect(await storageKey(db), name, write));
+      if (!current()) return;
+      await retireNoticeCache();
       if (!current()) return;
       const tx = db.transaction("identity", "readwrite");
       const store = tx.objectStore("identity");
@@ -122,6 +172,8 @@ export async function publishNotice(
         throw error;
       }
       await done;
+      if (available && snapshot && state?.active && current())
+        await cacheLabels(snapshot, state.active, current).catch(() => {});
       return snapshot && !available ? "unavailable" : "saved";
     } finally {
       releaseDatabase(db);

@@ -1,13 +1,20 @@
 // Check the published PWA bindings without opening a listening socket.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
 
 const root = join(process.argv[2], "pwa");
 const worker = await readFile(join(root, "sw.js"), "utf8");
 const shell = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
+// Use the real protocol bindings before deployment. The site discovery
+// fixture intentionally uses small placeholders for the WASM artifacts.
+let shellBytes = 0;
+for (const file of Object.keys(shell))
+  shellBytes += (await stat(join(root, file === "./" ? "index.html" : file))).size;
+assert.ok(shellBytes <= 1024 * 1024, `Offline shell exceeded 1 MiB (${shellBytes} bytes)`);
+console.log("Offline shell bytes", shellBytes);
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
@@ -221,10 +228,16 @@ try {
     const out = await federatedMailbox(alice, b), back = await federatedMailbox(bob, a);
     const mailboxId = js.hex(out.id);
     let chain;
-    for (const quiet of [false, true]) {
+    const grant = "7a".repeat(16);
+    for (const [logicalId, quiet] of [
+      ["aa".repeat(32), false],
+      [grant + "4d544731" + "ab".repeat(12), true],
+      [grant + "4d544730" + "ab".repeat(12), false],
+      [undefined, true],
+    ]) {
       const session = await startRatchet(left, b.public.x25519_pub, true);
       const text = await prepareText(alice, b, session, a.account, "x".repeat(400), null,
-        quiet ? undefined : { logicalId: "aa".repeat(32), clock: Date.now() });
+        logicalId ? { logicalId, clock: Date.now() } : undefined);
       const message = await wrapMail(out, text.event);
       const incoming = await readReply(await openMail(back, message), bob, a, b.account,
         await startRatchet(right, a.public.x25519_pub, false), 1);

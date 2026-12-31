@@ -5490,13 +5490,33 @@ test("federated custody survives restart and fences prior policy and membership"
             JSON.stringify({ inbox: "chat" }), "ab".repeat(16), crypto.randomUUID());
           const deposit = (event, status) =>
             request({ ...relay, account }, "deposit", event, status, {}, dispatch);
+          // A phone can receive desktop mail over LAN and the bridge can
+          // return its own acknowledgement before the phone reconnects.
+          const local = (event, status) => request(phone, "deposit", event, status, {}, dispatch);
+          for (const [initial, echo] of [[deposit, local], [local, deposit]]) {
+            const receipt = await envelope(phone, true);
+            const saved = await initial(receipt, 201);
+            assert.equal((await echo(receipt, 200)).cursor, saved.cursor);
+            assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
+          }
           const quiet = await envelope(recipient, true);
           const first = await deposit(quiet, 201);
           assert.equal((await deposit(quiet, 200)).cursor, first.cursor);
           assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
           const second = await deposit(await envelope(recipient), 201);
           assert.ok(second.cursor > first.cursor);
-          assert.ok(storage.sql.exec("SELECT due FROM alerts").one().due > 0);
+          const queued = () => storage.sql.exec("SELECT due, revision FROM alerts").one();
+          const pending = queued();
+          assert.ok(pending.due > 0);
+          await deposit(await envelope(phone, true), 201);
+          assert.deepEqual(queued(), pending);
+          // Consuming the first text must not suppress a second fresh text.
+          const page = await request(phone, "read", null, 200, { after: second.cursor }, dispatch);
+          await request(phone, "read", null, 200, { after: page.items.at(-1).cursor }, dispatch);
+          assert.equal(queued().due, null);
+          await deposit(await envelope(recipient), 201);
+          assert.ok(queued().due > 0);
+          assert.notEqual(queued().revision, pending.revision);
         } finally {
           storage.close();
         }
@@ -5557,6 +5577,9 @@ test("federated custody survives restart and fences prior policy and membership"
           assert.equal(status, expected ?? 200, action);
           return result;
         };
+        const viaFederation = await envelope(phone, true);
+        const relayed = await request(relay, "deposit", viaFederation, 201, {}, fromRelay);
+        assert.equal((await request(phone, "deposit", viaFederation, 200, {}, dispatch)).cursor, relayed.cursor);
         await request(relay, "deposit", await envelope(recipient, true), 201, {}, fromRelay);
         assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM alerts WHERE due IS NOT NULL").one().n, 0);
         await request(relay, "deposit", await envelope(recipient), 201, {}, fromRelay);

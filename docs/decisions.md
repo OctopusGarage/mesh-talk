@@ -2171,6 +2171,12 @@ shortcuts and system magnification under user control. Respect larger text
 without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
 editing, diagnostic values and message text in the action sheet selectable.
 
+On the Apple Home Screen, only a focused, visible editor can lend the
+shell a keyboard height or offset. Return the whole window to CSS sizing
+on blur, destination changes and resume, even if the last visual viewport
+measurement still reports a keyboard. Keep genuine window resizing and
+keyboard panning available on both sides of a tablet.
+
 Read the installed version locally on reconnect. Keep settings and chat
 navigation usable during delivery retries. Protect the editor through its
 local commit and scope later UI changes to the current submission.
@@ -2989,7 +2995,12 @@ Only **Show sender** lets the installed worker display a local remark or
 profile name while the app is locked. A token identifies a conversation for
 presentation. It does not authenticate a new message. Keep message text,
 contact records and chat keys out of the preview. The OS and anyone who
-can see its alerts may see a chosen name. See
+can see its alerts may see a chosen name. On Apple installations, a worker
+without IndexedDB can use an expiring, subscription-bound encrypted view
+on that installation. Remove it before committing privacy changes.
+A visible client can use a
+current subscription hint to advance its existing authenticated inbox
+read independently of navigation. The worker never opens message storage. See
 [mobile alerts](network/post-office-federation.md#mobile-alerts-and-verification).
 
 ## Keep one conversation across installed window sizes
@@ -3145,6 +3156,14 @@ self-hosted origin requires an explicit save. Compare the saved host and full
 ordered allowlist with the running session. QR site selection uses the active
 list and keeps the same one-use invitation and expiry. LAN trust follows the
 computer hostname and certificate, while enrollment belongs to each installation.
+
+A desktop browser can accept a user-pasted QR crop or a selected image.
+Use the same local decoder, exact site, identity check and explicit confirmation
+as the camera. Do not upload the crop, inspect the clipboard automatically or
+change the invitation lifetime. Closing the issuing dialog cancels its code.
+Separate browser connectivity, signed gateway verification and enrollment.
+A connection test only exchanges a fresh challenge. A refused invitation
+after successful verification must not lead back to certificate installation.
 
 Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
 with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set
@@ -3980,14 +3999,18 @@ origin on every record and preserve it in each signed snapshot. Reject
 untagged records even when only one origin is configured. The native
 installation owns one identity
 per local hostname across account sessions. LAN offices and built-in desktop
-HTTPS use the machine’s mDNS name for invitations and certificates. A single
+HTTPS use the machine’s mDNS name for invitations and certificates. An
 IPv4 listener checks local and peer addresses per connection so renewing a
 DHCP lease cannot strand the service or its upstream connector. Discovery
 uses the same checks. On macOS, enabling the hosted preview also scopes the
 shared phone listener to the single eligible physical LAN interface when
 available. A USB debugging link can otherwise win the TCP handshake before
 the address check rejects it. Bind the interface index before listening and
-keep checking both endpoints. An explicit launcher selection must resolve
+keep checking both endpoints. Pair the scoped socket with a loopback-only
+socket on the same port when available. The host browser may resolve this
+name to loopback first. Both sockets share one accept loop, TLS identity,
+authorization, connection limit and shutdown. Do not open another wildcard
+listener. An explicit launcher selection must resolve
 unambiguously or the gateway stays unavailable. No background DNS polling
 or certificate rotation is needed when only the address changes.
 Keep the server key private, discard
@@ -4527,16 +4550,20 @@ advisory. See
 ## Upgrade compatible browser identities across skipped versions
 
 An IndexedDB schema version alone cannot identify the stored exchange key
-format. Accept wrapped browser identities across skipped releases and stop
-on an incompatible format without replacing keys or deleting records.
+format. Restore a readable, non-exportable native X25519 pair in place for
+early installations and their historical sessions. Keep the wrapped format
+for new identities and the shared protocol. Stop on an incompatible format
+without replacing keys or deleting records.
 Report a busy window separately from a newer database. See
 [browser installation storage](network/post-office-federation.md#pwa-app-lock).
 
 ## Separate automatic delivery confirmations from chat alerts
 
 Preserve custody, authenticated delivery and live wakes for quiet envelopes.
-Request quiet receipts per new PWA text so older senders retain the receipt
-format they can open. Carry the disposition under the mailbox signature
+Request quiet receipts on new account texts from both native and PWA
+authors. Preserve the recall grant prefix and choose the request once,
+before fanout. Older senders retain the receipt format they can open.
+Carry the disposition under the mailbox signature
 through every relay. The office learns this distinction. It cannot identify
 a receipt from an opaque legacy envelope. Keep real replies eligible even
 when they follow a confirmation immediately. See

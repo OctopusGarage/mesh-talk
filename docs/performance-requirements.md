@@ -1900,10 +1900,18 @@ checks name lookup, edits, removal and no retained nodes after tab changes.
 
 For notification names, use the existing subscription and directory events.
 Keep one disposable record for at most 96 tokens and 48 Unicode code points
-per name. Replacing a remark or changing the local choice adds no provider
+per name. Apple installations may keep one additional encrypted cache entry
+of at most 32 KiB plus 44 bytes for a missing database API. Invalidate before
+replacement, expire after seven days and bound subscription lookup for this
+projection to 900 ms. Never refresh it on an idle timer.
+Replacing a remark or changing the local choice adds no provider
 request. Skip unchanged views within a session. A push reads one record
-(32 KiB ciphertext limit) with a 200 ms display fallback. Never fetch mail
-or start a polling loop to populate a notification. The mobile and installed
+(32 KiB ciphertext limit) with a single 1,200 ms display budget including
+one optional retry on a transient database error. Test a cold 350 ms
+lookup, a blocked read, damaged data and exactly one display call. Never
+fetch mail or start a polling loop to populate a notification. A visible,
+unlocked page may expedite the existing inbox queue for at most two recent
+targets. No new socket, subscription, or idle timer is needed. The mobile and installed
 worker fixtures count network and display calls, including blocked storage.
 Physical lock-screen appearance and OS delivery time need device checks.
 
@@ -1926,9 +1934,18 @@ publication, tampering and unchanged ciphertext across lock changes in
 
 For the macOS development phone gateway, take one physical interface inventory
 off the UI thread at listener startup. Scope the existing socket before listen.
-Keep one listener and the existing 16-connection limit. There is no idle
-interface probe or extra work on each connection. Verify with USB attached
-and the signed gateway challenge over Wi-Fi, including after an address change.
+Allow one additional IPv4 loopback socket only for an interface-scoped
+listener. Keep one accept loop with 16 total in-flight connections and one
+shutdown owner. No idle probes, extra TLS handshakes or DNS polling. Verify
+the browser challenge on the host and over Wi-Fi with USB attached,
+including after an address change. A same-Mac request must not wait for a
+loopback timeout before trying Wi-Fi. Test an occupied loopback port too.
+
+After an initial directory transport failure, consume the desktop ready
+event through the existing refresh path. Allow one catch-up if ready arrived
+during that first read. Do not loop on failure, on denial or while idle.
+An explicit connection test sends one challenge without enrolling the device.
+Exercise refusal and recovery in `verifyDesktopRecovery`.
 
 The separate gateway directory considers at most 32 live LAN listener
 identities in stable key order, plus eight configured suggestions. Keep the
@@ -2501,7 +2518,10 @@ Reserve header space in layout. Keep the installed top edge opaque and
 independent of the scrollers. Reuse the viewport frame for keyboard offsets
 without extra observers, polling or per-scroll measurements. Check the
 [installed edge](decisions.md#keep-the-installed-phone-layout-stable-during-touch-gestures)
-before and after keyboard panning. Search reuses the bounded recent rows and
+before and after keyboard panning. Reuse that single frame on blur, window
+resize, tab switch and resume. With no editor, an installed Apple window
+must occupy the full CSS height even after a stale keyboard event.
+Search reuses the bounded recent rows and
 keeps one in-memory reading anchor only while open. Neither a directory
 warning nor a delivery label schedules a read, retry or layout observer.
 
@@ -2519,13 +2539,21 @@ three minutes, consume them once and replace them on subsequent activity.
 No idle timer, network read or background chat decryption is needed.
 
 Keep each mandatory offline shell, including development icons, within its
-1 MiB regression budget and
+1 MiB regression budget. Check the worker file list with real protocol
+bindings before deployment in `scripts/validation/pwa-wasm.mjs` and
 measure uncontrolled and controlled navigation separately (under 2 s and
 500 ms in the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)).
 Report the OS-selected startup image separately. It must not be required
 for offline readiness. Recheck these budgets against measured startup and
 repair cost when adding capabilities. Do not count all screen variants as
 one installation or use an in-page mark to claim icon-to-frame latency.
+
+Only an explicit image paste or file selection on the visible desktop
+pairing screen may start a screenshot decode. Allow one PNG or JPEG of
+at most 4 MiB. Decode a frame with a longest side of at most 1,200 pixels
+in the existing QR worker. Cancel on hide or navigation and release the
+worker after five seconds. The desktop fixture checks that the image and
+invitation stay local until the user confirms.
 
 Bound updates to six simultaneous file checks or downloads. Reuse only
 verified same-scope responses. Keep the old version available until activation,

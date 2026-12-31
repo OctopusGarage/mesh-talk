@@ -129,8 +129,11 @@ also applies to direct executable replacements.
 
 For a multihomed listener, check which interface completes the handshake.
 Rejecting an ineligible peer after accept can still prevent the client from
-trying another address. Verify the listening socket's interface and retain
-per-connection authorization. See `development_phone_scopes_the_listening_socket_before_accept`
+trying another address. Check the same machine as well as remote clients.
+An interface-bound listener may silently drop the loopback SYN for its own
+hostname. Verify the listening socket's interface, local fallback and
+shared admission limit. Retain per-connection authorization.
+See `development_phone_scopes_the_listening_socket_before_accept`
 and `development_phone_ignores_usb_and_never_guesses_between_lans`.
 
 When adding a headless role with an early return, trace which listeners and
@@ -168,6 +171,15 @@ authenticated disposition through retries and every ingress. A quiet control
 must neither schedule a new alert nor suppress one already queued. Compare
 equal-size messages and controls in [browser conformance](../scripts/validation/pwa-wasm.mjs)
 and both arrival orders in the [office fixture](../services/public-post-office/custody.test.mjs).
+Exercise the original text producer on every platform, including a message
+with a recall grant. A pre-marked test envelope alone misses a producer
+that never requests quiet replies. Race the device's own receipt against
+its bridge echo in both orders. Count signed deliveries, inbox commits
+and OS presentation separately. Delay the private label lookup beyond
+a warm start and verify that it can never display a second alert.
+Run the worker with IndexedDB and Web Locks independently unavailable.
+Exercise subscription replacement, expiry, opt-out and directory denial.
+An absent API and an explicit deletion have different privacy semantics.
 
 Separate a live subscription's proven scope from the next desired view.
 In the [office tests](../services/public-post-office/custody.test.mjs),
@@ -3249,6 +3261,9 @@ draft. A captured launch URL alone cannot prove navigation. See
 For a panned keyboard viewport, verify hit targets as well as rectangles.
 An ancestor can clip a correctly positioned control. Exercise both the header
 and composer with a nonzero viewport offset in `MT-PWA-008`.
+The shell must release keyboard geometry when its editor disappears.
+In `verifyTablet`, leave search for Settings without a resize, then replay
+the stale viewport on resume. Check both the first action and the dock.
 The system can composite an effect beyond the CSS safe area. Exercise both
 zero and nonzero insets, including both tablet columns, keyboard dismissal
 and a browser tab in [the installed shell fixture](../scripts/validation/pwa-shell.mjs).
@@ -3470,7 +3485,9 @@ different key formats under one schema version. In the
 [browser launch fixture](../scripts/validation/pwa-shell.mjs), hold another
 window open, retry, compare the public identity after reload and read
 encrypted records through new indexes. Verify the old version and original
-identity remain intact after an incompatible upgrade aborts.
+identity remain intact after an incompatible upgrade aborts. Exercise native
+and wrapped exchange keys through both device restore and encrypted session
+restore. Verify non-exportability and public identity across two launches.
 
 The standalone phone PWA has no native profile IPC. Its local encrypted
 IndexedDB records belong to that installation. Compare a draft revision

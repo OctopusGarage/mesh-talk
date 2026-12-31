@@ -88,6 +88,25 @@ fn listen_on_interface(port: u16, index: std::num::NonZeroU32) -> io::Result<Tcp
     socket.listen(1024)
 }
 
+// On the host itself mDNS can return 127.0.0.1 before the LAN address.
+// Darwin silently drops that SYN on an interface-bound socket. Accept only
+// the loopback address alongside that socket, never a second wildcard. A
+// busy local port must not take down the existing LAN service.
+#[cfg(target_os = "macos")]
+fn scoped_loopback(listener: &TcpListener) -> Option<TcpListener> {
+    let address = listener.local_addr().ok()?;
+    if address.ip() != std::net::Ipv4Addr::UNSPECIFIED {
+        return None;
+    }
+    socket2::SockRef::from(listener).device_index_v4().ok()??;
+    let socket = tokio::net::TcpSocket::new_v4().ok()?;
+    socket.set_reuseaddr(true).ok()?;
+    socket
+        .bind((std::net::Ipv4Addr::LOCALHOST, address.port()).into())
+        .ok()?;
+    socket.listen(32).ok()
+}
+
 /// Public listener information for authenticated clients on the bound LAN.
 #[derive(Clone)]
 pub struct OfficeListener {
@@ -288,12 +307,26 @@ pub async fn serve(
     let router = router
         .layer(axum::Extension(SocketLifetime(shutdown)))
         .layer(axum::middleware::map_response(close_http));
+    #[cfg(target_os = "macos")]
+    let loopback = scoped_loopback(&listener);
+    // Both paths must share the same session, TLS checks, shutdown and
+    // admission limit. TcpListener::accept is cancellation safe.
+    let accept = || async {
+        #[cfg(target_os = "macos")]
+        if let Some(local) = &loopback {
+            return tokio::select! {
+                incoming = listener.accept() => incoming,
+                incoming = local.accept() => incoming,
+            };
+        }
+        listener.accept().await
+    };
     loop {
         tokio::select! {
             biased;
             _ = &mut stopped => break,
             Some(_) = requests.join_next(), if !requests.is_empty() => {},
-            accepted = listener.accept(), if requests.len() < 16 => {
+            accepted = accept(), if requests.len() < 16 => {
                 let Ok((socket, peer)) = accepted else { break };
                 if !socket.local_addr().is_ok_and(|local| lan_pair(local.ip(), peer.ip())) {continue}
                 let tls = tls.clone();
@@ -373,7 +406,23 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(client.local_addr().unwrap(), server.peer_addr().unwrap());
+        let local = scoped_loopback(&listener).expect("scoped listener must cover this Mac");
+        let endpoint = local.local_addr().unwrap();
+        assert_eq!(endpoint.ip(), std::net::Ipv4Addr::LOCALHOST);
+        assert_eq!(endpoint.port(), addr.port());
+        assert!(scoped_loopback(&local).is_none());
+        assert!(scoped_loopback(&listener).is_none(), "occupied local port");
+        let (client, (server, _)) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::try_join!(tokio::net::TcpStream::connect(endpoint), local.accept())
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(client.local_addr().unwrap(), server.peer_addr().unwrap());
+        assert!(lan_pair(endpoint.ip(), server.peer_addr().unwrap().ip()));
+        drop(local);
         drop(listener);
+        assert!(scoped_loopback(&bind_lan(0).await.unwrap()).is_none());
         assert_eq!(
             socket2::SockRef::from(&bind_lan(0).await.unwrap())
                 .device_index_v4()

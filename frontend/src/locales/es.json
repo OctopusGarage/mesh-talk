@@ -1861,7 +1861,7 @@
     "phoneRoot": "Compara la huella raíz en el móvil antes de instalar",
     "phoneExpired": "El código caducó. Termina de instalar el certificado y vuelve a vincular el móvil con un código nuevo.",
     "gatewayFingerprint": "Huella del certificado de la puerta de enlace",
-    "scanPhone": "Escanea con la cámara en dos minutos. Comprueba la dirección del ordenador y confirma el enlace. No compartas el código.",
+    "scanPhone": "Mantén esta ventana abierta. Escanea el código o pega una captura en la aplicación web de Mesh Talk. Comprueba la dirección del ordenador y confirma en dos minutos. Al cerrar esta ventana se cancela el código. No lo compartas.",
     "syncTitle": "Sincronización en este dispositivo",
     "historySync": "Historial de mensajes",
     "historySyncDescription": "Comparte mensajes disponibles, borradores, estado de lectura e información de archivos entre dispositivos vinculados.",

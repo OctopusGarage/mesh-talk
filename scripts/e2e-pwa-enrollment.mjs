@@ -1,5 +1,5 @@
 // Run from the repository root with a built mesh-talk-node and frontend Playwright.
-import { createRequire } from "node:module";
+import { phoneCode } from "./validation/pwa-shell.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
@@ -19,26 +19,6 @@ import { startReport, checkRuntime, finishReport, recordFailure } from "./evals/
 import { waitForCommit } from "./validation/pwa-phone-pair.mjs";
 import { capturePhone, openChatConnections, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
-
-// Render the desktop QR at its actual CSS size and decode its pixels in
-// an isolated blank page. No camera permission or third-party QR service.
-function phoneCode(link) {
-  const require = createRequire(
-    new URL("../frontend/package.json", import.meta.url),
-  );
-  const managed = link.includes("&ca=");
-  const size = managed ? 387 : 340;
-  const svg = require("react-dom/server").renderToStaticMarkup(
-    require("react").createElement(require("qrcode.react").QRCodeSVG, {
-      value: link,
-      xmlns: "http://www.w3.org/2000/svg",
-      size,
-      minVersion: managed ? 26 : 15,
-      marginSize: 4,
-    }),
-  );
-  return { markup: svg, size, decoder: require.resolve("jsqr") };
-}
 
 async function readPhoneCode(page, link) {
   const { markup: svg, size, decoder } = phoneCode(link);
@@ -925,6 +905,11 @@ try {
     false,
     "the native node accepted before its response was lost",
   );
+  // A previously issued desktop-browser identity must survive the upgrade,
+  // a failed TLS path and a rejected invitation. Only explicit confirmation
+  // with a fresh invitation may link this separate browser installation.
+  await verifyDesktopRecovery(browser, contextOptions, origin, gateway,
+    JSON.parse(invitation), invite, () => enrollRequests);
   const port = await discoveryPort();
   peer = spawn(
     gatewayBinary,
@@ -1161,7 +1146,7 @@ try {
   await page.locator("#scan-host:visible").waitFor();
   assert.ok(await hint.isHidden());
   await scanWith("&tls=none");
-  await hint.getByText(/could not read/).waitFor();
+  await hint.getByText(/no server certificate details/).waitFor();
   await scanWith("&tls=1.u.1.2." + hash);
   await hint.getByText(/expired/).waitFor();
   await capture("invalid-cert");
@@ -3949,4 +3934,88 @@ async function cleanup() {
     }
   }
   await rm(dir, { recursive: true, force: true });
+}
+
+async function verifyDesktopRecovery(browser, options, origin, gateway, used, invite, enrollments) {
+  const desktop = await browser.newPage({
+    ...options, serviceWorkers: "block", viewport: { width: 1152, height: 710 },
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/150.0.0.0 Safari/537.36",
+  });
+  desktop.setDefaultTimeout(12000);
+  const home = origin + "/mesh-talk/pwa/";
+  const local = "https://desktop.local:8877";
+  const link = ({ code, account, source }) => home + "#link=" + [
+    code, ...[account, source.ed25519_pub, source.x25519_pub].map(bytes => Buffer.from(bytes).toString("hex")), local,
+  ].join(".") + "&tls=none";
+  try {
+    await desktop.route(home + "legacy.html", r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await desktop.goto(home + "legacy.html");
+    const oldId = await desktop.evaluate(async (useNativeExchange) => {
+      const { result, committed } = await import("./message-storage.js");
+      const { deviceId } = await import("./device.js");
+      const signing = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      // Chrome used native keys. WebKit can generate those keys but some
+      // versions cannot read them back from IndexedDB. Its v1 installations
+      // used wrapped keys. verifyDeviceUpgrades covers unreadable records.
+      const { createExchangePair } = await import("./wire.js");
+      const exchange = useNativeExchange
+        ? await crypto.subtle.generateKey("X25519", false, ["deriveBits"])
+        : (await createExchangePair()).storage;
+      const request = indexedDB.open("mesh-talk-pwa-devices", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("identity");
+      const db = await result(request);
+      const tx = db.transaction("identity", "readwrite");
+      tx.objectStore("identity").put({ signing, exchange }, "local");
+      await committed(tx);
+      db.close();
+      return deviceId({ signing });
+    }, browser.browserType().name() === "chromium");
+    await desktop.addInitScript(({ local, gateway }) => {
+      const send = window.fetch.bind(window);
+      window.fetch = (url, init) => {
+        if (new URL(url, location.href).origin !== local) return send(url, init);
+        if (window.unreachable || (window.contactsOffline && String(url) === local + "/v1/contacts"))
+          return Promise.reject(new TypeError("Network error"));
+        return send(String(url).replace(local, gateway), init);
+      };
+    }, { local, gateway });
+    const submit = desktop.locator("#pair button");
+    const guide = desktop.locator("#pair-guide");
+    const start = enrollments();
+    await desktop.goto(link(used));
+    await desktop.evaluate(() => { window.unreachable = true; });
+    await submit.click();
+    await guide.waitFor();
+    assert.equal(await guide.locator("a").getAttribute("href"), local + "/");
+    assert.ok(!(await guide.textContent()).includes(used.code));
+    assert.match(await guide.textContent(), /Chrome and Edge.*server\.der/);
+    await desktop.evaluate(() => { window.unreachable = false; });
+    await submit.filter({ hasText: "Test connection" }).click();
+    await desktop.locator("#scan-note").filter({ hasText: "Computer verified" }).waitFor();
+    assert.equal(enrollments(), start);
+    await submit.click();
+    await desktop.locator("#qr-feedback").filter({ hasText: "Closing the window cancels" }).waitFor();
+    assert.ok(await desktop.locator("#choose-qr").isVisible());
+    assert.ok(await guide.isHidden());
+    await desktop.goto("about:blank");
+    await desktop.goto(link(JSON.parse(await invite())));
+    await desktop.evaluate(() => { window.contactsOffline = true; });
+    await submit.click();
+    await desktop.locator("#choose").waitFor();
+    await desktop.locator('#contact-hint[data-state="failed"][data-unreachable]').waitFor();
+    await desktop.evaluate(() => { window.contactsOffline = false; });
+    await desktop.locator("#directory-retry").click();
+    await desktop.locator('#contact-hint:is([data-state="ready"],[data-state="empty"])').waitFor();
+    assert.ok(await desktop.locator("#directory-retry").isHidden());
+    assert.equal(await desktop.locator("#recipient-status").textContent(), "");
+    assert.equal(enrollments(), start + 2);
+    assert.equal(await desktop.evaluate(async () => {
+      const { deviceId, loadDevice, savedBinding } = await import("./device.js");
+      if (!(await savedBinding())) throw Error("Missing desktop binding");
+      return deviceId(await loadDevice());
+    }), oldId);
+    console.log("Passed legacy desktop identity, signed connection-only check, used-code refusal, fresh pairing and first contact retry.");
+  } finally {
+    await desktop.close();
+  }
 }

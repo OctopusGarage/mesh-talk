@@ -222,6 +222,62 @@ through that same computer. It can use another computer for new requests.
 3. On your phone or tablet, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this device**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
 4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
 
+**Using the browser on the same computer**
+
+Open the web app in the browser profile you want to keep. In the signed-in
+desktop app choose **More → Link a device → Link a phone** and select the same
+site as the browser. **Leave the QR window open until pairing finishes.**
+Closing the window cancels the code, including any screenshots of it.
+Capture just the QR code, including its white border.
+Use **Control + Shift + Command + 4** on macOS or **Windows + Shift + S** on
+Windows. Return to the web app and paste the image with **Command + V** or
+**Ctrl + V**. You can also choose **Choose a QR screenshot** for a PNG or
+JPEG. The browser reads the image locally. Confirm the computer address
+and choose **Link this device** within two minutes. Keep the screenshot
+private, including clipboard history and synced screenshot folders.
+
+If the connection fails, open the computer address from the help panel
+in the same browser. Stop at any certificate warning. A 404 without a
+warning means HTTPS answered. Check local network access in the site
+settings and check the selected site on your desktop. If the address
+times out, keep Mesh Talk signed in and check the local network.
+**Test connection** checks the computer identity without using the code.
+After that check succeeds, confirm the link or use a new code if it expired.
+
+If pairing was declined after verification, keep your certificates.
+Generate a fresh code, leave its window open and paste the new screenshot.
+If a paired browser cannot load contacts, keep the pairing and select
+**Retry loading contacts**. The app also retries when the computer reconnects.
+
+If the browser needs the LAN certificate, open **First time? Set up the LAN
+certificate**. Compare the full root fingerprint with the one shown by the
+desktop app before downloading. Trusting a root can affect other sites.
+
+- On macOS, [Keychain Access](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac)
+  shows imported certificates and their separate trust settings.
+  [Chromium skips Mac trust rules restricted to one hostname](https://github.com/chromium/chromium/blob/main/net/cert/internal/trust_store_mac.cc#L100-L106).
+  If Safari accepts the hostname but Chrome or Edge reports a certificate
+  warning, you can use Safari with a fresh code.
+- **Chrome on the Mac running the desktop app** can trust that computer's
+  individual server certificate. Check the hostname in the signed-in desktop app.
+  In Keychain Access select **login → File → Import Items**. Press
+  **Shift + Command + G** and enter `~/.mesh-talk/phone-tls/<hostname>/server.der`,
+  substituting the exact name including `.local`. Only use your own local file.
+  Check that the server certificate matches the hostname and is current.
+  Open it and select **Trust → Secure Sockets Layer (SSL) → Always Trust**.
+  Close and authenticate. Keep other policies unchanged. Repeat the check
+  after renewal. Never share the server key or directory.
+- On another Mac, only add a verified root to the login keychain if you
+  trust that issuer for HTTPS. Enabling **Always Trust** for SSL on the
+  root can apply to other sites. Skip the import if it is already there.
+- On Windows, open the certificate and choose **Install Certificate → Current
+  User**. Place it in **Trusted Root Certification Authorities** for the
+  [current user](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores).
+
+Return to the web app, select **Connect after setup** and allow access to
+the local network if prompted. An expired code needs a new invitation.
+The trusted certificate remains usable for the same gateway.
+
 On a wide tablet, choose a chat in the list on the left. The conversation
 opens alongside it. Narrowing the window keeps your current chat and draft.
 Tap a notification to open its chat after unlocking. When both devices

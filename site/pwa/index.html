@@ -472,11 +472,27 @@
                 On your computer, open More → Link a device → Link a phone after
                 signing in.
               </li>
-              <li data-zh="连接同一 Wi-Fi，扫码后核对电脑并确认连接。">
+              <li id="scan-instruction" data-zh="连接同一 Wi-Fi，扫码后核对电脑并确认连接。">
                 Use the same Wi-Fi for a local connection. Scan here, then
                 confirm your computer.
               </li>
             </ol>
+            <div id="qr-image" hidden>
+              <div id="qr-feedback" role="status" hidden>
+                <strong data-zh="电脑身份已验证，但这次配对未获接受。">Computer verified. Pairing wasn’t accepted.</strong>
+                <p data-zh="无需重装证书。在桌面端生成新码，保持二维码窗口打开。请在 2 分钟内粘贴新截图并确认连接。关闭窗口会使配对码失效。">
+                  Your certificate is working. Generate a new code and leave the QR window open.
+                  Paste the new screenshot and confirm within two minutes. Closing the window cancels the code.
+                </p>
+              </div>
+              <input type="file" hidden id="qr-file" accept="image/png,image/jpeg" />
+              <button type="button" id="choose-qr" class="primary" data-zh="选择二维码截图">
+                Choose a QR screenshot
+              </button>
+              <small data-zh="仅在本机识别。请勿分享配对码。">
+                Read on this device only. Keep the code private.
+              </small>
+            </div>
             <button id="scan" class="primary">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
@@ -532,12 +548,11 @@
         </div>
         <form id="pair">
           <p id="scan-host" hidden></p>
-          <p
-            data-zh="配对后会自动验证电脑和推荐邮局。应用在前台时向已连接的邮局共享在线状态。可在连接详情核对证书。"
+          <p id="pair-privacy"
+            data-zh="连接后自动检查电脑和推荐邮局。应用在前台时会向已连接的邮局共享在线状态。"
           >
-            This device checks your linked computers and their suggested offices.
-            It shares online status with connected offices while open. Review
-            LAN certificates in Connection details.
+            This app checks linked computers and suggested offices automatically.
+            It shares your online status with connected offices while open.
           </p>
           <p id="scan-note" hidden></p>
           <div id="gateway-certificate" hidden></div>
@@ -564,8 +579,8 @@
         </form>
         <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
         <p id="pair-status" role="status"></p>
-        <aside class="connection-guide" hidden id="root-setup"></aside>
         <aside class="connection-guide" hidden id="pair-guide"></aside>
+        <aside class="connection-guide" hidden id="root-setup"></aside>
       </section>
       <section class="setup" id="choose" hidden>
         <div class="search-box">
@@ -622,6 +637,7 @@
         <p id="contact-hint" role="status" data-zh="正在加载联系人…">
           Loading contacts…
         </p>
+        <button id="directory-retry" data-zh="重新加载联系人">Retry loading contacts</button>
         <aside id="compatibility-note" hidden role="alert">
           <strong id="compatibility-title"></strong>
           <p id="compatibility-help"></p>

@@ -1861,7 +1861,7 @@
     "phoneRoot": "Confira a impressão digital da raiz no celular antes de instalar",
     "phoneExpired": "O código expirou. Termine de instalar o certificado e vincule o celular novamente com um novo código.",
     "gatewayFingerprint": "Impressão digital do certificado do gateway",
-    "scanPhone": "Escaneie com a câmera em até dois minutos. Confira o endereço do computador e confirme o vínculo. Não compartilhe o código.",
+    "scanPhone": "Mantenha esta janela aberta. Escaneie o código ou cole uma captura dele no Mesh Talk na web. Confira o endereço do computador e confirme em até dois minutos. Fechar a janela cancela o código. Não o compartilhe.",
     "syncTitle": "Sincronização neste dispositivo",
     "historySync": "Histórico de mensagens",
     "historySyncDescription": "Compartilhe mensagens, rascunhos, estado de leitura e informações de arquivos disponíveis entre dispositivos vinculados.",

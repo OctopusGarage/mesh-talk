@@ -2319,6 +2319,35 @@ The record and key share an origin, so this is no protection from code
 running on that origin. Expose neither chat keys nor message plaintext.
 An unknown token, unavailable storage or a slow lookup yields a generic
 alert. The device test uses a distinct label and has no chat target.
+The worker shares the publication lock with the page when supported. It
+can reopen once after a transient storage failure within one 1.2-second
+budget. A late result can never produce a follow-up notification. Only
+the local OS notification may retain a fixed timeout or unavailable code
+alongside the opaque token and time. No error text is exported.
+
+[WebKit 283793](https://bugs.webkit.org/show_bug.cgi?id=283793) describes
+background workers with no IndexedDB API. For an opted-in Apple Home Screen
+installation with matching subscription credentials and at least one label,
+the page may store a single extra encrypted projection in Cache Storage.
+Use a fresh salt and scope-specific HKDF context with the subscription auth
+secret for this local AES-GCM record. The provider already knows the auth
+secret. Never transmit the salt, ciphertext or names, reuse a message key or
+put the subscription in the cache. An origin compromise can expose names.
+Only an absent API permits this read. A missing or invalid IndexedDB row,
+timeout or lock contention cannot revive previous labels. Reject a changed
+subscription or a view older than seven days. Retire the copy before
+committing a new choice, directory denial or subscription transition.
+Without Web Locks in the worker, read one atomic snapshot. No new display
+follows a late read.
+
+On push the worker can also wake visible, controlled, top-level app
+windows. The app resolves the token against the confirmed subscription,
+current contact and approved provider. On return it considers at most
+two recent distinct targets. A hint expedites the normal signed mailbox
+read, even if a standby socket is reconnecting. It cannot switch the
+editor, authorize a new route, acknowledge mail or bypass the app lock.
+While the page is suspended, notification time can precede local inbox
+commit by the entire suspension. Measure foreground recovery separately.
 
 Only the chosen provider receives these targets. Changing the foreground
 route never moves them. After local unlock, an encrypted device preference
@@ -2354,9 +2383,13 @@ remote notification. Reconnect to retrieve messages from durable cursors.
 
 #### Quiet delivery receipts
 
-A new PWA account text requests quiet return mail inside the encrypted,
-signed MTDE1 logical ID. It uses the eight ASCII bytes `MTQuiet1` followed
-by 24 random bytes. Preserve the full ID on retries and across devices.
+New desktop and PWA account texts request quiet return mail inside the
+encrypted, signed MTDE1 logical ID. Normally this uses the eight ASCII
+bytes `MTQuiet1` followed by 24 random bytes. When a desktop has an active
+recall agreement, preserve its 16-byte grant, followed by `MTG1` at offset
+16 and 12 random bytes. Neither marker grants recall rights. Readers
+recognize the two reserved patterns without needing the local agreement.
+Preserve the full ID on retries and across devices.
 The ID is separate from the content-addressed event ID. An upgraded peer
 marks only the corresponding automatic message receipt by setting byte 25
 of the 40-byte delivery frame to 1. The receipt payload, conversation,
@@ -2384,6 +2417,10 @@ Old offices reject the new header. Old senders keep receiving ordinary
 receipts. An old peer can still return an unmarked receipt to a new PWA.
 Old and already queued envelopes retain their original notification
 behavior. Do not infer purpose from size, timing, author or cursor.
+An unmarked receipt that reaches the account through a bridge first can
+wake its own sender's installation. A local deposit first can mask the
+same issue through envelope reuse. Exercise both orders, including a
+second genuine text immediately after a receipt.
 
 For legacy alerts, open connection details in a chat, Post-office access,
 then Public office alerts and passkeys. A notification tap resolves a random token locally after
@@ -2771,13 +2808,17 @@ remain in IndexedDB. This does not provide hardware isolation or protect
 against malicious code executing in the same origin. Losing the passkey
 can make local history unrecoverable. New pairing cannot decrypt it.
 
-IndexedDB v5 upgrades v4 and compatible v2 or v3 installations in place.
-An older device must already have a wrapped exchange identity. Only a
+IndexedDB v5 upgrades v4 and compatible v1 through v3 installations in place.
+An older device can have a wrapped exchange identity or a readable native
+X25519 key pair with a non-exportable private key and deriveBits usage.
+Keep native key handling local to the device and its session checkpoints.
+New records still use the wrapped exchange format. Only a
 completely empty pre-v4 installation can start without an identity. Check
 the store layout in the version-change transaction, add any missing history
 store, account and conversation indexes and the encrypted recent archive,
-and leave existing records untouched. An incompatible layout or legacy
-direct exchange key aborts the upgrade. Close older windows before upgrading.
+and leave existing records untouched. An incompatible layout or unreadable
+identity aborts the upgrade. Show only the schema version and a fixed failure
+category for support. Close older windows before upgrading.
 An old v4-only bundle cannot open a v5 database. Recover with a compatible
 bundle and keep site data intact. Application code never deletes a device
 identity after a transport denial. The desktop remains the authority for

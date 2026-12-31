@@ -325,11 +325,14 @@ fn pwa_requested_quiet_receipt_authenticates_after_federation_and_preserves_lega
         RelayMailbox,
         browser::{EnvelopeClass, classify_envelope},
     };
-    for quiet in [false, true] {
-        let mut logical = [7; 32];
-        if quiet {
-            logical[..8].copy_from_slice(QUIET_RECEIPT_REQUEST);
-        }
+    let mut legacy_grant = [7; 32];
+    legacy_grant[16..20].copy_from_slice(b"MTG0");
+    for (logical, quiet) in [
+        ([7; 32], false),
+        (legacy_grant, false),
+        (new_text_id(None), true),
+        (new_text_id(Some([7; 16])), true),
+    ] {
         let f = Fixture::with_id(true, false, logical);
         let receipt = f.event_for(&f.payload());
         assert_eq!(receipt.ciphertext.starts_with(&QUIET_DELIVERY_FRAME), quiet);

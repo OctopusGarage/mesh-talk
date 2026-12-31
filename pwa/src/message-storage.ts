@@ -1,10 +1,10 @@
 // The outbox owns the atomic session + queue transaction. This module
 // prepares its records and owns standalone draft and preference writes.
 import { processRecord } from "./storage-jobs.js";
-import { borrowDatabase, releaseDatabase, onRetire } from "./device.js";
+import { borrowDatabase, releaseDatabase, onRetire, restoreLocalExchange } from "./device.js";
 import { unlockKey, createStorageKey, type StorageKey } from "./privacy.js";
-import { restoreExchangePair, utf8, hex, unhex } from "./wire.js";
-import type { WrappedExchange, Bytes } from "./wire.js";
+import { utf8, hex, unhex } from "./wire.js";
+import type { StoredExchange, Bytes } from "./wire.js";
 import type { Ratchet } from "./ratchet.js";
 import type { Chain } from "./message.js";
 
@@ -14,7 +14,7 @@ export interface Sealed {
   encrypted: ArrayBuffer;
 }
 interface SessionRecord extends Sealed {
-  local: WrappedExchange;
+  local: StoredExchange;
 }
 export interface MessageTimes {
   receivedAt?: number;
@@ -181,7 +181,7 @@ export async function restore<T extends HistoryCheckpoint | Inbox = Inbox>(
 ) {
   const { root, outgoing, incoming, skipped, next, inbox, ...counters } =
     await unprotect<EncodedSession<T>>(key, scope, record);
-  const local = await restoreExchangePair(record.local);
+  const local = await restoreLocalExchange(record.local);
   return {
     state: {
       ...counters,
@@ -241,6 +241,16 @@ export async function saveDraft(
 }
 
 export const noticeSlot = "notice-presentation-v1";
+// Only an installed Apple web app writes this disposable view. Never
+// publish a stricter privacy choice behind an older offline copy.
+export function noticeCache() {
+  if ((navigator as Navigator & { standalone?: boolean }).standalone)
+    return new URL(".notice-labels", location.href).href;
+}
+export async function retireNoticeCache() {
+  const name = noticeCache();
+  if (name && globalThis.caches) await caches.delete(name);
+}
 
 export function localPreference<T = unknown>(
   name: string,
@@ -295,14 +305,19 @@ async function preference(name: string, value?: unknown, recoverFile = false) {
           slot,
         })) as Sealed;
       } else record = await protect(key, name, value);
-      const tx = db.transaction("identity", "readwrite"),
-        done = committed(tx);
-      tx.objectStore("identity").put(record, name);
-      // An explicit directory denial invalidates the unlocked worker view
-      // even when the app is suspended immediately after this transaction.
-      if (directory && (value as { denied?: boolean })?.denied)
-        tx.objectStore("identity").delete(noticeSlot);
-      await done;
+      const denied = directory && (value as { denied?: boolean })?.denied;
+      const commit = async () => {
+        if (denied) await retireNoticeCache();
+        const tx = db.transaction("identity", "readwrite"),
+          done = committed(tx);
+        tx.objectStore("identity").put(record, name);
+        if (denied) tx.objectStore("identity").delete(noticeSlot);
+        await done;
+      };
+      // Publication never takes the directory lock. Retire both worker
+      // views before a suspended page can leave a denied directory behind.
+      if (denied) await navigator.locks.request(noticeSlot, commit);
+      else await commit();
     };
     return await (directory
       ? navigator.locks.request("mesh-talk/storage/" + name, perform)

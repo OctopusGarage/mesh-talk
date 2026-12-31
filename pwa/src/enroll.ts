@@ -11,6 +11,9 @@ interface Invitation extends Pick<Binding, "gateway" | "source"> {
   code: string;
   account: number[];
 }
+// A signed gateway challenge has already succeeded. The gateway deliberately
+// does not distinguish a revoked, expired or otherwise invalid invitation.
+export class PairingDeclined extends Error {}
 export async function enroll(text: string, verified: () => void) {
   const invitation: Invitation = JSON.parse(text);
   const gateway = new URL(invitation.gateway);
@@ -105,7 +108,7 @@ export async function enroll(text: string, verified: () => void) {
     );
   }
   if (!response.ok)
-    throw new Error("Desktop declined pairing. Request a fresh invitation.");
+    throw new PairingDeclined("Desktop declined pairing. Request a fresh invitation.");
   const cert: Binding["certificate"] = await response.json();
   if (
     !bytes(cert.account_ed25519_pub, 32).every((v, i) => v === account[i]) ||

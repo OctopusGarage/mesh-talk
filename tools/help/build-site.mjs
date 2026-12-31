@@ -166,7 +166,7 @@ export async function buildPublicSite({
     const notice = name === "notifications.js" || name === "notification-preview.js";
     if (name === "app.js" || notice) {
       const { code } = await transform(output, {
-        minifyWhitespace: true, minifyIdentifiers: notice,
+        minifyWhitespace: true, minifyIdentifiers: true,
         legalComments: "inline", target: "es2022",
       });
       await writeFile(path, code);
