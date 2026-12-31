@@ -992,6 +992,7 @@ it("requires a host gesture to approve sharing and keeps the current display whe
     ),
   );
   act(() => publish({ phase: "approve", requested: true }));
+  expect(document.body.textContent).toContain("viewer wants to control");
   expect(approve).not.toHaveBeenCalled();
   await click("Allow keyboard and mouse");
   expect(approve).toHaveBeenCalledWith(true);

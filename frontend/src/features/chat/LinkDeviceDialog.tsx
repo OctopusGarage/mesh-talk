@@ -119,6 +119,15 @@ function linkFailureKey(error: unknown) {
 function usePairingStops() {
   const pending = useRef(new Set<Promise<void>>());
   const [waitingForStop, setWaitingForStop] = useState(false);
+  const [unconfirmedUntil, setUnconfirmedUntil] = useState(0);
+  useEffect(() => {
+    if (!unconfirmedUntil) return;
+    const timer = window.setTimeout(
+      () => setUnconfirmedUntil(0),
+      Math.max(0, unconfirmedUntil - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [unconfirmedUntil]);
   const stopping = useCallback(() => pending.current.size > 0, []);
   function trackStop(request: Promise<void>) {
     pending.current.add(request);
@@ -128,10 +137,16 @@ function usePairingStops() {
       if (!stopping()) setWaitingForStop(false);
     });
   }
-  return { stopping, waitingForStop, trackStop };
+  return {
+    stopping,
+    trackStop,
+    setUnconfirmedUntil,
+    unconfirmed: unconfirmedUntil > 0,
+    waitingForStop: waitingForStop || unconfirmedUntil > 0,
+  };
 }
 type PairingScope = ReturnType<typeof usePairingStops> & {
-  onLinked: () => void;
+  onLinkResult: (success: boolean) => void;
 };
 const PairingFeedback = createContext<PairingScope | null>(null);
 
@@ -143,9 +158,10 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const stops = usePairingStops();
   const scope = `${owner}:${generation}`;
-  const [linkedScope, setLinkedScope] = useState<{ scope: string } | null>(
-    null,
-  );
+  const [linkedScope, setLinkedScope] = useState<{
+    scope: string;
+    success: boolean;
+  } | null>(null);
   useEffect(() => {
     if (!linkedScope) return;
     const timer = window.setTimeout(() => setLinkedScope(null), 8000);
@@ -155,15 +171,15 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
     <PairingFeedback.Provider
       value={{
         ...stops,
-        onLinked: () => {
+        onLinkResult: (success) => {
           const current = useAuth.getState();
           if (
             owner &&
             current.user?.id === owner &&
             current.generation === generation
           ) {
-            setLinkedScope({ scope });
-            playActionSound("linked");
+            setLinkedScope({ scope, success });
+            playActionSound(success ? "linked" : "retry");
           }
         },
       }}
@@ -172,15 +188,27 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
       {linkedScope?.scope === scope &&
         createPortal(
           <div
-            role="status"
-            data-testid="pairing-success-notice"
+            role={linkedScope.success ? "status" : "alert"}
+            data-testid={
+              linkedScope.success
+                ? "pairing-success-notice"
+                : "pairing-failure-notice"
+            }
             className="pairing-success fixed bottom-6 left-1/2 z-[70] flex w-[calc(100vw-3rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-lg border bg-popover p-4 text-sm text-foreground shadow-elevation"
           >
-            <Check
-              aria-hidden="true"
-              className="action-success mt-0.5 h-5 w-5 shrink-0 text-verified"
-            />
-            <span className="min-w-0 flex-1">{t("linkDevice.linked")}</span>
+            {linkedScope.success && (
+              <Check
+                aria-hidden="true"
+                className="action-success mt-0.5 h-5 w-5 shrink-0 text-verified"
+              />
+            )}
+            <span className="min-w-0 flex-1">
+              {t(
+                linkedScope.success
+                  ? "linkDevice.linked"
+                  : "linkDevice.couldNotLink",
+              )}
+            </span>
             <button
               type="button"
               aria-label={t("common.dismiss")}
@@ -227,7 +255,14 @@ function OwnedLinkDeviceDialog({
   owner,
   menuItem,
   phoneGrant,
-  pairing: { onLinked, stopping, trackStop, waitingForStop },
+  pairing: {
+    onLinkResult,
+    stopping,
+    trackStop,
+    waitingForStop,
+    unconfirmed,
+    setUnconfirmedUntil,
+  },
 }: {
   owner: string;
   menuItem: boolean;
@@ -263,6 +298,7 @@ function OwnedLinkDeviceDialog({
   const [phoneOrigin, setPhoneOrigin] = useState("");
   const refreshGateway = useRef<() => Promise<void>>(null);
   const gatewayPanel = useRef<HTMLDetailsElement>(null);
+  const recheckGateway = useRef(false);
   const [phoneTarget, setPhoneTarget] = useState("");
   const [expiredRoot, setExpiredRoot] = useState<string>();
   const [cancellation, setCancellation] = useState<{
@@ -483,6 +519,7 @@ function OwnedLinkDeviceDialog({
       Date.now() < expires;
     const pending = chat.stopLinking().then(
       () => {
+        setUnconfirmedUntil(0);
         if (!current()) return;
         returnToPhone.current = !close && !!phoneUrl;
         returnToGenerate.current = !close && !!code;
@@ -492,6 +529,9 @@ function OwnedLinkDeviceDialog({
         if (close) changeOpen(false);
       },
       (error) => {
+        // A different launcher may own the page by the time the host
+        // rejects the stop. No key or invitation survives in the provider.
+        if (ownsSession() && expires > Date.now()) setUnconfirmedUntil(expires);
         if (!current()) return;
         setCancellation({ stopping: false, close });
         setError(error);
@@ -508,6 +548,7 @@ function OwnedLinkDeviceDialog({
     openRef.current = v;
     setOpen(v);
     if (v) {
+      recheckGateway.current = false;
       // Keep edits, but never carry availability or grant inventory from a
       // previous visit. Opening the disclosure reads current host settings.
       setGateway(undefined);
@@ -607,6 +648,7 @@ function OwnedLinkDeviceDialog({
   const showCode = async (phone = false) => {
     if (
       stopping() ||
+      waitingForStop ||
       creatingCodeRef.current ||
       syncBusy ||
       busy ||
@@ -750,7 +792,6 @@ function OwnedLinkDeviceDialog({
         if (
           phone &&
           (errorKind(e) === "invalid-input" || errorKind(e) === "validation") &&
-          errorMessage(e).startsWith("Phone gateway unavailable") &&
           gatewayPanel.current
         ) {
           setGateway(undefined);
@@ -831,7 +872,7 @@ function OwnedLinkDeviceDialog({
         setJoinCode("");
         setOpen(false);
       }
-      onLinked();
+      onLinkResult(true);
     } catch (e) {
       if (
         !isVerificationCanceled(e) &&
@@ -840,6 +881,9 @@ function OwnedLinkDeviceDialog({
       ) {
         if (ownsSession()) playActionSound("retry");
         setLinkError(() => e ?? new Error(errorMessage(e)));
+      } else if (ownsSession() && !isVerificationCanceled(e)) {
+        // Never put private command errors into session-level notices.
+        onLinkResult(false);
       }
     } finally {
       setBusy(false);
@@ -1165,6 +1209,14 @@ function OwnedLinkDeviceDialog({
               onClick={() => {
                 if (id === pane) return;
                 if (gatewayPanel.current) gatewayPanel.current.open = false;
+                if (pane === "web") {
+                  recheckGateway.current = !!gateway;
+                  gatewayVisit.current++;
+                  setGateway(undefined);
+                } else if (id === "web" && recheckGateway.current) {
+                  recheckGateway.current = false;
+                  void refreshGateway.current?.();
+                }
                 setMsg(null);
                 setAccountChangeConfirmed(false);
                 setLinkError(null);
@@ -1182,7 +1234,9 @@ function OwnedLinkDeviceDialog({
         </div>
         {waitingForStop && (expiredRoot === undefined || pane !== "web") && (
           <p role="status" className="text-sm">
-            {t("linkDevice.stopPending")}
+            {t(
+              unconfirmed ? "linkDevice.unconfirmed" : "linkDevice.stopPending",
+            )}
           </p>
         )}
         <div id="link-pane-web" hidden={pane !== "web"} className="space-y-3">

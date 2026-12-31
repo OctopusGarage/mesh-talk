@@ -221,7 +221,7 @@ export function LinkedViewDialog({
           {name && <span className="block font-sans">{name}</span>}
           {peer}
         </DialogDescription>
-        <p role="status">
+        <p role="status" className="[overflow-wrap:anywhere]">
           {controlPending && !recovering
             ? t("linkedView.control") + " · " + t("call.connecting")
             : t(
@@ -238,6 +238,7 @@ export function LinkedViewDialog({
                           : phase === "connecting"
                             ? "call.connecting"
                             : `linkedView.${videoFailure ?? endReason ?? phase}`,
+                { peer: name ? name + " (" + peer + ")" : peer },
               )}
           {route && (
             <>
