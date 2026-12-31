@@ -5005,7 +5005,11 @@ In `nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report`,
 the History receiver's startup pull can predate a signed absence. Once the
 source has signed it and History is visible, request one receiver pull if the
 views still differ. Require the exact shared report and verified count within
-the original deadline. Keep automatic propagation scenarios free of such pulls.
+the original deadline. After installing the originals, observe the explicit
+query's own authenticated reply separately from the published document. Only
+an unanswered query allows the fixture's one retry. Wait for peer capacity
+inside the original deadline before spending it. An authenticated absence
+ends the query. Keep automatic propagation scenarios free of such pulls.
 Manual requesters must also retain the normal reception scope and drain every
 accepted conversation before pooled reuse; a DM-only callback cannot project
 channel controls. The [reference message-action fixture](../crates/mesh-talk-core/src/node/account_group/tests/message_action_reference.rs)

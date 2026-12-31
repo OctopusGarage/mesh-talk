@@ -4881,14 +4881,16 @@ impl Node {
         }
     }
 
+    /// The authenticated reply is separate from successful local publication.
+    /// No reply must stay distinguishable from an explicit absence.
     pub(in crate::node) async fn recheck_channel_custody_peer(
         &self,
         channel: ConversationId,
         event_id: EventId,
         peer: &PeerRecord,
-    ) {
+    ) -> Option<bool> {
         self.probe_channel_custody_peer(channel, event_id, peer, CustodyProbe::Recheck)
-            .await;
+            .await
     }
 
     fn sibling_custody_route(&self, public: &PublicIdentity, account: &str) -> Option<PeerRecord> {
@@ -4905,7 +4907,7 @@ impl Node {
         event_id: EventId,
         peer: &PeerRecord,
         probe: CustodyProbe,
-    ) {
+    ) -> Option<bool> {
         let check = async {
             let mut dial = self.privacy_sync_dial(peer.addr, &peer.public).await;
             // History can occupy all sibling sockets while the first report is
@@ -4963,7 +4965,7 @@ impl Node {
         else {
             #[cfg(test)]
             self.trace_account_client(&peer.public, || "custody_probe_unconfirmed".into());
-            return;
+            return None;
         };
         if let Err(_error) =
             self.publish_channel_custody(channel, event_id, &peer.public, held, false, false)
@@ -4972,7 +4974,7 @@ impl Node {
             self.trace_account_client(&peer.public, || {
                 format!("custody_probe_failed stage=publish error={_error}")
             });
-            return;
+            return Some(held);
         }
         let changed = {
             let mut store = self.channel_custody.lock().expect("channel custody mutex");
@@ -4991,6 +4993,7 @@ impl Node {
         if changed {
             self.note_delivery_change();
         }
+        Some(held)
     }
 
     /// Retry one insufficiently replicated own message per tick. The event log is
@@ -10197,6 +10200,14 @@ mod fanout_tests {
             .map(|_| source.sessions.peer_socket(&public, false).unwrap())
             .collect();
         let before = source.sessions.test_capacity_snapshot();
+        let peer = source.routing_peer(&public.user_id()).unwrap();
+        assert_eq!(
+            source
+                .recheck_channel_custody_peer(group, event, &peer)
+                .await,
+            None,
+            "ordinary rechecks must leave a busy peer unconfirmed"
+        );
         let (phases, mut events) = tokio::sync::mpsc::channel(2);
         *source.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
             if matches!(

@@ -1095,6 +1095,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         .contains(&sibling.identity.public());
     let reports = source.channel_custody_observations(group, event);
     let shared_reports = sibling.channel_custody_observations(group, event);
+    let mut replies = Vec::with_capacity(2);
     let positive = if recovered.is_ok() {
         // The existing original-event durability boundary, separate from
         // History's plaintext-only import, is required for a positive reply.
@@ -1116,41 +1117,25 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         }
         sibling.process_channel(group);
         let peer = source.routing_peer(&sibling.user_id()).unwrap();
-        // The production probe returns () even when a busy connection gave
-        // no answer. Only retry that outcome, never an authenticated absence.
-        let unanswered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let previous = {
-            let mut hook = source.account_client_test_hook.lock().unwrap();
-            let unanswered = unanswered.clone();
-            let expected = peer.public.clone();
-            let caller = tokio::task::try_id();
-            let prior = hook.clone();
-            hook.replace(std::sync::Arc::new(move |remote, phase| {
-                if remote == expected
-                    && caller == tokio::task::try_id()
-                    && phase == "custody_probe_unconfirmed"
-                {
-                    unanswered.store(true, std::sync::atomic::Ordering::Release);
-                }
-                if let Some(prior) = &prior {
-                    prior(remote, phase);
-                }
-            }))
-        };
+        // This explicit recheck can overlap the receiver's document pull.
+        // Spend the one permitted retry only after capacity is available and
+        // only if the first query had no authenticated answer.
         let query = tokio::time::timeout(Duration::from_secs(8), async {
-            source
+            let first = source
                 .recheck_channel_custody_peer(group, event, &peer)
                 .await;
-            if unanswered.load(std::sync::atomic::Ordering::Acquire) {
-                source
-                    .recheck_channel_custody_peer(group, event, &peer)
-                    .await;
+            replies.push(first);
+            if first.is_none() && source.sessions.wait_for_peer_socket(&peer.public).await {
+                replies.push(
+                    source
+                        .recheck_channel_custody_peer(group, event, &peer)
+                        .await,
+                );
             }
             let reports = source.channel_custody_observations(group, event);
-            reports.len() == 1 && !reports[0].tombstone
+            replies.last() == Some(&Some(true)) && reports.len() == 1 && !reports[0].tombstone
         })
         .await;
-        *source.account_client_test_hook.lock().unwrap() = previous;
         let shared = tokio::time::timeout(Duration::from_secs(8), async {
             if matches!(query, Ok(true)) {
                 // The receiver runs only the history loop. Request the new signed
@@ -1219,7 +1204,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     assert_eq!(
         positive,
         Some((true, true, Some(0), None)),
-        "real stored originals can produce positive evidence, but a nonphysical view cannot misclassify unresolved positives as zero"
+        "stored originals must produce a shared positive report while the nonphysical count stays unknown, replies={replies:?}"
     );
 }
 
@@ -1499,9 +1484,13 @@ async fn sibling_custody_report_queries_never_replicate_the_missing_original() {
                 matches!(session::serve_wire_bytes(&mut channel, &store, &bytes).await.unwrap(), session::Served::Handled(id) if id == group)
             );
         });
-        source
-            .recheck_channel_custody_peer(group, event, &peer)
-            .await;
+        assert_eq!(
+            source
+                .recheck_channel_custody_peer(group, event, &peer)
+                .await,
+            Some(index == 1),
+            "both absence and presence must come from an authenticated reply"
+        );
         responder.await.unwrap();
         assert_eq!(
             sibling.log.lock().unwrap().get(&event).unwrap().is_some(),
