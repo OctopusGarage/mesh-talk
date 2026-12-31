@@ -92,6 +92,15 @@ to separate active runner time from dispatch and recovery. Keep case-time
 projections advisory and require an unchanged live queue ref, main and
 protection when qualifying a group.
 
+## Check scheduled inputs before spending runner time
+
+[Source policy](ci-maintenance.md#reject-incomplete-discovery-and-generated-policy-drift)
+resolves the detached lock on Ubuntu. The [version owner](updates.md#version-ownership-and-lifecycle)
+keeps its local packages current. Mutation workers select the planner's exact
+compiler and verify its identity. [Nightly preflight](updates.md#publish-nightly-builds)
+preserves active recovery without starting another four-hour wait for a stale
+failed push. Each gate still requires its original evidence.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling

@@ -116,6 +116,11 @@ if ! command_exists cargo; then
     exit 1
 fi
 
+if [ "$FAST" != "1" ]; then
+    print_status "success" "Checking the detached fuzz dependency lock..."
+    python3 -B scripts/ci/fuzz-targets.py --check-lock
+fi
+
 # Check code formatting (Rust)
 print_status "success" "Checking Rust code formatting..."
 # Run from the workspace root: `cargo fmt --all` invoked inside a member crate does NOT

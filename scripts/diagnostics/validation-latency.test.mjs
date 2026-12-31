@@ -3,7 +3,7 @@ import test from "node:test";
 import { summarize, quantile, formatReport, parseArgs } from "../validation/latency.mjs";
 
 const at = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
-const job = (extra = {}) => ({ id: 1, name: "Tests (ubuntu-latest)", labels: ["ubuntu-latest"], status: "completed", conclusion: "success", created_at: at(0), started_at: at(360), completed_at: at(390), steps: [
+const job = (extra = {}) => ({ id: 1, runner_id: 3, name: "Tests (ubuntu-latest)", labels: ["ubuntu-latest"], status: "completed", conclusion: "success", created_at: at(0), started_at: at(360), completed_at: at(390), steps: [
   { name: "Setup Rust", status: "completed", conclusion: "success", started_at: at(360), completed_at: at(365) },
   { name: "Compile workspace", status: "completed", conclusion: "success", started_at: at(365), completed_at: at(380) },
   { name: "Run tests", status: "completed", conclusion: "success", started_at: at(380), completed_at: at(390) },
@@ -45,6 +45,17 @@ test("pending placeholder timestamps, skipped and malformed intervals never infl
   assert.equal(result.jobs.skipped.run.count, 0);
   assert.equal(result.jobs.cancelled.run.count, 1);
   assert.equal(result.runs[0].elapsedSeconds, null);
+});
+
+test("unstarted dependencies and missing runner identity cannot manufacture execution samples", () => {
+  const cancelled = job({ id: 2, runner_id: null, runner_name: null, runner_group_id: null,
+    runner_group_name: null, steps: [], conclusion: "cancelled", created_at: at(400),
+    started_at: at(400), completed_at: at(400) });
+  const report = summarize({ runs: [run([job(), cancelled]), run([job({ runner_id: undefined })])] });
+  assert.equal(report.jobs.completed.run.count, 1);
+  assert.equal(report.jobs.cancelled.run.count, 0);
+  assert.equal(report.runs[0].executionSpanSeconds, 30);
+  assert.equal(report.runs[1].executionSpanSeconds, null);
 });
 
 test("a confirmed allocation wait can outlast execution without adding runner time", () => {

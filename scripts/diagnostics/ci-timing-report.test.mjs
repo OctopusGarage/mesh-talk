@@ -6,7 +6,7 @@ import { collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
 
 const stamp = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const run = (overrides = {}) => ({ id: 1, workflow_id: 10, name: "CI", event: "pull_request", head_sha: "a".repeat(40), run_attempt: 1, status: "completed", conclusion: "success", created_at: stamp(0), updated_at: stamp(120), ...overrides });
-const job = (id, created, started, completed, extra = {}) => ({ id, name: `job-${id}`, status: "completed", conclusion: "success", created_at: stamp(created), started_at: stamp(started), completed_at: stamp(completed), ...extra });
+const job = (id, created, started, completed, extra = {}) => ({ id, runner_id: 3, name: `job-${id}`, status: "completed", conclusion: "success", created_at: stamp(created), started_at: stamp(started), completed_at: stamp(completed), ...extra });
 
 test("nearest-rank percentiles require samples and do not manufacture zeros", () => {
   assert.equal(percentile([], 0.95), null);
@@ -357,6 +357,99 @@ const policy = { strict: true, checks: [{ context: "CodeQL", app_id: 57789 }, { 
 const bound = (id, name, appId, end, extra = {}) => ({ id, name, app: { id: appId },
   head_sha: run().head_sha, status: "completed", conclusion: "success", completed_at: stamp(end), ...extra });
 
+test("cancelled dependencies with a null runner and no execution interval leave lifetime cost usable", () => {
+  const abandoned = sampleJob(1, 0, 9, { created_at: stamp(10), started_at: stamp(10),
+    conclusion: "cancelled", runner_id: null, runner_name: null, runner_group_id: null, runner_group_name: null });
+  const inspect = item => summarizeWindow({ runs: [prRun(1, [item, sampleJob(2, 0, 60)])], allocations: new Set([1]) });
+  for (const end of [9, 10]) {
+    const item = { ...abandoned, completed_at: stamp(end) };
+    const view = inspect(item);
+    assert.equal(view.jobs.cancelledBeforeStart, 1);
+    assert.equal(view.jobs.unknown, 0);
+    assert.equal(view.jobs.unallocated, 0);
+    assert.equal(view.jobs.confirmedAllocationFailures, 0);
+    assert.equal(view.jobs.dispatch.n, 1);
+    assert.equal(view.candidates[0].incomplete, false);
+    assert.equal(view.candidates[0].runnerMinutes, 1);
+    assert.equal(summarizeRun(prRun(1, [item])).missingExecution, 0);
+  }
+  for (const change of [{ runner_name: "runner" }, { runner_group_id: 9 }, { runner_id: undefined },
+    { steps: [{ name: "Set up job" }] }, { status: "queued" }, { conclusion: "failure" },
+    { completed_at: stamp(11) }, { completed_at: stamp(7) }, { started_at: null }, { created_at: stamp(9) }]) {
+    const view = inspect({ ...abandoned, ...change });
+    assert.equal(view.jobs.unknown, 1);
+    assert.equal(view.candidates[0].incomplete, true);
+  }
+});
+
+test("single-run and window reports require runner evidence even when the timestamps look usable", () => {
+  for (const runner_id of [null, undefined, 0, -1]) {
+    const sample = prRun(1, [sampleJob(1, 0, 60, { runner_id })]);
+    assert.equal(summarizeRun(sample).missingExecution, 1);
+    assert.equal(summarizeWindow({ runs: [sample] }).jobs.unknown, 1);
+  }
+  const lost = sampleJob(1, 0, 60, { conclusion: "failure", runner_id: 0, runner_name: "" });
+  const result = summarizeRun(prRun(1, [lost]));
+  assert.equal(result.runnerMinutes, 0);
+  assert.equal(result.dispatchSeconds, 60);
+  assert.equal(result.jobs[0].unallocated, true);
+});
+
+test("an ambiguous copy excludes only its own candidate from demand estimates", () => {
+  const original = prRun(1, [sampleJob(1, 0, 60)]);
+  const retry = prRun(1, [sampleJob(2, 1, 61), sampleJob(3, 120, 180)], {
+    run_attempt: 2, run_started_at: stamp(120), previousAttempts: [original],
+  });
+  const other = prRun(2, [sampleJob(4, 0, 180)], { head_sha: "b".repeat(40) });
+  const view = summarizeWindow({ runs: [retry, other] });
+  assert.equal(view.jobs.ambiguousCopies, 1);
+  assert.equal(view.jobs.runnerMinutes, 5);
+  assert.equal(view.candidates[0].incomplete, true);
+  assert.equal(view.events.pull_request.runnerMinutesPerCandidate.missing, 1);
+  assert.equal(view.events.pull_request.platformMinutesPerCandidate.linux.mean, 3);
+});
+
+test("scheduled runs on one commit are separate arrivals and demand includes only measurable candidates", () => {
+  const schedule = (id, jobs) => run({ id, jobs, event: "schedule", created_at: stamp(id * 600) });
+  const view = summarizeWindow({ runs: [
+    schedule(1, [sampleJob(1, 600, 660), sampleJob(2, 610, 730, { labels: ["macos-latest"] })]),
+    schedule(2, [sampleJob(3, 1200, 1380)]),
+    schedule(3, [sampleJob(4, 1800, 1810, { runner_id: null })]),
+  ] });
+  const event = view.events.schedule;
+  assert.equal(event.candidates, 3);
+  assert.equal(event.runnerMinutesPerCandidate.n, 2);
+  assert.equal(event.runnerMinutesPerCandidate.missing, 1);
+  assert.equal(event.runnerMinutesPerCandidate.mean, 3);
+  assert.equal(event.platformMinutesPerCandidate.linux.mean, 2);
+  assert.equal(event.platformMinutesPerCandidate.macos.mean, 1);
+  assert.equal(event.platformMinutesPerCandidate.macos.p95, 2);
+  assert.equal(event.platformMinutesPerCandidate.macos.n, 2);
+  assert.equal(event.platformMinutesPerCandidate.macos.missing, 1);
+});
+
+test("WebKit and mutation collectors do not double count a proven same-attempt prerequisite failure", () => {
+  for (const [path, producer, consumer, step] of [
+    [".github/workflows/e2e-ui.yml", "WebKit portable partition (2/2)", "WebKit portable evidence", "Require both WebKit partitions"],
+    [".github/workflows/mutants.yml", "Complete unmutated workspace baseline", "mutants", "Require all planned work and runner contracts"],
+  ]) {
+    const source = sampleJob(1, 0, 20, { name: producer, conclusion: "failure", steps: [
+      { name: producer.startsWith("WebKit") ? "Run real React portable workflows (mocked IPC boundary)" : "Execute and seal complete baseline", conclusion: "failure", completed_at: stamp(17) },
+    ] });
+    const guard = sampleJob(2, 21, 23, { name: consumer, conclusion: "failure", steps: [{ name: step, conclusion: "failure" }] });
+    const inspect = jobs => summarizeWindow({ runs: [prRun(3, jobs, { path })] });
+    assert.deepEqual(inspect([source, guard]).rankings.failures, [{ name: producer, value: 1 }]);
+    assert.equal(inspect([source, guard]).jobs.knownSeconds, 22);
+    if (producer.startsWith("WebKit")) assert.equal(inspect([source, guard]).candidates[0].firstTestFailure, 17);
+    for (const jobs of [[guard], [{ ...source, conclusion: "success" }, guard],
+      [source, { ...guard, steps: [...guard.steps, { name: "Upload", conclusion: "failure" }] }]]) {
+      assert.ok(inspect(jobs).rankings.failures.some(row => row.name === consumer));
+    }
+    const split = summarizeWindow({ runs: [prRun(3, [source], { path }), prRun(4, [guard], { path })] });
+    assert.equal(split.rankings.failures.length, 2);
+  }
+});
+
 test("window counts actual intervals once, with half-open peaks, job phases and observed PR history", () => {
   const original = sampleJob(15, 0, 60, { name: "build", steps: [{ name: "Compile archive", started_at: stamp(1), completed_at: stamp(58) }] });
   const failure = sampleJob(16, 60, 120, { name: "Linux default tests (2/2) / execute", conclusion: "failure",
@@ -365,7 +458,7 @@ test("window counts actual intervals once, with half-open peaks, job phases and 
     steps: [{ name: "Require every actual Linux lane before collection", conclusion: "failure", completed_at: stamp(122) }] });
   const runs = [
     prRun(1, [{ ...original, id: 25 }, sampleJob(26, 130, 160, { name: failure.name })],
-      { run_attempt: 2, run_started_at: stamp(130), previousAttempts: [prRun(1, [original, failure, guard], { conclusion: "failure" })] }),
+      { run_attempt: 2, run_started_at: stamp(130), previousAttempts: [prRun(1, [original, failure, guard], { path: ".github/workflows/ci.yml", conclusion: "failure" })] }),
     prRun(2, [sampleJob(30, 58, 65, { conclusion: "cancelled", labels: ["windows-2022"] })], { head_sha: "b".repeat(40), conclusion: "cancelled" }),
     prRun(3, [sampleJob(31, 120, 130, { labels: ["macos-latest"] })], { event: "merge_group" }),
   ];
@@ -408,6 +501,8 @@ test("inline macOS counts the upstream failure once, retaining unrelated collect
   ] });
   const executed = report([failed, guard]);
   assert.equal(executed.candidates[0].firstTestFailure, 880);
+  assert.equal(report([lost, failed]).candidates[0].firstActionableFailure, 880);
+  assert.equal(allocation.events.pull_request.feedback.firstActionableFailure.p50, 922);
   assert.deepEqual(executed.rankings.failures, [{ name: lost.name, value: 1 }]);
   for (const jobs of [
     [guard], [sampleJob(80, 10, 922, { name: lost.name }), guard],
@@ -447,6 +542,7 @@ test("required terminal and green times are strict, source-bound and independent
   const candidate = (items, bindings = policy) =>
     summarizeWindow({ runs: [prRun(55, jobs, { path: ".github/workflows/e2e-ui.yml" })], policy: bindings, checks: { [head]: items } }).candidates[0];
   assert.equal(candidate(checks).firstQuickGreen, 23);
+  assert.equal(candidate(checks).firstActionableFailure, null);
   assert.equal(candidate(checks).requiredGreen, 69);
   const red = candidate([...checks, bound(94, "CodeQL", 57789, 77, { conclusion: "failure" })]);
   assert.equal(red.requiredTerminal, 77);

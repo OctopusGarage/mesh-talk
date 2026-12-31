@@ -281,12 +281,11 @@ browser's native locator under the existing whole-test watchdog. Preserve the
 subsequent message and mention assertions; use retained real animation frames to
 prove that presentation waits for layout rather than a fixed delay.
 
-PR Chromium portable core acceptance reuses the complete full-suite execution on
-each desktop OS. `scripts/evals/chromium-evidence.mjs` extracts the authoritative
-core scenario paths from each platform's complete shard set, copies and validates screenshots,
-success traces and raw scenario metadata, then validates the exact once-only
-union using the current source/run/attempt/platform identity. Missing, failed,
-flaky or skipped portable scenarios fail acceptance.
+PR Chromium portable core acceptance uses the full Linux regression.
+`scripts/evals/chromium-evidence.mjs` extracts the authoritative core
+scenarios, validates screenshots, traces and metadata, and checks the exact
+once-only union against the current source, run, attempt and platform.
+Missing, failed, flaky or skipped portable scenarios fail acceptance.
 
 Portable specs must explicitly enable `trace: "on"` under the full-suite
 configuration, which otherwise retains traces only on failure. Validate changed
@@ -294,35 +293,13 @@ portable scenarios through the full configuration and evidence extraction as
 well as standalone portable execution; its global trace setting can hide a
 missing spec-level declaration.
 
-Windows uses the same `windows-latest` runner as the full suite; Chromium context
-settings match the standalone portable configuration. The collector reopens evidence on Linux with
-an explicit expected source platform, rather than trusting a producer verdict.
-Linux and desktop shards call one reusable `ui-shards.yml` implementation: five
-Linux, eight macOS and four Windows runners. Linux coverage depends on its own shards
-and Health, so late desktop scheduling cannot delay that merge. Portable collection
-and final UI acceptance still require both complete groups. One optional job
-renders all three HTML reports outside acceptance.
-Desktop browser shards start after Health and WebKit complete, with at most four
-shards active per desktop OS at once. Linux retains four concurrent shards. These job
-dependencies and admission limits reduce macOS runner demand while retaining all
-platform-specific partitions and their complete same-attempt evidence. Portable Health and
-independent backend jobs use the standard `macos-26-intel` pool, alongside
-WebKit and Chromium browser suites. The complete Rust workspace and real native
-desktop acceptance retain `macos-latest` Apple Silicon execution. The workspace
-retains all default targets, doc-tests, native lint/build checks and desktop Host
-coverage. Linux/Windows own complete instrumented Core coverage; macOS runs its
-full remaining workspace without another instrumented Core test build. Keep
-compute-heavy protocol tests on ARM; desktop browser admission limits their
-simultaneous demand for macOS runners. Measure both
-queue and execution before moving a workload: Intel qualification substantially
-increased full Chromium execution time, and cold WebKit startup left too little
-of the existing scenario budget for its assertions. Vite warmup did not show a
-repeatable improvement in fresh-server comparisons and is not enabled.
-Staging desktop admission keeps full Chromium out of the initial ARM burst. Intel is a
-[standard hosted runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
-not a larger-runner purchase; both pools still require measured queue and execution
-evidence. Keep artifact consumers and app-bound required check names aligned when
-changing labels.
+The Linux shards use the standalone Chromium context settings. The collector
+checks the expected platform when reopening evidence. Portable browser checks
+run on Ubuntu. Real Windows and Apple Silicon Host checks keep their own
+[platform evidence](ci-maintenance.md#choose-the-runner-for-each-check).
+Use the [current admission limits](ci-maintenance.md#scheduling-full-verification)
+when interpreting simultaneous work. Historical lane labels can survive a
+runner change. Verify the actual machine in the execution record.
 The full suite retains its existing 90-second functional-case watchdog on all
 platforms. Standalone portable retains 120 seconds on Windows and the full-suite
 allowance elsewhere. These are harness watchdogs, not
@@ -1677,13 +1654,13 @@ The standalone `scripts/check-health.sh` runs the full local gate when comprehen
 local verification is requested. Hosted workflows divide the responsibilities so that
 independent checks run concurrently and heavy suites are not repeated by health.
 
-| Owner                                 | Checks                                                                                                                                                                                                                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check-health.yml` platform jobs      | Help and diagnostic/Python regressions on Linux/macOS/Windows; complete frontend units with coverage, formatting, ESLint, source/E2E TypeScript, npm/help advisory policy and eval smoke once on Linux; same-run UI coverage line map                                 |
-| `check-health.yml` source job         | Rust formatting, typos, cargo-deny, cargo-machete, shellcheck and actionlint on Linux                                                                                                                                                                                 |
-| `ci.yml`                              | Frontend builds, built-JS compatibility, Clippy `--all-targets`, explicit workspace builds and Rust tests on all three platforms; native-platform Rust coverage; Linux multi-process coverage and exact scenario evidence, ignored bridge and large-folder acceptance |
-| `e2e-ui.yml` and `ui-shards.yml`      | Full Chromium regression on Linux/macOS/Windows, independent Linux coverage, optional-pack checks, portable evidence from full shards, dedicated WebKit/Firefox core and scheduled extended scenarios                                                                 |
-| Independent security/native workflows | Full-history Gitleaks, dependency review, CodeQL, mutation/sanitizer checks, backend process rigs and native desktop evaluation                                                                                                                                       |
+| Owner | Full candidate work | Consumers |
+| --- | --- | --- |
+| `check-health.yml` | Ubuntu source policy, locked dependency metadata, formatting, audits, frontend static checks, help, diagnostic and Python tests | Direct Health checks and browser prerequisites |
+| `ci.yml` | Linux builds, static checks, default and ignored tests, Windows archive and partitions, selected native macOS work | Workspace collectors, coverage, trusted main source checks |
+| `e2e-ui.yml` and `ui-shards.yml` | Ubuntu unit coverage, full Chromium, optional packs, WebKit and Firefox, extended scenarios on schedule or request | Portable evidence, Linux coverage and UI acceptance |
+| `e2e-backend.yml` | Process rigs and native fixtures on their [assigned runners](development/pr-merge-flow.md#post-merge-test-results) | Backend and native checks |
+| Independent security workflows | Gitleaks, dependency review, CodeQL, mutation runner contracts and sanitizer partitions | Direct checks and app-bound results under [branch protection](quality-gates.md) |
 
 Health is called by the UI workflow for every PR base and merge candidate, with
 its own weekly/manual entry points. Only proven inert documentation PRs use the
@@ -1724,28 +1701,19 @@ contain individually reviewed false positives.
 
 Portable validation reuses Health's existing Node, Python and frontend dependency
 setup. Native CI no longer waits for frontend unit tests, help audits or diagnostic
-regressions before starting Clippy and workspace builds. Health uploads frontend
-coverage from Linux; macOS and Windows run the same complete Vitest inventory
-without collecting unused duplicate reports. Linux still enforces the configured
-coverage thresholds and supplies the same-run browser line map. Test deadlines
-and assertions are identical in both modes. CI uploads Rust coverage from each
-platform. Both workflows remain protected, including strict
-coverage upload failures. Native CI has a 90-minute job budget; Health portable
-jobs have a 25-minute budget. These are execution bounds, not latency promises.
+regressions before starting Clippy and workspace builds. UI E2E owns the
+complete Vitest run and Linux coverage line map. Keep coverage thresholds,
+upload failures and platform-specific Rust evidence enforced. Health's
+portable job has a 25-minute execution budget.
 Health diagnostics run through the canonical stage owner with an absolute budget
 captured before setup, leaving time for joined cleanup and always-uploaded logs,
 structured results and active Node test lifecycle evidence. A timeout still fails.
 Compare hosted queue, execution and all-required-check completion after deployment.
 
-WebKit core and extended inventories use parallel producers and retain the stable
-`Portable UI (macos-26-intel, webkit)` required check through a full-union collector.
-The existing portable evidence owner validates every source/run/attempt-bound
-partition and the complete scenario inventory; missing producers do not pass.
-
-Full Chromium tests use sixteen Playwright shards on macOS and four each on Linux
-and Windows, with one worker and zero retries per runner. Desktop admission allows
-four concurrent shards per OS after Health and WebKit; Linux starts independently.
-The platform-specific inventory owner rejects incomplete or mismatched layouts.
+Two WebKit partitions feed the protected `WebKit portable evidence` check.
+The evidence owner validates source, run, attempt and scenario inventory.
+Full Chromium uses five Linux partitions by default, with one worker and
+zero retries per runner. Missing or mismatched partitions fail verification.
 The full Chromium command reuses the validation process owner through
 `scripts/ci/ui-runner.mjs`. Its absolute deadline includes setup since budget
 initialization and reserves cleanup/upload time inside the existing job budget.
@@ -2330,9 +2298,13 @@ incomplete app evidence and ambiguous PR associations stay visible as gaps
 or unknown values. Keep temporary JSON in ignored storage and remove it after
 analysis.
 
-Times are seconds from the earliest observed workflow creation for each
-event and SHA. Quick green needs all first-attempt UI health and unit jobs.
-Executed failures and provider-confirmed allocation loss have separate clocks.
+Times are seconds from the earliest observed workflow creation on a
+candidate. Keep pushes to distinct refs separate. Count each scheduled,
+manual or workflow-completion invocation separately even on an unchanged SHA.
+Quick green needs all first-attempt UI health and unit jobs.
+`firstActionableFailure` records the earlier of an executed failure and a
+provider-confirmed allocation loss. Retain both clocks and the narrower
+`firstTestFailure` sample. A quick pass cannot substitute for a failure.
 Required terminal and green use the current strict main bindings, exact app
 IDs and observed Actions jobs. They cannot reconstruct historic policy or
 replace GitHub acceptance. The window can truncate a PR's observed lifetime.
@@ -2357,15 +2329,43 @@ summed execution (`runnerSeconds`) before moving tests between shards.
 
 Runner cost uses completed assigned intervals, including cancelled work.
 Peak concurrency uses half-open intervals. Dispatch can include dependencies.
-The retry and cancellation ranking counts an interrupted retry once. Inspect
-its original job before attributing waste. The failure ranking excludes known
-upstream guards but does not deduplicate unrelated failure causes. Platform
+`cancelledBeforeStart` counts cancelled dependencies with explicit null
+runner and group identities, no steps, creation equal to start and completion
+in the same second or one second earlier. These have no execution interval.
+They cannot prove allocation failure or authorize a retry. Keep inconsistent
+records unknown. The waste ranking counts an interrupted retry once.
+For a recognized downstream guard, require an unsuccessful prerequisite in
+the same attempt and no other failed step before suppressing the duplicate
+failure. Keep the collector's runner minutes. Platform
 and observed PR scope describe actual jobs. A missing matrix, cache state or
 approval time stays unknown. Use comparable samples and original cache logs
-before drawing conclusions. For planning, multiply hourly candidate arrivals
-by mean runner minutes per candidate and divide by 60, separately per platform.
-This estimates average demand. Repository peaks cannot establish an
-organization's capacity or an invoice.
+before drawing conclusions. For each event multiply the observed
+`runnerMinutesPerCandidate.mean` by planned arrivals per hour and divide by
+60. Repeat with `platformMinutesPerCandidate` for each runner pool. A measured
+candidate with no observed work on a platform contributes zero there.
+Incomplete candidates stay out of the mean. Inspect boundary candidates for
+truncated workflows. Include retries once and account for main, merge groups
+and scheduled traffic separately. Repository observations do not establish
+organization capacity, reserved slots or cost on an invoice.
+
+Before a trial, record the comparison window, changed scope, cache conditions,
+minimum sample and agreed tolerance for main dispatch and ordinary PR required
+completion P95. Split approval delay from recorded dispatch wherever possible.
+Compare one scheduling change at a time. Report rapid passes separately from
+the median time to an actionable failure. Use eight minutes for first feedback
+and a 20% reduction in comparable lifetime runner minutes per merged PR as
+proposed trial goals only. Show sample counts, missing values, P50, P95 and
+maximum. Separate main and queue overhead. When the sample or tolerance is
+missing, leave the outcome open.
+
+Revert the individual scheduling change if it misses failures, transfers
+excessive delays or loses evidence. Restore full execution immediately for a
+scope or provenance error. Keep strict app bindings and independent approval.
+For an authorized queue trial, record the previous rules and fork policy,
+stop admissions before restoring the previous queue setting, verify all
+original protected contexts and review settings, then revalidate pending heads.
+Restore a changed fork policy separately and check its effective value.
+Never remove a required check during rollback.
 
 To compare one cache layer, append `--cache-evidence tmp/cache.json` with an
 array of records containing `head`, `run`, `attempt`, `job` and `state` (cold,

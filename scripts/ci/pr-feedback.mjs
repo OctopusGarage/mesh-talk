@@ -17,7 +17,7 @@ export function stepArea(step) {
   if (rustExecutionSteps.has(step)) return "tests";
   if (/clippy|eslint|lint|format|prettier|typecheck/i.test(step)) return "static";
   if (/coverage/i.test(step)) return "coverage";
-  if (/playwright|browser|e2e|native scenario/i.test(step)) return "scenario";
+  if (/playwright|browser|e2e|native scenario|Run real React portable workflows/i.test(step)) return "scenario";
   if (/checkout|install|setup|download|upload|restore|cache/i.test(step)) return "environment";
   if (/build|compile|archive/i.test(step)) return "build";
   if (/test|validated .*partition/i.test(step)) return "tests";

@@ -5,7 +5,7 @@ import { readFile, readdir, mkdir, writeFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedbackTiming } from "./feedback.mjs";
-import { attemptExecutions, cancelledBeforeAllocation, collectAttempts } from "../ci/timing-report.mjs";
+import { attemptExecutions, collectAttempts, jobTiming } from "../ci/timing-report.mjs";
 
 const states = ["completed", "cancelled", "unfinished", "skipped"];
 const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
@@ -105,14 +105,9 @@ export function summarize(snapshot = {}, current = {}) {
   const runs = (snapshot.runs || []).flatMap(attemptExecutions).map(run => {
     const jobs = (run.jobs || []).map(job => {
       const status = state(job);
-      const timed = status === "completed" || status === "cancelled";
-      // Queued GitHub jobs can have a synthetic started_at. Only finished jobs
-      // with a real runner interval participate in duration distributions.
-      const unallocated = status === "cancelled" && cancelledBeforeAllocation(job);
-      const runSeconds = timed && !unallocated ? interval(job.started_at, job.completed_at) : null;
+      const { unallocated, cancelledBeforeStart, executionSeconds: runSeconds, dispatchSeconds } = jobTiming(job);
       const item = { id: job.id, runId: run.id, name: job.name, state: status, os: os(job),
-        queueSeconds: unallocated ? interval(job.created_at, job.completed_at) :
-          runSeconds === null ? null : interval(job.created_at, job.started_at), runSeconds };
+        queueSeconds: unallocated || runSeconds !== null ? dispatchSeconds : null, runSeconds };
       normalized.push(item);
       if (status === "completed" && runSeconds !== null) {
         for (const step of job.steps || []) {
@@ -121,10 +116,10 @@ export function summarize(snapshot = {}, current = {}) {
           if (duration !== null && timestamp(step.started_at) >= timestamp(job.started_at) && timestamp(step.completed_at) <= timestamp(job.completed_at)) steps[category(step.name || "")].push(duration);
         }
       }
-      return { ...item, unallocated, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
+      return { ...item, unallocated, cancelledBeforeStart, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
     });
     // A known wait can be the last event even when no runner ever started.
-    const observed = jobs.filter(job => job.state !== "skipped");
+    const observed = jobs.filter(job => job.state !== "skipped" && !job.cancelledBeforeStart);
     const known = run.status === "completed" && !run.unknownJobs && observed.length > 0 &&
       observed.every(job => job.unallocated ? job.queueSeconds !== null : job.runSeconds !== null);
     const finished = known ? Math.max(...observed.map(job => job.finished)) : null;

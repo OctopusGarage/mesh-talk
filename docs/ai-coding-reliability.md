@@ -4223,6 +4223,10 @@ latest successful main-push suite; its PR-only, wrong-owner and stale-success
 controls prevent a lightweight decision from authorizing publication.
 Provenance is an additional constraint: filtering to a trusted suite must not
 discard a newer failed or pending check that previously blocked acceptance.
+When one job chooses a compiler for another, verify selection inside the
+checkout. A tool installation can succeed while a repository override selects
+another version. The [mutation workflow controls](../scripts/diagnostics/mutants-workflow.test.mjs)
+cover both consumers and retain the runtime identity check.
 
 Process-lifecycle fixtures must distinguish leader exit from group signal
 permission. Observe the fixture-owned leader's process state when synchronizing
