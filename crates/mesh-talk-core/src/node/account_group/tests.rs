@@ -2288,6 +2288,67 @@ mod selected_same_source_control_latency;
 
 mod selected_queued_source_control_latency;
 
+#[test]
+fn temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path(), &Account::generate());
+    let database = owner.storage.database();
+    let id = |index: u8| {
+        let mut key = [0; 32];
+        key[..8].copy_from_slice(b"MTTEMP01");
+        key[31] = index;
+        ConversationId::new(key)
+    };
+    let now = owner.expiry_now() as i64;
+    database
+        .transaction(|c| {
+            for index in 1..=33 {
+                let until = if index == 2 { now } else { now + 600_000 };
+                c.execute(
+                    "INSERT INTO temporary_chats VALUES(?1,?2,0,?3,?3,0,0)",
+                    rusqlite::params![id(index).as_bytes().as_slice(), now - 1, until],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let list = |count: u8| {
+        let mut rows = vec![(ConversationId::new([0; 32]), true, 90)];
+        rows.extend((1..=count).map(|index| (id(index), false, index)));
+        rows.push((id(35), true, 35));
+        rows.push((ConversationId::new([255; 32]), false, 91));
+        owner.visible_channel_rows(rows.into_iter())
+    };
+    for (count, pages) in [(0, 0), (1, 1), (32, 1), (33, 2), (34, 2)] {
+        let before = READ_GUARDS.get();
+        let visible = list(count).unwrap();
+        let reads = READ_GUARDS.get() - before;
+        let mut expected = vec![90];
+        expected.extend((1..=count).filter(|&i| i != 2 && i != 34));
+        expected.push(91);
+        assert_eq!(visible, expected);
+        assert_eq!(reads, pages, "eligible temporary IDs: {count}");
+    }
+    let update = |value: &dyn rusqlite::ToSql| {
+        database
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE temporary_chats SET deadline=?1 WHERE channel=?2",
+                    rusqlite::params![value, id(33).as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    update(&"invalid");
+    assert!(list(33).is_err());
+    update(&now);
+    assert!(!list(33).unwrap().contains(&33));
+    update(&(now + 600_000));
+    assert!(list(33).unwrap().contains(&33));
+}
+
 #[tokio::test]
 async fn temporary_chat_rules_and_terminal_cleanup() {
     use crate::node::TemporaryChat;

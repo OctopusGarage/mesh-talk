@@ -349,6 +349,12 @@ order for missing, foreign and retiring records. Exercise the page boundary
 and injected read failures as in
 `group_presence_batches_scope_checks_without_skipping_failures`.
 
+When a list filters by time, fetch deadlines for the selected keys and
+compare against the current clock after the read. Keep a missing row
+distinct from a failed page. A list can lose visibility without any write.
+Check expiry and recovery on a short final page as in
+`temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors`.
+
 When prefetching one-to-many results, bound both selected keys and returned
 rows. Never interpret a truncated set as an absent fact. Recheck the owning
 revision under its lock before consuming a prefetched value, as covered by

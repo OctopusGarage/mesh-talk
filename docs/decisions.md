@@ -2855,7 +2855,9 @@ group used a different default. Keep live
 transfers and calls independent of chat history and expiry. Bind its lifetime to
 the signed invitation and reuse owner dissolution for early closure. Enforce
 expiry on reads and sends while the existing maintenance worker reclaims
-managed history. See [temporary chats](help/topics/channels.md#temporary-chats).
+managed history. Display and maintenance listings share a paged lookup of
+live deadlines. Keep results local to each page since the clock alone can
+change visibility. See [temporary chats](help/topics/channels.md#temporary-chats).
 
 ## Separate message timers from local retention
 

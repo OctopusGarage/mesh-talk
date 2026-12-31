@@ -5281,6 +5281,18 @@ page can visit every remaining candidate. Building the ordered ID list
 still visits the current book, archive metadata and uncovered references.
 Do not add a cache, timer or startup scan to maintain this list.
 
+When listing channels for maintenance or display, the ordered IDs group
+temporary chats by their common prefix. Skip dissolved temporary chats
+and page the remaining temporary IDs by 32. Resolve only their deadlines
+by primary key, then release the connection before checking the clock.
+Ordinary channels require no deadline lookup. Preserve list order, omit
+missing and expired rows and propagate a page error without returning a
+partial list. Retain no visibility decisions across listings. At 0, 1, 32,
+33 and 34 eligible temporary IDs require 0, 1, 1, 2 and 2 deadline reads
+in `temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors`.
+This bounds work per page. It leaves the number of listings and the
+cost of assembling the candidate list unchanged.
+
 For archived metadata, filter in the ordered checkpoint query before
 limiting the page to 32. Consume a short final page without an empty
 follow-up query. With 0, 1, 32 and 33 archived groups, require 1, 1, 2

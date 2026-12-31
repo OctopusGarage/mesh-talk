@@ -255,6 +255,10 @@
           {
             "name": "Inactivity follows authored messages. Fixed deadlines and owner closure cannot be extended by replay. Expired chats are hidden before cleanup.",
             "reference": "docs/help/topics/channels.md#temporary-chats"
+          },
+          {
+            "name": "Display and maintenance lists check live deadlines in pages of at most 32 eligible temporary IDs. Missing and expired rows stay hidden. A read error fails the listing and the next call retries.",
+            "reference": "docs/performance-requirements.md"
           }
         ]
       },
@@ -2119,6 +2123,7 @@
             "recovery_ranges_preserve_cursors_gaps_and_incomplete_digests",
             "ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows",
             "temporary_chat_rules_and_terminal_cleanup",
+            "temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors",
             "node::channel_account_bootstrap::tests::",
             "node::channel_account_maintenance::tests::",
             "captured_initial_account_upgrade_never_resurrects_a_completed_legacy_departure",

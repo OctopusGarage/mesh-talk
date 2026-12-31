@@ -1845,10 +1845,6 @@ impl Node {
             })
     }
 
-    fn channel_list_visible(&self, id: ConversationId, dissolved: bool) -> Result<bool, LogError> {
-        Ok(!super::temporary::marked(id) || (!dissolved && !self.temporary_hidden(id)?))
-    }
-
     /// Same visible order as list_channels, without projecting member counts
     /// or looking up names. An ID is only a candidate for live maintenance.
     pub(super) fn listed_channel_ids(&self) -> Result<Vec<ConversationId>, NodeError> {
@@ -1878,14 +1874,12 @@ impl Node {
         for (id, reference) in self.additional_channel_inventory(&covered) {
             by_id.insert(*id.as_bytes(), reference.dissolved);
         }
-        let mut ids = Vec::with_capacity(by_id.len());
-        for (bytes, dissolved) in by_id {
-            let id = ConversationId::new(bytes);
-            if self.channel_list_visible(id, dissolved)? {
-                ids.push(id);
-            }
-        }
-        Ok(ids)
+        Ok(
+            self.visible_channel_rows(by_id.into_iter().map(|(bytes, dissolved)| {
+                let id = ConversationId::new(bytes);
+                (id, dissolved, id)
+            }))?,
+        )
     }
 
     /// Summaries of all channels this node is a member of.
@@ -1941,13 +1935,7 @@ impl Node {
                 },
             );
         }
-        let mut visible = Vec::with_capacity(by_id.len());
-        for channel in by_id.into_values() {
-            if self.channel_list_visible(channel.id, channel.dissolved)? {
-                visible.push(channel);
-            }
-        }
-        Ok(visible)
+        Ok(self.visible_channel_rows(by_id.into_values().map(|row| (row.id, row.dissolved, row)))?)
     }
 
     /// Owner account authority from the validated group projection.
