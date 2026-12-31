@@ -124,8 +124,125 @@ async function verifyFirstFrame(browser, options, home) {
 }
 
 // An emulated display mode is not evidence of an OS installation.
+async function verifyDeviceUpgrades(browser, options, home) {
+  for (const fixture of ["desktop", "history", "direct", "orphan", "newer"]) {
+    const page = await browser.newPage({ ...options, serviceWorkers: "block" });
+    try {
+      await page.route(home + "fixture.html", route =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+      await page.goto(home + "fixture.html");
+      const before = await page.evaluate(async (fixture) => {
+        const { createExchangePair } = await import("./wire.js");
+        const { result, committed, protect } = await import("./message-storage.js");
+        const { deviceId, openDatabase, DeviceDatabaseError } = await import("./device.js");
+        const signing = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+        const exchange = await createExchangePair();
+        const key = await crypto.subtle.generateKey(
+          { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        const sample = await protect(key, "legacy", "preserved");
+        const version = fixture === "newer" ? 6 : fixture === "history" ? 3 : 2;
+        const request = indexedDB.open("mesh-talk-pwa-devices", version);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          db.createObjectStore("identity");
+          db.createObjectStore("sessions");
+          db.createObjectStore("outbox", { keyPath: "eventId" });
+          if (version >= 3) db.createObjectStore("sentHistory");
+        };
+        const old = await result(request);
+        const write = old.transaction(old.objectStoreNames, "readwrite");
+        const done = committed(write);
+        const identity = write.objectStore("identity");
+        if (fixture !== "orphan")
+          identity.put({
+            signing, exchange: fixture === "direct"
+              ? { publicKey: exchange.publicKey, privateKey: exchange.privateKey }
+              : exchange.storage,
+          }, "local");
+        identity.put(key, "message-storage-key");
+        if (fixture === "history") {
+          identity.put({ gateway: "preserve" }, "binding");
+          write.objectStore("sessions").put(sample, "session");
+          write.objectStore("sentHistory").put(sample, "history");
+          write.objectStore("outbox").put({
+            eventId: "event", account: "me", recipient: "peer", sample,
+          });
+        }
+        await done;
+        if (fixture === "desktop") {
+          const denied = await openDatabase().then(() => false,
+            error => error instanceof DeviceDatabaseError && error.reason === "blocked");
+          if (!denied) throw Error("A busy upgrade must reject promptly");
+        }
+        old.close();
+        const id = await deviceId({ signing });
+        if (fixture === "history") {
+          const { loadDevice, savedBinding } = await import("./device.js");
+          const { unprotect } = await import("./message-storage.js");
+          const db = await openDatabase();
+          try {
+            const tx = db.transaction(db.objectStoreNames);
+            const [stored, session, history, row, count] = await Promise.all([
+              result(tx.objectStore("identity").get("message-storage-key")),
+              result(tx.objectStore("sessions").get("session")),
+              result(tx.objectStore("sentHistory").get("history")),
+              result(tx.objectStore("outbox").index("conversation").get(["me", "peer"])),
+              result(tx.objectStore("outbox").index("owner").count("me")),
+            ]);
+            if (count !== 1 || (await savedBinding()).gateway !== "preserve" ||
+                await deviceId(await loadDevice()) !== id)
+              throw Error("Upgrade lost identity, binding or queued event");
+            for (const record of [session, history, row.sample])
+              if (await unprotect(stored, "legacy", record) !== "preserved")
+                throw Error("Upgrade lost encrypted data");
+          } finally {
+            db.close();
+          }
+        }
+        return { id, version };
+      }, fixture);
+      if (fixture === "history") continue;
+      await page.goto(home);
+      if (fixture === "desktop") {
+        for (let i = 0; i < 2; i++) {
+          if (i) await page.reload();
+          await page.locator("#scan").waitFor();
+          assert.equal(await page.locator("#device-id").textContent(), before.id);
+        }
+      } else {
+        await page.locator("#retry-launch").waitFor();
+        assert.match(await page.locator("#pair-status").textContent(),
+          fixture === "newer" ? /older version/ : /can’t upgrade/);
+        const after = await page.evaluate(async (fixture) => {
+          const { deviceId } = await import("./device.js");
+          const { result } = await import("./message-storage.js");
+          const db = await result(indexedDB.open("mesh-talk-pwa-devices"));
+          try {
+            const store = db.transaction("identity").objectStore("identity");
+            if (fixture === "direct") {
+              // WebKit cannot deserialize this old key pair. Check its
+              // original row by key without accessing the value.
+              return { version: db.version, id: await result(store.getKey("local")) };
+            }
+            const local = await result(store.get("local"));
+            return { version: db.version, id: local ? await deviceId(local) : null };
+          } finally {
+            db.close();
+          }
+        }, fixture);
+        assert.deepEqual(after, { ...before,
+          id: fixture === "orphan" ? null : fixture === "direct" ? "local" : before.id });
+      }
+    } finally {
+      await page.close();
+    }
+  }
+  console.log("Passed legacy device upgrade, blocked retry, encrypted history and safe refusal.");
+}
+
 export async function verifyShell(browser, options, origin, useWebKit) {
   const home = origin + "/mesh-talk/pwa/";
+  await verifyDeviceUpgrades(browser, options, home);
   await verifyFirstFrame(browser, options, home);
   for (const standalone of [true, false]) {
     const context = await browser.newContext({

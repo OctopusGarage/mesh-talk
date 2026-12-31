@@ -71,7 +71,7 @@ import {
   type Gateway,
 } from "./recipient.js";
 import { enroll } from "./enroll.js";
-import { deviceId, loadDevice, savedBinding } from "./device.js";
+import { DeviceDatabaseError, deviceId, loadDevice, savedBinding } from "./device.js";
 
 // A scan is untrusted input. Never enroll from navigation alone.
 // Only an explicit reload of a chat retains its navigation context.
@@ -987,10 +987,12 @@ try {
   )
     missing.push("Web Crypto");
   if (missing.length) {
-    message.textContent =
+    message.textContent = t(
       "This browser session blocks " +
       missing.join(" and ") +
-      ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
+      ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.",
+      "当前浏览器无法使用 " + missing.join("、") + "。请允许网站存储，并用新版 Safari 或 Chrome 通过 HTTPS 重新打开。",
+    );
   } else {
     await privacy(t, () => {
       // A tap may be queued while iPadOS resumes a suspended, expired
@@ -1020,10 +1022,23 @@ try {
     deviceReady = true;
   }
 } catch (error) {
-  message.textContent =
-    error instanceof Error && error.name === "NotSupportedError"
-      ? "This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device."
-      : "Device keys unavailable. Check browser storage and reload.";
+  if (error instanceof DeviceDatabaseError) {
+    message.textContent = error.reason === "blocked"
+      ? t("Close other Mesh Talk windows and tabs, then reload here to finish updating.",
+          "请关闭其他 Mesh Talk 窗口和标签页，再在此重新加载以完成升级。")
+      : error.reason === "newer"
+        ? t("This window is running an older version. Close all Mesh Talk windows and reopen online. Keep site data.",
+            "此窗口的版本过旧。请关闭所有 Mesh Talk 窗口，联网后重新打开。请保留网站数据。")
+        : t("This version can’t upgrade the saved device. Keep site data and open the latest version or contact support.",
+            "当前版本无法升级已保存的设备。请保留网站数据，使用最新版打开或联系支持。");
+  } else {
+    message.textContent =
+      error instanceof Error && error.name === "NotSupportedError"
+        ? t("This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device.",
+            "此浏览器缺少必要的加密功能。请使用支持 Ed25519 和 X25519 的新版浏览器。")
+        : t("Device keys unavailable. Check site storage permissions and reload. Do not clear site data.",
+            "无法读取设备密钥。请检查网站存储权限后重新加载。请勿清除网站数据。");
+  }
 }
 if (!deviceReady) {
   $("launch").hidden = true;
@@ -1031,11 +1046,6 @@ if (!deviceReady) {
   $("retry-launch").onclick = () => location.reload();
   $("unsupported").append(message, $("retry-launch"));
   $("link").hidden = false;
-  if (zh)
-    message.textContent = t(
-      "",
-      "当前浏览器无法安全保存设备或使用所需的加密功能。请检查网站存储权限，并使用新版 Safari 或 Chrome 通过 HTTPS 重新打开。",
-    );
   identity.textContent = t("Unavailable", "不可用");
   pair.hidden = true;
   $("pair-intro").hidden = true;

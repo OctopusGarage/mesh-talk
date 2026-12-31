@@ -29,40 +29,106 @@ const databaseName = "mesh-talk-pwa-devices";
 const storeName = "identity";
 const localDevice = "local";
 
+export class DeviceDatabaseError extends Error {
+  constructor(readonly reason: "blocked" | "format" | "newer") {
+    super(reason);
+  }
+}
+
+// Versions 2 and 3 shipped with wrapped exchange keys, but some early
+// databases contain direct key pairs. Never replace an older identity.
+function checkLegacyIdentity(tx: IDBTransaction, abort: () => void) {
+  const read = tx.objectStore(storeName).get(localDevice);
+  read.onsuccess = () => {
+    // WebKit may report success and then throw DataCloneError when the
+    // getter tries to deserialize an old X25519 CryptoKey.
+    let device: StoredDevice | undefined;
+    try {
+      device = read.result;
+    } catch {
+      return abort();
+    }
+    if (device === undefined) {
+      // An interrupted first launch may have created only the empty stores.
+      for (const name of Array.from(tx.objectStoreNames)) {
+        const first = tx.objectStore(name).openKeyCursor();
+        first.onsuccess = () => {
+          if (first.result) abort();
+        };
+      }
+      return;
+    }
+    const exchange = device?.exchange;
+    if (
+      device?.signing?.privateKey?.algorithm?.name !== "Ed25519" ||
+      device.signing.privateKey.extractable ||
+      device.signing.publicKey?.algorithm?.name !== "Ed25519" ||
+      exchange?.wrappingKey?.algorithm?.name !== "AES-GCM" ||
+      exchange.wrappingKey.extractable ||
+      !exchange.wrappingKey.usages?.includes("unwrapKey") ||
+      exchange.publicBytes?.byteLength !== 32 ||
+      exchange.iv?.byteLength !== 12 ||
+      !exchange.ciphertext?.byteLength
+    )
+      abort();
+  };
+}
+
 export function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 5);
     let blocked = false;
-    request.onupgradeneeded = (event) => {
+    let incompatible = false;
+    request.onupgradeneeded = ({ oldVersion }) => {
+      const tx = request.transaction!;
       if (blocked) {
-        request.transaction?.abort();
-        return;
-      }
-      if (event.oldVersion === 4 || event.oldVersion === 0) {
-        const db = request.result;
-        const outbox =
-          event.oldVersion === 4
-            ? request.transaction!.objectStore("outbox")
-            : db.createObjectStore("outbox", { keyPath: "eventId" });
-        outbox.createIndex("conversation", ["account", "recipient"]);
-        outbox.createIndex("owner", "account");
-        db.createObjectStore("archive");
-        if (event.oldVersion === 4) return;
-      } else {
-        request.transaction?.abort();
+        tx.abort();
         return;
       }
       const db = request.result;
-      db.createObjectStore(storeName);
-      db.createObjectStore("sessions");
-
-      db.createObjectStore("sentHistory");
+      const abort = () => {
+        if (incompatible) return;
+        incompatible = true;
+        tx.abort();
+      };
+      const expected = oldVersion === 0 ? [] : [storeName];
+      if (oldVersion >= 2) expected.push("sessions", "outbox");
+      if (oldVersion >= 3) expected.push("sentHistory");
+      if (db.objectStoreNames.length !== expected.length) return abort();
+      for (const name of expected) {
+        if (!db.objectStoreNames.contains(name)) return abort();
+        const store = tx.objectStore(name);
+        if (
+          store.autoIncrement ||
+          store.indexNames.length ||
+          store.keyPath !== (name === "outbox" ? "eventId" : null)
+        )
+          return abort();
+      }
+      if (oldVersion > 0 && oldVersion < 4) checkLegacyIdentity(tx, abort);
+      if (oldVersion < 1) db.createObjectStore(storeName);
+      if (oldVersion < 2) {
+        db.createObjectStore("sessions");
+        db.createObjectStore("outbox", { keyPath: "eventId" });
+      }
+      if (oldVersion < 3) db.createObjectStore("sentHistory");
+      const outbox = tx.objectStore("outbox");
+      outbox.createIndex("conversation", ["account", "recipient"]);
+      outbox.createIndex("owner", "account");
+      db.createObjectStore("archive");
     };
     request.onblocked = () => {
       blocked = true;
-      reject(Error("Close other Mesh Talk windows and reopen."));
+      reject(new DeviceDatabaseError("blocked"));
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () =>
+      reject(
+        incompatible
+          ? new DeviceDatabaseError("format")
+          : request.error?.name === "VersionError"
+            ? new DeviceDatabaseError("newer")
+            : request.error,
+      );
     request.onsuccess = () => {
       const db = request.result;
       if (blocked) {
@@ -81,7 +147,13 @@ function readDevice(db: IDBDatabase) {
       .transaction(storeName)
       .objectStore(storeName)
       .get(localDevice);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      try {
+        resolve(request.result);
+      } catch (error) {
+        reject(error);
+      }
+    };
     request.onerror = () => reject(request.error);
   });
 }

@@ -2754,8 +2754,13 @@ remain in IndexedDB. This does not provide hardware isolation or protect
 against malicious code executing in the same origin. Losing the passkey
 can make local history unrecoverable. New pairing cannot decrypt it.
 
-IndexedDB v5 upgrades v4 in place, adding account and conversation indexes
-and an encrypted recent archive. Close older windows before upgrading.
+IndexedDB v5 upgrades v4 and compatible v2 or v3 installations in place.
+An older device must already have a wrapped exchange identity. Only a
+completely empty pre-v4 installation can start without an identity. Check
+the store layout in the version-change transaction, add any missing history
+store, account and conversation indexes and the encrypted recent archive,
+and leave existing records untouched. An incompatible layout or legacy
+direct exchange key aborts the upgrade. Close older windows before upgrading.
 An old v4-only bundle cannot open a v5 database. Recover with a compatible
 bundle and keep site data intact. Application code never deletes a device
 identity after a transport denial. The desktop remains the authority for

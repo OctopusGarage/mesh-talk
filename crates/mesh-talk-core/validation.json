@@ -62,6 +62,10 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
+            "name": "Preserve signing keys and wrapped exchange identities, encrypted history and outbox indexes across skipped browser upgrades. Abort incompatible upgrades and allow a blocked launch to retry.",
+            "reference": "docs/decisions.md#upgrade-compatible-browser-identities-across-skipped-versions"
+          },
+          {
             "name": "A notification tap resolves to one authorized conversation after unlock on both reused and newly opened pages. Without a tap event only a unique fresh target may open from idle Chats. Tablet layout changes preserve the editor, draft and selected peer. Offline list returns retain local trust and trigger no automatic desktop challenge.",
             "reference": "docs/decisions.md#keep-one-conversation-across-installed-window-sizes"
           },

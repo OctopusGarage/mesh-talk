@@ -3453,6 +3453,13 @@ Count preparatory HTTP calls even with a healthy push subscription. Exercise
 an established socket with HTTP disabled, a stale identity reply, a scope
 mismatch and reconnection to a peer without the negotiated capability.
 
+Test skipped upgrades against each shipped storage layout, including
+different key formats under one schema version. In the
+[browser launch fixture](../scripts/validation/pwa-shell.mjs), hold another
+window open, retry, compare the public identity after reload and read
+encrypted records through new indexes. Verify the old version and original
+identity remain intact after an incompatible upgrade aborts.
+
 The standalone phone PWA has no native profile IPC. Its local encrypted
 IndexedDB records belong to that installation. Compare a draft revision
 inside the same transaction that consumes it. A stale window must never

@@ -4482,6 +4482,14 @@ dispatch at the Worker network boundary. Treat notification delivery as
 advisory. See
 [mobile alerts and verification](network/post-office-federation.md#mobile-alerts-and-verification).
 
+## Upgrade compatible browser identities across skipped versions
+
+An IndexedDB schema version alone cannot identify the stored exchange key
+format. Accept wrapped browser identities across skipped releases and stop
+on an incompatible format without replacing keys or deleting records.
+Report a busy window separately from a newer database. See
+[browser installation storage](network/post-office-federation.md#pwa-app-lock).
+
 ## Separate automatic delivery confirmations from chat alerts
 
 Preserve custody, authenticated delivery and live wakes for quiet envelopes.

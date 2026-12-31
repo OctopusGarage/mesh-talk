@@ -2442,6 +2442,12 @@ on each target system before claiming improvements.
 
 ## Phone launch and offline updates
 
+Only the IndexedDB version-change transaction checks pre-v4 compatibility.
+Read one local identity. If missing, inspect at most one key per store to
+distinguish an empty install from orphaned data. Let IndexedDB build the
+outbox indexes. Never replay history, copy message bodies or poll blocked
+windows on startup. Normal launches and idle sessions incur no migration work.
+
 Run touch feedback only during interaction. Bound a message gesture to one
 hold timer and share one expiry for its shortcut or copy confirmation. Clear
 them on exit or suspension. Highlight at most 64 matches in the active
