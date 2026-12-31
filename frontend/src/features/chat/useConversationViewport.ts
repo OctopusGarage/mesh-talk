@@ -360,22 +360,18 @@ export function useConversationViewport(
       )
         return;
 
-      // Virtuoso may compensate for a decoded predecessor after the resize
-      // observer already restored the reader. Its size commit can precede
-      // the next scroll event without changing the list height again.
-      const measured = records.some(
-        (record) =>
-          record.type === "attributes" &&
-          record.target.parentElement === observedList,
+      // After resize compensation, Virtuoso can swap a decoded predecessor
+      // for its old padding estimate before publishing the new size. Either
+      // change can move the reader before the next scroll or resize event.
+      const itemsChanged = records.some((record) =>
+        record.type === "childList"
+          ? record.target === observedList
+          : record.target.parentElement === observedList,
       );
-      const interacting = performance.now() < userInteractionUntil.current;
-      if (measured && !interacting) {
+      if (!itemsChanged) return;
+      if (performance.now() >= userInteractionUntil.current) {
         restoreVisibleAnchor();
-      } else if (
-        interacting &&
-        wheelDirection.current &&
-        (measured || records.some((record) => record.target === observedList))
-      ) {
+      } else if (wheelDirection.current) {
         // Preserve forward movement during a wheel gesture.
         restoreVisibleAnchor(wheelDirection.current);
       }

@@ -4309,7 +4309,9 @@ a virtual predecessor mounting between scroll events with unchanged list height.
 A resize notification need not arrive before the shifted row is painted.
 Exercise a virtualizer size update after the viewport has already corrected
 for an image resize. The same height change can move the scroll position
-twice without mounting a row. In the [viewport regressions](../frontend/src/features/chat/useConversationViewport.test.ts),
+twice without mounting a row. Also unmount and remount the resized predecessor
+while the list still uses its old estimate for offscreen padding.
+In the [viewport regressions](../frontend/src/features/chat/useConversationViewport.test.ts),
 check the retained row before another scroll event or frame, including
 when fresh input is pending.
 Exercise both

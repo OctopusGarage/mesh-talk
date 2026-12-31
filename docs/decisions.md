@@ -1412,8 +1412,9 @@ the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
 wheel and touch events to the WebView. The conversation viewport guards
 against reverse movement when the virtualizer mounts or remeasures rows
-between wheel steps. A late size update must preserve the settled reading
-position. Round the scroll request and keep the same reader offset across
+between wheel steps. Preserve the settled reading position when a row
+leaves or reenters the virtual window, even before its size update arrives.
+Round the scroll request and keep the same reader offset across
 fractional remeasurements until the first visible row or reader intent changes.
 See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
