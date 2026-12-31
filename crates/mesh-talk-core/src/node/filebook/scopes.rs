@@ -31,6 +31,30 @@ pub(in crate::node) const FILE_SCOPE_REVISIONS_SQL: &str =
 pub(super) struct ScopeRevisions {
     source: crate::storage::database::CommittedSource,
     revisions: (u64, u64),
+    // One positive row identity for request preflight only. It cannot
+    // authorize a bitmap, a body, or any other file-scope lookup.
+    last_offer: Option<ConversationId>,
+}
+
+impl super::indexed::IndexedFileBook {
+    /// The session must follow preflight with a fresh offer read during
+    /// participant validation, even on a hit. No negative answer is retained.
+    pub(in crate::node) fn has_chunk_offer(&self, file: ConversationId) -> Result<bool, LogError> {
+        let database = self.profile.database();
+        database.read(|c| {
+            self.check(c)?;
+            if self.receive_owner.is_some()
+                && let Some(source) = database.committed_source_on(c)?
+                && let Ok(last) = self.scope_revisions.try_lock()
+                && let Some(saved) = last.as_ref()
+                && saved.source == source
+                && saved.last_offer == Some(file)
+            {
+                return Ok(true);
+            }
+            self.has_offer_on(c, file)
+        })
+    }
 }
 
 /// Request-local, never part of the cached revision pair or a parked view.
@@ -198,7 +222,15 @@ impl IndexedManifestScopes {
         // A cached pair still only qualifies this owner and connection.
         // Always check the requested file under the same lease.
         if let Some(probe) = probe {
-            probe.present = book.has_offer_on(c, probe.file)?;
+            let present = book.has_offer_on(c, probe.file);
+            if let Some(source) = committed
+                && let Ok(mut last) = book.scope_revisions.try_lock()
+                && let Some(saved) = last.as_mut()
+                && saved.source == source
+            {
+                saved.last_offer = matches!(present, Ok(true)).then_some(probe.file);
+            }
+            probe.present = present?;
         }
         Ok(revisions)
     }
@@ -237,7 +269,11 @@ impl IndexedManifestScopes {
         if let Some(source) = source
             && let Ok(mut last) = book.scope_revisions.try_lock()
         {
-            *last = Some(ScopeRevisions { source, revisions });
+            *last = Some(ScopeRevisions {
+                source,
+                revisions,
+                last_offer: None,
+            });
         }
         Ok(revisions)
     }

@@ -2657,7 +2657,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         self.validate_participant_view(view, None, None)
     }
     fn supports_file_chunk_scope(&self, file: &ConversationId) -> Result<bool, LogError> {
-        self.node.has_file_scope(*file)
+        self.node
+            .file_scope_book(*file)
+            .map_or(Ok(false), |book| book.has_chunk_offer(*file))
     }
 
     fn available_file_chunks(
@@ -5161,6 +5163,7 @@ mod tests {
 
     #[tokio::test]
     async fn signed_availability_loopback_reuses_the_export_on_fresh_stores() {
+        use crate::node::filebook::indexed::OFFER_PAGE_QUERIES;
         use crate::{
             node::session::{Served, request_signed_chunk_availability, serve_one_paged},
             storage::database::observations::READ_GUARDS,
@@ -5193,12 +5196,18 @@ mod tests {
                 }
                 let owner = node.serve_sync_store(&remote);
                 let before = READ_GUARDS.get();
+                let queries = OFFER_PAGE_QUERIES.get();
                 let commits = node.storage.database().successful_write_commits();
                 let (stamps, checks) = owner.lock().unwrap().qualification_counts();
                 assert!(matches!(
                     serve_one_paged(&mut channel, &owner).await.unwrap(),
                     Served::Handled(id) if id == file
                 ));
+                // The first two warmed turns have no intervening directory
+                // write. Probe the offer exactly once, during live admission.
+                if matches!(turn, 2 | 3) {
+                    assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 1);
+                }
                 if turn >= 2 {
                     let (after, validated) = owner.lock().unwrap().qualification_counts();
                     costs.push((
@@ -5483,6 +5492,7 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_chunk_export_checks_live_offers_and_fails_closed() {
+        use crate::node::filebook::indexed::OFFER_PAGE_QUERIES;
         use crate::storage::database::observations::READ_GUARDS;
 
         let (_directory, node, peer, _, parent, file) =
@@ -5505,6 +5515,22 @@ mod tests {
         );
         assert_eq!(store.qualification_counts().1 - before, 2);
 
+        let supports = |id| NetworkSyncStore::supports_file_chunk_scope(&*store, &id);
+        let queries = OFFER_PAGE_QUERIES.get();
+        assert!(supports(file).unwrap());
+        assert_eq!(OFFER_PAGE_QUERIES.get(), queries, "warm request preflight");
+        assert!(!supports(parent).unwrap(), "a different file must miss");
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 1);
+        assert!(node.has_file_scope(file).unwrap());
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 2, "ordinary scope read");
+        assert!(
+            store
+                .available_file_chunks(&view, author, 0, 1)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 3, "live admission");
+
         // Even a warm, prepared view has to read the requested file again.
         let database = node.storage.database();
         database
@@ -5513,6 +5539,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        assert!(supports(file).is_err());
         assert!(export().is_err());
         assert!(store.available_file_chunks(&view, author, 0, 1).is_err());
         assert!(node.has_file_scope(file).is_err());
@@ -5534,6 +5561,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        assert!(!supports(file).unwrap());
         assert!(!node.has_file_scope(file).unwrap());
         assert!(matches!(export(), Err(LogError::StaleCursor)));
         assert!(matches!(
@@ -5986,7 +6014,8 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account() {
-        let (_directory, node, peer, _, parent, _) = dependent_file_authorization_fixture().await;
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
         let database = node.storage.database();
         database
             .transaction(|c| {
@@ -6088,6 +6117,11 @@ mod tests {
             Ok(())
         }).unwrap();
         assert!(matches!(observe(), Err(LogError::StaleCursor)));
+        let store = owner.lock().unwrap();
+        assert!(matches!(
+            NetworkSyncStore::supports_file_chunk_scope(&*store, &file),
+            Err(LogError::StaleCursor)
+        ));
         assert!(matches!(
             node.file_scope_revision(),
             Err(LogError::StaleCursor)

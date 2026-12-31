@@ -5449,7 +5449,7 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
-            "name": "One published file book reuses its offer and sent scope revisions only on an unchanged committed source. Account adoption, changes to either revision and missing storage force fresh validation.",
+            "name": "One published file book reuses its offer and sent scope revisions only on an unchanged committed source. Account adoption, changes to either revision and missing storage force fresh validation. A single matching positive offer may avoid the preliminary row query for chunk requests. The live owner and post-preparation offer checks remain mandatory. An unchanged warm bitmap request executes one offer query.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

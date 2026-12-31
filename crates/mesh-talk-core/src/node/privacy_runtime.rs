@@ -1148,12 +1148,19 @@ impl Node {
         &self,
         file: crate::eventlog::ConversationId,
     ) -> Result<bool, LogError> {
+        self.file_scope_book(file)
+            .map_or(Ok(false), |book| book.has_offer(file))
+    }
+
+    pub(in crate::node) fn file_scope_book(
+        &self,
+        _file: crate::eventlog::ConversationId,
+    ) -> Option<super::filebook::indexed::IndexedFileBook> {
         #[cfg(test)]
-        if self.withheld_file_scopes.lock().unwrap().contains(&file) {
-            return Ok(false);
+        if self.withheld_file_scopes.lock().unwrap().contains(&_file) {
+            return None;
         }
-        let book = self.files.lock().expect("files lock").clone();
-        book.has_offer(file)
+        Some(self.files.lock().expect("files lock").clone())
     }
     pub(in crate::node) fn file_scope_revision(&self) -> Result<(u64, u64), LogError> {
         self.manifest_scopes

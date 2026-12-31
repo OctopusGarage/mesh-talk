@@ -552,8 +552,10 @@ See the [mailbox work clock](network-design-reference.md#incremental-opaque-mail
 ## Check an attachment offer during chunk admission
 
 Use the first live offer for the account and file to check scope presence.
-Sent references alone cannot supply a scope. Check again after preparing
-the view, under its existing authority read, even on a revision cache hit.
+Sent references alone cannot supply a scope. Limit preliminary chunk
+checks to one positive file key on the same published book and committed
+source. Recheck the owner on every request. Check the actual offer after
+preparing the view, under its existing authority read, even on a cache hit.
 Keep the full parent traversal for authorization and the final live check
 before sending. See the [signed file read limits](performance-requirements.md).
 

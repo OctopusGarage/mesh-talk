@@ -2544,6 +2544,10 @@ changed authorization, appends and fresh transport sessions.
 When checking for a file scope, read one validated offer under the same
 account lease as the revisions. Check presence even when revisions are
 cached. Preserve errors and keep the full authorization traversal separate.
+Count preliminary and live offer queries separately. Exercise an unchanged
+request, a different key and an ordinary scope read. A preliminary hit cannot
+stand in for the live check. Verify the query budget across fresh sessions in
+`signed_availability_loopback_reuses_the_export_on_fresh_stores`.
 Exercise removal and recovery in
 `participant_network_chunk_export_checks_live_offers_and_fails_closed`.
 Treat a selected availability bitmap as provisional until the session checks

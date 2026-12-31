@@ -467,7 +467,15 @@ and store guards before the session performs the final live check, including
 an absent result. Keep the separate checks on actual chunk export.
 For a prepared participant, read at most one offer row for scope presence
 under the same authority guard. A cached revision still requires the live
-probe. Selection takes two reads for the bitmap and four for a chunk body
+probe. The published file book may retain one positive file key with that
+revision pair for the next chunk request's preliminary check only. Require
+the live owner, matching file, MAIN version and writer epoch. An unavailable
+stamp, a changed source or a busy cache falls back to reading the row.
+Discard the key with the pair or on a failed or negative probe. There is
+no timer, startup scan, stored bitmap or negative cache. Two unchanged
+warm loopback requests, one empty and one populated, must each execute
+one offer query instead of two. The 12 connection reads above still apply.
+Ordinary file scope queries always read the live row. Selection takes two reads for the bitmap and four for a chunk body
 including its own final check. No answer survives the request. After live
 validation, an unchanged source needs zero further scope queries for
 either a populated or an empty window. Execute the chunk query once per
