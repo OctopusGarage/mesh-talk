@@ -1294,8 +1294,9 @@ Keep the existing permission checks and sparse repair for unchanged routes.
 A route change earns an immediate inspection. When that inspection covers
 the pending download page and eligible sources, retain the original repair
 deadline across the interruption. Repeated endpoint changes previously
-restarted three-second retries for unrelated blocked downloads. Keep prompt
-continuations when the page could not cover a returning sender.
+restarted three-second retries for unrelated blocked downloads. When a
+page could not cover a returning sender, bring one retry forward and keep
+the next backoff interval intact.
 
 ## Preserve mailbox progress across isolated session-only controls
 

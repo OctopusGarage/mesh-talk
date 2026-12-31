@@ -76,17 +76,19 @@ impl FileReceiveClock {
         next
     }
 
-    fn after_pull(&mut self, coverage: FilePullCoverage) {
+    fn after_pull(&mut self, coverage: FilePullCoverage, now: tokio::time::Instant) {
         // Only a route interruption leaves a deadline armed. A busy worker
         // or a partial page may not have seen the returning sender yet.
-        if self.deadline.is_none() {
+        let Some(deadline) = self.deadline.as_mut() else {
             return;
-        }
+        };
         match coverage {
             FilePullCoverage::AllCandidates => activity(Activity::ReceiveCovered),
             FilePullCoverage::Partial => {
                 activity(Activity::ReceivePartial);
-                self.delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+                // Bring just this repair forward. Resetting delay here would
+                // replay the entire fast retry sequence after every partial page.
+                *deadline = (*deadline).min(now + Duration::from_secs(FILE_PULL_INTERVAL_SECS));
             }
         }
     }
@@ -278,7 +280,7 @@ impl Node {
                 log::warn!("file receive worker failed: {error}");
             }
             tokio::select! {
-                coverage = node.pull_pending_files_in_runtime() => clock.after_pull(coverage),
+                coverage = node.pull_pending_files_in_runtime() => clock.after_pull(coverage, tokio::time::Instant::now()),
                 _ = network.changed() => { activity(Activity::ReceiveNetwork); clock.woke(AttachmentWake::Network); continue; },
             }
             let (wait, pending) = node.file_pull_schedule(clock.delay, fresh);
@@ -923,8 +925,7 @@ mod file_receive_clock_tests {
     use super::*;
     use tokio::time::Instant;
 
-    #[test]
-    fn route_passes_preserve_the_blocked_queue_deadline() {
+    fn interrupted_repairs(partial: bool) -> Vec<u64> {
         let start = Instant::now();
         let mut now = start;
         let mut clock = FileReceiveClock::default();
@@ -944,10 +945,32 @@ mod file_receive_clock_tests {
                 routes += 1;
                 clock.woke(AttachmentWake::Route);
             }
-            clock.after_pull(FilePullCoverage::AllCandidates);
+            let coverage = if partial {
+                FilePullCoverage::Partial
+            } else {
+                FilePullCoverage::AllCandidates
+            };
+            clock.after_pull(coverage, now);
         }
         assert_eq!(routes, 44);
-        assert_eq!(deadlines, [3, 9, 21, 45, 93, 189, 381, 681]);
+        deadlines
+    }
+
+    #[test]
+    fn route_passes_preserve_the_blocked_queue_deadline() {
+        assert_eq!(
+            interrupted_repairs(false),
+            [3, 9, 21, 45, 93, 189, 381, 681]
+        );
+    }
+
+    #[test]
+    fn partial_route_passes_advance_one_repair_without_restarting_backoff() {
+        let mut expected = vec![3, 9, 21];
+        // The first route at 20s keeps the earlier 21s repair. Subsequent
+        // unfinished inspections each bring just one repair forward.
+        expected.extend((40..900).step_by(20).map(|route| route + 3));
+        assert_eq!(interrupted_repairs(true), expected);
     }
 
     #[test]
@@ -959,10 +982,11 @@ mod file_receive_clock_tests {
         let mut clock = FileReceiveClock::default();
         let armed = clock.arm(now, idle, true, false);
         clock.woke(AttachmentWake::Route);
-        clock.after_pull(FilePullCoverage::AllCandidates);
+        clock.after_pull(FilePullCoverage::AllCandidates, now + normal);
         assert_eq!(clock.arm(now + normal, clock.delay, true, false), armed);
         clock.woke(AttachmentWake::Route);
-        clock.after_pull(FilePullCoverage::Partial);
+        clock.after_pull(FilePullCoverage::Partial, now + normal);
+        assert_eq!(clock.delay, idle);
         assert_eq!(
             clock.arm(now + normal, clock.delay, true, false),
             now + normal * 2
@@ -971,7 +995,7 @@ mod file_receive_clock_tests {
         clock.woke(AttachmentWake::Signal);
         assert_eq!(clock.arm(fresh, fast, true, true), fresh + fast);
         clock.woke(AttachmentWake::Route);
-        clock.after_pull(FilePullCoverage::Partial);
+        clock.after_pull(FilePullCoverage::Partial, fresh + fast / 2);
         assert_eq!(
             clock.arm(fresh + fast / 2, normal, true, false),
             fresh + fast

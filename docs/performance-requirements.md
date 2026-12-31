@@ -2950,8 +2950,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    44 and 90. The deadline times must match the run without those events.
    Use one in-memory deadline and the existing queue lookahead without new
    database reads or subscriptions. A ninth job, fourth eligible source or
-   incomplete inspection keeps a prompt continuation. Exercise
+   incomplete inspection keeps a prompt continuation. With the same input
+   and every inspection incomplete, require 44 route wakes and 46 deadline
+   wakes. The first interruption at 20 seconds keeps the 21-second repair.
+   Each later interruption advances one repair to three seconds after the
+   pass. Exercise
    `route_passes_preserve_the_blocked_queue_deadline`,
+   `partial_route_passes_advance_one_repair_without_restarting_backoff`,
    `receive_repairs_respect_publication_local_work_and_partial_pages`,
    `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`,
    `attachment_recovery_keeps_current_members_replica_policy_and_rotation` and

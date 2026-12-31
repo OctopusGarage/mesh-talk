@@ -428,8 +428,12 @@ Test repeated events during a blocked workload against the same clock
 without events. Verify both immediate wakes and the exact repair times.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
-earlier deadline across interruptions. See `route_passes_preserve_the_blocked_queue_deadline`
-and `receive_repairs_respect_publication_local_work_and_partial_pages`.
+earlier deadline across interruptions. Advance only the next deadline when
+a prompt retry is needed. Test repeated partial passes separately, since a
+shorter interval can restart a whole retry sequence. See
+`route_passes_preserve_the_blocked_queue_deadline`,
+`partial_route_passes_advance_one_repair_without_restarting_backoff` and
+`receive_repairs_respect_publication_local_work_and_partial_pages`.
 Include the actual persistence path in these tests. A directory-wide
 revision can otherwise defeat per-device selection after a snapshot save.
 Check a proof-only change and an endpoint-only change separately. A failed
