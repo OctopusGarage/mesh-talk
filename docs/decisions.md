@@ -2872,6 +2872,13 @@ as ordinary message text through the existing encrypted queue. A quote is
 removable context before sending, never a verified attribution or a separate
 delivery event. Retry only the original queued message.
 
+Anchor phone actions to the message. A short tap exposes the menu button.
+Long press and keyboard activation open the same commands. Copy only the
+explicit selection when present and preserve it if access is denied. Keep
+receipt details and manual transfer controls out of the reading path.
+Preview the existing inert directory during a back gesture. Only a completed
+return activates the directory. Keep navigation and selection local.
+
 ## Keep mobile reading state private to the installed client
 
 Use the existing encrypted IndexedDB identity store for up to 32 unsent

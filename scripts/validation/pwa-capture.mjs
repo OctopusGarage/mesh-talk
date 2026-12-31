@@ -12,6 +12,12 @@ export async function openChatConnections(page) {
   await page.locator("#connections").waitFor();
 }
 
+export async function openManualTransfer(page) {
+  const panel = page.locator("#manual-transfer");
+  if (!(await panel.evaluate((section) => section.open)))
+    await panel.locator("summary").click();
+}
+
 export async function verifyPhoneAudit() {
   if (!process.env.PWA_A11Y_REPORT) return;
   const suite = JSON.parse(

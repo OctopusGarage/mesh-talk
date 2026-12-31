@@ -57,7 +57,8 @@
           opacity: 0;
         }
       }
-      html[data-suspended] :is(main, dialog, #launch p, .wordmark) {
+      html[data-suspended]
+        :is(main, dialog, #launch p, .wordmark, #copy-notice, #bubble-more) {
         visibility: hidden;
       }
       html[data-suspended] #launch[hidden] {
@@ -333,15 +334,11 @@
               Scan here once.
             </p>
             <ol>
-              <li
-                data-zh="电脑登录 Mesh Talk，打开「更多 → 关联设备 → 连接手机」。"
-              >
+              <li data-zh="在电脑上打开「更多 → 关联设备 → 连接手机」。">
                 On your computer, open More → Link a device → Link a phone after
                 signing in.
               </li>
-              <li
-                data-zh="局域网连接请使用同一 Wi-Fi。在这里扫码，核对电脑后点「连接此设备」。"
-              >
+              <li data-zh="连接同一 Wi-Fi，扫码后核对电脑并确认连接。">
                 Use the same Wi-Fi for a local connection. Scan here, then
                 confirm your computer.
               </li>
@@ -351,7 +348,7 @@
                 <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
               ><span data-zh="扫描电脑二维码">Scan computer code</span>
             </button>
-            <small data-zh="二维码仅用一次，两分钟有效。配对后会记住这台电脑。"
+            <small data-zh="二维码仅限使用一次，2 分钟内有效。配对后自动连接。"
               >The code works once for two minutes. Your connection stays
               saved.</small
             >
@@ -402,7 +399,7 @@
         <form id="pair">
           <p id="scan-host" hidden></p>
           <p
-            data-zh="配对后，手机会自动验证同账号电脑和推荐的邮局，并在前台向已接入的邮局共享在线状态。局域网证书请在连接详情中核对。"
+            data-zh="配对后会自动验证电脑和推荐邮局。应用在前台时向已连接的邮局共享在线状态。可在连接详情核对证书。"
           >
             Your phone checks your linked computers and their suggested offices.
             It shares online status with connected offices while open. Review
@@ -700,25 +697,60 @@
         </form>
       </section>
     </main>
+    <button id="bubble-more" aria-haspopup="dialog" hidden>
+      <svg aria-hidden="true"><use href="#dots" /></svg>
+    </button>
+    <div id="copy-notice" role="status" aria-atomic="true"></div>
     <dialog id="message-actions" aria-labelledby="actions-title">
-      <strong id="actions-title" data-zh="消息操作">Message actions</strong>
-      <textarea
-        id="selection"
-        tabindex="-1"
-        dir="auto"
-        aria-labelledby="actions-title"
-        readonly
-        rows="3"
-      ></textarea>
-      <div id="message-times"></div>
+      <div class="action-bar">
+        <button
+          id="show-times"
+          class="icon"
+          aria-controls="message-times"
+          aria-expanded="false"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5m0-9v.4" />
+          </svg>
+        </button>
+        <strong id="actions-title" data-zh="消息操作">Message actions</strong>
+        <button class="icon" id="cancel-action">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </div>
+      <div class="action-options">
+        <button id="copy-message" autofocus>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <rect x="8" y="8" width="12" height="13" rx="3" />
+            <path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2" />
+          </svg>
+          <span id="copy-label" data-zh="复制全文">Copy all</span>
+        </button>
+        <button id="quote-message">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m10 5-7 6 7 6v-4c6 0 8 1 11 6 0-8-3-11-11-11Z" />
+          </svg>
+          <span data-zh="引用回复">Quote reply</span>
+        </button>
+        <button
+          id="select-text"
+          aria-controls="selection"
+          aria-expanded="false"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 6v12m16-12v12M8 8V6h8v2m-4-2v12m-2 0h4" />
+            <circle cx="4" cy="4" r="2" />
+            <circle cx="20" cy="20" r="2" />
+          </svg>
+          <span data-zh="选择文字">Select text</span>
+        </button>
+      </div>
+      <div id="message-times" hidden></div>
+      <textarea id="selection" dir="auto" readonly rows="4" hidden></textarea>
       <div role="status" id="copy-result"></div>
-      <button id="quote-message" autofocus data-zh="引用回复">
-        Quote reply
-      </button>
-      <button id="copy-message" data-zh="复制消息">Copy message</button>
-      <button id="cancel-action" data-common="common.cancel" data-zh="取消">
-        Cancel
-      </button>
     </dialog>
     <dialog id="camera" aria-labelledby="camera-title">
       <strong id="camera-title" data-zh="将电脑二维码放入取景框"
@@ -799,6 +831,13 @@
           <small id="nickname-result" role="status"></small>
         </form>
         <div class="pref-group">
+          <button id="chat-find">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" />
+            </svg>
+            <span data-zh="查找聊天消息">Find in chat</span>
+          </button>
           <button id="refresh" aria-label="Check replies">
             <svg aria-hidden="true">
               <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
@@ -841,15 +880,25 @@
         <details id="transit" hidden>
           <summary data-zh="自动转运">Automatic forwarding</summary>
           <p id="transit-host" dir="auto"></p>
-          <p data-zh="当前和以后加入这个网络的受信邮局可以转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。账号默认设置适用于现有和新加入的认证设备，单独设置的设备除外。关闭后保留原有邮局授权。">
-            Current and future trusted offices in this network can forward new encrypted mail
-            and receipts. They can see mailbox IDs, times and sizes. The account default
-            applies to current and new certified devices unless set separately.
-            Turning this off keeps existing office permissions.
+          <p
+            data-zh="当前和以后加入这个网络的受信邮局可以转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。账号默认设置适用于现有和新加入的认证设备，单独设置的设备除外。关闭后保留原有邮局授权。"
+          >
+            Current and future trusted offices in this network can forward new
+            encrypted mail and receipts. They can see mailbox IDs, times and
+            sizes. The account default applies to current and new certified
+            devices unless set separately. Turning this off keeps existing
+            office permissions.
           </p>
           <p id="transit-status" role="status"></p>
           <button type="button" id="transit-account" hidden></button>
-          <button type="button" id="transit-follow" data-zh="本机跟随账号" hidden>Use account default</button>
+          <button
+            type="button"
+            id="transit-follow"
+            data-zh="本机跟随账号"
+            hidden
+          >
+            Use account default
+          </button>
           <button type="button" id="transit-change" hidden></button>
         </details>
         <button
@@ -861,36 +910,6 @@
         </button>
         <details id="office-settings" hidden>
           <summary data-zh="邮局设置">Post-office access</summary>
-          <details id="alerts">
-            <summary data-zh="公网邮局提醒与通行密钥">
-              Public office alerts and passkeys
-            </summary>
-            <p
-              data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
-            >
-              Private alerts for this chat’s mailbox activity, including
-              receipts. A passkey protects notification setup on this device at
-              this office.
-            </p>
-            <button data-op="status" data-zh="查看状态">Check status</button>
-            <button data-op="subscribe" data-zh="开启提醒">
-              Enable alerts
-            </button>
-            <button data-op="unsubscribe" data-zh="关闭提醒">
-              Mute alerts
-            </button>
-            <button data-op="test" data-zh="发送测试通知">Send test</button>
-            <button data-op="switch" data-zh="停用原邮局推送">
-              Stop previous push subscription
-            </button>
-            <button data-op="register" data-zh="添加邮局通行密钥">
-              Add office passkey
-            </button>
-            <button data-op="remove" data-zh="移除邮局通行密钥">
-              Remove office passkey
-            </button>
-            <p id="alert-status" role="status"></p>
-          </details>
           <div id="hosted-office"></div>
           <p id="route-status" role="status"></p>
 
@@ -905,7 +924,7 @@
           <div id="suggested-offices" hidden>
             <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
             <p
-              data-zh="已授权账号的邮局自动接入，无需逐个聊天申请。首次使用局域网邮局时，按提示信任证书。受限邮局可单独接入。应用在前台时共享在线状态。电脑恢复可用且通过验证后，手机可自动切回电脑。"
+              data-zh="已授权的邮局自动接入，电脑恢复并通过验证后可自动切回。首次连接请核对证书。仅在前台共享在线状态。"
             >
               Offices that trust your account connect automatically across
               chats. Follow certificate setup for LAN offices. Restricted
@@ -940,15 +959,47 @@
               Add this office to automatic routing
             </button>
 
-            <h3 data-zh="手动收发">Manual transfer</h3>
-            <small id="transfer-host"></small>
-            <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
-              Deposit pending messages
-            </button>
-            <button id="pull-mail" data-zh="检查邮局回复" type="button">
-              Check post-office replies
-            </button>
+            <details id="manual-transfer">
+              <summary data-zh="手动收发">Manual transfer</summary>
+              <small id="transfer-host"></small>
+              <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+                Deposit pending messages
+              </button>
+              <button id="pull-mail" data-zh="检查邮局回复" type="button">
+                Check post-office replies
+              </button>
+            </details>
           </div>
+          <details id="alerts">
+            <summary data-zh="公网邮局提醒与通行密钥">
+              Public office alerts and passkeys
+            </summary>
+            <p
+              data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
+            >
+              Private alerts for this chat’s mailbox activity, including
+              receipts. A passkey protects notification setup on this device at
+              this office.
+            </p>
+            <button data-op="status" data-zh="查看状态">Check status</button>
+            <button data-op="subscribe" data-zh="开启提醒">
+              Enable alerts
+            </button>
+            <button data-op="unsubscribe" data-zh="关闭提醒">
+              Mute alerts
+            </button>
+            <button data-op="test" data-zh="发送测试通知">Send test</button>
+            <button data-op="switch" data-zh="停用原邮局推送">
+              Stop previous push subscription
+            </button>
+            <button data-op="register" data-zh="添加邮局通行密钥">
+              Add office passkey
+            </button>
+            <button data-op="remove" data-zh="移除邮局通行密钥">
+              Remove office passkey
+            </button>
+            <p id="alert-status" role="status"></p>
+          </details>
           <details id="manual-office">
             <summary data-zh="手动添加邮局">Add an office manually</summary>
             <form id="office-form">

@@ -1591,14 +1591,19 @@ try {
   }, recipientUrl);
   await page.locator("#reload-contacts:enabled").waitFor();
   let proof;
+  // An automatic directory refresh can take the gate during Playwright's
+  // actionability checks. Wait for the actual POST, not for its disabled
+  // refresh button to become clickable before we let the response through.
+  const directoryRequest = page.waitForRequest(
+    (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+  );
   directoryGate = Promise.withResolvers();
   try {
     await Promise.all([
-      page.waitForRequest(
-        (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
-      ),
-      page.locator("#reload-contacts").click(),
+      directoryRequest,
+      page.locator("#reload-contacts").evaluate((button) => button.click()),
     ]);
+    assert.ok(await page.locator("#reload-contacts").isDisabled());
     // Start the proof deadline at selection and observe failures while the
     // gate is still owned here, before exercising unrelated chat controls.
     [proof] = await Promise.all([
@@ -2321,6 +2326,7 @@ try {
       "First signed message",
     );
     assert.ok(await page.locator("#latest").isHidden());
+    assert.equal(await page.locator(".match mark").textContent(), "signed message");
     await capture("find");
     await page.locator("#newer").click();
     assert.equal(
@@ -2330,6 +2336,8 @@ try {
     await page.locator("#query").fill("no such message");
     await page.locator("#matches").getByText("None").waitFor();
   });
+  await page.locator("#query").fill("[.*]");
+  assert.equal(await page.locator("#reply-list mark").count(), 0);
   await page.locator("#end-find").click();
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
@@ -2438,7 +2446,15 @@ try {
     );
   });
   await page.locator("#discard").click();
+  // A tap leaves reading unobstructed. The single shortcut and long press
+  // both lead to the same keyboard-accessible actions.
   await incomingBubble.tap();
+  assert.ok(await page.locator("#message-actions").isHidden());
+  assert.notEqual(
+    await page.locator("#bubble-more svg").evaluate((icon) => getComputedStyle(icon).stroke),
+    "none",
+  );
+  await page.locator("#bubble-more").tap();
   await capture("actions");
   const sheetHandle = page.locator("#actions-title");
   for (const distance of [30, 88]) {
@@ -2455,7 +2471,7 @@ try {
   }
   await page.waitForFunction(() => !history.state?.sheet);
   assert.ok(await incomingBubble.evaluate((el) => el === document.activeElement));
-  await incomingBubble.tap();
+  await incomingBubble.press("Enter");
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
   await page.waitForFunction(
@@ -2503,19 +2519,60 @@ try {
         .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
       "Got it, see you soon!",
     );
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => {
+        window.copiedMessage = text;
+      };
+    });
+    await page.locator("#copy-message").click();
+    await page.getByText("Copied", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => window.copiedMessage),
+      "Got it, see you soon!",
+    );
+    await page.waitForFunction(() => !history.state?.sheet);
+    assert.ok(await page.locator("#message-actions").isHidden());
+    // Stay still on the bubble until the shortcut is no longer needed.
+    const holdMessage = (type) => incomingBubble.evaluate((node, kind) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true });
+      const point = { clientX: 140, clientY: 100 };
+      Object.assign(event, {
+        changedTouches: [point],
+        touches: kind === "touchstart" ? [point] : [],
+      });
+      node.dispatchEvent(event);
+    }, type);
+    await holdMessage("touchstart");
+    await page.locator("#message-actions").waitFor();
+    await holdMessage("touchend");
+    assert.ok(await page.locator("#selection").isHidden());
+    assert.ok(await page.locator("#bubble-more").isHidden());
+    await page.locator("#select-text").click();
+    const selectPart = () => page.locator("#selection").evaluate((field) => {
+      field.focus();
+      field.setSelectionRange(4, 6);
+    });
+    await selectPart();
+    await page.getByText("Copy selection", { exact: true }).waitFor();
+    await page.locator("#copy-message").click();
+    await page.waitForFunction(() => !history.state?.sheet);
+    assert.equal(await page.evaluate(() => window.copiedMessage), "it");
+    await incomingBubble.click();
+    await page.locator("#select-text").click();
+    await selectPart();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (value) => {
+        window.copiedMessage = value;
+        throw Error("denied");
+      };
+    });
+    await page.locator("#copy-message").click();
+    await page.getByText("Select Copy from the system menu.").waitFor();
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      window.copiedMessage, field.selectionStart, field.selectionEnd,
+    ]), ["it", 4, 6]);
+    await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
   });
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = async (text) => {
-      window.copiedMessage = text;
-    };
-  });
-  await page.locator("#copy-message").click();
-  await page.getByText("Copied", { exact: true }).waitFor();
-  assert.equal(
-    await page.evaluate(() => window.copiedMessage),
-    "Got it, see you soon!",
-  );
-  await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
   await page.locator("#quote-message").click();
   await page.locator("#excerpt").waitFor();
   await capture("quote");
@@ -2566,7 +2623,8 @@ try {
     await translated
       .getByRole("button", { name: "发送", exact: true })
       .waitFor();
-    await translated
+    // The inert inbox behind the conversation may show the same preview.
+    await translated.locator("#reply-list")
       .getByText("Got it, see you soon!", { exact: true })
       .waitFor();
     await checkRuntime("MT-PWA-008", "browser_runtime", async () => {
@@ -2578,15 +2636,44 @@ try {
       );
     });
     await capturePhone(translated, "chat-zh");
-    await translated.emulateMedia({
-      colorScheme: "dark",
-      reducedMotion: "reduce",
-    });
-    await translated.locator("#find").click();
-    await translated.locator("#query").fill("Got it");
-    await translated.goBack();
-    await translated.locator("#lookup").waitFor({ state: "hidden" });
     await checkRuntime("MT-PWA-029", "browser_runtime", async () => {
+      await translated.locator("#chat").evaluate((node) =>
+        Promise.all(node.getAnimations().map((animation) => animation.finished)));
+      await translated.evaluate(() => {
+        document.documentElement.dataset.standalone = "";
+        const node = document.querySelector("#history");
+        const drag = (type, x, time) => {
+          const event = new Event(type, { bubbles: true });
+          const point = { clientX: x, clientY: 269 };
+          Object.defineProperty(event, "timeStamp", { value: time });
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : [point],
+            changedTouches: [point],
+          });
+          node.dispatchEvent(event);
+        };
+        drag("touchstart", 22, 0);
+        drag("touchmove", 182, 500);
+        const choose = document.querySelector("#choose");
+        const chat = document.querySelector("#chat");
+        const header = document.querySelector("main header");
+        if (choose.hidden || !choose.inert || choose.getBoundingClientRect().width === 0 ||
+            chat.getBoundingClientRect().x !== 160 || header.getBoundingClientRect().x !== 160)
+          throw Error("An edge drag must reveal the inert list and move the whole chat");
+        drag("touchend", 182, 1140);
+      });
+      await translated.locator("#chats-tab").waitFor();
+      await translated.waitForFunction(() => !document.querySelector("#choose").inert);
+      await translated.locator("#recent").click();
+      await translated.locator("#message-text:enabled").waitFor();
+      await translated.emulateMedia({
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+      });
+      await translated.locator("#find").click();
+      await translated.locator("#query").fill("Got it");
+      await translated.goBack();
+      await translated.locator("#lookup").waitFor({ state: "hidden" });
       await openChatConnections(translated);
       await translated.locator("#office-settings summary").first().click();
       await translated.locator("#route-status").waitFor();
@@ -2989,7 +3076,7 @@ try {
     "Unsent draft",
   );
   await page.locator("#message-text").fill("");
-  await page.getByText("Got it, see you soon!", { exact: true }).waitFor();
+  await page.locator("#reply-list").getByText("Got it, see you soon!", { exact: true }).waitFor();
   assert.equal(await page.locator("#pair").isVisible(), false);
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });

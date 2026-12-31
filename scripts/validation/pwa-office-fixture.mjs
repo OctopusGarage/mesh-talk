@@ -1,5 +1,5 @@
 import { checkRuntime } from "../evals/pwa-runtime.mjs";
-import { capturePhone, openChatConnections } from "./pwa-capture.mjs";
+import { capturePhone, openChatConnections, openManualTransfer } from "./pwa-capture.mjs";
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
 import { once } from "node:events";
@@ -740,6 +740,9 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await openChatConnections(page);
     await page.locator("#office-settings > summary").click();
     await checkRuntime("MT-PWA-022", "browser_runtime", async () => {
+      await page.locator("#manual-transfer > summary").waitFor();
+      assert.ok(await page.locator("#pull-mail").isHidden());
+      await openManualTransfer(page);
       await page.getByText("Check post-office replies", { exact: true }).click();
       await page.getByText("Post-office check complete.").waitFor();
       await capturePhone(page, "pull");

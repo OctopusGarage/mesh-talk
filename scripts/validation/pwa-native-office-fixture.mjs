@@ -1,5 +1,5 @@
 import { checkRuntime } from "../evals/pwa-runtime.mjs";
-import { capturePhone, openChatConnections } from "./pwa-capture.mjs";
+import { capturePhone, openChatConnections, openManualTransfer } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -21,6 +21,7 @@ async function checkRepliesUntil(page, matches, advance) {
       "Expected mail through the selected office",
     );
     if (advance) await advance();
+    await openManualTransfer(page);
     await page.getByText("Check post-office replies", { exact: true }).click();
     await page.waitForFunction(
       () => !document.getElementById("pull-mail").disabled,
@@ -270,6 +271,7 @@ export async function verifyNativeOffice({
     // Renew immediately before the first bridge round. The local office
     // rejects presence once, but the inbound mail cursor must still advance.
     const renew = async () => {
+      await openManualTransfer(page);
       await page
         .getByText("Check post-office replies", { exact: true })
         .click();
@@ -568,6 +570,7 @@ export async function verifyNativeOffice({
       envelopes.map(([url]) => url),
       [local],
     );
+    await openManualTransfer(page);
     await page.locator("#deposit").click();
     await page
       .locator("#office-status")
@@ -643,7 +646,7 @@ export async function verifyNativeOffice({
       await page.locator("#recent").click();
       await sent.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
       await openChatConnections(page);
-      if (!(await page.locator("#pull-mail").isVisible()))
+      if (!(await page.locator("#office-settings").evaluate((el) => el.open)))
         await page.locator("#office-settings > summary").click();
       console.log(
         "Passed foreground inbox preview and unread badge without opening a chat.",

@@ -92,7 +92,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "Older and newer select distinct results and a missing term displays None."
+        "assertion": "Older and newer select distinct results. The current match is marked in place, and a missing term displays None."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -126,7 +126,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "After a clipboard denial, the fallback selects exactly the incoming message."
+        "assertion": "Full copy and partial copy each submit the intended text. Denial preserves the range. A long press opens the compact menu, and a stale clipboard response cannot affect a reopened message."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -978,7 +978,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
-        "assertion": "The conversation hides routing controls. Chat details leads to diagnostics with no active animation under reduced motion."
+        "assertion": "A paused edge drag reveals the inert directory and moves the header and chat together. A committed return restores interaction. Conversation details lead to diagnostics with no active animation under reduced motion."
       },
       "backend_runtime": {
         "status": "not_applicable",

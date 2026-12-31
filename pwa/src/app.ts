@@ -13,6 +13,7 @@ import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
 import { prepareOfflineLaunch } from "./offline.js";
 import { hostedOffice, installControls } from "./install.js";
+import { chatNavigation } from "./chat-navigation.js";
 import { chatTools } from "./chat-tools.js";
 import { addressScope, routePanel, orderedOffices } from "./routes.js";
 import { scanCode } from "./scanner.js";
@@ -431,6 +432,7 @@ function scheduleViewport() {
 }
 function viewport() {
   viewportFrame = undefined;
+  tools.positionActions();
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1) return;
   const messages = $("history");
@@ -453,78 +455,21 @@ window.visualViewport?.addEventListener("scroll", scheduleViewport);
 viewport();
 window.addEventListener("pageshow", scheduleViewport);
 document.addEventListener("focusin", scheduleViewport);
-// A short standalone swipe starts inside the screen, leaving the outer
-// system gesture strip and interactive controls to their native owners.
-let edge: { x: number; y: number; peak: number; at: number } | undefined;
-const chatView = $("chat");
-function resetEdge() {
-  edge = undefined;
-  chatView.style.removeProperty("--edge-offset");
-  chatView.classList.remove("tracking-edge");
-}
-chatView.addEventListener(
-  "touchstart",
-  (event) => {
-    resetEdge();
-    if (
-      !document.documentElement.hasAttribute("data-standalone") ||
-      event.touches.length !== 1 ||
-      (event.target instanceof Element &&
-        event.target.closest("input,textarea,button,a,select,dialog")) ||
-      !$("lookup").hidden ||
-      sending
-    )
-      return;
-    const { clientX: x, clientY: y } = event.touches[0];
-    if (x >= 16 && x <= 40) edge = { x, y, peak: x, at: event.timeStamp };
-  },
-  { passive: true },
-);
-chatView.addEventListener(
-  "touchmove",
-  (event) => {
-    if (!edge) return;
-    const point = event.touches[0];
-    if (
-      event.touches.length !== 1 ||
-      sending ||
-      !$("lookup").hidden ||
-      Math.abs(point.clientY - edge.y) > 26 ||
-      point.clientX < edge.peak - 12 ||
-      event.timeStamp - edge.at >= 550 ||
-      document.querySelector("dialog[open]")
-    )
-      return resetEdge();
-    edge.peak = Math.max(edge.peak, point.clientX);
-    const distance = Math.max(0, point.clientX - edge.x - 6);
-    chatView.classList.add("tracking-edge");
-    chatView.style.setProperty(
-      "--edge-offset",
-      Math.min(distance * 0.55, 60) + "px",
-    );
-  },
-  { passive: true },
-);
-chatView.addEventListener("touchcancel", resetEdge);
-chatView.addEventListener("touchend", (event) => {
-  const start = edge;
-  resetEdge();
-  const touch = event.changedTouches[0];
-  if (
-    start &&
-    $("lookup").hidden &&
-    touch &&
-    !event.touches.length &&
+const navigation = chatNavigation(
+  $("choose"),
+  $("dock"),
+  $("chat"),
+  () =>
     screen === "chat" &&
     !sending &&
-    !document.querySelector("dialog[open]") &&
-    event.timeStamp - start.at < 550 &&
-    touch.clientX >= start.peak - 12 &&
-    touch.clientX - start.x > 80 &&
-    Math.abs(touch.clientY - start.y) < 26
-  )
-    $("return").click();
-});
+    $("lookup").hidden &&
+    !document.hidden &&
+    !document.querySelector("dialog[open]"),
+  () => (history.state?.view === "chat" ? history.back() : returnToList()),
+);
+function resetEdge() {
+  navigation.reset();
+}
 // Root destinations share the verified directory. Switching tabs stays local.
 const destinations = [
   ...$("destinations").querySelectorAll<HTMLElement>(":scope > *"),
@@ -609,7 +554,9 @@ function show(next: string) {
   if (next !== "chat") ($("older-history") as HTMLDialogElement).close();
   voice.reset();
   returning = screen === "chat" && next === "choose";
-  if (screen === "choose" && next === "chat" && rootIndex !== 2) {
+  const keepList = screen === "choose" && next === "chat" && rootIndex !== 2;
+  navigation.remember(keepList ? $("title").textContent : undefined);
+  if (keepList) {
     offsets[rootIndex] = $("choose").scrollTop;
     searches[rootIndex] = $("chat-search").value;
     returnDevice = recipient?.device;
@@ -635,7 +582,7 @@ function show(next: string) {
   }
   scheduleLease();
   setupPrompt();
-  tools.enter(recipient && chatKey(recipient));
+  tools.enter(recipient && chatKey(recipient), keepList);
   updateNodes();
   for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
   $("new-chat").hidden = true;
@@ -666,30 +613,32 @@ function show(next: string) {
   finishDirectoryRead();
   visibility.disconnect();
   visibleAccounts.clear();
-  delete $("contact-hint").dataset.state;
-  contactList.replaceChildren();
-  $("recent-suffix").hidden = true;
-  $("recent").hidden = !recipient;
-  $("recent").removeAttribute("data-listed");
-  $("recent").classList.toggle(
-    "draft",
-    !!recipient && drafts.has(chatKey(recipient)),
-  );
-  $("preview").textContent =
-    next === "choose" && recipient ? previewFor(recipient) : "";
+  // The inert back layer retains only the already rendered list. A real
+  // return still revalidates the directory and rebuilds current previews.
+  if (!keepList) {
+    delete $("contact-hint").dataset.state;
+    contactList.replaceChildren();
+    $("recent-suffix").hidden = true;
+    $("recent").hidden = !recipient;
+    $("recent").removeAttribute("data-listed");
+    $("recent").classList.toggle(
+      "draft",
+      !!recipient && drafts.has(chatKey(recipient)),
+    );
+    $("preview").textContent =
+      next === "choose" && recipient ? previewFor(recipient) : "";
+  }
   if (recipient) {
     const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
-    $("empty-avatar").textContent =
-      $("avatar").textContent =
-      required($("recent").querySelector<HTMLElement>(".avatar")).textContent =
-        initial;
-    labelContact(required($("recent").querySelector("strong")), recipient);
-    for (const avatar of [
-      $("avatar"),
-      $("empty-avatar"),
-      required($("recent").querySelector<HTMLElement>(".avatar")),
-    ])
+    const avatars = [$("avatar"), $("empty-avatar")];
+    if (!keepList) {
+      avatars.push(required($("recent").querySelector<HTMLElement>(".avatar")));
+      labelContact(required($("recent").querySelector("strong")), recipient);
+    }
+    for (const avatar of avatars) {
+      avatar.textContent = initial;
       drawAvatar(avatar, recipient);
+    }
   }
   $("peer-details").textContent =
     chatting && recipient
@@ -1397,6 +1346,8 @@ function openDetails(
   page = screen === "chat" ? "chat" : screen === "link" ? "link" : "nodes",
 ) {
   if (dialog.open || sending) return;
+  resetEdge();
+  tools.dismissShortcut();
   clearTimeout(timer);
   opener?.focus({ preventScroll: true });
   longPoll.reset();
@@ -1406,6 +1357,10 @@ function openDetails(
     history.pushState({ view: "details", page }, "");
 }
 $("settings").onclick = () => openDetails($("settings"));
+$("chat-find").onclick = () => {
+  dialog.close();
+  if ($("lookup").hidden) $("find").click();
+};
 $("chat-connection").onclick = () => {
   detailPage("nodes");
   $("close").focus({ preventScroll: true });
@@ -1427,6 +1382,7 @@ dialog.onclose = () => {
   schedule();
 };
 window.addEventListener("popstate", () => {
+  resetEdge();
   if (voice.closeIfOpen()) return;
   if ($("camera").open) {
     $("stop-scan").click();
@@ -1480,8 +1436,7 @@ $("relink").onclick = () => {
 $("return").onclick = () => {
   if (!$("lookup").hidden) return $("end-find").click();
   if (screen === "link" && recipient) return show("chat");
-  if (screen === "chat" && history.state?.view === "chat")
-    return history.back();
+  if (screen === "chat") return navigation.leave();
   returnToList();
 };
 let unopenedRecent: Contact | undefined;
@@ -4844,6 +4799,7 @@ document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
   if (document.hidden) {
     resetEdge();
+    tools.cancelInteraction();
     discovery = undefined;
     suspendListener();
     savePosition();

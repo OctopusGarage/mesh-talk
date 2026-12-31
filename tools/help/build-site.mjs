@@ -1,3 +1,4 @@
+import { transform } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
@@ -141,12 +142,14 @@ export async function buildPublicSite({
   const decoder = pathToFileURL(createRequire(import.meta.url).resolve("jsqr", {
     paths: [import.meta.dirname, join(root, "frontend")],
   }));
-  // The pinned classic decoder has no multiline strings. Preserve line
-  // boundaries, comments and license while saving 57 KiB of offline space.
-  const script = await readFile(decoder, "utf8");
-  if (script.includes("`") || /\\[\r\n\u2028\u2029]/.test(script))
-    throw Error("Review multiline literals before compacting a new QR decoder");
-  await writeFile(join(pwa, "jsqr.js"), script.replace(/^[ \t]+/gm, ""));
+  // Keep jsQR a classic script in the page and scanner worker. Compact the
+  // decoder before hashing, leaving its license in the offline installation.
+  const { code } = await transform(await readFile(decoder, "utf8"), {
+    minify: true,
+    legalComments: "inline",
+    target: "es2022",
+  });
+  await writeFile(join(pwa, "jsqr.js"), code);
   await cp(new URL("../LICENSE", decoder), join(pwa, "jsqr-license.txt"));
   const hash = createHash("sha256");
   const integrity = {};

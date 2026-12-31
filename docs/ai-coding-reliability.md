@@ -3155,6 +3155,13 @@ offer a recoverable UI state. Preserve the actual mutation's ownership, ordering
 and exact operation ID until its real outcome is known. Unknown admission must
 remain unknown; reconcile or retry according to the owning idempotency contract.
 Process a late definite refusal without fabricating a protocol terminal state.
+
+In a transient action sheet, bind asynchronous results to the opening and
+the specific action. Capture an explicit text selection at activation. A
+denied copy must preserve that range or a newer user selection. Closing and
+reopening the same message invalidates the previous request, including its
+focus and status updates. Exercise both outcomes in the phone enrollment
+fixture (`MT-PWA-004`).
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the

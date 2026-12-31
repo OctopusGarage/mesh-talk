@@ -414,7 +414,13 @@ chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
 
-Swipe left on a message to quote it, or tap it to copy it or choose **Quote reply**. The excerpt travels as
+Press and hold a message, or tap it and then tap **…**. Choose **Copy all**
+to copy the whole message. For just part of it, choose **Select text**,
+adjust the selection and tap **Copy selection**. If the phone blocks clipboard
+access, use **Copy** in the system menu. Open **Message details** to check
+the available timestamps.
+
+Swipe left on a message or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
@@ -482,8 +488,8 @@ If there is no suggestion, open **Add an office manually** for setup details.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.
 
-Selecting a saved office identifies the target for manual transfers. Check
-the host under **Manual transfer** before depositing messages or checking
+Selecting a saved office identifies the target for manual transfers. Expand **Manual transfer** and check
+the host before depositing messages or checking
 replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office.
 
 Mesh Talk remembers approved offices for this chat. It checks available
