@@ -1950,7 +1950,9 @@ checks name lookup, edits, removal and no retained nodes after tab changes.
 For notification names, use the existing subscription and directory events.
 Keep one disposable record for at most 96 tokens and 48 Unicode code points
 per name. Apple installations may keep one additional encrypted cache entry
-of at most 32 KiB plus 44 bytes for a missing database API. Invalidate before
+of at most 32 KiB plus 44 bytes. Commit its 32-byte salt alongside the
+presentation. Only an empty value requires two additional IndexedDB
+lookups in the same transaction for key existence and salt. Invalidate before
 replacement, expire after seven days and bound subscription lookup for this
 projection to 900 ms. Never refresh it on an idle timer.
 Replacing a remark or changing the local choice adds no provider

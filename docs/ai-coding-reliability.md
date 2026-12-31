@@ -5383,7 +5383,11 @@ An ARIA state can be correct when a shared button rule hides its indicator.
 
 Exercise notification privacy at the worker's display boundary. Inject
 untrusted titles and bodies, an unknown token, unreadable storage and a
-delayed lookup. Assert one safe alert and an opaque tap target. In the
+delayed lookup. In the [installed worker fixture](../scripts/validation/pwa-shell.mjs),
+distinguish an absent database API, a present key with an empty value and
+a deleted key. Replay an older encrypted view on the same subscription
+after a rename and require the current publication to win or fail closed.
+Assert one safe alert and an opaque tap target. In the
 [mobile fixture](../scripts/validation/pwa-mobile.mjs), change the local
 remark without changing membership and verify that muting, disabling and
 denial retract the label without uploading it.

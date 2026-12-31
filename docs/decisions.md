@@ -3019,8 +3019,10 @@ profile name while the app is locked. A token identifies a conversation for
 presentation. It does not authenticate a new message. Keep message text,
 contact records and chat keys out of the preview. The OS and anyone who
 can see its alerts may see a chosen name. On Apple installations, a worker
-without IndexedDB can use an expiring, subscription-bound encrypted view
-on that installation. Remove it before committing privacy changes.
+without IndexedDB can use an expiring, subscription-bound encrypted view.
+If IndexedDB returns an empty value, require proof that the record still
+exists and that the encrypted view matches this exact publication. Remove
+the view before committing privacy changes.
 Keep the reason for a missing local preview with the OS alert only.
 Verify cold background lookup separately from foreground settings and
 recipient delivery.

@@ -911,11 +911,21 @@ async function verifyNoticeLabels(page, worker, token) {
     const wakes = [];
     let attempts = 0;
     const original = self.indexedDB.open;
+    const get = IDBObjectStore.prototype.get;
     const decode = self.crypto.subtle.decrypt;
     const realNow = Date.now;
     try {
-      if (["asleep", "rotated", "expired", "resuming", "no-subscription"].includes(fault)) {
+      // A locked worker can open the database and get a successful empty
+      // value. Preserve the real key lookup and transaction in this case.
+      if (fault === "empty-value") {
+        IDBObjectStore.prototype.get = function (key) {
+          return get.call(this, this.name === "identity" && key === "notice-presentation-v1"
+            ? "fixture-missing-value" : key);
+        };
+      }
+      if (["asleep", "rotated", "expired", "resuming", "no-subscription"].includes(fault))
         Object.defineProperty(self, "indexedDB", { value: undefined, configurable: true });
+      if (!self.indexedDB || fault === "empty-value") {
         self.registration.pushManager.getSubscription = async () => {
           attempts++;
           if (fault === "no-subscription" || (fault === "resuming" && attempts === 1)) return null;
@@ -962,6 +972,7 @@ async function verifyNoticeLabels(page, worker, token) {
       delete self.registration.pushManager.getSubscription;
       if (fault === "expired") Date.now = realNow;
       self.indexedDB.open = original;
+      IDBObjectStore.prototype.get = get;
       self.crypto.subtle.decrypt = decode;
       delete self.registration.showNotification;
       delete self.navigator.setAppBadge;
@@ -986,18 +997,27 @@ async function verifyNoticeLabels(page, worker, token) {
     await expect(token, "Mesh Talk", "New chat activity");
     await publish("name");
     await expect(token, "Example", "New message");
+    await expect(token, "Example", "New message", "empty-value");
     await expect(token, "Example", "New message", "asleep");
     await expect(token, "Example", "New message", "resuming");
     await expect(token, "Mesh Talk", "New chat activity", "no-subscription", "subscription");
     await expect(token, "Example", "New message", "unlocked");
     await expect(token, "Example", "New message", "cold");
     await expect(token, "Example", "New message", "transient");
+    const cacheName = worker.url().replace(/sw\.js$/, ".notice-labels");
+    const prior = await page.evaluateHandle(name => caches.match(name, { cacheName: name }), cacheName);
     await publish("remark");
     await expect(token, "Private Alias", "New message");
+    await expect(token, "Private Alias", "New message", "empty-value");
+    // An older, otherwise authentic projection for the same subscription
+    // cannot override a newer remark or restore a retracted name.
+    await page.evaluate(async ([name, old]) => (await caches.open(name)).put(name, old), [cacheName, prior]);
+    await prior.dispose();
+    await expect(token, "Mesh Talk", "New chat activity", "empty-value", "unavailable");
+    await publish("remark");
     await expect(token, "Private Alias", "New message", "asleep");
     await expect(token, "Mesh Talk", "New chat activity", "rotated", "unavailable");
     await expect(token, "Mesh Talk", "New chat activity", "expired", "expired");
-    const cacheName = worker.url().replace(/sw\.js$/, ".notice-labels");
     const bytes = await page.evaluate(async name =>
       (await caches.match(name, { cacheName: name }))?.text(), cacheName);
     assert.ok(bytes && bytes.length < 33000);
@@ -1010,11 +1030,25 @@ async function verifyNoticeLabels(page, worker, token) {
     await publish("zh");
     await expect(token, "Private Alias", "有一条新消息");
     await expect(test, "Mesh Talk", "通知测试成功");
+    await page.evaluate(async () => {
+      const { borrowDatabase, releaseDatabase } = await import("./device.js");
+      const { committed, noticeSlot } = await import("./message-storage.js");
+      const db = await borrowDatabase();
+      try {
+        const tx = db.transaction("identity", "readwrite");
+        tx.objectStore("identity").delete(noticeSlot);
+        await committed(tx);
+      } finally {
+        releaseDatabase(db);
+      }
+    });
+    await expect(token, "Mesh Talk", "New chat activity", "empty-value", "record");
     for (const mode of ["removed", "hidden", "pending", "muted", "disabled"]) {
       await publish("remark");
       await publish(mode);
       const removed = mode === "disabled" || mode === "pending";
       await expect(token, "Mesh Talk", "New chat activity", undefined, removed ? "record" : undefined);
+      await expect(token, "Mesh Talk", "New chat activity", "empty-value", "record");
       await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
       assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
     }
@@ -1023,6 +1057,7 @@ async function verifyNoticeLabels(page, worker, token) {
       const { localPreference } = await import("./message-storage.js");
       await localPreference("directory/notice-test", { denied: true });
     });
+    await expect(token, "Mesh Talk", "New chat activity", "empty-value", "record");
     await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
     assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
   } finally {

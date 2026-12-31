@@ -241,6 +241,7 @@ export async function saveDraft(
 }
 
 export const noticeSlot = "notice-presentation-v1";
+export const noticeSaltSlot = noticeSlot + "/salt";
 // Only an installed Apple web app writes this disposable view. Never
 // publish a stricter privacy choice behind an older offline copy.
 export function noticeCache() {
@@ -311,7 +312,10 @@ async function preference(name: string, value?: unknown, recoverFile = false) {
         const tx = db.transaction("identity", "readwrite"),
           done = committed(tx);
         tx.objectStore("identity").put(record, name);
-        if (denied) tx.objectStore("identity").delete(noticeSlot);
+        if (denied) {
+          tx.objectStore("identity").delete(noticeSlot);
+          tx.objectStore("identity").delete(noticeSaltSlot);
+        }
         await done;
       };
       // Publication never takes the directory lock. Retire both worker

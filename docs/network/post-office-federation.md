@@ -2346,13 +2346,21 @@ Use a fresh salt and scope-specific HKDF context with the subscription auth
 secret for this local AES-GCM record. The provider already knows the auth
 secret. Never transmit the salt, ciphertext or names, reuse a message key or
 put the subscription in the cache. An origin compromise can expose names.
-Only an absent API permits this read. A missing or invalid IndexedDB row,
-timeout or lock contention cannot revive previous labels. Reject a changed
-subscription or a view older than seven days. If an encrypted backup exists
+When the API is absent the worker can read this copy directly. A successful
+get with a null or undefined value needs stronger evidence. In the same
+transaction, getKey must confirm the presentation still exists and the
+separately readable 32-byte salt must match the encrypted copy. Publish
+that salt atomically with the presentation and remove it on withdrawal.
+This prevents an older copy on the same subscription from restoring a
+previous label. A deleted row, decryption failure, timeout or lock
+contention cannot revive labels. Reject a changed subscription or a view
+older than seven days. If an encrypted backup exists
 and the first subscription lookup returns null, read the same registration
 once more within the original budget. Never subscribe from a push handler.
-Retire the copy before
-committing a new choice, directory denial or subscription transition.
+Retire the copy before committing a new choice, directory denial or
+subscription transition. Verify the actual title on a locked device.
+Neither a successful foreground lookup nor inbox delivery proves that a
+background worker can read the same local data.
 Without Web Locks in the worker, read one atomic snapshot. No new display
 follows a late read.
 
