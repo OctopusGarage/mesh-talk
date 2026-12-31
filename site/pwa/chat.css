@@ -331,6 +331,8 @@ ul {
   background: var(--paper);
 }
 #message-text {
+  flex: 1;
+  min-width: 0;
   border-radius: 23px;
   max-height: min(132px, 30dvh);
   min-height: 46px;

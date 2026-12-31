@@ -3241,7 +3241,10 @@ try {
           Math.abs(incoming.left - bounds.left) < 1 &&
           document.documentElement.scrollWidth <= innerWidth &&
           input.bottom <= innerHeight &&
+          input.left >= 0 &&
+          input.right <= send.left &&
           send.right <= innerWidth &&
+          send.width >= 44 &&
           send.height >= 44 &&
           input.width > 150
         );
