@@ -3644,6 +3644,18 @@ is counted on a failed send. A reply can fall in a later window than its
 request and does not establish receipt, download or persistent demand.
 Keep the bitmap, file, author and slot numbers out of the summary.
 
+Within one desktop window, classify each successfully sent empty bitmap
+once. The first observation from a requesting device increments
+`chunk_empty_first`. Another file for that device increments
+`chunk_empty_file`. A different author or slot range for the same pair
+increments `chunk_empty_range`. A repeated device, file, author, start
+and count increments `chunk_empty_repeat`, even across connections.
+After 64 distinct requests, continue matching known requests and count
+untracked ones in `chunk_empty_limit`. Only window-local randomized tags
+are compared. Discard them before reporting. The counts are approximate,
+cannot identify a requester across windows and convey no retry authority.
+Older logs leave their empty replies unclassified.
+
 The first counter increments once on entry, even if validation fails or
 there is no database work. The second is a subset of `db_inbound` and can
 count many calls per frame. These sparse counters can cross windows or

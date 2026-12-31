@@ -855,6 +855,36 @@ test("background windows separate negative replies from quiet probes and inbound
   }
 });
 
+test("empty availability replies distinguish repeated slots from different files within each window", () => {
+  const replies = (time, detail) => desktop(time, "probes=0 misses=0 chunk_reply_empty=7 " + detail);
+  const sample = replies("12:00:30",
+    "chunk_empty_first=1 chunk_empty_file=1 chunk_empty_range=1 chunk_empty_repeat=4 chunk_empty_id=777");
+  const full = desktop("12:02:00", "probes=0 misses=0 chunk_reply_empty=65 chunk_empty_first=64 chunk_empty_limit=1");
+  const { backgroundWindows: groups, totals } = client([
+    sample, sample, replies("12:01:00", ""), full,
+  ]);
+  assert.equal(groups.other.windows, 3);
+  assert.equal(groups.other.totals.chunk_reply_empty, 79);
+  assert.equal(groups.other.totals.chunk_empty_first, 65);
+  assert.equal(groups.other.totals.chunk_empty_file, 1);
+  assert.equal(groups.other.totals.chunk_empty_range, 1);
+  assert.equal(groups.other.totals.chunk_empty_repeat, 4);
+  assert.equal(groups.other.totals.chunk_empty_limit, 1);
+  assert.equal(totals.chunk_empty_repeat, 4);
+  assert.equal(totals.chunk_empty_id, undefined);
+  const bad = [
+    "chunk_empty_first=1 chunk_empty_repeat=7",
+    "chunk_empty_repeat=7",
+    "chunk_empty_first=1 chunk_empty_file=-1",
+    "chunk_empty_first=1 chunk_empty_repeat=6 chunk_empty_repeat=6",
+    "chunk_empty_first=2",
+    "chunk_empty_first=1 chunk_empty_limit=6",
+  ];
+  const rejected = client(bad.map((row, i) => replies("12:02:0" + i, row)));
+  assert.equal(rejected.backgroundWindows.incomplete, bad.length);
+  assert.equal(rejected.ownerWindows.noIpcOrFileProbe.windows, bad.length);
+});
+
 test("background windows exclude ambiguous counters without changing owner coverage", () => {
   const row = desktop("12:00:30", "probes=1 probe_publication=1 probe_account=1 misses=0");
   const rows = [

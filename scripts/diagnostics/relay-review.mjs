@@ -286,6 +286,10 @@ const historicalDials = [
   "historical_mature_failed", "historical_scheduled_failed",
   "historical_connect_failed", "historical_connect_expired", "historical_success",
 ];
+const emptyChunkOutcomes = [
+  "chunk_empty_first", "chunk_empty_file", "chunk_empty_range",
+  "chunk_empty_repeat", "chunk_empty_limit",
+];
 const backgroundCounters = [
   "history_checks",
   "budget_cursor_reset",
@@ -319,6 +323,7 @@ const backgroundCounters = [
   "chunk_reply_absent",
   "chunk_reply_empty",
   "chunk_reply_available",
+  ...emptyChunkOutcomes,
   "frames_probe",
 ];
 const counters = [
@@ -561,6 +566,7 @@ function backgroundTotals() {
 // Validate partitions produced from the same counters, never across phases.
 function compareBackground(groups, f, invalid, calls) {
   const sum = (...keys) => keys.reduce((total, key) => total + (f[key] ?? 0), 0);
+  const tracked = sum("chunk_empty_first", "chunk_empty_file", "chunk_empty_range");
   if (
     !["probes", "misses", "history_checks"].every((key) => Number.isSafeInteger(f[key])) ||
     backgroundCounters.some((key) => invalid.has(key)) ||
@@ -570,6 +576,9 @@ function compareBackground(groups, f, invalid, calls) {
     sum("miss_account", "miss_control", "miss_delivery", "miss_profile") > f.misses ||
     sum("frames_chunk_map", "frames_chunk_get") !== (f.frames_chunk ?? 0) ||
     sum("inbound_chunk_map", "inbound_chunk_get") !== (f.inbound_chunk ?? 0) ||
+    (emptyChunkOutcomes.some((key) => key in f) &&
+      (!f.chunk_empty_first || sum(...emptyChunkOutcomes) !== f.chunk_reply_empty ||
+       tracked > 64 || (f.chunk_empty_limit && tracked !== 64))) ||
     sum("inbound_have", "inbound_request", "inbound_chunk", "inbound_probe") >
       (calls.get("db_inbound") ?? 0)
   ) {

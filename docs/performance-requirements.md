@@ -4663,9 +4663,14 @@ counters and one nonblocking collector update per classified frame. Derive
 chunk totals from availability and individual requests in the same window.
 For a successful availability send in this scope, classify the existing
 bitmap of at most 32 slots and make one nonblocking update after the send.
-Retain only the category across the wait. The three optional outcomes
-add at most 122 bytes per summary. Exercise
-`chunk_replies_require_an_inbound_map_and_do_not_count_as_requests`.
+Never retain a copy of the bitmap. The three optional outcomes add at most
+122 bytes per summary. In the same update, group empty responses by
+[request shape](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Compare at most 64 entries of three 64-bit tags. Allocate the table only
+on the first empty response. Release it when detaching the window. The
+five sparse counters add at most 195 bytes and no database work.
+Exercise `chunk_replies_require_an_inbound_map_and_do_not_count_as_requests`
+and `empty_chunk_observations_separate_peers_files_and_ranges_then_expire`.
 Two additional counters track profile relay changes and retained direct
 completions. Aggregate retained targets once per reconciliation. Record
 no payloads, peer identifiers or extra database queries.

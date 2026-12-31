@@ -547,7 +547,12 @@ async fn serve_wire_backend<B: SessionBackend>(
                 )?)
                 .await?;
             if let Some(reply) = reply {
-                work_summary::activity(reply);
+                work_summary::chunk_reply_sent(
+                    reply,
+                    channel.peer_identity().ed25519_pub,
+                    file,
+                    (author, start, count),
+                );
             }
             if let Some(view) = view {
                 drop(backend.retain_file_export(view)?);

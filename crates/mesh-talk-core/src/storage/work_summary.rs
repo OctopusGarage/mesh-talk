@@ -2,6 +2,7 @@
 use std::{
     collections::HashMap,
     fmt,
+    hash::{BuildHasher, Hash},
     panic::Location,
     sync::{
         Mutex, OnceLock,
@@ -334,12 +335,21 @@ struct PagerActivity {
     misses: u64,
 }
 
+// These tags use the random seed of just this observation window. They
+// never leave the collector and cannot qualify a cache hit or a retry.
+struct EmptyRequest {
+    peer: u64,
+    file: u64,
+    slots: u64,
+}
+
 struct Window {
     pager: PagerActivity,
     slow_hold: Option<SlowHold>,
     owners: [OwnerCost; OWNER_NAMES.len()],
     started: Instant,
     sites: HashMap<Site, SiteCost>,
+    empty_requests: Vec<EmptyRequest>,
     total: Cost,
     longest_commit_us: u64,
     longest_release_us: u64,
@@ -359,6 +369,7 @@ impl Window {
             owners: Default::default(),
             started,
             sites: Default::default(),
+            empty_requests: Vec::new(),
             total: Default::default(),
             longest_commit_us: 0,
             longest_release_us: 0,
@@ -436,6 +447,8 @@ impl Window {
         if elapsed < INTERVAL {
             return None;
         }
+        // Only the counts cross the reporting boundary.
+        self.empty_requests = Vec::new();
         Some(Summary {
             window: std::mem::replace(self, Self::new(now)),
             elapsed,
@@ -1257,6 +1270,11 @@ impl fmt::Display for Summary {
                 "chunk_reply_available",
                 w.work[Activity::ChunkReplyAvailable as usize],
             ),
+            ("chunk_empty_first", w.work[Activity::EmptyFirst as usize]),
+            ("chunk_empty_file", w.work[Activity::EmptyFile as usize]),
+            ("chunk_empty_range", w.work[Activity::EmptyRange as usize]),
+            ("chunk_empty_repeat", w.work[Activity::EmptyRepeat as usize]),
+            ("chunk_empty_limit", w.work[Activity::EmptyLimit as usize]),
             (
                 "file_clear_store",
                 w.work[Activity::FileClearStore as usize],
@@ -1826,6 +1844,11 @@ pub(crate) enum Activity {
     ChunkReplyAbsent,
     ChunkReplyEmpty,
     ChunkReplyAvailable,
+    EmptyFirst,
+    EmptyFile,
+    EmptyRange,
+    EmptyRepeat,
+    EmptyLimit,
     FileClearStore,
     FileClearEpoch,
     FileClearFirstSeen,
@@ -1962,6 +1985,56 @@ impl Window {
         *count = count.saturating_add(1);
     }
 
+    fn record_chunk_reply(
+        &mut self,
+        reply: Activity,
+        peer: impl Hash,
+        file: impl Hash,
+        slots: impl Hash,
+    ) {
+        if matches!(reply, Activity::ChunkReplyEmpty) {
+            let seed = self.sites.hasher();
+            let request = EmptyRequest {
+                peer: seed.hash_one(peer),
+                file: seed.hash_one(file),
+                slots: seed.hash_one(slots),
+            };
+            let kind = self.observe_empty_request(request);
+            self.record_activity(kind, 1);
+        }
+        self.record_activity(reply, 1);
+    }
+
+    fn observe_empty_request(&mut self, request: EmptyRequest) -> Activity {
+        let mut known_peer = false;
+        let mut known_file = false;
+        for prior in self
+            .empty_requests
+            .iter()
+            .filter(|p| p.peer == request.peer)
+        {
+            known_peer = true;
+            if prior.file != request.file {
+                continue;
+            }
+            if prior.slots == request.slots {
+                return Activity::EmptyRepeat;
+            }
+            known_file = true;
+        }
+        if self.empty_requests.len() == 64 {
+            return Activity::EmptyLimit;
+        }
+        self.empty_requests.push(request);
+        if known_file {
+            Activity::EmptyRange
+        } else if known_peer {
+            Activity::EmptyFile
+        } else {
+            Activity::EmptyFirst
+        }
+    }
+
     fn record_activity(&mut self, event: Activity, amount: u64) {
         let counter = &mut self.work[event as usize];
         *counter = counter.saturating_add(amount);
@@ -2016,6 +2089,18 @@ pub(crate) fn file_history_clear(reason: impl FnOnce() -> Activity, kept: bool) 
 pub(crate) fn watch_changed(change: WatchChange) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| w.record_watch_change(change));
+    }
+}
+
+/// Classify successful sends in the same nonblocking update as their outcome.
+pub(crate) fn chunk_reply_sent(
+    reply: Activity,
+    peer: impl Hash,
+    file: impl Hash,
+    slots: impl Hash,
+) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| w.record_chunk_reply(reply, peer, file, slots));
     }
 }
 
@@ -2964,6 +3049,47 @@ mod tests {
             u64::MAX
         );
         assert_eq!(saturated.len(), quiet.len() + added.len());
+    }
+
+    #[test]
+    fn empty_chunk_observations_separate_peers_files_and_ranges_then_expire() {
+        let start = Instant::now();
+        let mut window = Window::new(start);
+        let range = (123456u64, 7, 2);
+        let record = |w: &mut Window, peer, file, slots| {
+            w.record_chunk_reply(Activity::ChunkReplyEmpty, peer, file, slots);
+        };
+        window.record_chunk_reply(Activity::ChunkReplyAvailable, 1, 0, range);
+        window.record_chunk_reply(Activity::ChunkReplyAbsent, 1, 0, range);
+        assert_eq!(window.empty_requests.capacity(), 0);
+        record(&mut window, 1, 0, range);
+        record(&mut window, 2, 0, range);
+        record(&mut window, 1, 0, (123456, 8, 2));
+        record(&mut window, 1, 0, (123456, 7, 1));
+        record(&mut window, 1, 0, (123457, 7, 2));
+        for file in 1..=60 {
+            record(&mut window, 1, file, range);
+        }
+        assert_eq!(window.empty_requests.len(), 64);
+        // Preserve existing matches after saturation without admitting new keys.
+        record(&mut window, 1, 0, range);
+        record(&mut window, 1, 60, range);
+        let summary = window.take_due(start + INTERVAL).unwrap();
+        assert_eq!(summary.window.empty_requests.capacity(), 0);
+        let line = summary.to_string();
+        assert!(line.contains(" chunk_reply_empty=67 "));
+        assert!(line.contains(" chunk_empty_first=2 chunk_empty_file=59 chunk_empty_range=3 chunk_empty_repeat=1 chunk_empty_limit=2"));
+        assert!(!line.contains("123456") && !line.contains("123457"));
+        assert_eq!(window.empty_requests.capacity(), 0);
+        record(&mut window, 1, 0, range);
+        let line = window.take_due(start + 2 * INTERVAL).unwrap().to_string();
+        assert!(line.contains(" chunk_empty_first=1"));
+        assert!(!line.contains("chunk_empty_repeat"));
+        window.work[Activity::EmptyFirst as usize..=Activity::EmptyLimit as usize].fill(u64::MAX);
+        let full = window.take_due(start + 3 * INTERVAL).unwrap().to_string();
+        let quiet = window.take_due(start + 4 * INTERVAL).unwrap().to_string();
+        assert_eq!(full.len(), quiet.len() + 195);
+        assert!(!quiet.contains("chunk_empty_"));
     }
 
     #[tokio::test]
