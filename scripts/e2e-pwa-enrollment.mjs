@@ -2656,6 +2656,23 @@ try {
     await holdMessage("touchend");
     assert.ok(await page.locator("#selection").isHidden());
     assert.ok(await page.locator("#bubble-more").isHidden());
+    // Keep the same sheet and source while the history changes width,
+    // then reduce its height as a software keyboard would.
+    for (const [width, height] of [[820, 1148], [1180, 788], [1180, 370], [390, 844]]) {
+      await page.setViewportSize({width, height});
+      await page.waitForFunction(([w,h]) =>
+        innerWidth === w && parseInt(document.querySelector("main").style.height) === h,
+        [width, height]);
+      assert.ok(await incomingBubble.evaluate(async node => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const bubble = node.getBoundingClientRect();
+        const menu = document.querySelector("#message-actions").getBoundingClientRect();
+        const fits = Math.max(bubble.top, innerHeight - bubble.bottom) >= menu.height + 18;
+        return menu.width > 0 && menu.left >= 0 && menu.right <= innerWidth &&
+          menu.top >= 0 && menu.bottom <= innerHeight &&
+          (!fits || menu.bottom <= bubble.top || menu.top >= bubble.bottom);
+      }), "Message actions lost the bubble after resize to " + width + "x" + height);
+    }
     if (!useWebKit) {
       // Pinch changes visualViewport while 100vw stays at layout width.
       const originalWidth = await page.locator("#message-actions").evaluate((el) => el.offsetWidth);

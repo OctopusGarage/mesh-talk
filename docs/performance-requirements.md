@@ -2410,6 +2410,13 @@ Reserve header space in layout. Search reuses the bounded recent rows and
 keeps one in-memory reading anchor only while open. Neither a directory
 warning nor a delivery label schedules a read, retry or layout observer.
 
+Use one directory and one editor across tablet and phone layouts. Resizing
+must not open another message reader. Bind at most one pending notification
+target to the current document and drain it on readiness events. While
+offline with a local directory, repeated returns must make zero automatic
+desktop challenge requests. Preserve local trust and note data. Verify
+these transitions in the [shell fixture](../scripts/validation/pwa-shell.mjs).
+
 Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget and
 measure uncontrolled and controlled navigation separately (under 2 s and

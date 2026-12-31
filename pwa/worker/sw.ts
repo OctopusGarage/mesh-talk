@@ -191,9 +191,33 @@ worker.addEventListener("push", (event) => {
     ]),
   );
 });
+async function openNotification(token: string) {
+  const windows = await worker.clients.matchAll({ type: "window" }).catch(() => []);
+  // Only the controlled app entry can receive an intent. Exclude repair,
+  // invitation and embedded pages even when they share this worker's scope.
+  const target = windows.find((client) => {
+    const url = new URL(client.url);
+    url.hash = "";
+    return client.frameType === "top-level" &&
+      (url.href === home || url.href === home + "index.html");
+  });
+  if (target) {
+    try {
+      const focused = await target.focus();
+      focused.postMessage({ type: "open-notification", token });
+      return;
+    } catch {
+      // A suspended window may reject focus. openWindow can either cold
+      // start or return that same document without navigating it.
+    }
+  }
+  const opened = await worker.clients.openWindow(home + "#alert=" + token);
+  if (opened && target && opened.id === target.id)
+    opened.postMessage({ type: "open-notification", token });
+}
 worker.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const token: unknown = event.notification.data?.token;
   if (typeof token === "string" && /^[a-f0-9]{32}$/.test(token))
-    event.waitUntil(worker.clients.openWindow(home + "#alert=" + token));
+    event.waitUntil(openNotification(token));
 });

@@ -219,8 +219,13 @@ through that same computer. It can use another computer for new requests.
 
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
 2. On your computer, choose **Link a device → Link a phone** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
-3. On the phone, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this phone**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
+3. On your phone or tablet, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this device**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
 4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+
+On a wide tablet, choose a chat in the list on the left. The conversation
+opens alongside it. Narrowing the window keeps your current chat and draft.
+Tap a message notification to open its chat after unlocking. A test
+notification has no chat attached.
 
 **Contacts** shows verified people from the computer, including offline
 contacts with history and a usable signed identity. Hidden or deleted contacts

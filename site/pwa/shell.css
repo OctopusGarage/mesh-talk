@@ -2199,3 +2199,105 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
     transform: none;
   }
 }
+
+/* Both panes use the phone's live controls and one scrolling conversation. */
+main.split {
+  --sidebar: clamp(326px, 31vw, 382px);
+  display: grid;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  grid-template-rows: var(--root-bar) auto auto minmax(0, 1fr);
+  max-width: 1440px;
+  background:
+    radial-gradient(ellipse 520px 60% at 0 0, var(--soft), transparent),
+    var(--bg);
+}
+.split #list-bar,
+.split header {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.split #list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 0 20px;
+}
+.split #list-title {
+  font-size: 1.65rem;
+  letter-spacing: -0.045em;
+}
+.split #update-banner {
+  grid-area: 2 / 1;
+}
+.split #network-welcome {
+  grid-area: 3 / 1;
+}
+.split :is(#choose, #preferences) {
+  grid-area: 4 / 1;
+  min-width: 0;
+  min-height: 0;
+  padding-inline: 14px;
+}
+.split #dock {
+  grid-area: 1 / 1 / -1 / 2;
+  inset-inline: 14px;
+}
+.split[data-view="chat"] header {
+  grid-area: 1 / 2 / 2 / 3;
+  height: 100%;
+}
+.split #chat {
+  grid-area: 2 / 2 / -1;
+  min-height: 0;
+  min-width: 0;
+}
+.split #chat:has(#lookup:not([hidden])) {
+  grid-row-start: 1;
+}
+.split :is(#chat, #chat-placeholder),
+.split[data-view="chat"] header {
+  border-inline-start: 1px solid var(--line);
+}
+.split #history {
+  padding-inline: clamp(18px, 3vw, 40px);
+}
+.split #reply-list li {
+  max-width: min(82%, 38rem);
+}
+.split #choose :is(#recent, #contacts button)[aria-current] {
+  background: color-mix(in srgb, var(--accent) 13%, var(--paper));
+  border-radius: 16px;
+}
+.split #choose:not(.directory) :is(#recent, #contacts button) {
+  padding-inline: 10px;
+  gap: 10px;
+}
+.split #choose #contacts button[aria-current]::before,
+.split #choose #contacts button[aria-current] + button::before {
+  display: none;
+}
+.split #chat-placeholder {
+  grid-area: 1 / 2 / -1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  background:
+    radial-gradient(ellipse 70% 50% at 55% 45%, var(--soft), transparent),
+    var(--paper);
+}
+#chat-placeholder img {
+  border-radius: 24%;
+  box-shadow: 0 8px 24px #06382912;
+}
+#chat-placeholder strong {
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+#start-chat {
+  background: var(--paper);
+  color: var(--accent);
+  padding-inline: 22px;
+  border-radius: 24px;
+  box-shadow: var(--depth);
+}

@@ -2898,6 +2898,20 @@ original delivery path and message ID. Authorization and proof errors stop
 automatic submissions of the affected message. The same timer continues
 authorized foreground reads while manual retry is available.
 
+## Keep one conversation across installed window sizes
+
+Use the available window width for navigation. At 900 CSS pixels and above,
+show the existing directory beside the editor. Narrower windows retain the
+same editor, draft, scroll state and selected peer. No layout change selects
+a conversation or marks messages read. On offline returns reuse local
+contacts, notes and certificate guidance. Allow explicit refresh and resume
+the existing directory reader on connectivity changes.
+
+A notification tap targets one controlled app window or opens a new one.
+Hand off only the opaque token and resolve it locally after unlock. Cold
+launch, warm delivery and fragment navigation must reach the same eligible
+device. Keep the original draft and reject self-tests and stale targets.
+
 ## Keep phone message actions compatible with desktop text chat
 
 Search only the visible conversation previews and the loaded message window.

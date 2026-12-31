@@ -2307,7 +2307,11 @@ Only the chosen provider receives these targets. Changing the foreground
 route never moves them. After local unlock, an encrypted device preference
 maps tokens to the verified directory. It holds one active map and at most
 one pending replacement for reconciliation after a lost response. Removed
-contacts and unknown tokens do not create a chat. Roster changes reuse the
+contacts and unknown tokens do not create a chat. A click focuses one
+controlled app window and passes it the opaque token. A new document
+consumes the fragment when no window is available. The app resolves
+the target after unlock and preserves the previous editor's draft.
+Roster changes reuse the
 existing directory event. An office passkey requires user confirmation.
 The Worker queues only on fresh recipient custody, including scoped bridges,
 account bridges, authorized federation and direct copies addressed to this
@@ -2403,6 +2407,9 @@ set `PWA_TEST_TURN=1` and run against each host. Use `PWA_TEST_OFFICE_BUNDLE=1`
 for the built Worker. Verify selected relay pairs on both sides, blocked
 TURN cleanup, mixed-mode direct fallback and zero custody deposits. This
 loopback exercise does not establish connectivity through two physical NATs.
+Require relay policy and a selected local relay at both ends. A remote
+peer-reflexive candidate is acceptable only when its address, port and
+protocol exactly match the other endpoint's selected relay allocation.
 
 For isolated PWA media, use the internal Docker networks and locally available
 images described in [remote control testing](../requirements/remote-control-requirements.md).

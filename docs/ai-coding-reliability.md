@@ -3204,6 +3204,12 @@ fixture (`MT-PWA-004`).
 For anchored controls, measure and constrain the same visible viewport.
 During browser pinch zoom, layout width can stay constant while actions overflow.
 Recheck the menu after zooming in and restoring scale in `MT-PWA-004`.
+Measure its source again after the final layout and scroll adjustment.
+Exercise an open menu across both a column change and a reduced height.
+For an installed notification tap, verify the selected conversation in
+the receiving document, including reuse of an existing window with a
+draft. A captured launch URL alone cannot prove navigation. See
+[`verifyTablet`](../scripts/validation/pwa-shell.mjs).
 For a panned keyboard viewport, verify hit targets as well as rectangles.
 An ancestor can clip a correctly positioned control. Exercise both the header
 and composer with a nonzero viewport offset in `MT-PWA-008`.

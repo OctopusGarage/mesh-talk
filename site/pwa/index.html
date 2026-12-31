@@ -335,6 +335,7 @@
       </symbol>
     </svg>
     <main>
+      <div id="list-bar" hidden><strong id="list-title"></strong></div>
       <header>
         <button class="icon" id="return" aria-label="Back" hidden>
           <svg><use href="#back" /></svg>
@@ -455,7 +456,7 @@
               d="M221 9q2 14 14 16-12 2-14 16-2-14-14-16 12-2 14-16M37 102q1 9 10 11-9 2-10 11-2-9-10-11 8-2 10-11"
             />
           </svg>
-          <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
+          <h1 data-zh="连接电脑，开始聊天">Link this device</h1>
           <div id="scan-guide">
             <p
               id="standalone-tip"
@@ -533,7 +534,7 @@
           <p
             data-zh="配对后会自动验证电脑和推荐邮局。应用在前台时向已连接的邮局共享在线状态。可在连接详情核对证书。"
           >
-            Your phone checks your linked computers and their suggested offices.
+            This device checks your linked computers and their suggested offices.
             It shares online status with connected offices while open. Review
             LAN certificates in Connection details.
           </p>
@@ -557,7 +558,7 @@
             ></textarea>
           </details>
           <button class="primary" hidden disabled data-zh="连接此设备">
-            Link this phone
+            Link this device
           </button>
         </form>
         <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
@@ -644,7 +645,7 @@
             computer when connected.
           </p>
           <p
-            data-zh="手机只能列出有已验证设备的联系人。如果电脑上只剩聊天记录，请等对方和电脑都在线后，再刷新通讯录。"
+            data-zh="这里只列出有已验证设备的联系人。如果电脑上只剩聊天记录，请等对方和电脑都在线后，再刷新通讯录。"
           >
             Each contact needs a verified device. If your computer only has
             their chat history, refresh contacts when both your computer and the
@@ -770,6 +771,11 @@
           </button>
         </div>
       </nav>
+      <div id="chat-placeholder" hidden>
+        <img src="./icon-192.png" alt="" width="76" height="76" />
+        <strong data-zh="选择一个聊天">Select a chat</strong>
+        <button id="start-chat" data-zh="发起聊天">New chat</button>
+      </div>
       <section id="chat" hidden>
         <div id="lookup" hidden>
           <input
@@ -1099,7 +1105,7 @@
               Offices that trust your account connect automatically across
               chats. Follow certificate setup for LAN offices. Restricted
               offices can be connected separately. Connected offices receive
-              your presence while the app is open. Your phone can automatically
+              your presence while the app is open. This device can automatically
               switch back to the computer once it is reachable and verified.
             </p>
             <button id="verify-all" data-zh="验证以下全部邮局并自动选路">

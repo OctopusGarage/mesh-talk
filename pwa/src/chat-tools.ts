@@ -265,9 +265,11 @@ export function chatTools(
         (!directory &&
           !!key &&
           !term &&
+          !row.hasAttribute("aria-current") &&
           !row.classList.contains("has-preview"));
     $("recent").hidden =
       !key ||
+      $("recent").hasAttribute("data-in-list") ||
       (directory && !$("recent").hasAttribute("data-listed")) ||
       !included($("recent")) ||
       !matches($("recent"));

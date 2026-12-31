@@ -85,12 +85,29 @@ if (!reloadChat && history.state?.view === "chat")
 if (history.state?.view === "details") history.replaceState(null, "");
 if (history.state?.sheet)
   history.replaceState({ view: history.state.view }, "");
-let scan = location.hash;
-const notification = /^#alert=([a-f0-9]{32})$/.exec(scan)?.[1];
-if (notification) {
-  scan = "";
-  history.replaceState(null, "", location.pathname);
+// Register before any startup await, including the local passkey gate. Keep
+// only the latest tap in this document. No contact data crosses the worker.
+const alertFragment = /^#alert=([a-f0-9]{32})$/;
+let notification: string | undefined;
+let consumeNotification = () => {};
+function takeFragment() {
+  const token = alertFragment.exec(location.hash)?.[1];
+  if (!token) return false;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  notification = token;
+  consumeNotification();
+  return true;
 }
+let scan = takeFragment() ? "" : location.hash;
+window.addEventListener("hashchange", takeFragment);
+navigator.serviceWorker?.addEventListener("message", (event) => {
+  if (!event.source || event.source !== navigator.serviceWorker.controller ||
+      event.data?.type !== "open-notification" ||
+      typeof event.data.token !== "string" || !/^[a-f0-9]{32}$/.test(event.data.token))
+    return;
+  notification = event.data.token;
+  consumeNotification();
+});
 
 if (scan) history.replaceState(null, "", location.pathname + location.search);
 
@@ -470,9 +487,8 @@ function scheduleViewport() {
 }
 function viewport() {
   viewportFrame = undefined;
-  tools.positionActions();
   const viewport = window.visualViewport;
-  if (!viewport || viewport.scale !== 1) return;
+  if (!viewport || viewport.scale !== 1) return tools.positionActions();
   const messages = $("history");
   const pinned = $("lookup").hidden && !messages.closest("[hidden]") && tools.nearEnd();
   const root = document.documentElement.style;
@@ -487,6 +503,8 @@ function viewport() {
     viewport.offsetTop + "px";
   if (pinned) messages.scrollTop = messages.scrollHeight;
   tools.update();
+  // Resizing and pinning can both move the selected bubble.
+  tools.positionActions();
 }
 window.visualViewport?.addEventListener("resize", scheduleViewport);
 window.visualViewport?.addEventListener("scroll", scheduleViewport);
@@ -499,6 +517,7 @@ const navigation = chatNavigation(
   $("chat"),
   () =>
     screen === "chat" &&
+    !wide.matches &&
     !sending &&
     $("lookup").hidden &&
     !document.hidden &&
@@ -516,8 +535,44 @@ const rootViews = [$("choose"), $("choose"), $("preferences")];
 const searches = ["", ""],
   offsets = [0, 0, 0];
 let rootIndex = 0;
+const wide = matchMedia("(min-width: 900px)");
+const main = required(document.querySelector("main"));
+const header = required(main.querySelector("header"));
+const besideChat = () => screen === "chat" && wide.matches;
+const listVisible = () => screen === "choose" || besideChat();
+
+// The tablet keeps one real, searchable directory. Changing width must not
+// select a peer, read any history, or restart the current transport.
+function arrangePanes() {
+  const split = wide.matches && listVisible();
+  const side = besideChat();
+  main.classList.toggle("split", split);
+  $("chat-placeholder").hidden = !split || side;
+  $("list-bar").hidden = !side;
+  const bar = side ? $("list-bar") : header;
+  if ($("new-chat").parentElement !== bar)
+    bar.append($("reload-contacts"), $("new-chat"));
+  $("dock").hidden = !listVisible();
+  $("preferences").hidden = !listVisible() || rootIndex !== 2;
+  $("choose").hidden = !listVisible() || rootIndex === 2;
+  $("new-chat").hidden = !listVisible() || rootIndex !== 0;
+  $("reload-contacts").hidden = !listVisible() || rootIndex !== 1;
+  if (side) $("list-title").textContent = destinations[rootIndex].textContent.trim();
+}
+wide.addEventListener("change", () => {
+  resetEdge();
+  if (!listVisible() && screen !== "chat") return;
+  arrangePanes();
+  if (besideChat()) showSidebar();
+  else if (screen === "chat") {
+    sidebarReady = false;
+    visibility.disconnect();
+    visibleAccounts.clear();
+  }
+  scheduleViewport();
+});
 function selectRoot(index: number, reset = false) {
-  if (screen !== "choose" || $("contacts").inert) return;
+  if (!listVisible() || $("contacts").inert) return;
   const search = $("chat-search");
   if (reset) {
     searches.fill("");
@@ -532,12 +587,9 @@ function selectRoot(index: number, reset = false) {
     if (i === index) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  $("title").textContent = destinations[index].textContent.trim();
-  $("preferences").hidden = index !== 2;
-  $("new-chat").hidden = index !== 0;
-  $("choose").hidden = index === 2;
-  $("reload-contacts").hidden = index !== 1;
-  $("settings").hidden = true;
+  if (!besideChat()) $("title").textContent = destinations[index].textContent.trim();
+  arrangePanes();
+  $("settings").hidden = !besideChat();
   if (index !== 0) dismissWelcome();
   if (index === 2) {
     void navigator.storage
@@ -577,6 +629,7 @@ $("new-chat").onclick = () => {
   tools.filter();
   $("chat-search").focus();
 };
+$("start-chat").onclick = () => $("new-chat").click();
 for (const button of $("preferences").querySelectorAll<HTMLElement>(
   "[data-detail]",
 )) {
@@ -593,7 +646,7 @@ function show(next: string) {
   if (next !== "chat") ($("older-history") as HTMLDialogElement).close();
   voice.reset();
   returning = screen === "chat" && next === "choose";
-  const keepList = screen === "choose" && next === "chat" && rootIndex !== 2;
+  const keepList = (screen === "choose" || besideChat()) && next === "chat" && rootIndex !== 2;
   navigation.remember(keepList ? $("title").textContent : undefined);
   if (keepList) {
     offsets[rootIndex] = $("choose").scrollTop;
@@ -623,10 +676,9 @@ function show(next: string) {
   setupPrompt();
   tools.enter(recipient && chatKey(recipient), keepList);
   updateNodes();
-  for (const id of ["link", "choose", "chat"]) $(id).hidden = next !== id;
-  $("new-chat").hidden = true;
-  $("dock").hidden = next !== "choose";
-  $("preferences").hidden = true;
+  $("link").hidden = next !== "link";
+  $("chat").hidden = next !== "chat";
+  arrangePanes();
   const chatting = next === "chat";
   $("settings").hidden = next === "choose";
   $("settings").setAttribute(
@@ -638,7 +690,6 @@ function show(next: string) {
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
   $("avatar").hidden = $("subtitle").hidden = $("find").hidden = !chatting;
-  $("reload-contacts").hidden = next !== "choose";
   $("title").textContent =
     chatting && recipient
       ? displayName(recipient)
@@ -650,13 +701,21 @@ function show(next: string) {
   contactView++;
   // A previous view may still be waiting for a gateway response.
   finishDirectoryRead();
-  visibility.disconnect();
-  visibleAccounts.clear();
+  if (!besideChat()) {
+    sidebarReady = false;
+    visibility.disconnect();
+    visibleAccounts.clear();
+    selectedRow?.removeAttribute("aria-current");
+    selectedRow = undefined;
+    $("recent").removeAttribute("data-in-list");
+  }
   // The inert back layer retains only the already rendered list. A real
   // return still revalidates the directory and rebuilds current previews.
-  if (!keepList) {
-    delete $("contact-hint").dataset.state;
-    contactList.replaceChildren();
+  if (!keepList || besideChat()) {
+    if (!besideChat()) {
+      delete $("contact-hint").dataset.state;
+      contactList.replaceChildren();
+    }
     $("recent-suffix").hidden = true;
     $("recent").hidden = !recipient;
     $("recent").removeAttribute("data-listed");
@@ -670,7 +729,7 @@ function show(next: string) {
   if (recipient) {
     const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
     const avatars = [$("avatar"), $("empty-avatar")];
-    if (!keepList) {
+    if (!keepList || besideChat()) {
       avatars.push(required($("recent").querySelector<HTMLElement>(".avatar")));
       labelContact(required($("recent").querySelector("strong")), recipient);
     }
@@ -707,6 +766,7 @@ function show(next: string) {
   }
   returning = false;
   if (chatting) {
+    if (besideChat()) showSidebar();
     resize();
     tools.update();
     connection();
@@ -788,8 +848,8 @@ function gatewayProblem({ path, status }: GatewayError) {
   if (status === 403)
     return (
       t(
-        "Check phone and contact permissions on your computer.",
-        "请在电脑上检查手机授权和联系人权限。",
+        "Check device and contact permissions on your computer.",
+        "请在电脑上检查设备授权和联系人权限。",
       ) + suffix
     );
   if (sending || path === "/v1/account-chat") {
@@ -1033,6 +1093,7 @@ async function bind(binding: Binding, fresh = false) {
   welcomePending = fresh;
   $("network-welcome").hidden = true;
   desktopView = undefined;
+  displayedDirectory = undefined;
   onlineUntil.clear();
   setPermissions([]);
   linked = binding;
@@ -1435,6 +1496,7 @@ dialog.onclose = () => {
   schedule();
 };
 window.addEventListener("popstate", () => {
+  if (takeFragment()) return;
   resetEdge();
   if (voice.closeIfOpen()) return;
   if ($("camera").open) {
@@ -1489,6 +1551,7 @@ $("relink").onclick = () => {
 $("return").onclick = () => {
   if (!$("lookup").hidden) return $("end-find").click();
   if (screen === "link" && recipient) return show("chat");
+  if (besideChat()) return history.state?.view === "chat" ? history.back() : returnToList();
   if (screen === "chat") return navigation.leave();
   returnToList();
 };
@@ -1553,7 +1616,7 @@ function displayScan() {
   required($("pair-intro").querySelector("h1")).textContent =
     linked && scanned?.target
       ? t("Open the selected chat", "打开所选对话")
-      : t("Link your phone", "连接电脑，开始聊天");
+      : t("Link this device", "连接电脑，开始聊天");
   $("scan-note").hidden = $("scan-host").hidden = !scanned;
   $("scan-note").textContent = scanned?.target
     ? t(
@@ -1571,7 +1634,7 @@ function displayScan() {
   if (linked && scanned?.target)
     linkButton.textContent = t("Open chat", "打开对话");
   else if (!scanned)
-    linkButton.textContent = t("Link this phone", "连接此设备");
+    linkButton.textContent = t("Link this device", "连接此设备");
   $("scan-host").textContent = scanned
     ? t("Confirm this is your computer\n", "请确认这是你自己的电脑\n") +
       scanned.invitation.gateway
@@ -1635,7 +1698,7 @@ pair.addEventListener("submit", async (event) => {
   }
   $("pair-guide").hidden = true;
   $("link").classList.remove("diagnosing");
-  linkButton.textContent = t("Link this phone", "连接此设备");
+  linkButton.textContent = t("Link this device", "连接此设备");
   const invitation = scanned
     ? JSON.stringify(scanned.invitation)
     : $("invitation").value.trim();
@@ -1800,7 +1863,7 @@ function showOnline() {
   if (!navigator.onLine || $("privacy-gate").open) onlineUntil.clear();
   if (document.hidden) return;
   const next = onlineUntil.nextChange(now);
-  if (screen !== "choose") return;
+  if (!listVisible()) return;
   for (const row of [
     $("recent"),
     ...contactList.querySelectorAll<HTMLElement>(":scope > *"),
@@ -1825,7 +1888,7 @@ function observe(account: string, until: number, routed = false) {
 }
 let onlineFrame: number | undefined;
 function scheduleOnline() {
-  if (onlineFrame !== undefined || screen !== "choose") return;
+  if (onlineFrame !== undefined || !listVisible()) return;
   onlineFrame = requestAnimationFrame(() => {
     onlineFrame = undefined;
     showOnline();
@@ -1994,6 +2057,8 @@ function refreshNetworkDirectory() {
     });
 }
 function refreshChatProfile(contacts: Contact[]) {
+  displayedDirectory = { contacts, cached: true, fromOffice: false };
+  if (besideChat()) renderDirectory(contacts, true, false, true);
   const current = contacts.find(
     (p) => p.account === recipient?.account && p.device === recipient?.device,
   );
@@ -2085,9 +2150,22 @@ async function syncDirectory(
   ).catch(async (error) => {
     guard();
     desktopView = undefined;
-    if ([401, 403].includes(Number(httpStatus(error))) && !local?.denied) {
+    if ([401, 403].includes(Number(httpStatus(error)))) {
+      displayedDirectory = undefined;
       setPermissions([]);
       onlineUntil.clear();
+      if (besideChat()) {
+        sidebarReady = false;
+        selectedRow = undefined;
+        visibility.disconnect();
+        visibleAccounts.clear();
+        contactList.replaceChildren();
+        $("recent").removeAttribute("data-listed");
+        $("contact-hint").dataset.state = "failed";
+        $("contact-hint").textContent = describe(error);
+        tools.filter();
+      }
+      if (local?.denied) throw error;
       // Keep the encrypted snapshot for repair, but prevent offline or office
       // restore until a current desktop authorizes a complete refresh.
       await localPreference(key, {
@@ -2200,12 +2278,42 @@ async function applyDirectory(
 }
 // An unchanged snapshot may move from offline to live without replacing rows.
 let cachedSelection = false;
+let displayedDirectory: { contacts: Contact[]; cached: boolean; fromOffice: boolean } | undefined;
+let selectedRow: HTMLElement | undefined;
+let sidebarReady = false;
+function showSidebar() {
+  const snapshot = displayedDirectory;
+  if (snapshot && !sidebarReady) {
+    renderDirectory(snapshot.contacts, snapshot.cached, snapshot.fromOffice, false);
+  } else {
+    markSidebarSelection();
+  }
+}
+function markSidebarSelection() {
+  if (!besideChat()) return;
+  selectedRow?.removeAttribute("aria-current");
+  selectedRow = Array.from(contactList.querySelectorAll<HTMLElement>(":scope > button"))
+    .find((row) => {
+      const peer = contactPeers.get(row);
+      return peer && recipient && chatKey(peer) === chatKey(recipient);
+    });
+  $("recent").toggleAttribute("data-in-list", !!selectedRow);
+  $("recent").toggleAttribute("data-listed", !!selectedRow);
+  if (recipient) {
+    selectedRow ??= $("recent");
+    updatePreview(selectedRow, recipient);
+    selectedRow.setAttribute("aria-current", "true");
+  }
+  tools.filter();
+}
 function renderDirectory(
   contacts: Contact[],
   cached: boolean,
   fromOffice: boolean,
   quiet: boolean,
 ) {
+  displayedDirectory = { contacts, cached, fromOffice };
+  sidebarReady = besideChat();
   setPermissions(contacts);
   notices?.directory(contacts);
   const hint = $("contact-hint");
@@ -2214,7 +2322,7 @@ function renderDirectory(
   const listed = !!current && current.device === recipient?.device;
   // A recent conversation can outlive its directory row. A different
   // certified device for that account must keep its own keys and history.
-  const peers = contacts.filter((peer) => !listed || peer !== current);
+  const peers = besideChat() ? contacts : contacts.filter((peer) => !listed || peer !== current);
   function describeDirectory() {
     cachedSelection = cached;
     hint.dataset.cached = String(cached);
@@ -2232,7 +2340,7 @@ function renderDirectory(
   }
   if (
     quiet &&
-    recent.hasAttribute("data-listed") === listed &&
+    (besideChat() || recent.hasAttribute("data-listed") === listed) &&
     contactList.childElementCount === peers.length
   ) {
     const byAccount = new Map(contacts.map((peer) => [peer.account, peer]));
@@ -2251,14 +2359,16 @@ function renderDirectory(
       );
     };
     if (
-      (!listed || same(recipient)) &&
+      (besideChat() || !listed || same(recipient)) &&
       [...contactList.children].every((row) => same(contactPeers.get(row)))
     ) {
       if (
         cachedSelection !== cached ||
-        hint.dataset.office !== String(fromOffice)
+        hint.dataset.office !== String(fromOffice) ||
+        !hint.dataset.state
       )
         describeDirectory();
+      markSidebarSelection();
       showOnline();
       return;
     }
@@ -2331,13 +2441,16 @@ function renderDirectory(
     visibility.observe(row);
     // The signed roster already verified this device and its exchange key.
     // The local projection selects a view, never a recipient or an address.
-    row.onclick = () =>
-      cachedSelection || recents.has(chatKey(peer))
+    row.onclick = () => {
+      if (besideChat() && recipient && chatKey(recipient) === chatKey(peer)) return;
+      return cachedSelection || recents.has(chatKey(peer))
         ? withRecipientSelection(() => openChat(peer), true)
         : selectRecipient(peer.device, peer);
+    };
     rows.append(row);
   }
   contactList.replaceChildren(rows);
+  markSidebarSelection();
   clearCompatibilityNotice();
   showOnline();
   orderContacts();
@@ -2389,6 +2502,15 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
       contactList.removeAttribute("aria-busy");
       tools.filter();
       restoreContactFocus();
+    }
+    if (!manual && !navigator.onLine && local) {
+      directoryDue = true;
+      if (local.denied) throw Error(t("Access denied", "访问已被拒绝"));
+      await restoreDirectoryHints(guard);
+      const projected = await phoneNotes(binding, local, false, guard);
+      guard();
+      renderDirectory(projected, true, false, preserve);
+      return;
     }
     const nodes = directoryNodes();
     try {
@@ -2442,12 +2564,7 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
         .slice()
         .sort((a, b) => a.name.localeCompare(b.name));
       if (!contacts.length && !recovered && !local) throw error;
-      // A phone may need the LAN root to reconnect to any desktop.
-      const hints = await localPreference<Suggestion[]>(hintKey());
-      guard();
-      if (hints && !gatewayRevision && !gatewayCopy) {
-        setBaseHints(hints);
-      }
+      await restoreDirectoryHints(guard);
       cached = true;
     }
     guard();
@@ -2458,14 +2575,17 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
     if (view !== contactView) return;
     if (error instanceof Error && error.name === "AbortError" && preserve) return;
     $("recent").removeAttribute("data-listed");
+    displayedDirectory = undefined;
+    sidebarReady = false;
+    selectedRow = undefined;
     contactList.replaceChildren();
     $("directory-warning").hidden = true;
     hint.dataset.state = "failed";
     hint.hidden = false;
     hint.classList.remove("directory-label");
     hint.textContent = t(
-      "Your phone is linked. Check your computer and refresh.",
-      "手机已连接。请检查电脑是否在线，然后刷新。",
+      "This device is linked. Check your computer and refresh.",
+      "设备已连接。请检查电脑是否在线，然后刷新。",
     );
     $("recipient-status").textContent = describe(error);
   } finally {
@@ -2474,6 +2594,17 @@ async function loadContacts(background = false, initial?: Directory, manual = fa
       tools.filter();
       restoreContactFocus();
     }
+  }
+}
+// Cached LAN roots remain available in Settings even when a desktop probe
+// would be redundant. A live directory always supersedes these hints.
+async function restoreDirectoryHints(guard: () => void) {
+  if (gatewayRevision || gatewayCopy || baseHintsLoaded) return;
+  const hints = await localPreference<Suggestion[]>(hintKey());
+  guard();
+  if (hints && !gatewayRevision && !gatewayCopy && !baseHintsLoaded) {
+    setBaseHints(hints);
+    baseHintsLoaded = true;
   }
 }
 function restoreContactFocus() {
@@ -2504,7 +2635,7 @@ async function selectRecipient(id: string, expected?: Contact) {
     const view = contactView;
     const peer = await findRecipient(id).catch((error) => {
       if (!expected || !owner || linked !== owner || contactView !== view ||
-          screen !== "choose" || !temporaryDeliveryFailure(error))
+          !listVisible() || !temporaryDeliveryFailure(error))
         throw error;
       return expected;
     });
@@ -2533,6 +2664,11 @@ async function withRecipientSelection(open: () => Promise<void>, local = false) 
   const info = $("recipient-status");
   info.textContent = local ? "" : t("Opening chat…", "正在打开对话…");
   contactList.inert = true;
+  const switching = screen === "chat";
+  if (switching) {
+    savePosition();
+    $("chat").inert = $("return").disabled = true;
+  }
   reloadContacts.disabled =
     $("recent").disabled =
     $("settings").disabled =
@@ -2543,8 +2679,10 @@ async function withRecipientSelection(open: () => Promise<void>, local = false) 
     info.textContent = describe(error);
   } finally {
     contactList.inert = false;
+    if (switching) $("chat").inert = $("return").disabled = false;
     reloadContacts.disabled = reloadContacts.hasAttribute("aria-busy");
     $("recent").disabled = $("settings").disabled = false;
+    consumeNotification();
   }
 }
 // Only the current editor writes. Serialize changes with local queue commits.
@@ -2576,6 +2714,7 @@ function flushDraft() {
       owner.savedQuote = quote;
       announceDraft(owner);
       owner.saved = text;
+      if (owner === editor && besideChat() && selectedRow) updatePreview(selectedRow, owner.peer);
       if (owner === editor) draftWarning.textContent = "";
     })
     .catch((error) => {
@@ -2701,7 +2840,8 @@ async function refreshDraft() {
       return;
     if (owner.dirty || field.hasAttribute("data-saving")) return;
     applyDraft(owner, saved);
-    if (screen === "choose" && recipient) {
+    if (besideChat() && selectedRow) updatePreview(selectedRow, owner.peer);
+    else if (screen === "choose" && recipient) {
       $("preview").textContent = previewFor(recipient);
       $("recent").classList.toggle("draft", drafts.has(chatKey(recipient)));
       if (rootIndex === 0) tools.filter();
@@ -2785,6 +2925,7 @@ $("nickname-form").onsubmit = async (event) => {
     peer.noteConflict = undefined;
     peer.remark = value || null;
     $("title").textContent = displayName(peer);
+    if (besideChat() && selectedRow) labelContact(required(selectedRow.querySelector("strong")), peer);
     directoryDue = true;
     if (pending) {
       $("nickname-result").textContent = t("Saved on this device. Sync pending.", "已保存在此设备，等待同步。");
@@ -2832,6 +2973,8 @@ function project(entry: Recent, peer = recipient) {
   if (!name || JSON.stringify(recents.get(key)) === JSON.stringify(entry))
     return;
   remember(recents, peer, entry);
+  if (besideChat() && selectedRow && recipient && chatKey(recipient) === key)
+    updatePreview(selectedRow, peer);
   void navigator.locks
     .request("mesh-talk-pwa/" + name, async () => {
       const entries = new Map(await localPreference<Recents>(name));
@@ -2926,6 +3069,9 @@ function updatePreview(row: HTMLElement, peer: Contact) {
     preview.textContent = previewFor(peer);
     if (!preview.parentNode) summary.append(preview);
     row.classList.add("has-preview");
+  } else {
+    row.querySelector("div small")?.remove();
+    row.classList.remove("has-preview");
   }
   row.classList.toggle("draft", drafts.has(key));
   previewTime(row, peer);
@@ -3889,7 +4035,7 @@ async function refreshSuggestions() {
         error instanceof ConnectionProblem
           ? t(
               "Couldn’t update the list. Open Mesh Talk on your paired computer, join its Wi-Fi and try again.",
-              "更新失败。请在已配对电脑上打开 Mesh Talk，手机连接同一 Wi-Fi 后重试。",
+              "更新失败。请在已配对电脑上打开 Mesh Talk，此设备连接同一 Wi-Fi 后重试。",
             )
           : describe(error);
   } finally {
@@ -4123,7 +4269,7 @@ async function readOther(
       },
       peer,
     );
-    if (screen === "choose" && recents.get(chatKey(peer)) !== prior) {
+    if (listVisible() && recents.get(chatKey(peer)) !== prior) {
       for (const row of contactList.querySelectorAll<HTMLElement>(
         ":scope > *",
       )) {
@@ -4904,6 +5050,7 @@ window.addEventListener("online", () => {
   panel.reset();
   listener.networkChanged();
   listener.report();
+  if (!directoryTimer) flushDirectoryChange();
   connection();
   resumeChat(true);
   discoverAccountOffices();
@@ -5105,6 +5252,7 @@ async function send(text?: string, automatic = false) {
       chatStatus(describe(error, !!officeRoute));
     }
     finishChatWork();
+    consumeNotification();
   }
 }
 $("send").onpointerdown = (event) => {
@@ -5662,11 +5810,15 @@ async function restore() {
           "directory/" + hex(binding.certificate.signature),
         ).catch(() => undefined);
         const directory = stored?.denied ? undefined : stored;
-        const peer = notification
-          ? await notificationTarget(binding, notification, directory?.contacts ?? [])
+        const launch = notification;
+        notification = undefined;
+        if (launch && history.state?.preferences) history.replaceState(null, "");
+        const peer = launch
+          ? !stored?.denied && await notificationTarget(binding, launch, directory?.contacts ?? [])
           : await localPreference<Contact>("last-recipient");
-        const home = !peer || (!notification && !reloadChat);
+        const home = !peer || (!launch && !reloadChat);
         if (directory) {
+          displayedDirectory = { contacts: directory.contacts, cached: true, fromOffice: false };
           setPermissions(directory.contacts);
           notices?.directory(directory.contacts);
         }
@@ -5715,6 +5867,33 @@ if (linked && history.state?.preferences) {
   selectRoot(2);
   void loadContacts();
 }
+// The existing document may be resumed before it is visible. Never replace an
+// editor during submission, a passkey prompt or another pending selection.
+consumeNotification = () => {
+  if (!notification || restoring || document.hidden || sending ||
+      contactList.inert || document.querySelector("dialog[open]")) return;
+  const binding = linked;
+  const token = notification;
+  notification = undefined;
+  if (!binding || screen === "link") return;
+  void withRecipientSelection(async () => {
+    const directory = await directoryForRefresh<Directory>(
+      "directory/" + hex(binding.certificate.signature),
+    );
+    if (directory?.denied) return;
+    const peer = await notificationTarget(binding, token, directory?.contacts ?? []);
+    if (!peer || notification || binding !== linked) return;
+    if (document.hidden || document.querySelector("dialog[open]")) {
+      notification = token;
+      return;
+    }
+    if (screen === "chat" && recipient && chatKey(peer) === chatKey(recipient)) return;
+    await openChat(peer);
+  }, true);
+};
+document.addEventListener("visibilitychange", consumeNotification);
+document.addEventListener("close", consumeNotification, true);
+consumeNotification();
 let originalLanguage = language.value;
 function changeLanguage() {
   locale = language.value === "system" ? systemLocale() : language.value;
@@ -5735,8 +5914,8 @@ function changeLanguage() {
     $("share-feedback").textContent = "";
     $("install-feedback").textContent = "";
   }
-  if (screen === "choose") {
-    $("title").textContent = destinations[rootIndex].textContent.trim();
+  if (listVisible()) {
+    $(besideChat() ? "list-title" : "title").textContent = destinations[rootIndex].textContent.trim();
     if (recipient) $("preview").textContent = previewFor(recipient);
     for (const row of contactList.querySelectorAll<HTMLElement>(":scope > *")) {
       previewTime(row, contactPeers.get(row));
@@ -5755,8 +5934,8 @@ function changeLanguage() {
       );
     if (hint.dataset.state === "failed")
       hint.textContent = t(
-        "Your phone is linked. Check your computer and refresh.",
-        "手机已连接。请检查电脑是否在线，然后刷新。",
+        "This device is linked. Check your computer and refresh.",
+        "设备已连接。请检查电脑是否在线，然后刷新。",
       );
   }
   $("preferences").scrollTop = scroll;

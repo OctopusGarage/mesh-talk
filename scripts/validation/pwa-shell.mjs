@@ -493,6 +493,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           scale,
         );
       }
+      if (standalone) await verifyTablet(page, home, useWebKit ? undefined : context.serviceWorkers().find(w => w.url().startsWith(home)));
     } finally {
       await context.close();
     }
@@ -529,6 +530,7 @@ export async function verifyPrivatePush(page, home) {
     self.registration.showNotification = async (title, options) => {
       shown.push({ title, ...options });
     };
+    self.clients.matchAll = async () => [];
     self.clients.openWindow = async (url) => opened.push(url);
     self.navigator.setAppBadge = async () => {
       throw Error("badge unavailable");
@@ -554,6 +556,7 @@ export async function verifyPrivatePush(page, home) {
       }
       return { shown, opened, closed };
     } finally {
+      delete self.clients.matchAll;
       delete self.registration.showNotification;
       delete self.clients.openWindow;
       delete self.navigator.setAppBadge;
@@ -575,4 +578,154 @@ export async function verifyPrivatePush(page, home) {
   console.log(
     "Installed worker rejected malformed pushes and opened only the opaque mailbox alert.",
   );
+}
+
+// Exercise the installed shell and its real local resolver. Only the two
+// synthetic contacts and the delivery of the OS click are supplied here.
+export async function verifyTablet(page, home, worker) {
+  const token = "08".repeat(16);
+  const resize = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction((width) =>
+      document.querySelector("main").classList.contains("split") === (width >= 900) &&
+      Math.abs(document.querySelector("main").clientHeight - visualViewport.height) < 2, width);
+  };
+  await page.evaluate(async token => {
+    const { loadDevice, saveBinding } = await import("./device.js");
+    const { localPreference } = await import("./message-storage.js");
+    const { hex, fingerprint } = await import("./wire.js");
+    const device = await loadDevice();
+    const raw = async key => [...new Uint8Array(await crypto.subtle.exportKey("raw", key))];
+    const signing = async () => raw((await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])).publicKey);
+    const identity = async () => ({
+      ed25519_pub: await signing(),
+      x25519_pub: await raw((await crypto.subtle.generateKey("X25519", true, ["deriveBits"])).publicKey),
+    });
+    const certificate = {
+      device_ed25519_pub: await raw(device.signing.publicKey),
+      device_x25519_pub: await raw(device.exchange.publicKey),
+      account_ed25519_pub: await signing(),
+      signature: [...crypto.getRandomValues(new Uint8Array(64))],
+    };
+    await saveBinding({ gateway: "https://computer.invalid", source: await identity(), certificate });
+    const contacts = [];
+    for (const name of ["River", "Valley"]) {
+      const keys = await identity();
+      contacts.push({
+        name, account: hex(await signing()), public: keys,
+        device: await fingerprint("mesh-talk-id-v1", new Uint8Array(keys.ed25519_pub)),
+      });
+    }
+    await localPreference("directory/" + hex(certificate.signature), { revision: 1, contacts });
+    const { notificationTarget } = await import("./notifications.js");
+    const legacy = "07".repeat(16);
+    await localPreference("push-target/" + legacy, contacts[0]);
+    if ((await notificationTarget({ certificate }, legacy, contacts))?.device !== contacts[0].device ||
+        await notificationTarget({ certificate }, legacy, [{ ...contacts[0], device: contacts[1].device }]))
+      throw Error("Legacy notification must resolve only the current device");
+    const key = hex(certificate.device_ed25519_pub) + "/" + hex(certificate.account_ed25519_pub);
+    await localPreference("device-notices/" + key, {
+      active: {
+        provider: "local", revision: "09".repeat(16), muted: [],
+        tokens: { [contacts[0].account + "/" + contacts[0].device]: token },
+      },
+    });
+  }, token);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    window.probes = 0;
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      const url = new URL(input.url ?? input, location.href);
+      if (url.hostname !== "computer.invalid") return fetch(input, init);
+      if (url.pathname === "/v1/challenge") window.probes++;
+      return Promise.reject(new TypeError("Offline"));
+    };
+  });
+  await page.reload();
+  await page.locator("#new-chat").waitFor();
+  await resize(1180, 788);
+  await page.locator("#start-chat").click();
+  await page.locator("#contacts button").filter({ hasText: "Valley" }).click();
+  const field = page.locator("#message-text");
+  await field.fill("Valley's unsent text");
+  await page.locator("#contacts [aria-current]").filter({ hasText: "Valley" }).waitFor();
+  const checkChat = async (name, draft) => {
+    await page.waitForFunction(([name, draft]) =>
+      document.querySelector("#title").textContent === name &&
+      document.querySelector("#message-text").value === draft &&
+      !document.querySelector("#chat").inert &&
+      !!document.querySelector("#compose").offsetWidth && !location.hash,
+    [name, draft]);
+  };
+  const fromURL = code => page.evaluate(code => { location.hash = "alert=" + code; }, code);
+  const tap = async (rejectFocus) => {
+    if (!worker) return fromURL(token);
+    await worker.evaluate(async ({ token, rejectFocus }) => {
+      const click = new ExtendableEvent("notificationclick");
+      Object.defineProperty(click, "notification", { value: { data: {token}, close() {} } });
+      const pending = [];
+      click.waitUntil = task => pending.push(task);
+      // Synthetic clicks have no user activation. Stub only the OS focus,
+      // then deliver the real worker message to the existing client.
+      const focus = WindowClient.prototype.focus;
+      let suspended;
+      WindowClient.prototype.focus = async function () {
+        if (!rejectFocus) return this;
+        suspended = this;
+        throw Error("Suspended");
+      };
+      self.clients.openWindow = async (url) => {
+        if (suspended && url === self.registration.scope + "#alert=" + token) return suspended;
+        throw Error("Unexpected new window");
+      };
+      try {
+        self.dispatchEvent(click);
+        await Promise.all(pending);
+      } finally {
+        WindowClient.prototype.focus = focus;
+        delete self.clients.openWindow;
+      }
+    }, { token, rejectFocus });
+  };
+  await tap(false);
+  await checkChat("River", "");
+  const panes = await page.evaluate(() => {
+    const list = document.querySelector("#choose").getBoundingClientRect();
+    const chat = document.querySelector("#chat").getBoundingClientRect();
+    const dock = document.querySelector("#dock").getBoundingClientRect();
+    return list.width >= 320 && list.right <= chat.left && dock.right <= chat.left && chat.width >= 600;
+  });
+  assert.ok(panes, "The active editor and dock need separate panes");
+  await page.locator("#contacts button").filter({ hasText: "Valley" }).click();
+  await checkChat("Valley", "Valley's unsent text");
+  await resize(507, 788);
+  assert.ok(await page.locator("#choose").isHidden());
+  await checkChat("Valley", "Valley's unsent text");
+  await resize(1180, 788);
+  await checkChat("Valley", "Valley's unsent text");
+  await page.locator("#return").click();
+  await page.locator("#chat-placeholder").waitFor();
+  await fromURL("09".repeat(16));
+  await page.waitForFunction(() => !location.hash && !document.querySelector("#contacts").inert);
+  assert.ok(await field.isHidden(), "Self-tests must not open a contact");
+  if (worker) {
+    await tap(true);
+    await checkChat("River", "");
+    await page.locator("#return").click();
+    await page.locator("#chat-placeholder").waitFor();
+  }
+  await fromURL(token);
+  await checkChat("River", "");
+  for (let i = 0; i < 3; i++) {
+    await page.locator("#return").click();
+    await page.locator("#reload-contacts:enabled").waitFor({state:"attached"});
+    await page.locator("#recent").click();
+    await checkChat("River", "");
+  }
+  assert.equal(await page.evaluate(() => window.probes), 0);
+  await page.goto("about:blank");
+  await page.goto(home + "#alert=" + token);
+  await checkChat("River", "");
+  console.log("Passed tablet layout, notification targets, isolated drafts and offline returns.");
 }

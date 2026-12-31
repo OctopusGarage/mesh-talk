@@ -47,7 +47,10 @@ export async function notificationTarget(
       if (target) return target;
     }
   }
-  return localPreference<Contact>("push-target/" + token);
+  // Legacy mailbox preferences predate the device map. Treat them only as
+  // a lookup key, never as authority to restore a removed device.
+  const legacy = await localPreference<Contact>("push-target/" + token);
+  return legacy && peers.find((peer) => id(peer) === id(legacy));
 }
 
 type Selection = {

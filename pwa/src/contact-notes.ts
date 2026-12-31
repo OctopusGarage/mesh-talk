@@ -312,9 +312,12 @@ export async function syncNotes(
   const activeKeys = new Set(
     work.map(({ link, office }) => keyOf(link, office)),
   );
-  const signal = AbortSignal.timeout(4500);
+  // Keep the authorized local projection and outstanding office receipts
+  // intact while offline. A manual refresh may still reach a LAN office.
+  if (passive && !navigator.onLine) work.length = 0;
+  const signal = work.length ? AbortSignal.timeout(4500) : undefined;
   const worker = async () => {
-    while (!signal.aborted) {
+    while (signal && !signal.aborted) {
       const item = work.shift();
       if (!item) break;
       guard();
