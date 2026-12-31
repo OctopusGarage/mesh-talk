@@ -199,6 +199,10 @@ impl Fixture {
     }
 
     fn with_accounts(account_addressed: bool, own_copy: bool) -> Self {
+        Self::with_id(account_addressed, own_copy, [7; 32])
+    }
+
+    fn with_id(account_addressed: bool, own_copy: bool, logical: [u8; 32]) -> Self {
         let alice = DeviceIdentity::generate();
         let bob = DeviceIdentity::generate();
         let alice_account = Account::generate();
@@ -210,7 +214,7 @@ impl Fixture {
         let alice_proof = Announce::new_with_account(&alice, &alice_account, "a", 1);
         let bob_proof = Announce::new_with_account(&bob, &bob_account, "b", 2);
         let dm_conv = dm_conversation_id(&alice.public(), &bob.public());
-        let logical_id = EventId::new([7; 32]);
+        let logical_id = EventId::new(logical);
         let plaintext = if account_addressed {
             DmEnvelope::new(
                 alice_account.account_id(),
@@ -312,6 +316,47 @@ impl Fixture {
             &self.message,
             event,
         )
+    }
+}
+
+#[test]
+fn pwa_requested_quiet_receipt_authenticates_after_federation_and_preserves_legacy_mail() {
+    use mesh_talk_protocol::mailbox::{
+        RelayMailbox,
+        browser::{EnvelopeClass, classify_envelope},
+    };
+    for quiet in [false, true] {
+        let mut logical = [7; 32];
+        if quiet {
+            logical[..8].copy_from_slice(QUIET_RECEIPT_REQUEST);
+        }
+        let f = Fixture::with_id(true, false, logical);
+        let receipt = f.event_for(&f.payload());
+        assert_eq!(receipt.ciphertext.starts_with(&QUIET_DELIVERY_FRAME), quiet);
+        assert!(possible_sealed_wire(
+            receipt.ciphertext.len(),
+            &receipt.ciphertext[..40]
+        ));
+        let outbound = RelayMailbox::federated(&f.bob, &f.alice.public()).unwrap();
+        let inbound = RelayMailbox::federated(&f.alice, &f.bob.public()).unwrap();
+        let wrapped = outbound.wrap(&receipt).unwrap();
+        assert_eq!(wrapped, outbound.wrap(&receipt).unwrap());
+        assert_eq!(
+            classify_envelope(
+                &bincode::serialize(&wrapped).unwrap(),
+                inbound.id().as_bytes()
+            ),
+            if quiet {
+                EnvelopeClass::Quiet
+            } else {
+                EnvelopeClass::Normal
+            }
+        );
+        let opened = inbound.open(&wrapped).unwrap();
+        assert_eq!(
+            f.authenticate(&opened).unwrap().logical_id().as_bytes(),
+            &logical
+        );
     }
 }
 

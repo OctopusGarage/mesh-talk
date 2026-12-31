@@ -7,7 +7,9 @@ pub mod restore;
 pub mod routes;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
-use mesh_talk_protocol::mailbox::browser::{PublicDeposit, public_deposit, verify_envelope};
+use mesh_talk_protocol::mailbox::browser::{
+    EnvelopeClass, PublicDeposit, classify_envelope, public_deposit,
+};
 use routes::Access;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
@@ -106,7 +108,8 @@ impl PublicCustody {
         access: Access,
         deadline: Option<i64>,
     ) -> Result<(i64, u64, Option<DepositChange>), LogError> {
-        if !verify_envelope(wire, mailbox) {
+        let class = classify_envelope(wire, mailbox);
+        if class == EnvelopeClass::Invalid {
             return Err(LogError::AdmissionRejected(
                 "invalid public custody envelope".into(),
             ));
@@ -197,7 +200,9 @@ impl PublicCustody {
                     wire
                 ])?;
                 let queued = match (decision, access) {
-                    (PublicDeposit::AppendAndNotify, Access::ScopedBridge(sender)) => {
+                    (PublicDeposit::AppendAndNotify, Access::ScopedBridge(sender))
+                        if class == EnvelopeClass::Normal =>
+                    {
                         alerts::enqueue(db, account, mailbox, &sender, now)?
                     }
                     _ => false,

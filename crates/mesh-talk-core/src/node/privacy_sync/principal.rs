@@ -1,7 +1,7 @@
 //! Incremental principal authorization over immutable headers. The current
 //! policy/reducer state is bounded by current identities; historical membership,
 //! departures, ancestry and selected IDs live in the existing selection owner.
-use super::super::delivery_receipt::{RECEIPT_FRAME, possible_sealed_wire_length};
+use super::super::delivery_receipt::{RECEIPT_FRAME, RECEIPT_FRAMES, possible_sealed_wire_length};
 use super::network::ParticipantView;
 use super::*;
 use crate::{
@@ -1095,7 +1095,7 @@ impl ReceiptScan {
         self.remaining = remaining;
         self.probes += 1;
         self.bytes += charge;
-        if prefix.matches(&RECEIPT_FRAME)? {
+        if prefix.matches_any(RECEIPT_FRAMES)? {
             self.marker = Some(*header);
             return Ok(true);
         }

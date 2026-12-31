@@ -5334,7 +5334,7 @@ test("federated custody survives restart and fences prior policy and membership"
   const context = (sender, box) =>
     sender.certificate
       ? { account: sender.account ?? account, device: sender.device, certificate: sender.certificate, mailbox: box }
-      : { account: scope, device: sender.device, mailbox: box };
+      : { account: sender.account ?? scope, device: sender.device, mailbox: box };
   const request = async (sender, action, value, expected = 200, age = {}, dispatch = post) => {
     const anchor = "4d544633" + "22".repeat(28);
     const b = context(sender, action === "presence-bridge" ? control : action === "mobile" ? anchor : mailbox);
@@ -5386,12 +5386,13 @@ test("federated custody survives restart and fences prior policy and membership"
       revision,
       network: scope,
     });
-  const envelope = async (sender = phone) => {
+  const envelope = async (sender = phone, quiet = false) => {
     const body = crypto.getRandomValues(new Uint8Array(540));
     const fields = new Uint8Array(108 + body.length);
     fields.set(bytes(mailbox, 32));
     fields.set(bytes(sender.device, 32), 32);
     fields.set(body.subarray(0, 8), 64);
+    if (quiet) fields.set(text("MTQ1"), 80);
     new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
     fields.set(body, 108);
     const domain = text("mesh-talk-event-v1");
@@ -5439,8 +5440,20 @@ test("federated custody survives restart and fences prior policy and membership"
           JSON.stringify({inbox:"chat"}), "ab".repeat(16), crypto.randomUUID());
         const pending = store => store.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
           .toArray().map(row => row.device);
+        const quiet = await envelope(phone, true);
+        const flipped = quiet.slice();
+        flipped.fill(0, 112, 120);
+        assert.equal(checks.envelopeClass(flipped, mailbox), "Invalid");
+        assert.equal(checks.envelopeClass(quiet, mailbox), "Quiet");
+        const saved = await request(phone, "deposit", quiet, 201, {to}, dispatch);
+        await request(phone, "deposit", quiet, 200, {to}, dispatch);
+        assert.deepEqual(pending(sender), []);
+        assert.deepEqual(pending(receiver), []);
+        const page = await request(recipient, "read", null, 200, {after:0}, dispatch);
+        assert.deepEqual(page.items.map(row => row.event), [hex(quiet)]);
         const wire = await envelope();
         const receipt = await request(phone, "deposit", wire, 201, {to}, dispatch);
+        assert.ok(receipt.cursor > saved.cursor);
         assert.deepEqual(pending(sender), []);
         assert.deepEqual(pending(receiver), [recipient.device]);
         await request(recipient, "read", null, 200, {after:receipt.cursor}, dispatch);
@@ -5454,6 +5467,41 @@ test("federated custody survives restart and fences prior policy and membership"
         receiver.close();
       }
     });
+    for (const role of ["bridge", "account-bridge"]) {
+      await t.test(role + " preserves quiet custody and immediately alerts for the next reply", async () => {
+        const Account = accountClass(class {
+          constructor(ctx) { this.ctx = ctx; }
+        }, checks);
+        const storage = openOfficeStorage(":memory:");
+        try {
+          const office = new Account({ storage, getWebSockets: () => [] }, bindings);
+          const dispatch = async (action, body, expected = 200) => {
+            const [status, value] = await office.handle(action, body);
+            assert.equal(status, expected, action);
+            return value;
+          };
+          await dispatch("grant", { account, role: "account" });
+          await dispatch("grant", {
+            account, device: relay.device, role, ...(role === "bridge" ? { mailbox } : {}),
+          });
+          // Establish an authorized account route before the first return.
+          await request(phone, "deposit", await envelope(), 201, {}, dispatch);
+          storage.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", phone.device, mailbox,
+            JSON.stringify({ inbox: "chat" }), "ab".repeat(16), crypto.randomUUID());
+          const deposit = (event, status) =>
+            request({ ...relay, account }, "deposit", event, status, {}, dispatch);
+          const quiet = await envelope(recipient, true);
+          const first = await deposit(quiet, 201);
+          assert.equal((await deposit(quiet, 200)).cursor, first.cursor);
+          assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
+          const second = await deposit(await envelope(recipient), 201);
+          assert.ok(second.cursor > first.cursor);
+          assert.ok(storage.sql.exec("SELECT due FROM alerts").one().due > 0);
+        } finally {
+          storage.close();
+        }
+      });
+    }
     await t.test("a pending transit wake keeps the new mailbox urgent without losing repair", async () => {
       const Account = accountClass(class {
         constructor(ctx) { this.ctx = ctx; }
@@ -5509,7 +5557,13 @@ test("federated custody survives restart and fences prior policy and membership"
           assert.equal(status, expected ?? 200, action);
           return result;
         };
+        await request(relay, "deposit", await envelope(recipient, true), 201, {}, fromRelay);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM alerts WHERE due IS NOT NULL").one().n, 0);
         await request(relay, "deposit", await envelope(recipient), 201, {}, fromRelay);
+        const queued = () => storage.sql.exec("SELECT due, revision FROM alerts WHERE due IS NOT NULL").toArray().slice();
+        const reply = queued();
+        await request(relay, "deposit", await envelope(recipient, true), 201, {}, fromRelay);
+        assert.deepEqual(queued(), reply, "a later receipt must neither cancel nor postpone the reply");
         assert.deepEqual(storage.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
           .toArray().map(row => row.device), [phone.device]);
       } finally {

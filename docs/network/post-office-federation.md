@@ -2275,7 +2275,7 @@ available. Retain the same key and origin when resuming.
 Both hosts retain only the endpoint and the two push keys from a browser
 subscription. Reject endpoints with a fragment, even an empty one.
 The encrypted profile holds up to 256 subscriptions per account. A new
-deposit from an exact mailbox bridge queues a hint in the custody transaction.
+alert-eligible deposit from an exact mailbox bridge queues a hint in the custody transaction.
 Only the random token enters the encrypted payload. New hints share the
 first 1.5-second deadline. The HTTP listener owns the sender and cancels it
 at shutdown. It reads at most four due rows at startup or wake and sleeps
@@ -2335,12 +2335,38 @@ account bridges, authorized federation and direct copies addressed to this
 device. Pure LAN traffic with no copy at this provider cannot produce a
 remote notification. Reconnect to retrieve messages from durable cursors.
 
-Both device subscriptions and legacy alerts report mailbox activity. A
-delivery receipt can arrive in its own encrypted envelope and trigger a
-notification on the original sender's device, even with no text reply.
-Neither the submitting bridge nor the envelope size establishes that a
-message is unread. Test receipt-only traffic separately from duplicate
-deposits and from a real reply arriving behind a receipt.
+#### Quiet delivery receipts
+
+A new PWA account text requests quiet return mail inside the encrypted,
+signed MTDE1 logical ID. It uses the eight ASCII bytes `MTQuiet1` followed
+by 24 random bytes. Preserve the full ID on retries and across devices.
+The ID is separate from the content-addressed event ID. An upgraded peer
+marks only the corresponding automatic message receipt by setting byte 25
+of the 40-byte delivery frame to 1. The receipt payload, conversation,
+proof checks and legacy sealed-box rejection remain unchanged.
+
+For ordinary federated MTF3 envelopes only, the wrapper maps this exact
+inner control frame to `MTQ1` followed by four zero bytes in the otherwise
+zero outer Lamport slot. The mailbox signature covers the slot. All other
+nonzero values are invalid. Segments and short attachments keep zero.
+This exposes a quiet disposition to relays and may let them infer receipt
+traffic. The conversation, logical ID, plaintext and proof stay encrypted.
+An endpoint checks the disposition against the opened control and verifies
+the original delivery binding before updating status.
+
+Classify once during signature verification. Retain, replicate and wake
+live readers normally. A quiet deposit leaves both device and legacy
+notification queues unchanged, including an earlier alert's deadline,
+attempts and revision. The same rule applies to direct copies, scoped
+bridges, account bridges and authorized federation. Never accept an HTTP
+hint as proof. Equal-size text and a real reply immediately after a receipt
+remain eligible for the usual alerts.
+
+Upgrade custody readers and forwarding offices before deploying producers.
+Old offices reject the new header. Old senders keep receiving ordinary
+receipts. An old peer can still return an unmarked receipt to a new PWA.
+Old and already queued envelopes retain their original notification
+behavior. Do not infer purpose from size, timing, author or cursor.
 
 For legacy alerts, open connection details in a chat, Post-office access,
 then Public office alerts and passkeys. A notification tap resolves a random token locally after
@@ -2679,9 +2705,9 @@ rule. Account bridges take precedence over scoped bridges and phones. Only
 a phone can publish a route. The host supplies a live route count only when
 `phone_route` requests one. A full table rejects a new route with HTTP 507.
 Within the same transaction, `public_deposit` selects receipt reuse, usage
-lookup, rejection or insertion. Only a new scoped bridge deposit can schedule
+lookup, rejection or insertion. Only a new alert-eligible scoped bridge deposit can schedule
 a legacy alert. The Worker also checks an explicitly enrolled inbox on a
-fresh account-bridge insert. The host checks subscription eligibility and commits notification
+fresh alert-eligible account-bridge insert. The host checks subscription eligibility and commits notification
 work with the mail. A rejected deposit must not publish a pending route.
 
 Both public hosts and the local Node test adapter use the same Rust rules

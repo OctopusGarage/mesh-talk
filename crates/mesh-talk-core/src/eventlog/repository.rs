@@ -95,7 +95,7 @@ struct RankedHeader {
     header: EventHeader,
     // Static format discriminator only. Never retain bytes from a body,
     // a BLOB location, a grant or the outcome of the full receipt parser.
-    excluded_prefix: Option<(CommittedSource, &'static [u8])>,
+    excluded_prefix: Option<(CommittedSource, &'static [&'static [u8]])>,
 }
 
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);

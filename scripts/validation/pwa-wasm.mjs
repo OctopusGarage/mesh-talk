@@ -204,6 +204,52 @@ try {
           throw Error("Unexpected signed custody verdict");
       }
     }
+    // Use the actual installed sender, recipient and both verifier adapters.
+    // A text and its automatic reply may occupy exactly the same size bucket.
+    const { prepareText, readReply } = await import("./message.js");
+    const { makeReceipt, openReceipt } = await import("./receipt.js");
+    const { federatedMailbox, wrapMail, openMail } = await import("./mailbox.js");
+    const alice = { signing: keys, exchange: left };
+    const bob = {
+      signing: await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]),
+      exchange: right,
+    };
+    const peer = async ({ signing, exchange }, account) => ({
+      account, public: { ed25519_pub: await publicBytes(signing), x25519_pub: await publicBytes(exchange) },
+    });
+    const a = await peer(alice, "11".repeat(16)), b = await peer(bob, "22".repeat(16));
+    const out = await federatedMailbox(alice, b), back = await federatedMailbox(bob, a);
+    const mailboxId = js.hex(out.id);
+    let chain;
+    for (const quiet of [false, true]) {
+      const session = await startRatchet(left, b.public.x25519_pub, true);
+      const text = await prepareText(alice, b, session, a.account, "x".repeat(400), null,
+        quiet ? undefined : { logicalId: "aa".repeat(32), clock: Date.now() });
+      const message = await wrapMail(out, text.event);
+      const incoming = await readReply(await openMail(back, message), bob, a, b.account,
+        await startRatchet(right, a.public.x25519_pub, false), 1);
+      const ack = await makeReceipt(bob, a, b.account, incoming, chain);
+      chain = ack.next;
+      const wire = await wrapMail(back, ack.event);
+      const proof = await openReceipt(alice, b, a.account, await openMail(out, wire));
+      if (proof?.eventId !== text.eventId || proof.logicalId !== text.logicalId ||
+          message.length !== wire.length || message[112] !== 0 ||
+          (wire[112] !== 0) !== quiet || js.hex(wire) !== js.hex(await wrapMail(back, ack.event)))
+        throw Error("Receipt disposition, binding or retry identity changed");
+      const changedFields = wire.slice(32, -72);
+      changedFields.set(quiet ? js.u64(0) : js.quietHeader, 80);
+      const relabelled = await js.signEvent(changedFields, back.signer);
+      let refused = false;
+      try { await openMail(out, relabelled); }
+      catch (error) { refused = error.message === "Invalid mailbox disposition"; }
+      if (!refused) throw Error("Opened a relabelled delivery control");
+      for (const verifier of [js, wasm]) {
+        if (!(await verifier.verifyEnvelope(wire, mailboxId))) throw Error("Receipt rejected");
+        const forged = wire.slice();
+        forged[112] ^= 1;
+        if (await verifier.verifyEnvelope(forged, mailboxId)) throw Error("Forged purpose accepted");
+      }
+    }
     const mailbox = new Uint8Array(32);
     mailbox.set(js.text("MTF3"));
     for (const bucket of js.buckets) {
@@ -223,6 +269,14 @@ try {
         }
       }
       await check(wire, true);
+      if (bucket === js.buckets[0]) {
+        const flags = fields.slice();
+        flags.set(js.text("MTQ2"), 80);
+        await check(await js.signEvent(flags, keys.privateKey), false);
+        flags.set(js.text("MTQ1"), 80);
+        flags.set(js.text("MTF3Shrt"));
+        await check(await js.signEvent(flags, keys.privateKey), false, js.hex(flags.slice(0, 32)));
+      }
       await check(wire, false, js.hex(mailbox).slice(0, -1) + "1");
       await check(wire.slice(1), false);
       await check(js.join(wire, new Uint8Array(1)), false);

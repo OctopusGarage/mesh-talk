@@ -1224,7 +1224,10 @@ export function accountClass(Base, checks) {
         ))
       )
         return [403, {}];
-      if (wire && !(await checks.verifyEnvelope(wire, b.mailbox)))
+      // Use only the verified signed envelope, including on re-import and
+      // direct copies. No request flag or sender timing can mute another row.
+      const mailClass = wire && checks.envelopeClass(wire, b.mailbox);
+      if (wire && mailClass !== "Normal" && mailClass !== "Quiet")
         return [400, {}];
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
@@ -1237,7 +1240,7 @@ export function accountClass(Base, checks) {
           "SELECT 1 FROM transit_routes WHERE device=? AND mailbox=? AND expires>?",b.device,b.mailbox,now).toArray().length)))
         await arm(this.ctx,now+30000);
       if (wire && (!member || forwarded)) {
-        const alert = sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
+        const alert = mailClass === "Normal" && sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
           .toArray().length;
         const due = Math.min(now + (alert ? 1600 : checks.retentionMs),delivery?.expires ?? b.expires ?? Infinity);
         if (due > now) await arm(this.ctx,due);
@@ -1525,9 +1528,11 @@ export function accountClass(Base, checks) {
         publishRoute?.();
         if (publish &&
             publishTransit(sql,b,network,receipt.expires,receipt.cursor)) wake(true);
-        if (decision === "AppendAndNotify") enqueue(sql, b);
-        else if (writer === "AccountBridge")
-          enqueueInbox(sql, b, recipient?.device);
+        if (mailClass === "Normal") {
+          if (decision === "AppendAndNotify") enqueue(sql, b);
+          else if (writer === "AccountBridge")
+            enqueueInbox(sql, b, recipient?.device);
+        }
         return [201, { id, ...receipt }];
       });
       if (member && !forwarded && answer[0] === 202)

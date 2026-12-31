@@ -57,18 +57,23 @@ pub(crate) struct RankPrefix<'a> {
     header: &'a EventHeader,
     rowid: Option<i64>,
     committed: Option<CommittedSource>,
-    excluded: &'a mut Option<(CommittedSource, &'static [u8])>,
+    excluded: &'a mut Option<(CommittedSource, &'static [&'static [u8]])>,
 }
 
 impl RankPrefix<'_> {
-    /// The marker is a protocol constant. A previous mismatch is reusable
-    /// only on this validated job, rank and exact committed database version.
-    pub(crate) fn matches(self, marker: &'static [u8]) -> Result<bool, LogError> {
-        if marker.is_empty() || marker.len() > 64 || marker.len() > self.header.ciphertext_bytes {
+    /// Compare all protocol variants with one bounded BLOB read. Reuse a
+    /// mismatch only for the very same marker set and committed version.
+    pub(crate) fn matches_any(self, markers: &'static [&'static [u8]]) -> Result<bool, LogError> {
+        let length = markers.first().map_or(0, |m| m.len());
+        if length == 0
+            || length > 64
+            || length > self.header.ciphertext_bytes
+            || markers.iter().any(|m| m.len() != length)
+        {
             return Err(LogError::InvalidPageBudget);
         }
         if let Some(version) = self.committed
-            && *self.excluded == Some((version, marker))
+            && *self.excluded == Some((version, markers))
         {
             return Ok(false);
         }
@@ -79,13 +84,13 @@ impl RankPrefix<'_> {
                 .visible_event_rowid_on(self.connection, &self.header.id)?,
         };
         let mut buffer = [0; 64];
-        let output = &mut buffer[..marker.len()];
+        let output = &mut buffer[..length];
         self.repo
             .read_ciphertext_prefix_on(self.connection, self.header, rowid, output)?;
-        if output == marker {
+        if markers.contains(&&*output) {
             return Ok(true);
         }
-        *self.excluded = self.committed.map(|version| (version, marker));
+        *self.excluded = self.committed.map(|version| (version, markers));
         Ok(false)
     }
 }

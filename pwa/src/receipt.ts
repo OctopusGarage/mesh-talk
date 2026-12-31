@@ -1,4 +1,5 @@
 // Legacy sealed-box automatic delivery confirmations shared with the native node.
+import { deliveryFrame, requestsQuiet } from "./mailbox.js";
 import { join, unhex, hex, utf8 } from "./wire.js";
 import {
   u64,
@@ -13,7 +14,7 @@ import type { PublicDevice } from "./device.js";
 type Reply = NonNullable<Awaited<ReturnType<typeof readReply>>>;
 
 const domain = utf8("mesh-talk-dm-delivery-v1");
-const frame = join(domain, Uint8Array.of(1), new Uint8Array(15));
+const frame = deliveryFrame(false), quietFrame = deliveryFrame(true);
 const raw = async (k: CryptoKeyPair) =>
   new Uint8Array(await crypto.subtle.exportKey("raw", k.publicKey));
 async function ephemeralPair() {
@@ -131,7 +132,7 @@ export async function makeReceipt(
     device,
     ed,
     await receiptScope(ed, otherEd),
-    join(frame, eph, vec(encrypted)),
+    join(requestsQuiet(reply.logicalId) ? quietFrame : frame, eph, vec(encrypted)),
     chain,
     clock,
   );
@@ -148,7 +149,8 @@ export async function openReceipt(
     return null;
   const ev = await parseSignedMessage(inner, peer),
     r = reader(ev.ciphertext);
-  if (hex(r.take(40)) !== hex(frame)) throw Error("Invalid delivery control");
+  const marker = hex(r.take(40)), quiet = marker === hex(quietFrame);
+  if (!quiet && marker !== hex(frame)) throw Error("Invalid delivery control");
   const eph = r.take(32),
     ciphertext = r.vec();
   r.finish();
@@ -174,6 +176,7 @@ export async function openReceipt(
     logicalId = hex(p.take(32)),
     clock = p.number();
   if (
+    (quiet && !requestsQuiet(logicalId)) ||
     hex(p.take(128)) !== hex(join(ed, x, otherEd, otherX)) ||
     hex(p.vec()) !== hex(utf8(account)) ||
     hex(p.vec()) !== hex(utf8(peer.account)) ||

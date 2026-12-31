@@ -4482,6 +4482,16 @@ dispatch at the Worker network boundary. Treat notification delivery as
 advisory. See
 [mobile alerts and verification](network/post-office-federation.md#mobile-alerts-and-verification).
 
+## Separate automatic delivery confirmations from chat alerts
+
+Preserve custody, authenticated delivery and live wakes for quiet envelopes.
+Request quiet receipts per new PWA text so older senders retain the receipt
+format they can open. Carry the disposition under the mailbox signature
+through every relay. The office learns this distinction. It cannot identify
+a receipt from an opaque legacy envelope. Keep real replies eligible even
+when they follow a confirmation immediately. See
+[quiet delivery receipts](network/post-office-federation.md#quiet-delivery-receipts).
+
 ## Voice messages in chat
 
 On macOS, offer device-local transcription from the recorder's existing microphone

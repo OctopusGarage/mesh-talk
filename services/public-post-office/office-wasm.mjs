@@ -15,7 +15,8 @@ export function officeVerifier(binding, module) {
     typeof binding.office_request_text !== "function" ||
     typeof binding.custody_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
-    typeof binding.verify_envelope !== "function" ||
+    typeof binding.classify_envelope !== "function" ||
+    !binding.EnvelopeClass ||
     typeof binding.public_deposit !== "function" ||
     typeof binding.public_writer !== "function" ||
     typeof binding.public_phone_writer !== "function" ||
@@ -160,10 +161,10 @@ export function officeVerifier(binding, module) {
       );
       return binding.PublicDeposit[action];
     },
-    verifyEnvelope(wire, mailbox) {
+    envelopeClass(wire, mailbox) {
       if (wire.length > 65519 || !/^4d544633[a-f0-9]{56}$/.test(mailbox))
-        return false;
-      return binding.verify_envelope(wire, bytes(mailbox, 32));
+        return "Invalid";
+      return binding.EnvelopeClass[binding.classify_envelope(wire, bytes(mailbox, 32))];
     },
   };
 }

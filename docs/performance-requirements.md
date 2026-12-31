@@ -1852,6 +1852,13 @@ start a passkey ceremony on an idle timer. The browser regression in
 [mobile controls](../scripts/validation/pwa-mobile.mjs) counts requests
 and checks response loss, subscription expiry and removal.
 
+Classify a return envelope in its existing signature verification. A
+[quiet receipt](network/post-office-federation.md#quiet-delivery-receipts)
+adds zero wire bytes, alert rows, delivery requests, timers or idle polling.
+Preserve custody expiry and live mailbox wakes. Compare the pending alert
+and deadline before and after a receipt, duplicate and immediate text reply.
+Test both native and Worker hosts, including return to idle.
+
 A foreground audio call has one 20-second budget including any TURN request,
 ICE gathering, signaling and microphone startup. Use at most one live grant
 request per attempt. Send a usable relay candidate without waiting for every

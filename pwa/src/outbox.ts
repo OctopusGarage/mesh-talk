@@ -19,7 +19,7 @@ import {
 } from "./device.js";
 import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
-import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
+import { federatedMailbox, wrapMail, openMail, newMessageId } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
 import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
 import {
@@ -281,7 +281,7 @@ export async function queueText(
             next: null,
           };
       current.inbox = inboxForPeer(current, peer);
-      const id = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const id = hex(newMessageId());
       const prepared = !office
         ? {
             event: undefined,

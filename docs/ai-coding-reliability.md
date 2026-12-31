@@ -163,6 +163,12 @@ reader. The [upstream fixture](../scripts/validation/pwa-office-upstream.mjs)
 deposits through an exact mailbox grant and checks delivery to a different
 account bridge without an inventory refresh.
 
+Decide user-visible alerts separately from transport wakes. Preserve an
+authenticated disposition through retries and every ingress. A quiet control
+must neither schedule a new alert nor suppress one already queued. Compare
+equal-size messages and controls in [browser conformance](../scripts/validation/pwa-wasm.mjs)
+and both arrival orders in the [office fixture](../services/public-post-office/custody.test.mjs).
+
 Separate a live subscription's proven scope from the next desired view.
 In the [office tests](../services/public-post-office/custody.test.mjs),
 switch past the recent list, deliver an old primary hint, check that a watch
