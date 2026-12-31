@@ -116,8 +116,14 @@ await Promise.all(
         link.addEventListener("error", settled);
       });
     }
-    // Keep the independent repair entry instead of exposing unstyled controls.
-    if (!link.sheet) throw Error("Phone styles unavailable");
+    // Even a failed request can create a sheet. Both same-origin UI
+    // sheets must have readable rules before we uncover the controls.
+    try {
+      if (link.sheet?.cssRules.length) return;
+    } catch {
+      // A network error can leave an inaccessible placeholder sheet.
+    }
+    throw Error("Phone styles unavailable");
   }),
 );
 for (const link of styles) link.media = "all";

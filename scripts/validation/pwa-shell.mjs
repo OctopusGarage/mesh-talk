@@ -107,6 +107,17 @@ async function verifyFirstFrame(browser, options, home) {
       return results;
     });
     assert.deepEqual(states, ["reachable", "error", "error", "reachable"]);
+    // An aborted request can leave a non-null sheet in both engines.
+    // The repair link belongs to the inline launch UI, even when CSS fails.
+    const failStyle = (route) => route.abort("failed");
+    await page.route("**/shell.css", failStyle);
+    await page.reload();
+    await page.locator("#launch a").waitFor({ state: "visible" });
+    assert.ok(await page.locator("main").isHidden());
+    await page.unroute("**/shell.css", failStyle);
+    await page.reload();
+    await page.locator("#scan").waitFor({ state: "visible" });
+    assert.ok(await page.locator("#launch").isHidden());
   } finally {
     await page.close();
   }

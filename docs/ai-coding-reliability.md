@@ -5143,6 +5143,9 @@ click after releasing the key operation.
 
 Test first paint separately from app readiness. Hold blocking styles and
 scripts in the [phone shell fixture](../scripts/validation/pwa-shell.mjs).
+Also abort a stylesheet and reload after recovery. A non-null sheet can
+be a placeholder after a failed request. Verify that the independent repair
+link remains usable and the application stays covered until styles are ready.
 Then hold identity and directory reads separately in the enrollment fixture.
 Check that the launch view covers private content until local restoration,
 that verified cached rows are usable without a network reply and that an
