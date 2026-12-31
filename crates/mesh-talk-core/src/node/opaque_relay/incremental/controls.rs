@@ -10,6 +10,9 @@ const MAX_QUIET_CONSENTS: usize = 512;
 const MAX_SHARED_SCOPE_BYTES: usize = 128 * 1024;
 const MAX_SCOPE_BYTES: usize = 512;
 const QUIET_CONSENT_TTL: Duration = Duration::from_secs(300);
+const MAX_ENCRYPTED_REPAIR: Duration = Duration::from_secs(30 * 60);
+// Retain a due interval for comparison on the next rotation, never as a hit.
+const MAX_REPAIR_HISTORY: Duration = Duration::from_secs(60 * 60);
 const WATCH_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 type Offer = (ConversationId, EventId);
 
@@ -97,6 +100,7 @@ enum ConsentTurn {
 
 enum ControlBody {
     Prepared(Event),
+    EncryptedDecision(Event),
     Repair(Event),
     Recheck(ConsentRecheck),
 }
@@ -106,7 +110,14 @@ struct ConfirmedControl {
     offer: Offer,
     id: EventId,
     outer: EventId,
-    recheck: Option<ConsentRecheck>,
+    proof: ControlProof,
+}
+
+#[derive(Clone, Copy)]
+enum ControlProof {
+    Ordinary,
+    EncryptedHave,
+    Recheck(ConsentRecheck),
 }
 
 // Only a successful HAVE recheck opens this interval. The last observed
@@ -118,6 +129,8 @@ struct WatchRecheck {
 
 struct QuietConsent {
     watch: Option<WatchRecheck>,
+    // Set only by a positive HAVE after full encrypted decision selection.
+    encrypted_repair: Option<Duration>,
     kind: QuietConsentKind,
     scope: Arc<ControlScope>,
     offer: Offer,
@@ -127,6 +140,10 @@ struct QuietConsent {
 }
 
 impl QuietConsent {
+    fn repair_after(&self) -> Duration {
+        self.encrypted_repair.unwrap_or(QUIET_CONSENT_TTL)
+    }
+
     fn lookup_reason(&self, scope: &ControlScope, now: Instant) -> usize {
         // An isolated local profile append can leave a settled offer quiet.
         // Keep full comparisons for rechecks, new evidence and publication.
@@ -142,7 +159,7 @@ impl QuietConsent {
             reason::CONSENT_REMOTE_CHANGED
         } else if !self.accepts_lookup_floor(scope) {
             reason::CONSENT_FLOOR_CHANGED
-        } else if self.elapsed_at(now) >= QUIET_CONSENT_TTL {
+        } else if self.elapsed_at(now) >= self.repair_after() {
             reason::CONSENT_EXPIRED
         } else {
             reason::CONSENT_HIT
@@ -320,6 +337,7 @@ impl QuietConsentCache {
             outer: proof.outer,
             floor: scope.floor,
         };
+        hint.encrypted_repair = None;
         hint.watch = Some(WatchRecheck {
             confirmed_at: now,
             observed: scope.floor,
@@ -334,18 +352,90 @@ impl QuietConsentCache {
         now: Instant,
         kind: QuietConsentKind,
     ) -> bool {
+        self.admit(scope, offer, now, kind, None)
+    }
+
+    // Only a full local selection and a fresh, positive durable HAVE can
+    // grow the interval. Reads, uploads and remote-only rechecks cannot.
+    fn remember_confirmation(
+        &mut self,
+        scope: &ControlScope,
+        offer: Offer,
+        now: Instant,
+        id: EventId,
+        outer: EventId,
+        encrypted_have: bool,
+    ) -> bool {
+        let repair = (encrypted_have && scope.remote.first_seen.is_some()).then(|| {
+            let previous = self
+                .entries
+                .iter()
+                .find(|prior| prior.offer == offer && prior.scope.key == scope.key);
+            previous
+                .and_then(|prior| {
+                    let interval = prior.encrypted_repair?;
+                    let elapsed = prior.elapsed_at(now);
+                    let QuietConsentKind::Confirmed {
+                        id: inner,
+                        outer: wrapper,
+                        ..
+                    } = prior.kind
+                    else {
+                        return None;
+                    };
+                    (inner == id
+                        && wrapper == outer
+                        && (interval..MAX_REPAIR_HISTORY).contains(&elapsed)
+                        && prior.scope.permits_reuse(scope))
+                    .then_some((interval * 2).min(MAX_ENCRYPTED_REPAIR))
+                })
+                .unwrap_or(QUIET_CONSENT_TTL)
+        });
+        self.admit(
+            scope,
+            offer,
+            now,
+            QuietConsentKind::Confirmed {
+                id,
+                outer,
+                floor: scope.floor,
+            },
+            repair,
+        )
+    }
+
+    fn admit(
+        &mut self,
+        scope: &ControlScope,
+        offer: Offer,
+        now: Instant,
+        kind: QuietConsentKind,
+        encrypted_repair: Option<Duration>,
+    ) -> bool {
         if scope.key.len() > MAX_SCOPE_BYTES {
             return false;
         }
-        // Admission samples time under the cache lock. Removal preserves
-        // order and a hit never extends the original deadline.
-        while self
-            .entries
-            .front()
-            .is_some_and(|hint| hint.elapsed_at(now) >= QUIET_CONSENT_TTL)
-        {
-            self.remove(0);
-            self.pruned = self.pruned.saturating_add(1);
+        // Entries are ordered by admission time. A long quiet interval must
+        // not hide later short-lived entries. Reclaim due history first under
+        // pressure so it never takes a slot from live work.
+        let mut i = 0;
+        while let Some(entry) = self.entries.get(i) {
+            let age = entry.elapsed_at(now);
+            if age < QUIET_CONSENT_TTL {
+                break;
+            }
+            if age >= entry.repair_after()
+                && (entry.encrypted_repair.is_none()
+                    || age >= MAX_REPAIR_HISTORY
+                    || self.entries.len() == MAX_QUIET_CONSENTS
+                    || self.scope_bytes + Self::scope_cost(scope) > MAX_SHARED_SCOPE_BYTES
+                    || (entry.offer == offer && entry.scope.key == scope.key))
+            {
+                self.remove(i);
+                self.pruned = self.pruned.saturating_add(1);
+            } else {
+                i += 1;
+            }
         }
         // Reserve the exact scope before removing its last offer. A newer
         // upper can qualify a lookup, but must never replace the original
@@ -402,6 +492,7 @@ impl QuietConsentCache {
         self.scope_bytes += cost;
         self.entries.push_back(QuietConsent {
             watch: None,
+            encrypted_repair,
             kind,
             scope,
             offer,
@@ -528,6 +619,7 @@ impl Node {
             for hint in entries {
                 if hint.scope.key == key {
                     hint.watch = None;
+                    hint.encrypted_repair = None;
                 }
             }
             drop(cache);
@@ -547,6 +639,9 @@ impl Node {
                 .find(|hint| hint.offer == *offer && hint.scope.key == scope.key)
             {
                 class = hint.lookup_reason(scope, now);
+                if !matches!(class, reason::CONSENT_HIT | reason::CONSENT_EXPIRED) {
+                    hint.encrypted_repair = None;
+                }
                 defer = hint.coalesce_watch_recheck(scope, now, class, watch_delta);
             }
             if count < PAGE {
@@ -645,7 +740,9 @@ impl Node {
             return Ok(control_deadline);
         }
         let known = match &body {
-            ControlBody::Prepared(_) => self.known_upload_wrapper(p.mailbox.id(), selected.id),
+            ControlBody::Prepared(_) | ControlBody::EncryptedDecision(_) => {
+                self.known_upload_wrapper(p.mailbox.id(), selected.id)
+            }
             ControlBody::Repair(_) => None,
             ControlBody::Recheck(proof) => Some(proof.outer),
         };
@@ -672,7 +769,7 @@ impl Node {
         if known.is_some() {
             observe.phase(DrainPhase::ControlHaveSend);
         }
-        let (outer, recheck) = if let Some(outer) = known
+        let (outer, proof) = if let Some(outer) = known
             && session::request_durable_have_observed(channel, p.mailbox.id(), outer, || {
                 observe.phase(DrainPhase::ControlHave);
             })
@@ -683,8 +780,13 @@ impl Node {
                 return Err(session::SessionError::UnexpectedMessage);
             }
             let proof = match body {
-                ControlBody::Recheck(proof) => Some(proof),
-                ControlBody::Prepared(_) | ControlBody::Repair(_) => None,
+                ControlBody::Recheck(proof) => ControlProof::Recheck(proof),
+                ControlBody::EncryptedDecision(_)
+                    if state(p).controls.as_ref().is_some_and(|q| q.allow_recheck) =>
+                {
+                    ControlProof::EncryptedHave
+                }
+                _ => ControlProof::Ordinary,
             };
             (outer, proof)
         } else {
@@ -692,8 +794,9 @@ impl Node {
             // revoked or replaced. Reopen only the selected binding after the
             // wait. A new decision belongs to the next ordinary selection.
             // A recheck carries no body and cannot authorize an upload.
-            let event = if let ControlBody::Prepared(prepared) | ControlBody::Repair(prepared) =
-                body
+            let event = if let ControlBody::Prepared(prepared)
+            | ControlBody::EncryptedDecision(prepared)
+            | ControlBody::Repair(prepared) = body
                 && (known.is_none() || p.intent != MailboxIntent::Duplex)
             {
                 prepared
@@ -715,11 +818,11 @@ impl Node {
             (
                 self.upload_wrapped_event(channel, p, upload, current)
                     .await?,
-                None,
+                ControlProof::Ordinary,
             )
         };
         let deadline = observe.start_preparation(DrainPhase::Control);
-        if recheck.is_none() {
+        if !matches!(proof, ControlProof::Recheck(_)) {
             self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
         }
         // No negative-hint bookkeeping between selecting a decision and
@@ -731,7 +834,7 @@ impl Node {
                     offer: (file, manifest),
                     id: selected.id,
                     outer,
-                    recheck,
+                    proof,
                 }],
                 &pending,
             )?;
@@ -801,7 +904,7 @@ impl Node {
                     offer,
                     id: proof.id,
                     outer: proof.outer,
-                    recheck: Some(proof),
+                    proof: ControlProof::Recheck(proof),
                 });
                 wrappers.push(proof.outer);
             } else {
@@ -946,18 +1049,23 @@ impl Node {
             let outcomes = self.next_file_consent_control(&recipient, &mut queue.offers, limit)?;
             for outcome in outcomes {
                 use crate::node::file_consent::ConsentControlOutcome;
-                match outcome {
-                    ConsentControlOutcome::Prepared(event, (file, manifest)) => {
-                        let selected = SelectedOpaqueControl {
-                            id: event.id,
-                            kind: SelectedOpaqueControlKind::Consent(file, manifest),
-                        };
-                        return Ok(Some((selected, ControlBody::Prepared(event))));
+                let (id, (file, manifest), body) = match outcome {
+                    ConsentControlOutcome::Prepared(event, offer) => {
+                        (event.id, offer, ControlBody::Prepared(event))
+                    }
+                    ConsentControlOutcome::EncryptedDecision(event, offer) => {
+                        (event.id, offer, ControlBody::EncryptedDecision(event))
                     }
                     ConsentControlOutcome::PendingNoPublishedControl(file, manifest) => {
                         pending.push((file, manifest));
+                        continue;
                     }
-                }
+                };
+                let selected = SelectedOpaqueControl {
+                    id,
+                    kind: SelectedOpaqueControlKind::Consent(file, manifest),
+                };
+                return Ok(Some((selected, body)));
             }
             if queue.offers.is_empty() {
                 return Ok(None);
@@ -992,24 +1100,22 @@ impl Node {
                 offer,
                 id,
                 outer,
-                recheck,
+                proof,
             } in confirmed
             {
-                if let Some(proof) = recheck {
+                if let ControlProof::Recheck(proof) = proof {
                     rechecked += u64::from(
                         cache
                             .quiet_consents
                             .record_recheck(before, offer, proof, now),
                     );
-                } else if cache.quiet_consents.remember_outcome(
+                } else if cache.quiet_consents.remember_confirmation(
                     before,
                     offer,
                     now,
-                    QuietConsentKind::Confirmed {
-                        id,
-                        outer,
-                        floor: before.floor,
-                    },
+                    id,
+                    outer,
+                    matches!(proof, ControlProof::EncryptedHave),
                 ) {
                     learned += 1;
                 }
@@ -1369,6 +1475,107 @@ mod tests {
             },
             floor: (6, 7),
         }
+    }
+
+    #[test]
+    fn quiet_consent_only_fresh_encrypted_have_can_extend_a_due_repair() {
+        let source = scope();
+        let start = Instant::now();
+        let key = (ConversationId::new([21; 32]), EventId::new([22; 32]));
+        let id = EventId::new([23; 32]);
+        let outer = EventId::new([24; 32]);
+        let mut cache = QuietConsentCache::default();
+        let mut now = start;
+        for minutes in [5, 10, 20, 30, 30] {
+            assert!(cache.remember_confirmation(&source, key, now, id, outer, true));
+            let deadline = now + Duration::from_secs(minutes * 60);
+            assert!(cache.contains(&source, &key, deadline - Duration::from_millis(1)));
+            assert!(!cache.contains(&source, &key, deadline));
+            now = deadline;
+        }
+        assert!(cache.remember_confirmation(&source, key, now, id, outer, true));
+        let changed = ControlScope {
+            source: [0; 32],
+            ..source.clone()
+        };
+        let replaced = ControlScope {
+            remote: RemoteBinding {
+                epoch: source.remote.epoch + 1,
+                ..source.remote.clone()
+            },
+            ..source.clone()
+        };
+        let append = ControlScope {
+            floor: (7, 8),
+            ..source.clone()
+        };
+        let rollback = ControlScope {
+            floor: (5, 7),
+            ..source.clone()
+        };
+        for other in [&changed, &replaced, &append, &rollback] {
+            assert!(!cache.contains(other, &key, now + QUIET_CONSENT_TTL));
+        }
+        // A remote append after five minutes must force live selection,
+        // even when an unchanged mailbox could have remained parked.
+        assert!(
+            cache.entries[0]
+                .recheck(&append, key, now + QUIET_CONSENT_TTL)
+                .is_none()
+        );
+        for (producer, inner, wrapper, encrypted) in [
+            (&source, id, outer, false),
+            (&changed, id, outer, true),
+            (&replaced, id, outer, true),
+            (&append, id, outer, true),
+            (&source, key.1, outer, true),
+            (&source, id, key.1, true),
+        ] {
+            let mut cache = QuietConsentCache::default();
+            assert!(cache.remember_confirmation(&source, key, start, id, outer, true));
+            assert!(cache.remember_confirmation(
+                producer,
+                key,
+                start + QUIET_CONSENT_TTL,
+                inner,
+                wrapper,
+                encrypted
+            ));
+            assert!(!cache.contains(producer, &key, start + 2 * QUIET_CONSENT_TTL));
+        }
+    }
+
+    #[test]
+    fn quiet_consent_reclaims_due_history_before_live_offers() {
+        let source = scope();
+        let now = Instant::now();
+        let mut cache = QuietConsentCache::default();
+        let offer = |i: usize| {
+            let mut bytes = [0; 32];
+            bytes[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            (ConversationId::new(bytes), EventId::new(bytes))
+        };
+        let key = offer(0);
+        let due = now + QUIET_CONSENT_TTL;
+        assert!(cache.remember_confirmation(&source, key, now, key.1, key.1, true));
+        assert!(cache.remember_confirmation(&source, key, due, key.1, key.1, true));
+        // An older, still-live entry cannot hide the five-minute entries behind it.
+        assert!(cache.remember(&source, offer(1), due));
+        let old = offer(2);
+        assert!(cache.remember_confirmation(&source, old, due, old.1, old.1, true));
+        for i in 3..=MAX_QUIET_CONSENTS + 1 {
+            assert!(cache.remember(&source, offer(i), due + QUIET_CONSENT_TTL));
+        }
+        assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+        assert_eq!(cache.evicted, 0);
+        assert!(cache.contains(&source, &key, due + QUIET_CONSENT_TTL));
+        assert_eq!(
+            cache.observed_reason(&source, &old, due + QUIET_CONSENT_TTL),
+            reason::CONSENT_ABSENT
+        );
+        assert!(cache.remember(&source, offer(9), due + MAX_REPAIR_HISTORY));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.scope_bytes, QuietConsentCache::scope_cost(&source));
     }
 
     #[test]

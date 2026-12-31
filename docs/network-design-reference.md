@@ -4034,7 +4034,8 @@ bit-reversed rank order (0, 256, 128, 384, ...). Hits never extend lifetime.
 Use an independent rank sequence scaled to the number of eligible
 NoControlDue entries when reclaiming one. Keep expiry order even when a
 sweep has one more pending offer than there are replaceable entries.
-Eviction re-enables preparation only.
+An expired interval kept for comparison is reclaimed before live entries
+under pressure. Eviction re-enables preparation only.
 Match the full relay/recipient/mailbox/intent key, local producer fingerprint,
 store UUID, conversation, physical epoch and first-seen identity. The upper
 uses relay-domain ordinals. Admission and skipping HAVE for a confirmed
@@ -4049,7 +4050,8 @@ Check the unchanged local producer and binding again at dequeue. This
 probe carries no decision body. A positive reply under the same source
 and binding moves only that entry's remote floor. Match its IDs, prior
 floor and original check time again after the wait. Leave the local
-five-minute deadline and sibling floors unchanged. On a negative reply,
+five-minute deadline and sibling floors unchanged. An append after that
+deadline always requires full selection. On a negative reply,
 reopen and authorize the exact current signed event before sending.
 Drop superseded selections. Missing evidence, rollback, expiry or replacement
 restore ordinary preparation. External files and elapsed time remain
@@ -4157,10 +4159,25 @@ durable HAVE succeeds. Recheck its scope together with the confirmation.
 Failed or revoked turns discard the prefix.
 The per-offer owner releases delivery, consent and publication guards before
 scope recapture or cache admission; no I/O runs under the cache guard.
-NoControlDue is neither consent nor custody evidence. Reads never renew either
-variant's five-minute expiry, which bounds fallback rechecks of external files
-and time conditions when no invalidation event is available.
-Local mutations and remote replacement restore normal preparation.
+NoControlDue is neither consent nor custody evidence. Reads never renew a
+deadline. Pending decisions, uploads and transfers whose completion can
+depend on external files keep the five-minute fallback.
+
+Only a fresh positive durable HAVE after full preparation of a non-pending
+encrypted attachment decision on an established mailbox can start a longer
+interval. Start at five minutes. Once due, double up to 30 minutes if the
+previous such check had identical offer, inner and wrapper IDs, producer
+(including the full work stamp), mailbox incarnation and revision, with no
+upper regression. Recheck local inputs after the wait. Reset, missing scope,
+changed evidence and a remote-only recheck discard the longer interval.
+Without a signal, silent loss can therefore wait up to 25 additional minutes
+for eligibility, plus the usual offer rotation. Explicit queries, changed
+decisions and actual sends retain their live checks.
+
+The due interval itself can inform the next comparison for up to one hour
+from confirmation in the same bounded queue. It cannot suppress preparation
+after its deadline. Reclaim it on admission at the limit, on replacement or
+under pressure. Local mutations and remote replacement restore normal preparation.
 Always check current send permission. Hints contain no event bodies and
 never skip the rotating offer selector, so later unseen offers retain their turn.
 Legacy exchanges and the three-second receive cadence remain unchanged.

@@ -159,7 +159,21 @@ impl Decision {
 pub(in crate::node) enum ConsentControlOutcome {
     // These IDs come from the exact signed decision checked at publication.
     Prepared(Event, (ConversationId, EventId)),
+    // Signed chunk completion is independent of an external plaintext file.
+    // Pending revocations stay on the ordinary repair schedule.
+    EncryptedDecision(Event, (ConversationId, EventId)),
     PendingNoPublishedControl(ConversationId, EventId),
+}
+
+impl ConsentControlOutcome {
+    pub(super) fn into_prepared(self) -> Option<(Event, (ConversationId, EventId))> {
+        match self {
+            Self::Prepared(event, offer) | Self::EncryptedDecision(event, offer) => {
+                Some((event, offer))
+            }
+            Self::PendingNoPublishedControl(..) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -245,10 +259,7 @@ impl Node {
         Ok(self
             .prepare_file_consent_controls(sender, offers, include_pending)?
             .into_iter()
-            .filter_map(|outcome| match outcome {
-                ConsentControlOutcome::Prepared(event, ..) => Some(event),
-                ConsentControlOutcome::PendingNoPublishedControl(..) => None,
-            })
+            .filter_map(|outcome| outcome.into_prepared().map(|(event, _)| event))
             .collect())
     }
 
@@ -274,7 +285,11 @@ impl Node {
         }
         let outcomes =
             self.select_consent_controls(sender, &offers[..limit], ConsentSelection::Next)?;
-        if let Some(ConsentControlOutcome::Prepared(_, selected)) = outcomes.last() {
+        if let Some(
+            ConsentControlOutcome::Prepared(_, selected)
+            | ConsentControlOutcome::EncryptedDecision(_, selected),
+        ) = outcomes.last()
+        {
             let end = offers
                 .iter()
                 .position(|offer| offer == selected)
@@ -384,6 +399,7 @@ impl Node {
                 continue;
             };
             // Use the same authenticated binding as the receive classification.
+            let encrypted = parsed.transfer_mode().is_encrypted();
             let plain_ready = parsed.uses_verified_ranges()
                 && super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
                     .completed_replica_available(&self.raw_receive_claims, &parsed);
@@ -464,7 +480,12 @@ impl Node {
                     store.publish_control_for_action(event.clone(), generation, action_sequence)?;
                     event
                 };
-                controls.push(ConsentControlOutcome::Prepared(event, (file, manifest)));
+                let offer = (file, manifest);
+                controls.push(if encrypted && decision != ReceiveDecision::Pending {
+                    ConsentControlOutcome::EncryptedDecision(event, offer)
+                } else {
+                    ConsentControlOutcome::Prepared(event, offer)
+                });
                 if matches!(selection, ConsentSelection::Next) {
                     break;
                 }

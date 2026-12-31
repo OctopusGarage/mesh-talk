@@ -1571,6 +1571,13 @@ advance only that offer's remote observation. Keep the original five-minute
 local check deadline. A missing wrapper requires a live signed selection
 before upload.
 
+An unchanged mailbox needs less frequent repair after repeated confirmation
+of the same encrypted attachment decision. Only a full local selection
+followed by a positive durable HAVE can extend the next check. Keep the
+first five-minute check, cap the interval at 30 minutes and reset it on
+changes. Plain files can depend on the filesystem. They and pending decisions
+keep the short interval. See the [mailbox scheduling contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 A burst of appends can wake the same receiver every second. After a
 positive recheck, coalesce repeated probes of that exact control for
 30 seconds on watch deltas only. Track observations separately so a full

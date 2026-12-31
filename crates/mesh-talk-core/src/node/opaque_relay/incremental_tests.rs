@@ -795,6 +795,47 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             custody >= expected.len(),
             "expired scheduling evidence must resume actual per-control HAVE"
         );
+        // The profile append above required a fresh producer observation.
+        // Run the next hour against an unchanged local source and real relay.
+        let mut history = Vec::new();
+        let mut guards = 0;
+        for _ in 0..12 {
+            assert_eq!(
+                node.age_quiet_consent_hints_for_test(std::time::Duration::from_secs(301)),
+                expected.len()
+            );
+            super::super::file_consent::offered_observations::reset();
+            let reads = crate::storage::database::observations::READ_GUARDS.get();
+            let (_, probes, uploads) = counted_scope_exchange(
+                &node,
+                office.clone(),
+                &relay,
+                &sender.public(),
+                conversation,
+                true,
+                None,
+            )
+            .await;
+            guards += crate::storage::database::observations::READ_GUARDS.get() - reads;
+            assert!(uploads.is_empty());
+            history.push((
+                super::super::file_consent::offered_observations::count(),
+                probes,
+            ));
+        }
+        eprintln!("stable encrypted consent hour guards={guards} history={history:?}");
+        assert_eq!(
+            guards, 168,
+            "four baseline reads per turn plus five per due offer"
+        );
+        for (i, counts) in history.into_iter().enumerate() {
+            let due = if matches!(i, 0 | 2 | 6) {
+                expected.len()
+            } else {
+                0
+            };
+            assert_eq!(counts, (due, due), "five-minute turn {}", i + 1);
+        }
     }
     if send_only {
         assert!(!node.relay_receive_allowed(&relay.public()));
@@ -1155,7 +1196,7 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
             .next_file_consent_control(&sender.public(), &mut queue, 2)
             .unwrap();
         assert!(
-            matches!(head.as_slice(), [ConsentControlOutcome::Prepared(event, _)] if event.id == expected[0].id)
+            matches!(head.as_slice(), [ConsentControlOutcome::EncryptedDecision(event, _)] if event.id == expected[0].id)
         );
         assert_eq!(queue, vec![later]);
         assert!(

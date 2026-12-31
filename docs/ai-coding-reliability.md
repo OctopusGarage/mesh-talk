@@ -1635,6 +1635,16 @@ returns only its explicit pending/no-published-control outcome; the
 and [bounded hint pressure tests](../crates/mesh-talk-core/src/node/opaque_relay/incremental/controls.rs)
 retain decision changes, direct Pending reads, failures, scope changes and the
 positive cache's existing capacity.
+
+Separate a scheduling deadline from the time a prior interval can inform
+backoff. A due entry cannot suppress work. Extend the interval only after
+checking live inputs and obtaining fresh positive evidence for the exact
+item. Keep changed inputs immediately eligible and reclaim overdue history
+before evicting live entries. Exercise a full rotation across several
+deadlines, mixed lifetimes and pressure in
+`quiet_consent_only_fresh_encrypted_have_can_extend_a_due_repair` and
+`quiet_consent_reclaims_due_history_before_live_offers`.
+
 An incomplete retry flag is not evidence that another immediate scan can
 progress. Retain per-target deadlines for unchanged unsuccessful exchanges;
 continue ready targets and local pages, and invalidate waits on meaningful

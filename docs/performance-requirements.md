@@ -4997,7 +4997,26 @@ separately. The 512-offer queue has a separate 128 KiB scope budget.
 Exercise shared ownership and byte refusal with
 `quiet_consent_shares_exact_scopes_and_reclaims_all_charges` and
 `quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal`.
-Keep five-minute expiry per offer and fresh send authorization.
+Keep the initial five-minute expiry and fresh send authorization. For an
+established mailbox and a non-pending encrypted decision, back off only
+after full selection and a fresh positive HAVE for the same due item under
+unchanged authority. Recheck after 5, 10, 20 and then 30 minutes. A missed
+signal can cost up to 25 more minutes before eligibility. Keep ordinary
+checks for external files and unpublished or revoked pending decisions.
+Allow one optional interval per offer within the existing 512 entries.
+Only the first hour after a positive check can inform another interval.
+Reclaim due entries first under pressure. Exercise
+`quiet_consent_only_fresh_encrypted_have_can_extend_a_due_repair` and
+`quiet_consent_reclaims_due_history_before_live_offers`.
+
+In `incremental_mailbox_revalidates_only_the_selected_consent_offer`, run
+12 loopback exchanges after the profile refresh, advancing only hint ages
+by 301 seconds each time. For eight unchanged encrypted decisions, require
+24 local selections and 24 HAVE requests (previously 96 each), zero uploads
+and immediate recovery on relay replacement and policy changes. The fixture
+measured 168 connection reads across the two participants, down from 528.
+Measure host callbacks and physical disk reads independently. A background
+turn may also process new messages or repair unrelated streams.
 In `quiet_consent_pending_sweeps_keep_hits_without_displacing_confirmations`
 reserve all but 7, 8 or 512 slots for confirmations and rotate one more
 pending offer than each remaining capacity. Require at most four misses

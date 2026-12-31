@@ -5329,6 +5329,10 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
+            "name": "Only a fresh positive durable HAVE for the same fully reselected encrypted decision on an unchanged established mailbox can back off a due repair from five to at most thirty minutes. Reads and watch probes never extend it. Reclaim due history before live offers.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
             "name": "A watch delta may coalesce only repeated probes of an exact positively rechecked consent wrapper during a fixed 30-second interval. Keep observed revisions separate from custody, restore probes on a full pass and preserve immediate data processing and the original five-minute repair.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },

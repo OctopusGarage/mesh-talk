@@ -1830,8 +1830,7 @@ impl Node {
                 offers.len() as u64,
             );
             for outcome in self.prepare_file_consent_controls(&progress.recipient, offers, false)? {
-                if let super::file_consent::ConsentControlOutcome::Prepared(event, offer) = outcome
-                {
+                if let Some((event, offer)) = outcome.into_prepared() {
                     controls.insert(event.id, select(event, Some(offer)));
                 }
             }
