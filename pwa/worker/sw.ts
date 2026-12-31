@@ -190,6 +190,12 @@ async function rememberNotice(hint: { token: string; issuedAt: number }) {
 // Read only the disposable presentation record. Never create, migrate or
 // unlock the app database, open a conversation or fetch content on push.
 const previewSlot = "notice-presentation-v1";
+// A missing local result can otherwise look exactly like a successful
+// generic lookup. Only fixed codes may accompany the OS notification.
+type PreviewFailure = "record" | "cache" | "subscription" | "expired" | "unavailable" | "timeout";
+class PreviewMiss extends Error {
+  constructor(readonly code: PreviewFailure) { super(); }
+}
 function previewRecord(signal: AbortSignal) {
   return new Promise<{
     key: CryptoKey;
@@ -222,12 +228,19 @@ function previewRecord(signal: AbortSignal) {
 async function backgroundLabels(signal: AbortSignal) {
   const name = scope + ".notice-labels";
   const response = await caches.match(name, { cacheName: name });
-  if (!response || signal.aborted) return;
+  if (!response || signal.aborted) throw new PreviewMiss("cache");
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length < 60 || bytes.length > 44 + 32768) return;
-  const sub = await worker.registration.pushManager.getSubscription();
+  if (bytes.length < 60 || bytes.length > 44 + 32768)
+    throw new PreviewMiss("unavailable");
+  // A cold wake may see an empty first lookup. Only an existing encrypted
+  // view qualifies for a second read. Never create or replace a subscription.
+  const manager = worker.registration.pushManager;
+  signal.throwIfAborted();
+  let sub = await manager.getSubscription();
+  if (!sub && !signal.aborted) sub = await manager.getSubscription();
   const auth = sub?.getKey("auth");
-  if (!auth || auth.byteLength !== 16 || signal.aborted) return;
+  if (!auth || auth.byteLength !== 16 || signal.aborted)
+    throw new PreviewMiss("subscription");
   const utf8 = new TextEncoder();
   const source = await crypto.subtle.importKey("raw", auth, "HKDF", false, ["deriveKey"]);
   const key = await crypto.subtle.deriveKey(
@@ -239,10 +252,11 @@ async function backgroundLabels(signal: AbortSignal) {
     { name: "AES-GCM", iv: bytes.subarray(32, 44), additionalData: utf8.encode(name) },
     key, bytes.subarray(44),
   ).catch(() => undefined);
-  if (!clear || signal.aborted) return;
+  if (!clear || signal.aborted) throw new PreviewMiss("unavailable");
   const view = JSON.parse(new TextDecoder().decode(clear));
   const age = Date.now() - view.at;
   if (Number.isSafeInteger(view.at) && age >= 0 && age < 7 * 86400000) return view;
+  throw new PreviewMiss("expired");
 }
 async function readLabels(signal: AbortSignal) {
   // An absent API on a background wake differs from a missing, damaged
@@ -255,7 +269,9 @@ async function readLabels(signal: AbortSignal) {
       throw error;
     return previewRecord(signal);
   });
-  if (signal.aborted || !record || record.payload.encrypted.byteLength > 32768) return;
+  if (!record) throw new PreviewMiss("record");
+  if (signal.aborted || record.payload.encrypted.byteLength > 32768)
+    throw new PreviewMiss("unavailable");
   const { key, payload } = record;
   const clear = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: payload.iv, additionalData: new TextEncoder().encode(previewSlot) },
@@ -289,7 +305,7 @@ async function displayNotice(data: { token: string; issuedAt: number }) {
     }, 1200);
   });
   let preview;
-  let fallback: "timeout" | "unavailable" | undefined;
+  let fallback: PreviewFailure | undefined;
   try {
     const read = () => Promise.race([previewText(data.token, signal), deadline]);
     // A worker with no lock manager can still read a single atomic snapshot.
@@ -297,8 +313,8 @@ async function displayNotice(data: { token: string; issuedAt: number }) {
     preview = await (worker.navigator.locks?.request
       ? worker.navigator.locks.request(previewSlot, { mode: "shared", signal }, read)
       : read());
-  } catch {
-    fallback = "unavailable";
+  } catch (error) {
+    fallback = error instanceof PreviewMiss ? error.code : "unavailable";
   } finally {
     clearTimeout(timer);
   }

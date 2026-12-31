@@ -964,6 +964,13 @@ runtime lifecycle boundaries in [module ownership](architecture/module-boundarie
 
 ## R04: Deadlines cover the whole operation
 
+When a route stops replying after a commit, keep the authenticated
+acknowledgement and the sender's timeout distinct. Before shortening the
+wait, prove another route can accept this exact queued item. Exercise a
+half-open connection after real custody in the
+[phone office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+and check the recipient copy and signed confirmation.
+
 For optional request fields, test omission through the form, host and actual
 wire format. If a service requires a value, keep discovery and the confirmation
 probe inside one setup deadline. Never replay user content to infer defaults.

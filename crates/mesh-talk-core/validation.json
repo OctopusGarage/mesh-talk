@@ -66,8 +66,12 @@
             "reference": "docs/decisions.md#mobile-browser-text-through-a-same-account-node"
           },
           {
-            "name": "Sender names require local opt-in. A cold or transient lookup still permits only one display. An absent IndexedDB API permits only an unexpired, subscription-bound local fallback that is retired before privacy changes. A visible device may expedite an authenticated read for the confirmed provider independently of navigation. The installed worker uses only a bounded, authorized label or a generic alert. Keep chat plaintext, contact names and chat keys out of push payloads and preserve opaque tap targets.",
+            "name": "Sender names require local opt-in. A cold or transient lookup still permits only one display. An absent IndexedDB API permits only an unexpired, subscription-bound local fallback that is retired before privacy changes. An empty subscription lookup can retry once within the display deadline. Keep fixed failure codes only on the OS alert. A visible device may expedite an authenticated read for the confirmed provider independently of navigation. The installed worker uses only a bounded, authorized label or a generic alert. Keep chat plaintext, contact names and chat keys out of push payloads and preserve opaque tap targets.",
             "reference": "docs/decisions.md#keep-notification-names-local-and-opt-in-per-installation"
+          },
+          {
+            "name": "A stalled HTTPS submission has a short shared deadline only with another authorized route for the same queued event. Preserve the original ID and verify one recipient copy and its signed receipt after a lost response.",
+            "reference": "docs/network/post-office-federation.md#foreground-phone-notifications"
           },
           {
             "name": "Preserve signing keys, readable non-exportable native or wrapped exchange pairs, encrypted history and outbox indexes across skipped browser upgrades. Local QR images require the same exact installation and explicit approval as camera scans. Abort incompatible upgrades and allow a blocked launch to retry.",

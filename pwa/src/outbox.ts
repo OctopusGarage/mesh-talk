@@ -123,6 +123,7 @@ export interface View extends Array<
 }
 interface SubmitOptions {
   eventIds?: string[];
+  remainingOffices?: readonly Office[];
   current?: () => boolean;
   recoveryOnly?: boolean;
   explicitRetry?: boolean;
@@ -719,6 +720,7 @@ export async function deliverPending(
   {
     current,
     eventIds,
+    remainingOffices,
     recoveryOnly = false,
     explicitRetry = false,
     transfer = false,
@@ -922,12 +924,26 @@ export async function deliverPending(
         let receipt;
         {
           const box = await federatedMailbox(device, peer);
-          await announceAtOffice(office, device, binding, peer, box).catch(
+          // Recheck the row after any desktop conversion and under the
+          // submission lock. The last eligible office retains its normal
+          // timeout. Do not carry a short deadline into sibling history.
+          const budget = remainingOffices?.some(next =>
+            next.key !== office.key && policy.canSubmit(row, next))
+            ? AbortSignal.timeout(5000) : undefined;
+          const route = budget ? {
+            ...office,
+            signal: office.signal ? AbortSignal.any([office.signal, budget]) : budget,
+            beforeRequest() {
+              office.beforeRequest?.();
+              if (budget.aborted) throw new ConnectionProblem(new URL(office.url).origin);
+            },
+          } : office;
+          await announceAtOffice(route, device, binding, peer, box).catch(
             () => {},
           );
           if (current && !current()) break;
           receipt = await mailRequest(
-            { ...office, recipient: peer },
+            { ...route, recipient: peer },
             device,
             hex(binding.certificate.account_ed25519_pub),
             hex(box.id),

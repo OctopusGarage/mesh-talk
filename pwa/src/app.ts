@@ -5154,11 +5154,16 @@ async function submitOffices(
     routes.unshift(ready);
   }
   let last: unknown;
-  for (const office of routes) {
+  for (const [index, office] of routes.entries()) {
     if (!current()) return 0;
     try {
       const count = await panel.watch(office, () =>
-        deliverPending(office, peer, { current, eventIds, explicitRetry }),
+        deliverPending(office, peer, {
+          current, eventIds, explicitRetry,
+          // A route without a watch can still accept HTTPS. Bound its turn
+          // only when the same envelope can use another approved office.
+          remainingOffices: listener.ready(office) ? undefined : routes.slice(index + 1),
+        }),
       );
       if (count) {
         listener.result(office, true);

@@ -860,14 +860,14 @@ export async function verifyPrivatePush(page, home) {
   }, token);
   assert.ok(Number.isSafeInteger(result.shown[0].data.issuedAt));
   assert.deepEqual(result, {
-    hints: [result.shown[0].data],
+    hints: [{ token, issuedAt: result.shown[0].data.issuedAt }],
     shown: [
       {
         title: "Mesh Talk",
         body: "New chat activity",
         icon: home + "icon-192.png",
         tag: token,
-        data: { token, issuedAt: result.shown[0].data.issuedAt },
+        data: { token, issuedAt: result.shown[0].data.issuedAt, fallback: "record" },
       },
     ],
     opened: [home + "#alert=" + token, home + "#alert=" + token],
@@ -914,11 +914,13 @@ async function verifyNoticeLabels(page, worker, token) {
     const decode = self.crypto.subtle.decrypt;
     const realNow = Date.now;
     try {
-      if (["asleep", "rotated", "expired"].includes(fault)) {
+      if (["asleep", "rotated", "expired", "resuming", "no-subscription"].includes(fault)) {
         Object.defineProperty(self, "indexedDB", { value: undefined, configurable: true });
-        self.registration.pushManager.getSubscription = async () => ({
-          getKey: () => new Uint8Array(16).fill(fault === "rotated" ? 14 : 13).buffer,
-        });
+        self.registration.pushManager.getSubscription = async () => {
+          attempts++;
+          if (fault === "no-subscription" || (fault === "resuming" && attempts === 1)) return null;
+          return { getKey: () => new Uint8Array(16).fill(fault === "rotated" ? 14 : 13).buffer };
+        };
       }
       if (fault === "expired") {
         const now = Date.now();
@@ -965,17 +967,17 @@ async function verifyNoticeLabels(page, worker, token) {
       delete self.navigator.setAppBadge;
     }
   }, { token, fault });
-  async function expect(key, title, body, fault) {
+  async function expect(key, title, body, fault, fallback) {
     const { shown, wakes, attempts } = await push(key, fault);
     assert.deepEqual(wakes, [{ type: "inbox-notice", token: key }]);
-    if (fault === "transient") assert.equal(attempts, 2);
+    if (["transient", "resuming", "no-subscription"].includes(fault)) assert.equal(attempts, 2);
+    if (fallback === "cache") assert.equal(attempts, 0);
     assert.equal(shown.length, 1);
     assert.ok(Number.isSafeInteger(shown[0].data.issuedAt));
     assert.deepEqual(shown[0], {
       title, body, tag: key, data: {
         token: key, issuedAt: shown[0].data.issuedAt,
-        ...(fault === "blocked" ? {fallback:"timeout"} :
-          fault === "damaged" ? {fallback:"unavailable"} : {}),
+        ...(fallback ? { fallback } : {}),
       },
     });
   }
@@ -985,14 +987,16 @@ async function verifyNoticeLabels(page, worker, token) {
     await publish("name");
     await expect(token, "Example", "New message");
     await expect(token, "Example", "New message", "asleep");
+    await expect(token, "Example", "New message", "resuming");
+    await expect(token, "Mesh Talk", "New chat activity", "no-subscription", "subscription");
     await expect(token, "Example", "New message", "unlocked");
     await expect(token, "Example", "New message", "cold");
     await expect(token, "Example", "New message", "transient");
     await publish("remark");
     await expect(token, "Private Alias", "New message");
     await expect(token, "Private Alias", "New message", "asleep");
-    await expect(token, "Mesh Talk", "New chat activity", "rotated");
-    await expect(token, "Mesh Talk", "New chat activity", "expired");
+    await expect(token, "Mesh Talk", "New chat activity", "rotated", "unavailable");
+    await expect(token, "Mesh Talk", "New chat activity", "expired", "expired");
     const cacheName = worker.url().replace(/sw\.js$/, ".notice-labels");
     const bytes = await page.evaluate(async name =>
       (await caches.match(name, { cacheName: name }))?.text(), cacheName);
@@ -1001,16 +1005,17 @@ async function verifyNoticeLabels(page, worker, token) {
       assert.ok(!bytes.includes(secret));
     await expect(test, "Mesh Talk", "Test notification received");
     await expect("ef".repeat(16), "Mesh Talk", "New chat activity");
-    for (const failure of ["damaged", "blocked"])
-      await expect(token, "Mesh Talk", "New chat activity", failure);
+    await expect(token, "Mesh Talk", "New chat activity", "damaged", "unavailable");
+    await expect(token, "Mesh Talk", "New chat activity", "blocked", "timeout");
     await publish("zh");
     await expect(token, "Private Alias", "有一条新消息");
     await expect(test, "Mesh Talk", "通知测试成功");
     for (const mode of ["removed", "hidden", "pending", "muted", "disabled"]) {
       await publish("remark");
       await publish(mode);
-      await expect(token, "Mesh Talk", "New chat activity");
-      await expect(token, "Mesh Talk", "New chat activity", "asleep");
+      const removed = mode === "disabled" || mode === "pending";
+      await expect(token, "Mesh Talk", "New chat activity", undefined, removed ? "record" : undefined);
+      await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
       assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
     }
     await publish("remark");
@@ -1018,7 +1023,7 @@ async function verifyNoticeLabels(page, worker, token) {
       const { localPreference } = await import("./message-storage.js");
       await localPreference("directory/notice-test", { denied: true });
     });
-    await expect(token, "Mesh Talk", "New chat activity", "asleep");
+    await expect(token, "Mesh Talk", "New chat activity", "asleep", "cache");
     assert.equal(await page.evaluate(name => caches.has(name), cacheName), false);
   } finally {
     await publish("disabled");

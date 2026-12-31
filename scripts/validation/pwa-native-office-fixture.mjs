@@ -187,6 +187,7 @@ export async function verifyNativeOffice({
       loseDeposit = false,
       spentDeposit = false,
       lostRequest;
+    let stallAfterCommit = false, stalledAt, fallbackMs;
     let lostReplays = 0;
     const localServer = tlsServer(tls, async (req, res) => {
       const chunks = [];
@@ -232,6 +233,12 @@ export async function verifyNativeOffice({
           loseDeposit = false;
           lostRequest = body;
           await reply.arrayBuffer();
+          // A network switch can leave the old TCP connection half open.
+          // The old office has custody but the browser gets no response.
+          if (stallAfterCommit) {
+            stalledAt = performance.now();
+            return;
+          }
           res.destroy();
           return;
         }
@@ -864,8 +871,11 @@ export async function verifyNativeOffice({
     envelopes.length = 0;
     page.on("request", track);
     endpoint.trackDeposit = (body) => {
-      if (body.mailbox === grant.mailbox) envelopes.push([office, body.event]);
+      if (body.mailbox !== grant.mailbox) return;
+      if (stalledAt !== undefined) fallbackMs ??= performance.now() - stalledAt;
+      envelopes.push([office, body.event]);
     };
+    stallAfterCommit = true;
     loseDeposit = true;
     await page.locator("#message-text").fill("Automatic office retry");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -888,8 +898,10 @@ export async function verifyNativeOffice({
       throw error;
     });
     localSocketUnavailable = false;
+    stallAfterCommit = false;
     delete endpoint.trackDeposit;
     page.off("request", track);
+    assert.ok(fallbackMs < 12000, `Stalled office blocked the backup for ${fallbackMs} ms`);
     const copies = envelopes.filter(([, event]) => event.slice(0, 64) === envelopes[0][1].slice(0, 64));
     assert.deepEqual(copies.map(([url]) => url), [local, office]);
     assert.equal(copies[0][1].slice(0, -128), copies[1][1].slice(0, -128));
@@ -899,7 +911,7 @@ export async function verifyNativeOffice({
     await automatic.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
     assert.equal(await automatic.count(), 1);
     await openChatConnections(page);
-    console.log("Passed confirmed legacy retry and automatic failover with one sealed event and receipt.", { lostReplays });
+    console.log("Passed confirmed legacy retry and automatic failover with one sealed event and receipt.", { lostReplays, fallbackMs });
     await phones.exchange({ url: local, key: identity.publicKey });
     await crossing.crossed({ url: local, key: identity.publicKey });
     if (live)

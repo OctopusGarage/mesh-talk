@@ -1842,7 +1842,11 @@ Choose alternatives only from the user's approved routes. A new phone
 submission records the approved office keys for that peer when it is queued.
 Until a custody receipt arrives, a temporary transport failure or HTTP 507
 can move the same signed event to an office still approved in that set.
-The foreground sender tries at most two alternatives per turn. Access denial,
+The foreground sender tries at most two alternatives per turn. If an office
+has no live watch and a later candidate is authorized for this exact envelope,
+share five seconds across its foreground HTTPS introduction and deposit.
+Recheck the durable grants under the submission lock. Keep the ordinary
+deadline for the final eligible route and for sibling history. Access denial,
 an identity change or an invalid receipt stops the turn. Preserve per-office
 progress and pending receipts. Two Workers under
 one provider account can share the same quota failure. Independent offices
@@ -2328,8 +2332,11 @@ alert. The device test uses a distinct label and has no chat target.
 The worker shares the publication lock with the page when supported. It
 can reopen once after a transient storage failure within one 1.2-second
 budget. A late result can never produce a follow-up notification. Only
-the local OS notification may retain a fixed timeout or unavailable code
-alongside the opaque token and time. No error text is exported.
+the local OS notification may retain a fixed lookup outcome alongside
+the opaque token and time. Distinguish an absent presentation record,
+an absent backup, a missing subscription, an expired view, a timeout and
+an unavailable lookup. An ordinary generic view needs no outcome code.
+Keep outcomes out of wake hints, logs and network requests.
 
 [WebKit 283793](https://bugs.webkit.org/show_bug.cgi?id=283793) describes
 background workers with no IndexedDB API. For an opted-in Apple Home Screen
@@ -2341,7 +2348,10 @@ secret. Never transmit the salt, ciphertext or names, reuse a message key or
 put the subscription in the cache. An origin compromise can expose names.
 Only an absent API permits this read. A missing or invalid IndexedDB row,
 timeout or lock contention cannot revive previous labels. Reject a changed
-subscription or a view older than seven days. Retire the copy before
+subscription or a view older than seven days. If an encrypted backup exists
+and the first subscription lookup returns null, read the same registration
+once more within the original budget. Never subscribe from a push handler.
+Retire the copy before
 committing a new choice, directory denial or subscription transition.
 Without Web Locks in the worker, read one atomic snapshot. No new display
 follows a late read.

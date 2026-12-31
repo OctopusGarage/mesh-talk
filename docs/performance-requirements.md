@@ -1264,7 +1264,12 @@ deadline and at most one pending paint per frame. Follow the
 [person presence windows](network-design-reference.md#person-presence-contract)
 without renewing a proof, persisting observations or adding requests.
 A failed foreground read can try at most two ranked backup offices per turn,
-with a five-second request signal per candidate. Physical phone suspension
+with a five-second request signal per candidate. A foreground sender with
+another approved outlet for the same envelope shares a five-second budget
+across an unwatched office's introduction and deposit. Check the interval
+from a withheld successful LAN response to arrival at the next office in
+the [native office fixture](../scripts/validation/pwa-native-office-fixture.mjs).
+No idle probe is needed. Physical phone suspension
 and routed loss still require device measurements.
 
 Direct recovery and visible DM demand use the [delivery scheduler](architecture/scheduled-work.md).

@@ -3006,6 +3006,9 @@ contact records and chat keys out of the preview. The OS and anyone who
 can see its alerts may see a chosen name. On Apple installations, a worker
 without IndexedDB can use an expiring, subscription-bound encrypted view
 on that installation. Remove it before committing privacy changes.
+Keep the reason for a missing local preview with the OS alert only.
+Verify cold background lookup separately from foreground settings and
+recipient delivery.
 A visible client can use a
 current subscription hint to advance its existing authenticated inbox
 read independently of navigation. The worker never opens message storage. See
