@@ -41,19 +41,31 @@ impl super::indexed::IndexedFileBook {
     /// participant validation, even on a hit. No negative answer is retained.
     pub(in crate::node) fn has_chunk_offer(&self, file: ConversationId) -> Result<bool, LogError> {
         let database = self.profile.database();
-        database.read(|c| {
-            self.check(c)?;
-            if self.receive_owner.is_some()
-                && let Some(source) = database.committed_source_on(c)?
-                && let Ok(last) = self.scope_revisions.try_lock()
-                && let Some(saved) = last.as_ref()
-                && saved.source == source
-                && saved.last_offer == Some(file)
-            {
-                return Ok(true);
-            }
-            self.has_offer_on(c, file)
-        })
+        database
+            .read(|c| self.has_chunk_offer_on(database, c, database.committed_source_on(c)?, file))
+    }
+
+    pub(in crate::node) fn has_chunk_offer_on(
+        &self,
+        database: &EncryptedDatabase,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+        file: ConversationId,
+    ) -> Result<bool, LogError> {
+        if !std::ptr::eq(database, self.profile.database()) {
+            return Err(LogError::StaleCursor);
+        }
+        self.check(c)?;
+        if self.receive_owner.is_some()
+            && let Some(source) = committed
+            && let Ok(last) = self.scope_revisions.try_lock()
+            && let Some(saved) = last.as_ref()
+            && saved.source == source
+            && saved.last_offer == Some(file)
+        {
+            return Ok(true);
+        }
+        self.has_offer_on(c, file)
     }
 }
 

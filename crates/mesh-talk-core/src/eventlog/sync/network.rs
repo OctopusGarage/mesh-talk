@@ -124,6 +124,14 @@ pub struct RequestedExport {
     pub work: PreparationStep,
 }
 
+/// A request-local result. Only an empty window can bypass outgoing selection.
+/// A view here still needs live validation before the reply and after the send.
+pub enum FileAvailability<V> {
+    Unsupported,
+    Select,
+    Empty(V),
+}
+
 /// A source cutoff freezes membership, never authorization. Every selector and
 /// `validate_view` must check current destructive/authority bindings. Views own
 /// leases and scalar context, never a borrowed lock/transaction or all history.
@@ -143,6 +151,22 @@ pub trait NetworkSyncStore {
     /// Cheap scope qualification before allocating a signed-chunk export view.
     fn supports_file_chunk_scope(&self, _file: &ConversationId) -> Result<bool, LogError> {
         Ok(false)
+    }
+
+    /// Select normally unless the store can prove there are no candidate
+    /// records at all in the requested window of its current finite cut.
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        _author: crate::eventlog::Author,
+        _start: u32,
+        _count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        Ok(if self.supports_file_chunk_scope(file)? {
+            FileAvailability::Select
+        } else {
+            FileAvailability::Unsupported
+        })
     }
 
     fn available_file_chunks(

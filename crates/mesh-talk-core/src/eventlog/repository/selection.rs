@@ -7,7 +7,9 @@
 //! Restart reconstructs scratch; durable policy/classification remains in MAIN.
 use super::network::{ExportCursor, HaveCursor, NetworkView};
 use super::*;
-use crate::eventlog::sync::network::{ExportPage, ExportPageBudget, IdPageBudget, SyncPage};
+use crate::eventlog::sync::network::{
+    ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, SyncPage,
+};
 use std::collections::HashSet;
 
 mod export;
@@ -38,6 +40,19 @@ const UPLOAD_MEMBERSHIP_SQL: &str = live_selection_sql!(
     "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
      WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB) AND rank<CAST(?5 AS INTEGER) AND outgoing=1)"
 );
+// The unique author/sequence index covers this probe. Any match, including
+// a hidden event or a different kind, still requires the full outgoing plan.
+const CHUNK_WINDOW_PRESENT: &str = "SELECT EXISTS(SELECT 1 FROM retained_events
+     WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB)
+       AND author=CAST(?3 AS BLOB) AND seq BETWEEN CAST(?4 AS BLOB) AND CAST(?5 AS BLOB))";
+
+fn chunk_bounds(start: u32, count: u32) -> Result<(u64, u64), LogError> {
+    if !(1..=32).contains(&count) || start.checked_add(count - 1).is_none() {
+        return Err(LogError::InvalidPageBudget);
+    }
+    Ok((u64::from(start) + 1, u64::from(start) + u64::from(count)))
+}
+
 static CHUNK_HEADERS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
@@ -559,6 +574,53 @@ impl EventRepository {
             .flatten())
     }
 
+    /// An empty underlying range cannot acquire outgoing rows by applying a
+    /// selection. Capture its finite view under the same connection guard as
+    /// file preflight. Never reuse the result across independent requests.
+    pub(crate) fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: Author,
+        start: u32,
+        count: u32,
+        supported: impl FnOnce(
+            &EncryptedDatabase,
+            &Connection,
+            Option<CommittedSource>,
+        ) -> Result<bool, LogError>,
+    ) -> Result<FileAvailability<NetworkView>, LogError> {
+        let (first, last) = chunk_bounds(start, count)?;
+        self.database.read(|c| {
+            let source = self.committed_source_on(c)?;
+            if !supported(&self.database, c, source)? {
+                return Ok(FileAvailability::Unsupported);
+            }
+            let Some(source) = source else {
+                return Ok(FileAvailability::Select);
+            };
+            let present: bool = c.prepare_cached(CHUNK_WINDOW_PRESENT)?.query_row(
+                params![
+                    self.domain.0.as_slice(),
+                    file.as_bytes().as_slice(),
+                    author.ed25519_pub().as_slice(),
+                    first.to_be_bytes().as_slice(),
+                    last.to_be_bytes().as_slice(),
+                ],
+                |row| row.get(0),
+            )?;
+            if present {
+                return Ok(FileAvailability::Select);
+            }
+            let view = self.network_open_view_on(c, file)?;
+            // An external commit between the probe and cutoff would make a
+            // newer view appear empty. Let the usual selector resolve it.
+            if self.committed_source_on(c)? != Some(source) {
+                return Ok(FileAvailability::Select);
+            }
+            Ok(FileAvailability::Empty(view))
+        })
+    }
+
     /// The unique (domain, conversation, author, seq) key bounds the scan.
     /// A missing or unauthorized sequence leaves its own slot empty.
     pub(crate) fn selected_file_chunk_headers(
@@ -569,11 +631,7 @@ impl EventRepository {
         start: u32,
         count: u32,
     ) -> Result<Vec<Option<EventHeader>>, LogError> {
-        if !(1..=32).contains(&count) || start.checked_add(count - 1).is_none() {
-            return Err(LogError::InvalidPageBudget);
-        }
-        let first = u64::from(start) + 1;
-        let last = u64::from(start) + u64::from(count);
+        let (first, last) = chunk_bounds(start, count)?;
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
             // Only the committed scope can be reused. The selection and
@@ -1077,6 +1135,47 @@ mod retirement_tests {
             })
             .unwrap();
         assert!(matches!(lookup(1, 32), Err(LogError::StaleCursor)));
+        let window = |start, count| {
+            repository.file_availability(
+                &chunks[0].conversation_id,
+                chunks[0].author,
+                start,
+                count,
+                |_, _, _| Ok(true),
+            )
+        };
+        // Only raw absence can avoid outgoing selection, regardless of prior
+        // selection retirement, event kind or an outbound denial.
+        for (start, count) in [(0, 2), (2, 1), (3, 1), (1, 32)] {
+            assert!(matches!(
+                window(start, count).unwrap(),
+                FileAvailability::Select
+            ));
+        }
+        for (start, count) in [(0, 1), (4, 28), (33, 32)] {
+            assert!(matches!(
+                window(start, count).unwrap(),
+                FileAvailability::Empty(_)
+            ));
+        }
+        for (start, count) in [(0, 0), (0, 33), (u32::MAX, 2)] {
+            assert!(matches!(
+                window(start, count),
+                Err(LogError::InvalidPageBudget)
+            ));
+        }
+        repository
+            .database
+            .read(|c| {
+                use rusqlite::StatementStatus::{FullscanStep, RePrepare, Run, Sort};
+                let query = c.prepare_cached(CHUNK_WINDOW_PRESENT)?;
+                assert_eq!(query.get_status(Run), 7);
+                for counter in [FullscanStep, RePrepare, Sort] {
+                    assert_eq!(query.get_status(counter), 0);
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

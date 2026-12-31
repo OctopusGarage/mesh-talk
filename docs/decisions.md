@@ -1084,9 +1084,12 @@ upload uses the repository view's own binding. Compare it after live
 validation and before rebuilding the cutoff, capabilities or fingerprint.
 Read the replacement and its current order together on change. Keep the
 existing check after restoring a changed selection.
-File availability reads
-one bounded window against outgoing membership and the captured cutoff.
-Keep the result local to the request. Validate retention in fixed pages
+File availability checks one bounded window against the captured cutoff.
+An empty raw range under an unchanged committed source can return all
+slots unavailable after live admission and session validation. Skip building
+or parking a selection only for that case. A possible match uses normal
+outgoing membership. A body export lets the next same-file window prefer
+that normal path. Keep the result local to the request. Validate retention in fixed pages
 inside the selection transaction. An exact upload lookup may combine the
 live selection and outgoing checks under the same guard. Never carry a
 scratch result across a new request, even with unchanged MAIN. See the

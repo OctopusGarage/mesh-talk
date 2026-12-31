@@ -1,8 +1,8 @@
 //! Explicit legacy collection boundary and direct mandatory paged backend.
 use super::*;
 use crate::eventlog::sync::network::{
-    ExportPage, ExportPageBudget, IdPageBudget, NetworkSyncStore, PreparationBudget,
-    PreparationStep, SyncMetadata, SyncPage, apply_received_events,
+    ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, NetworkSyncStore,
+    PreparationBudget, PreparationStep, SyncMetadata, SyncPage, apply_received_events,
 };
 use crate::eventlog::{Event, LogError};
 use std::collections::{HashSet, VecDeque};
@@ -20,6 +20,15 @@ pub(super) trait SessionBackend {
     type ExportCursor;
     fn supports_file_chunk_scope(&self, _file: &ConversationId) -> Result<bool, LogError> {
         Ok(false)
+    }
+    fn file_availability(
+        &self,
+        _file: &ConversationId,
+        _author: crate::eventlog::Author,
+        _start: u32,
+        _count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        Ok(FileAvailability::Unsupported)
     }
     fn available_file_chunks(
         &self,
@@ -602,6 +611,18 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .supports_file_chunk_scope(file)
+    }
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: crate::eventlog::Author,
+        start: u32,
+        count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .file_availability(file, author, start, count)
     }
     fn available_file_chunks(
         &self,

@@ -523,18 +523,22 @@ async fn serve_wire_backend<B: SessionBackend>(
             if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
                 return Err(SessionError::UnexpectedMessage);
             }
-            let mut view = None;
-            let availability = if backend.supports_file_chunk_scope(&file)? {
-                let prepared = open_file_export(backend, &file).await?;
-                let answer = backend.available_file_chunks(&prepared, author, start, count)?;
-                // Own the final check for every backend, including an absent bitmap.
-                // The participant has released its selection and storage locks.
-                backend.validate_view(&prepared)?;
-                view = Some(prepared);
-                answer
-            } else {
-                None
+            use crate::eventlog::sync::network::FileAvailability;
+            let (view, availability) = match backend
+                .file_availability(&file, author, start, count)?
+            {
+                FileAvailability::Unsupported => (None, None),
+                FileAvailability::Empty(view) => (Some(view), Some(vec![false; count as usize])),
+                FileAvailability::Select => {
+                    let prepared = open_file_export(backend, &file).await?;
+                    let answer = backend.available_file_chunks(&prepared, author, start, count)?;
+                    (Some(prepared), answer)
+                }
             };
+            // No selection, store or database lock crosses the final live check.
+            if let Some(view) = &view {
+                backend.validate_view(view)?;
+            }
             use crate::storage::work_summary::{self, InboundWork};
             let reply = InboundWork::chunk_reply(availability.as_deref());
             channel

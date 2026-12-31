@@ -452,10 +452,9 @@ For signed file requests, qualify a cached empty-Have plan under the same
 store lease as independent checkout. Its final stamp supplies the two
 observations for export reuse. Keep both live participant checks. An
 unchanged node-owned selection takes seven connection reads through plan
-qualification, including activation. The fresh-store availability loopback
-requires 12 connection reads (down from 14), two exact stamps and five live
-checks per warm request for both empty and populated bitmaps. Keep the
-post-send live check. Return only the original selection to a vacant slot
+qualification, including activation. For a window containing any local row,
+the fresh-store availability loopback requires 12 connection reads, two exact
+stamps and five live checks per warm request. Keep the post-send live check. Return only the original selection to a vacant slot
 within the existing cache limits. Never cache the answer or schedule a
 refresh. Exercise `ready_file_export_shares_only_the_final_checkout_stamp`,
 `signed_availability_loopback_reuses_the_export_on_fresh_stores` and
@@ -474,13 +473,27 @@ stamp, a changed source or a busy cache falls back to reading the row.
 Discard the key with the pair or on a failed or negative probe. There is
 no timer, startup scan, stored bitmap or negative cache. Two unchanged
 warm loopback requests, one empty and one populated, must each execute
-one offer query instead of two. The 12 connection reads above still apply.
-Ordinary file scope queries always read the live row. Selection takes two reads for the bitmap and four for a chunk body
+one offer query each. Ordinary file scope queries always read the live row.
+
+For a signed availability window, share the preflight connection with one
+indexed existence probe for the exact domain, file, author and sequence range.
+If no row exists and the committed source stays fixed through cutoff capture,
+the fresh-store loopback takes five connection reads, three live checks and
+zero selection writes. A fresh empty cut has no reusable export stamp.
+An uncertain source or any row, even one excluded by policy, requires ordinary
+outgoing selection. After a body export the connection can remember one file
+key until the next availability request or disconnect. A match uses ordinary
+selection directly, avoiding the extra probe during continuous transfer.
+A miss, cancellation or lost hint cannot grant access or replay a response.
+
+Selection itself takes two reads for the bitmap and four for a chunk body
 including its own final check. No answer survives the request. After live
-validation, an unchanged source needs zero further scope queries for
-either a populated or an empty window. Execute the chunk query once per
-window without a sort or recompile. Recheck selection retirement, changed
-outgoing flags and a new destructive epoch even for a missing chunk.
+validation, an unchanged source needs zero further scope queries for either
+a populated or an empty selection. Keep both range queries free of scans,
+sorts and recompilation. Recheck selection retirement, changed outgoing flags
+and a new destructive epoch even for a missing chunk. Exercise
+`signed_availability_empty_cut_rechecks_policy_storage_and_new_chunks` for
+changes between requests, including restoration after storage failure.
 Exercise
 `participant_network_chunk_export_checks_live_offers_and_fails_closed`,
 `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,

@@ -14,8 +14,8 @@ use crate::eventlog::{
     sync::{
         FileConsentStatus,
         network::{
-            ExportPage, ExportPageBudget, IdPageBudget, NetworkSyncStore, PreparationBudget,
-            PreparationStep, SyncMetadata, SyncPage,
+            ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, NetworkSyncStore,
+            PreparationBudget, PreparationStep, SyncMetadata, SyncPage,
         },
     },
 };
@@ -1984,6 +1984,52 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    fn capture_view(
+        &self,
+        conversation: &ConversationId,
+        compaction_lease: super::super::node::ProfileCompactionLease,
+        metadata_stamp: Option<Box<SelectionStamp>>,
+        empty_cut: Option<NetworkView>,
+    ) -> Result<ParticipantView, LogError> {
+        let policy = self.network_policy(conversation)?;
+        let observed = self.network_observation(conversation)?;
+        let repository = match empty_cut {
+            Some(view) => view,
+            None => NetworkSyncStore::open_view(
+                self.node.log.lock().expect("log lock").repository()?,
+                conversation,
+            )?,
+        };
+        let pending = self.pending_ids(conversation);
+        let sibling_closure = policy.sibling
+            && *conversation
+                == super::super::conversation::dm_conversation_id(
+                    &self.node.identity.public(),
+                    &self.peer,
+                );
+        let view = ParticipantView {
+            conversation: *conversation,
+            repository,
+            preparation: Box::new(Mutex::new(super::principal::Preparation::default())),
+            policy,
+            observed: Mutex::new(observed),
+            pending,
+            export_have: Mutex::new(None),
+            range_export_phase: Mutex::new(0),
+            recent_ready: std::sync::atomic::AtomicBool::new(false),
+            range_checkpoint: Mutex::new(None),
+            range_receiver: Mutex::new(Default::default()),
+            range: Mutex::new(Default::default()),
+            sibling_closure,
+            metadata_stamp,
+            compaction_lease: Some(compaction_lease),
+        };
+        #[cfg(test)]
+        self.node
+            .trace_account_client(&self.peer, || "network_view_captured".into());
+        Ok(view)
+    }
+
     fn validate_file_view(&self, view: &ParticipantView) -> Result<bool, LogError> {
         let mut offer = OfferProbe {
             file: view.conversation,
@@ -2438,40 +2484,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let metadata_stamp = self
             .observe_history_at(conversation, None, None)?
             .map(|observed| Box::new(SelectionStamp::from(observed)));
-        let policy = self.network_policy(conversation)?;
-        let observed = self.network_observation(conversation)?;
-        let repository = NetworkSyncStore::open_view(
-            self.node.log.lock().expect("log lock").repository()?,
-            conversation,
-        )?;
-        let pending = self.pending_ids(conversation);
-        let sibling_closure = policy.sibling
-            && *conversation
-                == super::super::conversation::dm_conversation_id(
-                    &self.node.identity.public(),
-                    &self.peer,
-                );
-        let view = ParticipantView {
-            conversation: *conversation,
-            repository,
-            preparation: Box::new(Mutex::new(super::principal::Preparation::default())),
-            policy,
-            observed: Mutex::new(observed),
-            pending,
-            export_have: Mutex::new(None),
-            range_export_phase: Mutex::new(0),
-            recent_ready: std::sync::atomic::AtomicBool::new(false),
-            range_checkpoint: Mutex::new(None),
-            range_receiver: Mutex::new(Default::default()),
-            range: Mutex::new(Default::default()),
-            sibling_closure,
-            metadata_stamp,
-            compaction_lease: Some(compaction_lease),
-        };
-        #[cfg(test)]
-        self.node
-            .trace_account_client(&self.peer, || "network_view_captured".into());
-        Ok(view)
+        self.capture_view(conversation, compaction_lease, metadata_stamp, None)
     }
     fn reusable_view(&self, view: &Self::View) -> Result<bool, LogError> {
         if !view
@@ -2662,6 +2675,54 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             .map_or(Ok(false), |book| book.has_chunk_offer(*file))
     }
 
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: crate::eventlog::Author,
+        start: u32,
+        count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        let Some(book) = self.node.file_scope_book(*file) else {
+            return Ok(FileAvailability::Unsupported);
+        };
+        // An active transfer should pay no extra query between windows.
+        // Consume once, before storage. A stalled source then gets the
+        // empty-window probe again, even on this connection.
+        let transferring = self
+            .recent_chunk_file
+            .try_lock()
+            .is_ok_and(|mut last| last.take() == Some(*file));
+        if transferring || !self.use_node_preparation || self.denied {
+            return Ok(if book.has_chunk_offer(*file)? {
+                FileAvailability::Select
+            } else {
+                FileAvailability::Unsupported
+            });
+        }
+        let lease = self.node.acquire_profile_compaction_lease()?;
+        let window = self
+            .node
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .file_availability(file, author, start, count, |database, c, source| {
+                book.has_chunk_offer_on(database, c, source, *file)
+            })?;
+        let cut = match window {
+            FileAvailability::Unsupported => return Ok(FileAvailability::Unsupported),
+            FileAvailability::Select => return Ok(FileAvailability::Select),
+            FileAvailability::Empty(cut) => cut,
+        };
+        // A fresh negative result has no parked selection or reuse stamp.
+        // Capture live policy after storage and check the actual offer again.
+        let view = self.capture_view(file, lease, None, Some(cut))?;
+        if !self.validate_file_view(&view)? {
+            return Ok(FileAvailability::Unsupported);
+        }
+        Ok(FileAvailability::Empty(view))
+    }
+
     fn available_file_chunks(
         &self,
         view: &Self::View,
@@ -2733,6 +2794,12 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             repository.get_bounded(&header.id, 4 * 1024 * 1024)?
         };
         self.validate_view(view)?;
+        if event.is_some()
+            && self.use_node_preparation
+            && let Ok(mut last) = self.recent_chunk_file.try_lock()
+        {
+            *last = Some(view.conversation);
+        }
         Ok(event)
     }
 
@@ -5220,8 +5287,15 @@ mod tests {
             }
             assert_eq!(
                 costs,
-                vec![(2, 5, 12, 0); starts.len() - 2],
-                "both stamps, all live checks and no rebuild across unrelated refreshes"
+                starts[2..]
+                    .iter()
+                    .map(|start| if *start == 0 {
+                        (2, 5, 12, 0)
+                    } else {
+                        (0, 3, 5, 0)
+                    })
+                    .collect::<Vec<_>>(),
+                "only possible hits need a reusable export, every response needs live checks"
             );
         };
         let client = async {
@@ -5339,6 +5413,110 @@ mod tests {
         refresh(71);
         node.privacy.generation.fetch_add(1, Ordering::SeqCst);
         assert!(probe().is_none(), "a rename cannot hide a policy change");
+    }
+
+    #[tokio::test]
+    async fn signed_availability_empty_cut_rechecks_policy_storage_and_new_chunks() {
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        assert!(matches!(
+            store.file_availability(&parent, author, 1, 1).unwrap(),
+            FileAvailability::Unsupported
+        ));
+        let empty = |store: &GuardedSyncStore<'_>| {
+            let FileAvailability::Empty(view) =
+                store.file_availability(&file, author, 1, 1).unwrap()
+            else {
+                panic!("a window beyond the last local event must not need an outgoing plan");
+            };
+            assert!(view.exact_stamp().is_none());
+            assert!(view.preparation.lock().unwrap().selection.is_none());
+            view
+        };
+        let before = node.storage.database().successful_write_commits();
+        let first = empty(&store);
+        NetworkSyncStore::validate_view(&*store, &first).unwrap();
+        assert!(store.retain_file_export(first).unwrap().is_some());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+        assert_eq!(node.storage.database().successful_write_commits(), before);
+
+        let in_flight = empty(&store);
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &in_flight),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            store.retain_file_export(in_flight),
+            Err(LogError::StaleCursor)
+        ));
+        let database = node.storage.database();
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE file_book_offers RENAME TO offline_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.file_availability(&file, author, 1, 1).is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE offline_offers RENAME TO file_book_offers")?;
+                Ok(())
+            })
+            .unwrap();
+
+        let previous = empty(&store);
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(Event::new(
+                &node.identity,
+                file,
+                2,
+                vec![],
+                2,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            ))
+            .unwrap();
+        // An old in-flight result cannot hide a new body on the next request.
+        drop(previous);
+        assert!(matches!(
+            store.file_availability(&file, author, 1, 1).unwrap(),
+            FileAvailability::Select
+        ));
+        let view = open_prepared(&store, &file);
+        prepare_export(&store, &view, &HashSet::new());
+        assert_eq!(
+            store.available_file_chunks(&view, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        // Serving a body opts the next window into the normal exporter.
+        // Even if that window is empty, only one probe can be bypassed.
+        assert!(
+            store
+                .export_file_chunk(&view, author, 1, usize::MAX)
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            store.file_availability(&file, author, 2, 1).unwrap(),
+            FileAvailability::Select
+        ));
+        let FileAvailability::Empty(old) = store.file_availability(&file, author, 2, 1).unwrap()
+        else {
+            panic!("the next slot has no local row");
+        };
+        node.log.lock().unwrap().drop_conversation(&file).unwrap();
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &old),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[tokio::test]

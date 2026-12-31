@@ -2570,6 +2570,13 @@ stand in for the live check. Verify the query budget across fresh sessions in
 `signed_availability_loopback_reuses_the_export_on_fresh_stores`.
 Exercise removal and recovery in
 `participant_network_chunk_export_checks_live_offers_and_fails_closed`.
+A filtered response can skip selection only when the authoritative unfiltered
+range is empty at the same finite cutoff. Bind every predicate and check the
+committed source across both reads. A candidate row always needs the original
+authorization path. Never turn a read failure into absence or reuse an empty
+answer across requests. Check both sides of the range and verify that an append
+immediately becomes eligible in
+`signed_availability_empty_cut_rechecks_policy_storage_and_new_chunks`.
 Treat a selected availability bitmap as provisional until the session checks
 the participant after releasing the store lock. Exercise the policy race in
 `participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`.
