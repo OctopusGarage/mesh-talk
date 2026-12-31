@@ -479,25 +479,25 @@ impl ChannelCheckpointStore {
         expected: Option<ChannelSource>,
     ) -> Result<super::super::ChannelMembershipProjection, LogError> {
         let PublishedProjection {
-            source,
-            count,
-            snapshot,
+            count, snapshot, ..
         } = binding;
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
-        let (reducer, next) = snapshot.restore()?;
+        // The final member page checks the exact canonical source captured
+        // with this snapshot. Supply the independent owner and visibility
+        // checks on that same connection, including for an empty projection.
+        let (reducer, next) = snapshot.restore(Some(&|profile, c| {
+            if !std::ptr::eq(self.profile.database(), profile.database()) {
+                return Err(LogError::StaleCursor);
+            }
+            if let Some(source) = expected {
+                return self.check_publication_on(c, &source);
+            }
+            self.check_account_on(c)
+        }))?;
         if next != count {
             return Err(LogError::StaleCursor);
         }
-        self.profile.database().read(|c| {
-            // Restoring members released the guard. For an exact visibility
-            // read, the published row itself must still match as well.
-            if let Some(source) = expected {
-                return self.check_source_on(c, &source);
-            }
-            self.check_account_on(c)?;
-            replay::require_source_on(c, source.channel, source.job, source.revision)
-        })?;
         Ok(reducer.finish())
     }
 
@@ -791,6 +791,11 @@ impl ChannelCheckpointStore {
         c: &Connection,
         source: &ChannelSource,
     ) -> Result<(), LogError> {
+        self.check_publication_on(c, source)?;
+        replay::require_source_on(c, source.channel, source.job, source.revision)
+    }
+
+    fn check_publication_on(&self, c: &Connection, source: &ChannelSource) -> Result<(), LogError> {
         self.check_account_on(c)?;
         if source.account != self.account || source.generation != self.generation {
             return Err(LogError::StaleCursor);
@@ -807,7 +812,7 @@ impl ChannelCheckpointStore {
         if !current {
             return Err(LogError::StaleCursor);
         }
-        replay::require_source_on(c, source.channel, source.job, source.revision)
+        Ok(())
     }
     pub(in crate::node) fn check_source(&self, source: &ChannelSource) -> Result<(), LogError> {
         self.profile

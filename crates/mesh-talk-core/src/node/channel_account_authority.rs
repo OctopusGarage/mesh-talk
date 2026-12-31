@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 mod facts;
-pub(in crate::node) use facts::{AuthorityHistory, AuthoritySnapshot};
+pub(in crate::node) use facts::{AuthorityHistory, AuthoritySnapshot, PublicationCheck};
 pub(crate) const MAX_AUTHORITY_BYTES: usize = 48 * 1024;
 const MAX_GRANTS: usize = 256;
 

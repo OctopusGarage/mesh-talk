@@ -3183,20 +3183,34 @@ fn visible_projection_shares_capture_and_rechecks_the_published_row() {
     assert_eq!(runs(LOAD_PROJECTION_SQL), 0, "page hit needs no reducer");
     let _ = runs(current::PUBLISHED_PROJECTION_SQL);
     let _ = runs(current::CHECK_SOURCE_SQL);
+    let source_sql = crate::node::channel::graph::REQUIRE_SOURCE_SQL;
+    let _ = runs(source_sql);
     let before = READ_GUARDS.get();
     let captured = visible(true).projection.unwrap();
     assert_eq!(READ_GUARDS.get() - before, 1);
     store.restore_visible_projection(captured).unwrap();
     assert_eq!(
         READ_GUARDS.get() - before,
-        3,
-        "visibility and capture, members, final source"
+        2,
+        "capture first, then validate the source on the last member page"
     );
     assert_eq!(runs(current::PUBLISHED_PROJECTION_SQL), 1);
     assert_eq!(runs(current::VISIBLE_PUBLICATION_SQL), 1);
     assert_eq!(runs(current::VISIBLE_STATE_SQL), 0);
     assert_eq!(runs(LOAD_PROJECTION_SQL), 1);
     assert_eq!(runs(current::CHECK_SOURCE_SQL), 1);
+    assert_eq!(
+        runs(source_sql),
+        3,
+        "visibility, capture and the final member page"
+    );
+
+    let foreign = Fixture::new(1);
+    let captured = visible(true).projection.unwrap();
+    assert!(matches!(
+        foreign.store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
 
     // The graph still contains this job. Losing only the publication must
     // nevertheless invalidate the captured rows after we released the guard.
@@ -3801,8 +3815,8 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         );
         assert_eq!(
             READ_GUARDS.get() - before,
-            3,
-            "binding with reducer, member page and final validation"
+            2,
+            "capture first, then validate the source on the last member page"
         );
         let before = READ_GUARDS.get();
         assert!(
@@ -3881,6 +3895,16 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
 
     // An ordinary append invalidates exact current authority immediately even
     // when the same compiled query has just returned a positive result.
+    let captured = database
+        .read(|c| {
+            fixture
+                .store
+                .visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| true)
+        })
+        .unwrap()
+        .unwrap()
+        .projection
+        .unwrap();
     let rename = Event::new(
         &fixture.sender,
         fixture.channel,
@@ -3892,6 +3916,13 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         b"fresh title".to_vec(),
     );
     fixture.log.repository().unwrap().append(&rename).unwrap();
+    assert!(
+        matches!(
+            fixture.store.restore_visible_projection(captured),
+            Err(LogError::StaleCursor)
+        ),
+        "an append after capture must invalidate the canonical source"
+    );
     assert!(matches!(
         fixture.store.published_projection(fixture.channel),
         Err(LogError::StaleCursor)

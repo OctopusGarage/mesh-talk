@@ -2687,6 +2687,13 @@ Count view checks at the public operation boundary. Nested preparation can
 reuse an entry check within one synchronous turn only. Preserve observations
 after work and fresh validation after a yield, as covered by
 `range_preparation_reuses_entry_check_and_revalidates_after_work`.
+When moving final validation into a bounded read, keep the stale check before
+the first fact on every page. A connection guard alone does not establish a
+single snapshot across statements. Test a change during the last page and
+unavailable version evidence. Count both guards and SQL executions. Exercise
+empty input and unequal page counts in
+`legacy_member_pages_preserve_sparse_facts_and_source_guards` and
+`legacy_member_final_page_rejects_old_and_changed_sources`.
 On a negative custody reply, exercise the first body read as well as the
 positive path. In `cached_history_miss_shares_the_body_read_admission`,
 count view checks and database guards from the actual reply to the next

@@ -181,8 +181,9 @@ For a group offer, read these marks and current visibility under one
 profile guard. A withdrawn offer must decode zero channel states.
 For a visible local offer with a matching peer proof, capture the two reducer
 rows under this guard only on a page miss. Keep the state body behind source
-and recall checks. Restore members outside the guard and revalidate the exact
-publication. Exercise page hits, lost publication and one member page in
+and recall checks. Decode outside the guard and revalidate the exact
+publication on the last [member page](#current-channel-membership-reads).
+Exercise page hits, lost publication and one member page in
 `visible_projection_shares_capture_and_rechecks_the_published_row`.
 Eight warm custody checks must use at most 104 database read guards and
 still read all eight manifest bodies in
@@ -5324,11 +5325,23 @@ and `current_group_membership_unapplied_leave_fails_closed_and_advances_boundedl
 Read the published job, projection and authority rows under one guard with
 account and exact source checks. Reuse the published revision only for this
 read. Independent replay loads must resolve their own source revision. Decode
-outside the guard, retain bounded member pages and independently revalidate
-the published job after reconstruction. The two-member fixture in
+outside the guard. Read at most eight member lifetimes and eight revocations
+per page. Validate the canonical source before reading each page. On the last
+page, recheck the account and any required exact publication after the fact
+queries. An empty publication still needs this guard. Only an unchanged
+committed MAIN version and writer epoch on this connection allow the entry
+source check to cover the final check. If either is unknown or changes,
+repeat the canonical query. No permission survives the read.
+Exercise stale entry, a change within the page and missing version evidence in
+`legacy_member_final_page_rejects_old_and_changed_sources`.
+
+The two-member fixture in
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state` checks
-three guards per hit, one per miss, zero standalone revision queries on the
+two guards per hit, one per miss, zero standalone revision queries on the
 published path, one per independent load, append invalidation and owner turnover.
+For visibility with capture, expect three canonical source queries across two
+guards on an unchanged one-page hit in
+`visible_projection_shares_capture_and_rechecks_the_published_row`.
 For direct local membership checks, four hits and four misses must share
 one compiled statement across eight executions with no recompilation.
 Read the current account and source on every hit before decoding the row.

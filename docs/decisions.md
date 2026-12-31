@@ -1585,8 +1585,12 @@ Use dispersed eviction ranks when confirmed offers fill the quiet consent
 cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
 each next offer before reuse. Keep the same expiry and authorization fences.
 Read indexed legacy membership facts in guarded pages of at most eight
-lifetimes, releasing the profile connection between pages. See the
-[network contract](network-design-reference.md).
+lifetimes, releasing the profile connection between pages. Revalidate
+the account and required publication on the last page, even for an empty
+group. Share its entry source check only with unchanged committed evidence
+on the same connection. See the
+[membership read budget](performance-requirements.md#current-channel-membership-reads)
+and the [network contract](network-design-reference.md).
 
 ## Keep local admission denial out of relay health
 

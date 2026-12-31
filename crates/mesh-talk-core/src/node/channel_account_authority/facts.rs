@@ -70,6 +70,11 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, LogError> {
         .deserialize(bytes)
         .map_err(|e| invalid(&e.to_string()))
 }
+/// Extra owner and publication checks for a freshly captured projection.
+/// Only SQL on the supplied connection is allowed here.
+pub(in crate::node) type PublicationCheck<'a> =
+    &'a dyn Fn(&ProfileStorage, &Connection) -> Result<(), LogError>;
+
 #[derive(Clone)]
 pub(in crate::node) struct AuthorityHistory {
     profile: Arc<ProfileStorage>,
@@ -197,6 +202,32 @@ impl AuthorityHistory {
             read(c)
         })
     }
+    // Reject a stale source before reading any fact. On a publication's
+    // last page the owner and published row are checked after the read.
+    // Only an unchanged MAIN on this leased connection can share the entry
+    // source check. No version or permission survives the guard.
+    #[track_caller]
+    fn read_member_page<T>(
+        &self,
+        publication: Option<PublicationCheck<'_>>,
+        read: impl FnOnce(&Connection) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let Some(check) = publication else {
+            return self.read_current(read);
+        };
+        let database = self.profile.database();
+        database.read(|c| {
+            let before = database.committed_source_on(c)?;
+            self.guard_on(c)?;
+            let value = read(c)?;
+            check(&self.profile, c)?;
+            if before.is_none() || before != database.committed_source_on(c)? {
+                self.guard_on(c)?;
+            }
+            Ok(value)
+        })
+    }
+
     #[track_caller]
     fn get<T: serde::de::DeserializeOwned>(
         &self,
@@ -686,8 +717,21 @@ impl AccountAuthority {
         members: impl Iterator<Item = &'a LegacyAccountMember>,
         enabled: bool,
     ) -> Result<(), LogError> {
+        self.prepare_legacy_members_checked(members, enabled, None)
+    }
+
+    pub(in crate::node) fn prepare_legacy_members_checked<'a>(
+        &mut self,
+        members: impl Iterator<Item = &'a LegacyAccountMember>,
+        enabled: bool,
+        publication: Option<PublicationCheck<'_>>,
+    ) -> Result<(), LogError> {
         let Some(history) = &self.history else {
-            return Ok(());
+            return if publication.is_some() {
+                Err(LogError::StaleCursor)
+            } else {
+                Ok(())
+            };
         };
         let mut keys: HashSet<_> = members.map(lifetime_key).collect();
         keys.extend(
@@ -701,10 +745,16 @@ impl AccountAuthority {
         self.legacy_revoked.clear();
         // Grants and lifetimes have different cardinalities. Advance both
         // independently under one source check per page, even for empty cohorts.
+        const PAGE: usize = 8;
         let mut grants = self.initial_legacy.keys();
-        let mut read_revocations = |c: &Connection| -> Result<bool, LogError> {
-            history.guard_on(c)?;
-            let mut page = grants.by_ref().take(8);
+        // A publication with no members still needs a final checked read.
+        let pages = grants
+            .len()
+            .max(keys.len())
+            .div_ceil(PAGE)
+            .max(usize::from(publication.is_some()));
+        let mut read_revocations = |c: &Connection| -> Result<(), LogError> {
+            let mut page = grants.by_ref().take(PAGE);
             if page.len() >= 4 {
                 let mut query = c.prepare_cached(REVOKED_BATCH_SQL)?;
                 while page.len() >= 4 {
@@ -735,19 +785,20 @@ impl AccountAuthority {
                     self.legacy_revoked.insert(*id);
                 }
             }
-            Ok(grants.len() != 0)
+            Ok(())
         };
-        let mut more_grants = !self.initial_legacy.is_empty();
         // Bound the connection hold and recheck the source between pages.
         // Explicit slots preserve the identity of sparse facts in any row order.
         let mut remaining = keys.into_iter();
-        while remaining.len() > 1 {
-            let page: Vec<_> = remaining.by_ref().take(8).collect();
-            let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
-            let facts = history.profile.database().read(|c| {
-                more_grants = read_revocations(c)?;
-                let mut query = c.prepare_cached(
-                    "WITH requested(slot,lifetime) AS (VALUES
+        for index in 0..pages {
+            let check = publication.filter(|_| index + 1 == pages);
+            if remaining.len() > 1 {
+                let page: Vec<_> = remaining.by_ref().take(PAGE).collect();
+                let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
+                let facts = history.read_member_page(check, |c| {
+                    read_revocations(c)?;
+                    let mut query = c.prepare_cached(
+                        "WITH requested(slot,lifetime) AS (VALUES
                        (0,?5),(1,?6),(2,?7),(3,?8),(4,?9),(5,?10),(6,?11),(7,?12))
                      SELECT slot,
                        (SELECT value FROM channel_authority_facts
@@ -755,71 +806,70 @@ impl AccountAuthority {
                        CASE WHEN ?4 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
                         WHERE job=?13 AND channel=?2 AND lifetime=r.lifetime) ELSE 0 END
                      FROM requested r WHERE lifetime IS NOT NULL",
-                )?;
-                let mut rows = query.query(params![
-                    history.job.as_slice(),
-                    history.channel.as_bytes().as_slice(),
-                    LEGACY_SEEN,
-                    enabled,
-                    encoded.first(),
-                    encoded.get(1),
-                    encoded.get(2),
-                    encoded.get(3),
-                    encoded.get(4),
-                    encoded.get(5),
-                    encoded.get(6),
-                    encoded.get(7),
-                    history.source_job.as_slice()
-                ])?;
-                let mut result = Vec::with_capacity(page.len());
-                while let Some(row) = rows.next()? {
-                    let slot = usize::from(row.get::<_, u8>(0)?);
-                    let value: Option<Vec<u8>> = row.get(1)?;
-                    result.push((page[slot], value, row.get::<_, bool>(2)?));
+                    )?;
+                    let mut rows = query.query(params![
+                        history.job.as_slice(),
+                        history.channel.as_bytes().as_slice(),
+                        LEGACY_SEEN,
+                        enabled,
+                        encoded.first(),
+                        encoded.get(1),
+                        encoded.get(2),
+                        encoded.get(3),
+                        encoded.get(4),
+                        encoded.get(5),
+                        encoded.get(6),
+                        encoded.get(7),
+                        history.source_job.as_slice()
+                    ])?;
+                    let mut result = Vec::with_capacity(page.len());
+                    while let Some(row) = rows.next()? {
+                        let slot = usize::from(row.get::<_, u8>(0)?);
+                        let value: Option<Vec<u8>> = row.get(1)?;
+                        result.push((page[slot], value, row.get::<_, bool>(2)?));
+                    }
+                    Ok(result)
+                })?;
+                for (key, value, candidate) in facts {
+                    if let Some(bytes) = value {
+                        self.legacy_seen.insert(key, decode(&bytes)?);
+                    }
+                    if candidate {
+                        self.legacy_candidate_lifetimes.insert(key);
+                    }
                 }
-                Ok(result)
-            })?;
-            for (key, value, candidate) in facts {
-                if let Some(bytes) = value {
-                    self.legacy_seen.insert(key, decode(&bytes)?);
+            } else if let Some(key) = remaining.next() {
+                // A single lifetime needs neither page allocation nor padded slots.
+                let (seen, candidate) = history.read_member_page(check, |c| {
+                    read_revocations(c)?;
+                    let mut query = c.prepare_cached(
+                        "SELECT (SELECT value FROM channel_authority_facts
+                               WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
+                            CASE WHEN ?5 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
+                               WHERE job=?6 AND channel=?2 AND lifetime=?4) ELSE 0 END",
+                    )?;
+                    let (value, candidate): (Option<Vec<u8>>, bool) = query.query_row(
+                        params![
+                            history.job.as_slice(),
+                            history.channel.as_bytes().as_slice(),
+                            LEGACY_SEEN,
+                            encode(&key)?,
+                            enabled,
+                            history.source_job.as_slice()
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?;
+                    Ok((value.as_deref().map(decode).transpose()?, candidate))
+                })?;
+                if let Some(event) = seen {
+                    self.legacy_seen.insert(key, event);
                 }
                 if candidate {
                     self.legacy_candidate_lifetimes.insert(key);
                 }
+            } else {
+                history.read_member_page(check, &mut read_revocations)?;
             }
-        }
-        // A single lifetime needs neither page allocation nor padded slots.
-        if let Some(key) = remaining.next() {
-            let (seen, candidate) = history.profile.database().read(|c| {
-                more_grants = read_revocations(c)?;
-                let mut query = c.prepare_cached(
-                    "SELECT (SELECT value FROM channel_authority_facts
-                               WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
-                            CASE WHEN ?5 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
-                               WHERE job=?6 AND channel=?2 AND lifetime=?4) ELSE 0 END",
-                )?;
-                let (value, candidate): (Option<Vec<u8>>, bool) = query.query_row(
-                    params![
-                        history.job.as_slice(),
-                        history.channel.as_bytes().as_slice(),
-                        LEGACY_SEEN,
-                        encode(&key)?,
-                        enabled,
-                        history.source_job.as_slice()
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                Ok((value.as_deref().map(decode).transpose()?, candidate))
-            })?;
-            if let Some(event) = seen {
-                self.legacy_seen.insert(key, event);
-            }
-            if candidate {
-                self.legacy_candidate_lifetimes.insert(key);
-            }
-        }
-        while more_grants {
-            more_grants = history.profile.database().read(&mut read_revocations)?;
         }
         Ok(())
     }
@@ -1444,6 +1494,72 @@ mod tests {
     }
 
     #[test]
+    fn legacy_member_final_page_rejects_old_and_changed_sources() {
+        use rusqlite::StatementStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let (profile, job, channel) = indexed_profile(&dir, &device, &Account::generate());
+        let authority = AuthorityHistory::load(profile.clone(), job, channel).unwrap();
+        let history = authority.history.as_ref().unwrap();
+        let check = |_: &ProfileStorage, _: &Connection| Ok(());
+        let mut stale = history.as_ref().clone();
+        stale.source_revision += 1;
+        assert!(matches!(
+            stale.read_member_page::<()>(Some(&check), |_| panic!("read a stale page")),
+            Err(LogError::StaleCursor)
+        ));
+
+        // A transaction has no committed-source stamp. It must still do the
+        // terminal SQL check even when the source did not change.
+        let source_runs = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(
+                        c.prepare_cached(crate::node::channel::graph::REQUIRE_SOURCE_SQL)?
+                            .reset_status(StatementStatus::Run),
+                    )
+                })
+                .unwrap()
+        };
+        let _ = source_runs();
+        profile
+            .database()
+            .read(|c| {
+                c.execute_batch("BEGIN")?;
+                Ok(())
+            })
+            .unwrap();
+        let result = history.read_member_page(Some(&check), |_| Ok(()));
+        profile
+            .database()
+            .read(|c| {
+                c.execute_batch("ROLLBACK")?;
+                Ok(())
+            })
+            .unwrap();
+        result.unwrap();
+        assert_eq!(source_runs(), 2);
+
+        // Inject a MAIN mutation inside this disposable fixture. The check at
+        // entry alone cannot authorize the old result after this change.
+        assert!(matches!(
+            history.read_member_page(Some(&check), |c| {
+                assert_eq!(
+                    c.execute(
+                        "DELETE FROM event_order_current WHERE job=?1",
+                        [job.as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            }),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(source_runs(), 2);
+    }
+
+    #[test]
     fn legacy_member_pages_preserve_sparse_facts_and_source_guards() {
         let dir = tempfile::tempdir().unwrap();
         let device = DeviceIdentity::generate();
@@ -1468,6 +1584,37 @@ mod tests {
             history.get::<EventId>(LEGACY_SEEN, key.clone()).unwrap(),
             None
         );
+        // Check at the end of the actual final page, even when there are
+        // no facts, a scalar tail, or more grants than member lifetimes.
+        let check_pages = |authority: &mut AccountAuthority, count: usize, pages: usize| {
+            let before = READ_GUARDS.get();
+            let checked = std::cell::Cell::new(0);
+            authority
+                .prepare_legacy_members_checked(
+                    members[..count].iter(),
+                    true,
+                    Some(&|owner, _| {
+                        assert!(std::ptr::eq(owner.database(), profile.database()));
+                        assert_eq!(READ_GUARDS.get() - before, pages);
+                        checked.set(checked.get() + 1);
+                        Ok(())
+                    }),
+                )
+                .unwrap();
+            assert_eq!(checked.get(), 1);
+            assert_eq!(READ_GUARDS.get() - before, pages);
+        };
+        for count in [0_usize, 1, 2, 8, 9, 16, 17] {
+            check_pages(&mut authority, count, count.div_ceil(8).max(1));
+        }
+        assert!(matches!(
+            authority.prepare_legacy_members_checked(
+                members.iter(),
+                true,
+                Some(&|_, _| Err(LogError::StaleCursor))
+            ),
+            Err(LogError::StaleCursor)
+        ));
         let mut seen = HashMap::new();
         let mut candidates = HashSet::new();
         profile
@@ -1583,6 +1730,9 @@ mod tests {
         assert_eq!(READ_GUARDS.get() - before, 3);
         assert_eq!(authority.legacy_revoked, revoked);
         assert_eq!(take_revocation_runs(), (4, 1));
+        check_pages(&mut authority, 0, 3);
+        check_pages(&mut authority, 1, 3);
+        assert_eq!(authority.legacy_revoked, revoked);
         // Corrupt a batched value regardless of the map's iteration order.
         let id = authority
             .initial_legacy

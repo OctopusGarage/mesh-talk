@@ -88,7 +88,10 @@ pub(super) struct ProjectionSnapshot {
     row: Option<ProjectionRow>,
 }
 impl ProjectionSnapshot {
-    pub(super) fn restore(self) -> Result<(MembershipReducer, i64), LogError> {
+    pub(super) fn restore(
+        self,
+        publication: Option<crate::node::channel_account_authority::PublicationCheck<'_>>,
+    ) -> Result<(MembershipReducer, i64), LogError> {
         let authority = self.authority.restore()?;
         let mut reducer = MembershipReducer::new(self.facts.channel);
         let next = if let Some((rank, state, context)) = self.row {
@@ -121,7 +124,7 @@ impl ProjectionSnapshot {
             .collect();
         reducer
             .authority
-            .prepare_legacy_members(members.iter(), true)?;
+            .prepare_legacy_members_checked(members.iter(), true, publication)?;
         reducer.history = Some(Arc::new(self.facts));
         Ok((reducer, next))
     }
@@ -160,7 +163,7 @@ impl ProjectionFacts {
         profile
             .database()
             .read(|c| Self::capture_on(c, profile.clone(), job, source_job, channel, None))?
-            .restore()
+            .restore(None)
     }
 
     pub(super) fn capture_on(

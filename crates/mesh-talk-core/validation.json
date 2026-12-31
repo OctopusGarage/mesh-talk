@@ -2104,6 +2104,8 @@
             "concurrent_channel_snapshot_does_not_restore_departed_peer_sync",
             "projected_group_removal_takes_effect_before_channel_book_refresh",
             "node::channel_account_authority::facts::tests::",
+            "visible_projection_shares_capture_and_rechecks_the_published_row",
+            "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
             "node::channel_account_authority::tests::",
             "node::account_group::access::raw_view_tests::",
@@ -2422,6 +2424,9 @@
             "channel_owner_query_preserves_later_unobserved_ownership_loss",
             "channel_projection_control_does_not_drain_historical_ancestry_in_one_turn",
             "visible_projection_shares_capture_and_rechecks_the_published_row",
+            "legacy_member_pages_preserve_sparse_facts_and_source_guards",
+            "legacy_member_final_page_rejects_old_and_changed_sources",
+            "consent_page_shares_only_the_current_group_projection",
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
             "prepared_channel_cache_avoids_empty_delete_and_retires_residual_work",
@@ -2457,6 +2462,10 @@
         "summary": "Keep current channel metadata and exact receiver progress on encrypted disk, with bounded pending work and atomic transcript/reception installation.",
         "guide": "docs/ARCHITECTURE.md",
         "invariants": [
+          {
+            "name": "Published membership checks the source before each fact page and revalidates the owner and required publication on the final page. An unchanged single page needs two read guards including capture. Missing or changed committed evidence requires a second source query on the page.",
+            "reference": "docs/performance-requirements.md#current-channel-membership-reads"
+          },
           {
             "name": "Prepared channel metadata demand, history policy and presentation each use one fresh read guard. Receive binds the local name and source in one read. Completion validates the account once per guard and repeats validation on write. One cached statement seeks the latest rank of each required kind, keeping replica activity separate from control changes. Account changes and retired sources invalidate the result. Writes and independently supplied sources require their own validation.",
             "reference": "docs/performance-requirements.md#channel-presentation-ranks"
