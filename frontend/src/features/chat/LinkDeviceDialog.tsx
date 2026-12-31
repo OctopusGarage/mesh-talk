@@ -114,6 +114,8 @@ function linkFailureKey(error: unknown) {
   }
 }
 
+const INVITATION_LIFETIME_MS = 120_000;
+
 // The native stop command targets this desktop runtime. Replacing a
 // launcher cannot retire a stop that the host has not yet acknowledged.
 function usePairingStops() {
@@ -340,6 +342,16 @@ function OwnedLinkDeviceDialog({
       activeInvitation.current?.querySelector("button")?.focus();
   }, [code, creatingCode]);
   const [codeExpired, setCodeExpired] = useState(false);
+  useEffect(() => {
+    if (
+      codeExpired &&
+      pane === "computer" &&
+      !waitingForStop &&
+      expiryNotice.current === document.activeElement
+    ) {
+      generate.current?.focus();
+    }
+  }, [codeExpired, pane, waitingForStop]);
   const [joinPeer, setJoinPeer] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [accountChangeConfirmed, setAccountChangeConfirmed] = useState(false);
@@ -356,9 +368,8 @@ function OwnedLinkDeviceDialog({
   const phoneContacts = contactPeers.filter(
     (p) => p.account_id !== myAccountId && /^[a-f0-9]{32}$/.test(p.user_id),
   );
-  const eligibleTarget = phoneContacts.some((p) => p.user_id === phoneTarget)
-    ? phoneTarget
-    : "";
+  const selectedContact = phoneContacts.find((p) => p.user_id === phoneTarget);
+  const eligibleTarget = selectedContact?.user_id ?? "";
   if (phoneTarget && !eligibleTarget) setPhoneTarget("");
   const pairingPeers = contactPeers.filter(
     (peer) => peer.directly_reachable !== false,
@@ -495,13 +506,29 @@ function OwnedLinkDeviceDialog({
     }
   };
 
-  const stopLinking = () => {
-    if (!ownsSession()) return Promise.resolve();
-    const pending = chat.stopLinking().catch((e) => {
-      if (ownsSession()) setError(e);
-    });
+  // Closing during issuance can leave an undisplayed invitation on the host.
+  // Both cleanup paths must protect all launchers until revocation or expiry.
+  const stopLinking = (
+    expires: number,
+    onStopped?: () => void,
+    onFailure?: (error: unknown) => void,
+  ) => {
+    if (!ownsSession()) return;
+    const pending = chat.stopLinking().then(
+      () => {
+        if (!ownsSession()) return;
+        setUnconfirmedUntil(0);
+        onStopped?.();
+      },
+      (error) => {
+        if (!ownsSession()) return;
+        if (expires > Date.now())
+          setUnconfirmedUntil((last) => Math.max(last, expires));
+        if (onFailure) onFailure(error);
+        else setError(error);
+      },
+    );
     trackStop(pending);
-    return pending;
   };
 
   // Back and close must not imply revocation until the host acknowledges it.
@@ -517,9 +544,9 @@ function OwnedLinkDeviceDialog({
       openRef.current &&
       session === dialogSession.current &&
       Date.now() < expires;
-    const pending = chat.stopLinking().then(
+    stopLinking(
+      expires,
       () => {
-        setUnconfirmedUntil(0);
         if (!current()) return;
         returnToPhone.current = !close && !!phoneUrl;
         returnToGenerate.current = !close && !!code;
@@ -529,15 +556,11 @@ function OwnedLinkDeviceDialog({
         if (close) changeOpen(false);
       },
       (error) => {
-        // A different launcher may own the page by the time the host
-        // rejects the stop. No key or invitation survives in the provider.
-        if (ownsSession() && expires > Date.now()) setUnconfirmedUntil(expires);
         if (!current()) return;
         setCancellation({ stopping: false, close });
         setError(error);
       },
     );
-    trackStop(pending);
   };
   const onOpenChange = (v: boolean) => {
     if (!v && (phoneUrl || code)) return cancelInvitation(true);
@@ -600,9 +623,10 @@ function OwnedLinkDeviceDialog({
       const ms = deadline - Date.now();
       if (ms <= 0) {
         if (invitation) {
-          returnToGenerate.current = !!activeInvitation.current?.contains(
-            document.activeElement,
-          );
+          focusExpiry.current = stopping();
+          returnToGenerate.current =
+            !focusExpiry.current &&
+            !!activeInvitation.current?.contains(document.activeElement);
           setInvitation(null);
           setCancellation(undefined);
           setCodeExpired(true);
@@ -668,7 +692,9 @@ function OwnedLinkDeviceDialog({
     setCodeExpired(false);
     setMsg(null);
     setMsgIsError(false);
-    let started = false;
+    // For unseen codes, use the latest possible issuance time (host reply).
+    // This never extends a displayed code's deadline.
+    let cleanupDeadline = 0;
     let displayed = false;
     try {
       // Keep the two-minute invitation lifetime available for scanning.
@@ -683,9 +709,9 @@ function OwnedLinkDeviceDialog({
         if (!QRCodeSVG.loaded()) throw new Error(t("common.loadFailed"));
         // A delayed native authorization or IPC response must not extend
         // the host's two-minute invitation lifetime.
-        const deadline = Date.now() + 120000;
+        const deadline = Date.now() + INVITATION_LIFETIME_MS;
         const issued = await chat.startPhoneLinking();
-        started = true;
+        cleanupDeadline = Date.now() + INVITATION_LIFETIME_MS;
         if (
           ownsSourceAccount() &&
           openRef.current &&
@@ -717,9 +743,9 @@ function OwnedLinkDeviceDialog({
       // until all source snapshots are ready, and revoke it if preparation fails.
       // The host owns one-time use. Bound display from before the request
       // so preparing snapshots cannot extend the two-minute window.
-      const until = Date.now() + 120000;
+      const until = Date.now() + INVITATION_LIFETIME_MS;
       const nextCode = await chat.startLinking(syncAll);
-      started = true;
+      cleanupDeadline = Date.now() + INVITATION_LIFETIME_MS;
       if (
         !ownsSourceAccount() ||
         !openRef.current ||
@@ -804,7 +830,8 @@ function OwnedLinkDeviceDialog({
         }
       }
     } finally {
-      if (started && !displayed && ownsSourceAccount()) void stopLinking();
+      if (cleanupDeadline && !displayed && ownsSourceAccount())
+        stopLinking(cleanupDeadline);
       creatingCodeRef.current = false;
       setCreatingCode(false);
       setCreatingPhone(false);
@@ -1120,6 +1147,17 @@ function OwnedLinkDeviceDialog({
             >
               {t("linkDevice.cancelCode")}
             </Button>
+            {selectedContact && (
+              <p
+                data-phone-contact=""
+                className="min-w-0 max-w-full text-sm [overflow-wrap:anywhere]"
+              >
+                <bdi>{selectedContact.name || t("common.unnamed")}</bdi>{" "}
+                <code className="text-xs text-muted-foreground">
+                  {selectedContact.user_id}
+                </code>
+              </p>
+            )}
           </section>
         </DialogContent>
       </Dialog>
@@ -1232,13 +1270,17 @@ function OwnedLinkDeviceDialog({
             </button>
           ))}
         </div>
-        {waitingForStop && (expiredRoot === undefined || pane !== "web") && (
-          <p role="status" className="text-sm">
-            {t(
-              unconfirmed ? "linkDevice.unconfirmed" : "linkDevice.stopPending",
-            )}
-          </p>
-        )}
+        {waitingForStop &&
+          (expiredRoot === undefined || pane !== "web") &&
+          (!codeExpired || pane !== "computer") && (
+            <p role="status" className="text-sm">
+              {t(
+                unconfirmed
+                  ? "linkDevice.unconfirmed"
+                  : "linkDevice.stopPending",
+              )}
+            </p>
+          )}
         <div id="link-pane-web" hidden={pane !== "web"} className="space-y-3">
           <section className="space-y-3 rounded-xl bg-primary/5 px-5 py-5 text-center">
             <h3 className="font-display text-lg font-semibold tracking-tight">
@@ -1323,9 +1365,18 @@ function OwnedLinkDeviceDialog({
           hidden={pane !== "computer"}
           className="space-y-4"
         >
-          {!waitingForStop && codeExpired && (
-            <p role="status" className="text-sm">
-              {t("linkDevice.codeExpired")}
+          {codeExpired && (
+            <p
+              role="status"
+              ref={expiryNotice}
+              tabIndex={-1}
+              className="text-sm"
+            >
+              {t(
+                waitingForStop
+                  ? "linkDevice.stopPending"
+                  : "linkDevice.codeExpired",
+              )}
             </p>
           )}
           <label

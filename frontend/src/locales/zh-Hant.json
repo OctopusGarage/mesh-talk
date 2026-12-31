@@ -1864,7 +1864,7 @@
     "gatewayRevoke": "撤銷手機閘道授權",
     "gatewayManaged": "由啟動器管理。",
     "phoneRoot": "安裝前，請在待連線的裝置上核對根憑證指紋",
-    "phoneExpired": "配對碼已過期。請在另一台裝置的「裝置與配對」核對帳號和電腦。若找不到這台電腦，請重新顯示 QR 碼。",
+    "phoneExpired": "配對碼已過期。請在要配對的瀏覽器或應用程式中打開「裝置與配對」，核對帳號和電腦。若找不到這台電腦，請重新顯示 QR 碼。",
     "gatewayFingerprint": "閘道憑證指紋",
     "openSite": "開啟網頁版",
     "timeLeft": "剩餘時間",

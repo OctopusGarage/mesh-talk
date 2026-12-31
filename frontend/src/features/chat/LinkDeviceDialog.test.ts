@@ -1812,6 +1812,58 @@ it.each(["confirmed", "rejected"])(
   },
 );
 
+it("keeps a late invitation blocked when closing during issuance and cleanup fails", async () => {
+  await QRCodeSVG.warm();
+  vi.useFakeTimers();
+  const issued = deferred<string>();
+  vi.spyOn(chat, "startPhoneLinking").mockReturnValueOnce(issued.promise);
+  vi.mocked(chat.stopLinking).mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await open("web");
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  await closePairing();
+  await act(async () => vi.advanceTimersByTimeAsync(30000));
+  await act(async () => issued.resolve("https://app.test/#link=private"));
+  expect(chat.stopLinking).toHaveBeenCalledOnce();
+  await open("web");
+  const trigger = dialog()!.querySelector<HTMLButtonElement>(
+    "[data-testid=link-phone]",
+  )!;
+  expect(trigger.disabled).toBe(true);
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.unconfirmed"));
+  expect(dialog()!.textContent).not.toContain("#link=");
+  await act(async () => vi.advanceTimersByTimeAsync(119999));
+  expect(trigger.disabled).toBe(true);
+  await act(async () => vi.advanceTimersByTimeAsync(2));
+  expect(trigger.disabled).toBe(false);
+});
+
+it("keeps focus on the pending stop at computer code expiry and restores the available trigger", async () => {
+  await render();
+  await open();
+  vi.useFakeTimers();
+  await showCode();
+  const stop = deferred<void>();
+  vi.mocked(chat.stopLinking).mockReturnValueOnce(stop.promise);
+  await act(async () =>
+    [...dialog()!.querySelectorAll("button")]
+      .find((button) => button.textContent === i18n.t("linkDevice.cancelCode"))!
+      .click(),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(120001));
+  expect(document.activeElement?.textContent).toBe(
+    i18n.t("linkDevice.stopPending"),
+  );
+  await act(async () => stop.resolve());
+  expect(document.activeElement).toBe(
+    dialog()!.querySelector("[data-testid=link-show-code]"),
+  );
+});
+
 it("does not queue another code behind a lost stop response after expiry", async () => {
   await QRCodeSVG.warm();
   vi.useFakeTimers();
@@ -2285,7 +2337,11 @@ it("clears a phone contact that leaves the roster and reports cancellation failu
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(select.value).toBe(peer.user_id);
+  expect(
+    dialog()!.querySelector("[data-phone-contact]")?.textContent,
+  ).toContain(peer.user_id);
   await act(async () => useChat.setState({ peers: [] }));
+  expect(dialog()!.querySelector("[data-phone-contact]")).toBeNull();
   expect(dialog()!.querySelector("select")).toBeNull();
   await act(async () => useChat.setState({ peers: [peer] }));
   expect(dialog()!.querySelector("select")!.value).toBe("");

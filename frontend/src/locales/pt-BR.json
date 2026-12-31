@@ -1864,7 +1864,7 @@
     "gatewayRevoke": "Revogar acesso do celular ao gateway",
     "gatewayManaged": "Gerenciado pelo inicializador.",
     "phoneRoot": "Confira a impressão digital raiz no dispositivo a vincular antes de instalar",
-    "phoneExpired": "O código expirou. Confira a conta e o computador em Dispositivos e pareamento no outro dispositivo. Se faltar, exiba outro código QR.",
+    "phoneExpired": "O código expirou. No navegador ou aplicativo que deseja vincular, confira a conta e o computador em Dispositivos e pareamento. Se o computador não aparecer, exiba outro código QR.",
     "gatewayFingerprint": "Impressão digital do certificado do gateway",
     "openSite": "Abrir na web",
     "timeLeft": "Tempo restante",

@@ -1864,7 +1864,7 @@
     "gatewayRevoke": "Revoke phone gateway access",
     "gatewayManaged": "Managed by the app launcher.",
     "phoneRoot": "Compare the root fingerprint on the device you’re linking before installation",
-    "phoneExpired": "Code expired. On the other device, check the account and computer under Devices and pairing. If missing, show a new QR code.",
+    "phoneExpired": "Code expired. In the browser or app you’re linking, check the account and computer under Devices and pairing. If the computer is missing, show a new QR code.",
     "gatewayFingerprint": "Gateway certificate fingerprint",
     "openSite": "Open web app",
     "timeLeft": "Time left",

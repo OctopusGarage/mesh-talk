@@ -1864,7 +1864,7 @@
     "gatewayRevoke": "Revocar el acceso del teléfono a la puerta de enlace",
     "gatewayManaged": "Gestionado por el iniciador.",
     "phoneRoot": "Comprueba la huella raíz en el dispositivo que vas a vincular antes de instalar",
-    "phoneExpired": "El código caducó. Comprueba la cuenta y el equipo en Dispositivos y vinculación en el otro dispositivo. Si no aparece, muestra otro código QR.",
+    "phoneExpired": "El código caducó. En el navegador o la aplicación que quieres vincular, comprueba la cuenta y el equipo en Dispositivos y vinculación. Si no aparece el equipo, muestra otro código QR.",
     "gatewayFingerprint": "Huella del certificado de la puerta de enlace",
     "openSite": "Abrir en la web",
     "timeLeft": "Tiempo restante",
