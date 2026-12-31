@@ -939,7 +939,10 @@ test("macOS archives start independently and retain the complete native Host own
   assert.ok(producer.includes("save-if: ${{ " + trustedPush + " }}"));
   assert.match(producer, /cache-workspace-crates: false/u);
   assert.match(producer, /cache-bin: false/u);
-  assert.match(native, /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}/u);
+  const nativeCache = step(native, "Cache Rust build");
+  assert.ok(nativeCache.includes("save-if: ${{ " + trustedPush + " && steps.scope.outputs.macos_inline == 'true' && needs.scope.outputs.macos_remaining_required == 'false' && needs.scope.outputs.macos_source == '' }}"));
+  assert.match(nativeCache, /cache-workspace-crates: false/u);
+  assert.doesNotMatch(nativeCache, /cache-on-failure: true/u);
   assert.match(collector, /name: checks \(macos-latest\)/u);
   assert.match(collector,/timeout-minutes: 15/u);
   for(const lane of [native,producer,consumers]) assert.match(lane,/timeout-minutes: 90/u);

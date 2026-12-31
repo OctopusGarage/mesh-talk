@@ -1631,6 +1631,9 @@ local to their OS. Reserve complete cross-platform timing for explicit dispatch.
 A native Host cache hit still rebuilt the archive producer’s uninstrumented
 dependencies. Give the producer its own main-push cache, excluding workspace
 outputs after publication. Keep test binaries in the sealed one-day artifact.
+In the consolidated lane, populate the macOS dependency cache only from
+successful main pushes that ran both Host and inline remaining tests. This
+keeps partial builds from occupying the immutable key.
 
 ## Keep first-pass Rust evidence independent across platforms
 

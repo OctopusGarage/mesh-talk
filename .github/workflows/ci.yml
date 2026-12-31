@@ -776,10 +776,12 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # An immutable Host-only entry leaves the inline suite cold for every PR.
+          # Restore the same dependency prefix everywhere, publish only after both builds.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.macos_inline == 'true' && needs.scope.outputs.macos_remaining_required == 'false' && needs.scope.outputs.macos_source == '' }}
+          cache-workspace-crates: false
           workspaces: . -> target
           shared-key: workspace-checks-checks
-          cache-on-failure: true
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' }}

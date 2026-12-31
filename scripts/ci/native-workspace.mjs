@@ -159,6 +159,13 @@ function plan(directory, all, linux, partition) {
   return { rows, args };
 }
 
+// The notification pass must rediscover the same instrumented Host library.
+// Manual timing uses workspace-coverage.sh with the ordinary Cargo profile.
+export function macHostBuildArgs(diagnosticTiming) {
+  const host = ["--locked", "-p", "mesh-talk"];
+  return diagnosticTiming ? host : [...host, "--config", "profile.test.package.mesh-talk-core.opt-level=0"];
+}
+
 async function runMac(linux, output, host) {
   assert.equal(process.platform, "darwin");
   if (host) {
@@ -171,7 +178,7 @@ async function runMac(linux, output, host) {
   }
   mkdirSync(output, { recursive: true });
   const profile = archiveProfile("macos-remaining");
-  const build = host ? ["--locked", "-p", "mesh-talk"] : profile.buildArgs;
+  const build = host ? macHostBuildArgs(false) : profile.buildArgs;
   const options = ["--profile", "default", "--user-config-file", "none", ...build];
   const listing = JSON.parse(await command(["nextest", "list", ...options, "--message-format", "json"]));
   const all = inventory(listing);
