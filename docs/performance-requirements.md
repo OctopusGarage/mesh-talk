@@ -918,6 +918,15 @@ timer. Preserve first pages, explicit targets, sparse work, short tails
 and the independent probe lane. Clear the deadline on an acknowledged
 upload. Inactivity clears the count as above. Measure actual connections
 and physical reads separately.
+When two groups pass preflight before either reserves a middle page,
+the second attempt can hit both limits. Keep the existing 60-second
+deadline for that continuation. A 30-second retry would still be
+ineligible. Do not extend the shared release, add timers or delay
+a concurrent direct retry. In
+`control_history_budget_combines_simultaneous_middle_page_limits`,
+admit a fresh first page at 30 seconds and the queued middle page at
+60 seconds on the same worker. This bounds one scheduling race and
+does not establish its frequency in live traffic.
 
 At saturation, a denied dense page of 16 on the account
 or control path can combine later releases up to the current allowance. Require
@@ -1785,17 +1794,34 @@ A synchronous signed page can defer fully cached negative batches from
 one observation. Verify the writer epoch, MAIN version and original expiry
 once under the leased connection guard before returning the page. A known
 writer change takes the ordinary path immediately. On a racing change or
-expiry discard the page and retry once with per-batch verification. Keep
-uncached, mixed and positive lookups on the ordinary bounded path. If
+expiry discard the page and retry once with per-batch verification. If
 source evidence is unavailable or the memo is busy, run the index query.
 Propagate storage errors. Keep checking live call history, account bindings,
 exclusions and grants. Never reuse positive matches or contact decisions.
 `phone_history_bounds_negative_keys_across_sparse_pages` requires 65 index
 statements for 65 cold batches of 128 absent keys and one for an immediate
-repeat. In `signed_contacts_verify_warm_offline_misses_once_per_page`,
-4,096 distinct absent accounts take 33 read guards on a cold page and one
-on an unchanged repeat, down from 33 on both passes. Count SQL executions
-separately from guards and physical reads.
+repeat across those separate pages.
+
+Within one page, after exact batches have missed at least 256 uncached
+keys, the next batch of at least 64 pending keys may read up to 128
+four-byte prefixes from the conversation index once. Include all three
+history kinds and cleared conversations. Stop at the cap and use exact
+lookups for the rest of the page if reached. Only a complete set can
+exclude keys, and any possible match still requires an exact lookup.
+Keep at most 512 bytes of prefix data until selection ends, with no
+prefetch on startup, retry or idle. Check the original source and expiry
+even when the batch that builds the set is the last one. Retain only
+requested absent keys in the listener memo.
+
+In `signed_contacts_verify_warm_offline_misses_once_per_page`, 4,096
+distinct absent accounts against empty history take five read guards
+instead of 33 on a cold page and one on an unchanged repeat.
+`phone_history_sparse_page_avoids_rebinding_every_absent_batch` requires
+four guards, two exact statements and one bounded index read for 1,024
+misses against a single conversation. The repeat takes one guard with
+no exact statements. Check cap fallback, source races and prefix
+collisions in the `phone_history_` tests. Measure live page distribution,
+invalidations and physical reads separately from these fixture counts.
 
 A phone directory page classifies only distinct accounts that can still
 supply an offline row. Skip the signed cursor prefix, host exclusions and

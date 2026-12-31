@@ -90,7 +90,7 @@
             "reference": "docs/decisions.md#keep-phone-message-actions-compatible-with-desktop-text-chat"
           },
           {
-            "name": "Signed directory refreshes may skip only absent conversation keys under the same live committed source. Eligibility and presence grants always require current evidence.",
+            "name": "Signed directory refreshes may skip only absent conversation keys under the same live committed source. Capped prefix reads and possible matches require exact lookups. Eligibility and presence grants always require current evidence.",
             "reference": "docs/performance-requirements.md#local-storage-under-mixed-load"
           },
           {
@@ -965,6 +965,7 @@
             "control_history_budget_parks_only_held_background_continuations",
             "control_history_budget_paces_sustained_held_pages_across_groups",
             "control_history_budget_spaces_middle_pages_across_rotating_held_groups",
+            "control_history_budget_combines_simultaneous_middle_page_limits",
             "export_reuses_statements_and_resumes_at_each_parent",
             "independent_export_bounds_sparse_ranks_and_publishes_only_validated_flags",
             "control_history_budget_repair_expires_without_resetting_either_lane",
@@ -4650,6 +4651,7 @@
             "node::search::tests::account_ever_history_",
             "node::transcript_repository::tests::phone_history_",
             "signed_contacts_verify_warm_offline_misses_once_per_page",
+            "phone_directory_work_is_sparse_and_retires_with_the_window",
             "node::transcript_repository::tests::ever_history_",
             "file_receive_runtime_rotation_falls_back_above_its_bound",
             "file_receive_discovery_preserves_account_epochs_and_undiscovered_work",

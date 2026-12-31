@@ -1304,6 +1304,16 @@ impl fmt::Display for Summary {
             ("chunk_empty_range", w.work[Activity::EmptyRange as usize]),
             ("chunk_empty_repeat", w.work[Activity::EmptyRepeat as usize]),
             ("chunk_empty_limit", w.work[Activity::EmptyLimit as usize]),
+            ("phone_pages", w.work[Activity::PhonePages as usize]),
+            ("phone_batches", w.work[Activity::PhoneBatches as usize]),
+            ("phone_keys", w.work[Activity::PhoneKeys as usize]),
+            ("phone_lookups", w.work[Activity::PhoneLookups as usize]),
+            ("phone_deferred", w.work[Activity::PhoneDeferred as usize]),
+            ("phone_samples", w.work[Activity::PhoneSamples as usize]),
+            ("phone_capped", w.work[Activity::PhoneCapped as usize]),
+            ("phone_changed", w.work[Activity::PhoneChanged as usize]),
+            ("phone_expired", w.work[Activity::PhoneExpired as usize]),
+            ("phone_retries", w.work[Activity::PhoneRetries as usize]),
             (
                 "file_clear_store",
                 w.work[Activity::FileClearStore as usize],
@@ -1889,6 +1899,16 @@ pub(crate) enum Activity {
     EmptyRange,
     EmptyRepeat,
     EmptyLimit,
+    PhonePages,
+    PhoneBatches,
+    PhoneKeys,
+    PhoneLookups,
+    PhoneDeferred,
+    PhoneSamples,
+    PhoneCapped,
+    PhoneChanged,
+    PhoneExpired,
+    PhoneRetries,
     FileClearStore,
     FileClearEpoch,
     FileClearFirstSeen,
@@ -2141,6 +2161,42 @@ pub(crate) fn chunk_reply_sent(
 ) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| w.record_chunk_reply(reply, peer, file, slots));
+    }
+}
+
+/// One nonblocking observation per signed directory selection, including
+/// any retry. Only counts leave the synchronous page.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PhoneHistoryWork {
+    pub batches: u64,
+    pub keys: u64,
+    pub lookups: u64,
+    pub deferred: u64,
+    pub samples: u64,
+    pub capped: u64,
+    pub changed: u64,
+    pub expired: u64,
+    pub retries: u64,
+}
+
+impl PhoneHistoryWork {
+    pub(crate) fn submit(self) {
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| self.record(w));
+        }
+    }
+
+    fn record(self, w: &mut Window) {
+        w.record_activity(Activity::PhonePages, 1);
+        w.record_activity(Activity::PhoneBatches, self.batches);
+        w.record_activity(Activity::PhoneKeys, self.keys);
+        w.record_activity(Activity::PhoneLookups, self.lookups);
+        w.record_activity(Activity::PhoneDeferred, self.deferred);
+        w.record_activity(Activity::PhoneSamples, self.samples);
+        w.record_activity(Activity::PhoneCapped, self.capped);
+        w.record_activity(Activity::PhoneChanged, self.changed);
+        w.record_activity(Activity::PhoneExpired, self.expired);
+        w.record_activity(Activity::PhoneRetries, self.retries);
     }
 }
 
@@ -3506,6 +3562,38 @@ mod tests {
             assert!(text.contains(&format!(" {name}={}", index + 1)));
             assert!(!quiet.contains(&format!(" {name}=")));
         }
+    }
+
+    #[test]
+    fn phone_directory_work_is_sparse_and_retires_with_the_window() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        let work = PhoneHistoryWork {
+            batches: 8,
+            keys: 1024,
+            lookups: 2,
+            deferred: 5,
+            samples: 1,
+            ..Default::default()
+        };
+        work.record(&mut window);
+        work.record(&mut window);
+        let text = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("phone_pages=2 phone_batches=16 phone_keys=2048 phone_lookups=4 phone_deferred=10 phone_samples=2"));
+        assert!(!text.contains("phone_capped="));
+        PhoneHistoryWork {
+            capped: 1,
+            changed: 2,
+            expired: 1,
+            retries: 1,
+            ..Default::default()
+        }
+        .record(&mut window);
+        let next = window.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(next.contains(
+            "phone_pages=1 phone_capped=1 phone_changed=2 phone_expired=1 phone_retries=1"
+        ));
+        assert!(!next.contains("phone_keys="));
     }
 
     #[test]

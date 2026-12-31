@@ -571,8 +571,17 @@ impl ControlHistoryBudget {
                     && following > incremental::WRAPPER_PAGE_IDS)
             && matches!(window.pace, HistoryPace::Recovery { last_upload, .. }
                 if last_upload.is_none_or(|at| at + Self::WINDOW * 2 <= now));
+        // A sibling may have reserved a middle page after both workers
+        // passed preflight. Even when the shared lane is full, honor an
+        // existing later deadline for this page only. Other work can use
+        // the first release, including a concurrent direct retry.
+        let held_until = if held {
+            Some(release + Self::WINDOW)
+        } else {
+            middle_until.filter(|at| *at > release)
+        };
         window.resume_at = Some(release);
-        self.refuse(window, release, held.then_some(release + Self::WINDOW))
+        self.refuse(window, release, held_until)
     }
 
     fn refuse(

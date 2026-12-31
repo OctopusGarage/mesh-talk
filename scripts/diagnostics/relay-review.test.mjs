@@ -574,6 +574,18 @@ test("desktop review preserves the historical dial outcomes emitted by the host"
     assert.equal(totals[key], i + 1 + (key === "historical_skipped" ? 50 : 0), key);
 });
 
+test("client counts phone history work without exposing unrelated directory fields", () => {
+  const { totals } = client([
+    desktop("12:00:30", "phone_pages=1 phone_batches=3 phone_keys=384 phone_lookups=2 phone_samples=1"),
+    desktop("12:01:00", "phone_pages=2 phone_deferred=2 phone_changed=1 phone_expired=1 phone_retries=1 phone_device=12"),
+  ]);
+  assert.equal(totals.phone_pages, 3);
+  assert.equal(totals.phone_keys, 384);
+  assert.equal(totals.phone_samples, 1);
+  assert.equal(totals.phone_capped, 0);
+  assert.equal(totals.phone_device, undefined);
+});
+
 test("client retains additive host counters and separates partial progress from completion", () => {
   const source = readFileSync(new URL(
     "../../crates/mesh-talk-core/src/storage/work_summary.rs", import.meta.url,

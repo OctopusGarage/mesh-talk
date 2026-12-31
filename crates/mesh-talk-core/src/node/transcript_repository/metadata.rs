@@ -1,5 +1,6 @@
 //! Authenticated indexed facts used without fetching plaintext at startup.
 use super::*;
+use crate::storage::work_summary::PhoneHistoryWork;
 impl TranscriptRepository {
     /// Read the three current plaintext-length counters in one snapshot. File
     /// cards contain offer metadata, while file chunks live in the event store.
@@ -363,11 +364,72 @@ type MissingStamp = (
     std::time::Instant,
 );
 
+// Once the current page has already missed two batches, a small history
+// can rule out many more candidates in one bounded index read. A prefix
+// collision can only send a batch through the ordinary exact lookup.
+pub(super) const HISTORY_PREFIXES: &str = "SELECT substr(conversation,1,4)
+    FROM transcript_conversations WHERE kind IN (1,2,3) LIMIT 128";
+
+struct HistoryPrefixes {
+    stamp: MissingStamp,
+    occupied: Vec<[u8; 4]>,
+}
+
+impl HistoryPrefixes {
+    fn load(c: &Connection, stamp: MissingStamp) -> Result<Option<Self>, LogError> {
+        let mut statement = c.prepare_cached(HISTORY_PREFIXES)?;
+        let mut rows = statement.query([])?;
+        let mut occupied = Vec::new();
+        while let Some(row) = rows.next()? {
+            occupied.push(blob(row, 0)?);
+            // Hitting LIMIT cannot establish completeness. Never page further.
+            if occupied.len() == 128 {
+                return Ok(None);
+            }
+        }
+        occupied.sort_unstable();
+        Ok(Some(Self { stamp, occupied }))
+    }
+
+    fn excludes(&self, stamp: MissingStamp, keys: &[ConversationId]) -> bool {
+        self.stamp == stamp
+            && keys.iter().all(|key| {
+                self.occupied
+                    .binary_search_by(|prefix| prefix.as_slice().cmp(&key.as_bytes()[..4]))
+                    .is_err()
+            })
+    }
+}
+
+#[derive(Default)]
+struct PageMisses {
+    deferred: std::cell::Cell<Option<MissingStamp>>,
+    cold_keys: std::cell::Cell<usize>,
+    // Discard all prefixes with the synchronous selection pass, even on retry.
+    prefixes: std::cell::OnceCell<Option<HistoryPrefixes>>,
+}
+
+impl PageMisses {
+    fn excludes(&self, stamp: MissingStamp, keys: &[ConversationId]) -> bool {
+        self.prefixes
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|index| index.excludes(stamp, keys))
+    }
+}
+
 /// A synchronous signed page may provisionally skip wholly absent batches
 /// at a single source. Only checked_page can release the result to its caller.
 pub(in crate::node) struct PhoneHistoryPage<'a> {
     owner: &'a PhoneHistory,
-    deferred: Option<std::cell::Cell<Option<MissingStamp>>>,
+    misses: Option<PageMisses>,
+    work: std::cell::Cell<PhoneHistoryWork>,
+}
+
+impl Drop for PhoneHistoryPage<'_> {
+    fn drop(&mut self) {
+        self.work.get().submit();
+    }
 }
 
 impl PhoneHistoryPage<'_> {
@@ -376,15 +438,27 @@ impl PhoneHistoryPage<'_> {
         &self,
         keys: &[ConversationId],
     ) -> Result<std::collections::HashSet<ConversationId>, LogError> {
-        if let Some(deferred) = &self.deferred
-            && (1..=128).contains(&keys.len())
-            && let Some(stamp) = self.owner.absent_batch(keys)
-            && deferred.get().is_none_or(|old| old == stamp)
-        {
-            deferred.set(Some(stamp));
+        if keys.len() > 128 {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if keys.is_empty() {
             return Ok(Default::default());
         }
-        self.owner.read(keys)
+        let mut work = self.work.get();
+        work.batches += 1;
+        work.keys += keys.len() as u64;
+        if let Some(page) = &self.misses
+            && let Some(stamp) = self.owner.absent_batch(keys, page)
+            && page.deferred.get().is_none_or(|old| old == stamp)
+        {
+            page.deferred.set(Some(stamp));
+            work.deferred += 1;
+            self.work.set(work);
+            return Ok(Default::default());
+        }
+        let result = self.owner.read_batch(keys, self.misses.as_ref(), &mut work);
+        self.work.set(work);
+        result
     }
 }
 
@@ -399,13 +473,25 @@ impl PhoneHistory {
         }
     }
 
-    fn absent_batch(&self, keys: &[ConversationId]) -> Option<MissingStamp> {
-        let slot = self.misses.try_lock().ok()?;
-        let known = slot.as_ref()?;
-        (known.observed.elapsed() < Self::LIFETIME
-            && !self.profile.database().source_advanced_since(known.source)
-            && keys.iter().all(|key| known.ids.contains(key)))
-        .then_some((known.source, known.observed))
+    fn absent_batch(&self, keys: &[ConversationId], page: &PageMisses) -> Option<MissingStamp> {
+        let mut slot = self.misses.try_lock().ok()?;
+        let known = slot.as_mut()?;
+        if known.observed.elapsed() >= Self::LIFETIME
+            || self.profile.database().source_advanced_since(known.source)
+        {
+            return None;
+        }
+        let stamp = (known.source, known.observed);
+        if keys.iter().all(|key| known.ids.contains(key)) {
+            return Some(stamp);
+        }
+        if !page.excludes(stamp, keys) {
+            return None;
+        }
+        // Only requested, definitely absent keys enter the existing memo.
+        let room = Self::LIMIT - known.ids.len();
+        known.ids.extend(keys.iter().copied().take(room));
+        Some(stamp)
     }
 
     /// Check deferred negative answers together, after releasing every memo
@@ -419,11 +505,11 @@ impl PhoneHistory {
     ) -> Result<T, E> {
         let mut page = PhoneHistoryPage {
             owner: self,
-            deferred: Some(Default::default()),
+            misses: Some(Default::default()),
+            work: Default::default(),
         };
         let candidate = select(&page)?;
-        let Some((source, observed)) = page.deferred.take().and_then(std::cell::Cell::into_inner)
-        else {
+        let Some((source, observed)) = page.misses.take().and_then(|m| m.deferred.get()) else {
             return Ok(candidate);
         };
         let database = self.profile.database();
@@ -434,35 +520,39 @@ impl PhoneHistory {
             return Ok(candidate);
         }
         drop(candidate);
+        page.work.get_mut().retries += 1;
         select(&page)
     }
 
     #[track_caller]
-    pub(in crate::node) fn read(
+    fn read_batch(
         &self,
         conversations: &[ConversationId],
+        page: Option<&PageMisses>,
+        work: &mut PhoneHistoryWork,
     ) -> Result<std::collections::HashSet<ConversationId>, LogError> {
-        if conversations.len() > 128 {
-            return Err(LogError::InvalidPageBudget);
-        }
-        if conversations.is_empty() {
-            return Ok(Default::default());
-        }
         let database = self.profile.database();
         database.read(|connection| {
+            let mut exact = |keys: &[ConversationId]| {
+                work.lookups += 1;
+                history_on(connection, keys)
+            };
             // Validate even a complete hit under the same connection guard as
             // the lookup. DDL can change MAIN without changing the row count.
             let Some(source) = database.committed_source_on(connection)? else {
-                return history_on(connection, conversations);
+                return exact(conversations);
             };
             let Ok(mut slot) = self.misses.try_lock() else {
-                return history_on(connection, conversations);
+                return exact(conversations);
             };
-            if slot
-                .as_ref()
-                .is_some_and(|old| old.source != source || old.observed.elapsed() >= Self::LIFETIME)
-            {
-                *slot = None;
+            if let Some(old) = slot.as_ref() {
+                if old.source != source {
+                    work.changed += 1;
+                    *slot = None;
+                } else if old.observed.elapsed() >= Self::LIFETIME {
+                    work.expired += 1;
+                    *slot = None;
+                }
             }
             let misses = slot.get_or_insert_with(|| MissingConversations {
                 source,
@@ -477,7 +567,35 @@ impl PhoneHistory {
             if pending.is_empty() {
                 return Ok(Default::default());
             }
-            let found = history_on(connection, &pending)?;
+            let stamp = (source, misses.observed);
+            if let Some(page) = page
+                && page.cold_keys.get() >= 256
+                && pending.len() >= 64
+                && page.prefixes.get().is_none()
+            {
+                work.samples += 1;
+                let index = HistoryPrefixes::load(connection, stamp)?;
+                work.capped += u64::from(index.is_none());
+                let _ = page.prefixes.set(index);
+            }
+            let found = if let Some(page) = page
+                && page.deferred.get().is_none_or(|old| old == stamp)
+                && page.excludes(stamp, &pending)
+            {
+                // Even the batch that built the index can be the last one.
+                // Cover that answer with the same end-of-page validation.
+                page.deferred.set(Some(stamp));
+                Default::default()
+            } else {
+                let found = exact(&pending)?;
+                if found.is_empty()
+                    && let Some(page) = page
+                {
+                    page.cold_keys
+                        .set(page.cold_keys.get().saturating_add(pending.len()));
+                }
+                found
+            };
             let available = Self::LIMIT - misses.ids.len();
             misses.ids.extend(
                 pending

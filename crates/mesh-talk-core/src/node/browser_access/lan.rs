@@ -552,7 +552,7 @@ mod tests {
         let cold = refresh();
         let warm = refresh();
         eprintln!("sparse signed directory guards cold={cold} warm={warm}");
-        assert_eq!(cold, 33);
+        assert_eq!(cold, 5);
         assert_eq!(warm, 1);
     }
 

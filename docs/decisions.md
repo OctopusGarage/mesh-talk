@@ -651,6 +651,9 @@ authenticated progress across a yield and keep foreground confirmation
 independent. A worker can consume the next allowance while peers are
 queued. Recheck the shared deadline before starting a group parked for
 history. Preserve independent direct retries and new work.
+If two workers pass preflight together, a refused middle page must
+respect both the shared release and its existing page deadline. Only
+the blocked continuation waits for the later time.
 Arbitrary message age cannot prove a control or
 parent is dispensable. When a dense run saturates the window,
 reconnecting at each staggered page release can repeat setup for every
@@ -1135,6 +1138,10 @@ check](performance-requirements.md#local-storage-under-mixed-load).
 For a synchronous page, verify negative batches from one observation
 together before returning any rows. Discard a stale page and repeat once
 with normal per-batch checks. Keep the selection free of external effects.
+For a long run of cold misses, the same page may exclude absent keys
+using a complete bounded set of conversation prefixes. Discard it at
+the end of selection. A full sample or any possible match requires the
+ordinary exact lookup. Never use a prefix as evidence of contact history.
 Keep call results, positive transcript matches and contact decisions local
 to each batch. Desktop eligibility and phone presence grants retain fresh
 index probes.

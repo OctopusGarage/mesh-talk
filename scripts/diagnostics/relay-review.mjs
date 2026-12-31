@@ -291,6 +291,8 @@ const emptyChunkOutcomes = [
   "chunk_empty_repeat", "chunk_empty_limit",
 ];
 const backgroundCounters = [
+  "phone_pages", "phone_batches", "phone_keys", "phone_lookups", "phone_deferred",
+  "phone_samples", "phone_capped", "phone_changed", "phone_expired", "phone_retries",
   "history_checks",
   "budget_cursor_reset",
   "budget_account_advanced",

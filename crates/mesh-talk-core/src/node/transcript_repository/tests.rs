@@ -1694,7 +1694,7 @@ fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
             .unwrap()
     };
     let history = PhoneHistory::new(owner.clone());
-    let read = |keys: &[ConversationId]| history.read(keys);
+    let read = |keys: &[ConversationId]| history.checked_page(|page| page.read(keys));
     let _ = runs(128);
     assert!(read(&keys).unwrap().is_empty());
     assert_eq!(runs(128), 1);
@@ -1788,6 +1788,198 @@ fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
     assert_eq!(current, std::collections::HashSet::from([conv(2)]));
 }
 
+fn phone_miss_keys() -> Vec<ConversationId> {
+    (0..1024_u32)
+        .map(|n| {
+            let mut bytes = [0; 32];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn phone_history_sparse_page_avoids_rebinding_every_absent_batch() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let keys = phone_miss_keys();
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let refresh = || {
+        let _ = runs();
+        let before = READ_GUARDS.get();
+        history
+            .checked_page(|page| -> Result<(), LogError> {
+                for batch in keys.chunks(128) {
+                    assert!(page.read(batch)?.is_empty());
+                }
+                Ok(())
+            })
+            .unwrap();
+        (READ_GUARDS.get() - before, runs())
+    };
+    let cold = refresh();
+    let warm = refresh();
+    eprintln!("sparse phone history (guards, exact lookups) cold={cold:?}, warm={warm:?}");
+    assert_eq!(cold, (4, 2));
+    assert_eq!(warm, (1, 0));
+}
+
+#[test]
+fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let read_runs = |sql: &str| {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(sql)?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = read_runs(metadata::HISTORY_PREFIXES);
+    let _ = read_runs(metadata::history_lookup_sql(2));
+    let passes = std::cell::Cell::new(0);
+    let mut collision = [1; 32];
+    collision[31] = 2;
+    let mixed = [conv(1), ConversationId::new(collision)];
+    let keys = phone_miss_keys();
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes.set(passes.get() + 1);
+            for batch in keys[..512].chunks(128) {
+                assert!(page.read(batch)?.is_empty());
+            }
+            assert_eq!(
+                page.read(&mixed)?,
+                std::collections::HashSet::from([conv(1)])
+            );
+            let latest = page.read(&[conv(2)])?;
+            if passes.get() == 1 {
+                assert!(latest.is_empty());
+                assert_eq!(read_runs(metadata::HISTORY_PREFIXES), 1);
+                assert_eq!(read_runs(metadata::history_lookup_sql(2)), 1);
+                store
+                    .record_durable(&SentEntry {
+                        conversation: conv(2),
+                        ..sent(2)
+                    })
+                    .unwrap();
+            }
+            Ok(latest)
+        })
+        .unwrap();
+    assert_eq!(passes.get(), 2);
+    assert_eq!(result, std::collections::HashSet::from([conv(2)]));
+    assert_eq!(
+        read_runs(metadata::HISTORY_PREFIXES),
+        0,
+        "no sample on the fallback"
+    );
+}
+
+#[test]
+fn phone_history_final_sample_is_checked_even_without_a_following_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let mut keys = phone_miss_keys();
+    keys[319] = conv(1);
+    let mut passes = 0;
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes += 1;
+            assert!(page.read(&keys[..128])?.is_empty());
+            assert!(page.read(&keys[128..256])?.is_empty());
+            let tail = page.read(&keys[256..320])?;
+            if passes == 1 {
+                assert!(tail.is_empty());
+                store.record_durable(&sent(1)).unwrap();
+            }
+            Ok(tail)
+        })
+        .unwrap();
+    assert_eq!(passes, 2);
+    assert_eq!(result, std::collections::HashSet::from([conv(1)]));
+}
+
+#[test]
+fn phone_history_full_prefix_sample_never_hides_the_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    // Cleared conversations still count. Keep the positive key past LIMIT.
+    owner.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 1..=129 {
+            put.execute(params![SENT,conv(i).as_bytes().as_slice()])?;
+        }
+        Ok(())
+    }).unwrap();
+    let keys = phone_miss_keys();
+    let history = PhoneHistory::new(owner.clone());
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            for batch in keys.chunks(128) {
+                assert!(page.read(batch)?.is_empty());
+            }
+            page.read(&[conv(129)])
+        })
+        .unwrap();
+    assert_eq!(result, std::collections::HashSet::from([conv(129)]));
+    owner
+        .database()
+        .read(|c| {
+            let stmt = c.prepare_cached(metadata::HISTORY_PREFIXES)?;
+            assert_eq!(stmt.reset_status(rusqlite::StatementStatus::Run), 1);
+            assert_eq!(
+                stmt.reset_status(rusqlite::StatementStatus::FullscanStep),
+                0
+            );
+            assert_eq!(stmt.reset_status(rusqlite::StatementStatus::Sort), 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
 #[test]
 fn phone_history_bounds_negative_keys_across_sparse_pages() {
     let dir = tempfile::tempdir().unwrap();
@@ -1819,16 +2011,31 @@ fn phone_history_bounds_negative_keys_across_sparse_pages() {
     let (batches, remainder) = keys.as_chunks::<128>();
     assert!(remainder.is_empty());
     for batch in batches {
-        assert!(history.read(batch).unwrap().is_empty());
+        assert!(
+            history
+                .checked_page(|page| page.read(batch))
+                .unwrap()
+                .is_empty()
+        );
     }
     assert_eq!(runs(), 65);
     for batch in batches {
-        assert!(history.read(batch).unwrap().is_empty());
+        assert!(
+            history
+                .checked_page(|page| page.read(batch))
+                .unwrap()
+                .is_empty()
+        );
     }
     assert_eq!(runs(), 1, "the 65th batch exceeds the bounded memo");
     // Another gateway has no shared answers, even for the same profile.
     let fresh = PhoneHistory::new(owner.clone());
-    assert!(fresh.read(&keys[..128]).unwrap().is_empty());
+    assert!(
+        fresh
+            .checked_page(|page| page.read(&keys[..128]))
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(runs(), 1);
 }
 

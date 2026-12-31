@@ -3566,6 +3566,21 @@ also propagate their static caller to distinguish phone directory pages,
 desktop roster refresh and absent-contact expiry checks. They use the same
 bounded source labels and existing counters. No conversation, message
 or device identifiers are collected.
+
+For signed phone directories the desktop adds one nonblocking observation
+to the existing work window when selection ends, including failed attempts.
+`phone_pages` counts selections. `phone_batches` and `phone_keys` count
+nonempty batches and requested keys, including retries. `phone_lookups`
+counts exact statement attempts, `phone_deferred` counts batches skipping
+a separate guard, and `phone_samples` and `phone_capped` count bounded
+prefix reads and saturated results. `phone_changed` and `phone_expired`
+count memo replacements on source change or age, with change taking
+precedence. `phone_retries` counts rejected provisional pages. These
+counts cannot establish successful disclosure or physical I/O. Omit
+zeros, retain no keys, prefixes or versions and reset with the window.
+The ten counters use 80 bytes per window and at most 345 extra ASCII
+bytes per line. The client review accepts only these named counters.
+
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.
 Event repository, selection and transcript metadata use `event_metadata.rs`,

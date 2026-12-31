@@ -5468,6 +5468,53 @@ async fn control_history_budget_paces_only_long_dense_continuations() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn control_history_budget_combines_simultaneous_middle_page_limits() {
+    use tokio::time::{Instant, advance};
+
+    let worker = ControlHistoryBudget::background();
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let window = ControlHistoryBudget::WINDOW;
+    let dense = |prior_rows| HistoryBatch::DensePage {
+        prior_rows,
+        following: 2 * page,
+    };
+    for _ in 0..16 {
+        let turn = worker.new_attempt();
+        turn.admit(dense(0)).unwrap();
+        turn.admit_probes(page, page).unwrap();
+        turn.note_held_page();
+        advance(window).await;
+    }
+
+    // Two groups passed preflight before either worker reserved a page.
+    let start = Instant::now();
+    let winner = worker.new_attempt();
+    let other = worker.new_attempt();
+    assert!(!winner.blocked());
+    assert!(!other.blocked());
+    winner.admit(dense(page as u64)).unwrap();
+    winner.admit_probes(page, page).unwrap();
+    winner.note_held_page();
+    assert!(other.admit(dense(page as u64)).is_err());
+    assert_eq!(worker.resume_at(), Some(start + window));
+    assert_eq!(other.refused_at(), Some(start + 2 * window));
+    assert_eq!(other.held_retry_at(), Some(start + 2 * window));
+
+    // A concurrent direct failure still needs the ordinary release.
+    other.keep_ordinary_retry();
+    assert_eq!(other.refused_at(), Some(start + window));
+    advance(window).await;
+    let fresh = worker.new_attempt();
+    assert!(!fresh.blocked());
+    fresh.admit(dense(0)).unwrap();
+    fresh.admit_probes(page, page).unwrap();
+    advance(window).await;
+    let retry = worker.new_attempt();
+    retry.admit(dense(page as u64)).unwrap();
+    retry.admit_probes(page, page).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_spaces_middle_pages_across_rotating_held_groups() {
     use tokio::time::{Instant, advance};
     let worker = ControlHistoryBudget::background();

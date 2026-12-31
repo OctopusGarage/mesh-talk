@@ -2064,6 +2064,11 @@ new work can preempt the local wait. See
 `control_history_budget_parks_only_held_background_continuations`,
 `account_fanout_held_history_keeps_one_local_deadline_until_new_work`
 and `control_retry_targets_held_history_does_not_park_other_groups`.
+Test simultaneous limits when two attempts pass preflight before
+either reserves work. Preserve the later applicable deadline on the
+refused attempt without extending shared backoff. Exercise a concurrent
+direct failure and a fresh first page in
+`control_history_budget_combines_simultaneous_middle_page_limits`.
 
 When recovery regularly spans multiple budgets, test a full close and
 reopen after a successful prefix. In-memory retries alone can hide a
@@ -4170,6 +4175,12 @@ changes may affect no row counts. A shared check requires a side-effect-free
 pass, one source and expiry, and a bounded fallback on invalidation. Count
 guards even when no statement ran, as in
 `signed_contacts_verify_warm_offline_misses_once_per_page`.
+For a bounded negative index, prove that the query ended before its
+limit. A saturated result can hide a matching row beyond the last key.
+Test collisions, a cleared key beyond the cap and a commit immediately
+after the batch that built the index. The transcript repository owns
+`phone_history_full_prefix_sample_never_hides_the_tail` and
+`phone_history_final_sample_is_checked_even_without_a_following_batch`.
 Never infer permission from a miss or reuse it for expiry.
 `phone_history_rechecks_misses_after_commit_and_schema_failure` checks
 statement execution, the first write, missing metadata and recovery.
