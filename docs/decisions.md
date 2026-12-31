@@ -161,6 +161,11 @@ eligible through the
 
 ## Reuse local preparation without transferring mailbox progress
 
+For history selections with known control revisions, let the final participant
+and order check also validate preparation progress. Keep the extra source
+check when establishing the first control revision. Ordinary range
+preparation still owns its separate exit check.
+
 A contact card and its avatar can use another paused publisher’s ready
 selection for the same recipient and source. Keep both mailboxes’ probes,
 receipts and cursors independent. For a single missing wrapper, the

@@ -173,6 +173,88 @@ fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
 }
 
 #[test]
+fn history_preparation_checks_authority_twice_after_control_backfill() {
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation = ConversationId::new([236; 32]);
+    for sequence in 1..=40 {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            sequence,
+            vec![],
+            sequence,
+            0,
+            EventKind::Message,
+            vec![1; 32],
+        );
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    // Start with a genuinely incomplete index, then open a fresh, warm upload.
+    node.storage
+        .database()
+        .transaction(|c| {
+            c.execute("UPDATE participant_kind_scan SET ordinal=-1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    {
+        let cold = store.open_history_upload(&conversation).unwrap();
+        assert!(cold.view.observed.lock().unwrap().controls.is_none());
+        prepare_upload(&store, &cold);
+        assert!(cold.view.observed.lock().unwrap().controls.is_some());
+        assert!(cold.view.metadata_stamp.is_none());
+    }
+    let upload = store.open_history_upload(&conversation).unwrap();
+    assert!(upload.view.observed.lock().unwrap().controls.is_some());
+    let budget = PreparationBudget {
+        rows: 8,
+        edges: 16,
+        bytes: 65536,
+    };
+    let mut steps = 0;
+    while !upload.view.preparation.lock().unwrap().ready() {
+        let before = (VIEW_CHECKS.get(), AUTHORITY_OBSERVATIONS.get());
+        let step = store.prepare_history_upload_step(&upload, budget).unwrap();
+        assert!(!step.ready, "the outgoing export is still pending");
+        assert_eq!(VIEW_CHECKS.get() - before.0, 2, "keep both view checks");
+        assert_eq!(
+            AUTHORITY_OBSERVATIONS.get() - before.1,
+            2,
+            "each check already observes live authority"
+        );
+        steps += 1;
+        assert!(steps < 128);
+    }
+    assert!(steps > 1);
+    prepare_upload(&store, &upload);
+    assert_eq!(
+        store
+            .history_upload_id_page(
+                &upload,
+                -1,
+                IdPageBudget {
+                    ids: 64,
+                    examined: 64
+                }
+            )
+            .unwrap()
+            .ids
+            .len(),
+        40
+    );
+}
+
+#[test]
 fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let directory = tempfile::tempdir().unwrap();
     let peer = DeviceIdentity::generate();

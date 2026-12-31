@@ -4646,6 +4646,11 @@ zero commits/body reads and rejection after authority changes. A no-op SQL UPDAT
 is insufficient when installing its guard invalidates unrelated read plans.
 Count connection acquisitions even when all SQL lookups hit revision caches.
 The same regression requires 32 reads for 32 ready history validations.
+Count authority observations as well as view checks inside a preparation
+step. A final view check can duplicate a standalone observation even when
+the view check count is correct. Require both order checks and exercise
+the first control revision separately in
+`history_preparation_checks_authority_twice_after_control_backfill`.
 For a ready page, check the live SQL export cursor alongside its selected
 ranks. Require three reads including both authority checks. Regress a
 rewound or deleted cursor even when the in-memory ready flag is set.

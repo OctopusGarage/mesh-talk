@@ -2609,6 +2609,7 @@
             "participant_history_sync_stamp_",
             "participant_export_reuse_checks_only_completed_plans_and_revalidates_authority",
             "ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress",
+            "history_preparation_checks_authority_twice_after_control_backfill",
             "idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance"
           ]
         }
@@ -5053,6 +5054,7 @@
             "work_observation_enabled_and_disabled_preserve_wrapper_receive_results",
             "committed_kind_observation_baselines_then_bounds_pages_without_writes_or_bodies",
             "ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress",
+            "history_preparation_checks_authority_twice_after_control_backfill",
             "participant_durable_have_",
             "participant_small_dm_preparation_",
             "reduced_range_page_allowance_",

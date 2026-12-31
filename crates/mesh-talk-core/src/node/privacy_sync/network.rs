@@ -1423,16 +1423,12 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
-    // Every caller validates this view in the same synchronous turn.
-    // Keep the post-step observation and live policy check here.
-    fn prepare_validated_view_step(
+    // Call only between the entry and exit checks for the same synchronous turn.
+    fn advance_preparation(
         &self,
         view: &ParticipantView,
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
-        // Keep the observation that was actually validated. Recapturing here
-        // could absorb an authority change between validation and preparation.
-        let before = view.observed.lock().expect("view observation lock").clone();
         let (step, _phase) = {
             let mut preparation = view.preparation.lock().expect("view preparation lock");
             let step = preparation.step(self, view, budget);
@@ -1444,7 +1440,20 @@ impl GuardedSyncStore<'_> {
                 format!("history_preparation_failed phase={_phase} error={error}")
             });
         }
-        let step = step?;
+        step
+    }
+
+    // Every caller validates this view in the same synchronous turn.
+    // Keep the post-step observation and live policy check here.
+    fn prepare_validated_view_step(
+        &self,
+        view: &ParticipantView,
+        budget: PreparationBudget,
+    ) -> Result<PreparationStep, LogError> {
+        // Keep the observation that was actually validated. Recapturing here
+        // could absorb an authority change between validation and preparation.
+        let before = view.observed.lock().expect("view observation lock").clone();
+        let step = self.advance_preparation(view, budget)?;
         let after = self.network_observation(&view.conversation)?;
         if !before.permits_preparation_progress(&after)
             || !self.policy_unchanged(&view.conversation, &view.policy)
@@ -1473,9 +1482,21 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("upload export lock");
         let mut step = if !ready {
-            // validate_history_upload already checked the participant view
-            // and the captured logical order for this turn.
-            let mut step = self.prepare_validated_view_step(view, budget)?;
+            // With a known control revision the final view check below already
+            // compares the same live authority and verifies the logical order.
+            // Cold preparation can establish the first revision. Check that
+            // transition against the original source before accepting readiness.
+            let warm = view
+                .observed
+                .lock()
+                .expect("view observation lock")
+                .controls
+                .is_some();
+            let mut step = if warm {
+                self.advance_preparation(view, budget)?
+            } else {
+                self.prepare_validated_view_step(view, budget)?
+            };
             // The outgoing parent closure is a separate bounded phase. Never
             // hand off partially computed sibling/share-off flags.
             step.ready = false;
@@ -1923,6 +1944,8 @@ impl GuardedSyncStore<'_> {
         read: AuthorityRead<'_>,
         offer: Option<&mut OfferProbe>,
     ) -> Result<(Observation, Option<HistorySyncBinding>), LogError> {
+        #[cfg(test)]
+        AUTHORITY_OBSERVATIONS.set(AUTHORITY_OBSERVATIONS.get() + 1);
         let established = self
             .node
             .channels
@@ -2059,6 +2082,7 @@ impl GuardedSyncStore<'_> {
 #[cfg(test)]
 thread_local! {
     static HISTORY_STAMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AUTHORITY_OBSERVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

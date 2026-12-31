@@ -254,8 +254,14 @@ both pairs of stamp observations. Exercise
 `ready_history_upload_owner_retirement_reuses_exact_principal_selection`.
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
-and compare policy and source observations across the work. Each validation
-of a ready history upload should acquire the shared database connection once
+and compare policy and source observations across the work.
+With known control revisions, require two authority observations per
+selection step, including the one that finishes preparation. The outgoing
+export remains a separate phase. When a cold index first publishes its
+control revisions, check the unchanged source before accepting readiness.
+Exercise `history_preparation_checks_authority_twice_after_control_backfill`.
+
+Each validation of a ready history upload should acquire the shared database connection once
 for the view, published order, network authority and file scope revisions.
 For an already prepared history page, use three shared connection reads.
 Check the participant before and after reading the export cursor and ranks
