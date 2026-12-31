@@ -4381,8 +4381,10 @@ An account-authorized phone can separately opt into device alerts for its
 exact conversation mailboxes, including direct and federated ingress. Pin
 that provider across chat route changes. Commit native alert deadlines with new custody and use
 the HTTP listener lifetime for sending. Preserve the subscription revision
-across handoffs and guard completion against replacement. Treat notification
-delivery as advisory. See
+across handoffs and guard completion against replacement. Send Web Push
+only to the validated provider endpoint and reject redirects. Verify
+dispatch at the Worker network boundary. Treat notification delivery as
+advisory. See
 [mobile alerts and verification](network/post-office-federation.md#mobile-alerts-and-verification).
 
 ## Voice messages in chat

@@ -2335,7 +2335,18 @@ The existing alarm drains four rows per
 turn with eight-second request deadlines, bounded retries and removal on
 404 or 410. Revocation drops queued subscriptions. Already submitted alerts
 can still arrive. Allow outbound HTTPS to the supported Apple, Mozilla and
-FCM hosts. A failed push never changes delivery state.
+FCM hosts. Submit only to the validated endpoint. The Worker uses manual
+redirect handling and treats a redirect as a failed attempt. A failed push
+never changes delivery state.
+
+Verify the packaged Worker with `PWA_TEST_OFFICE_BUNDLE=1` in the custody
+suite. The alarm test intercepts the provider after request construction.
+For device acceptance, check a visible self-test, then a fresh message
+while the installed app is backgrounded and the phone locked. Verify the
+notification opens the intended conversation after unlock, then check one
+stored message and the corresponding device receipt. Record launch and
+storage times separately. A queue acknowledgement cannot establish provider
+acceptance or display time.
 
 Adding a passkey protects subsequent notification enrollment, tests and
 passkey removal. Verification requires the configured PWA origin, its exact

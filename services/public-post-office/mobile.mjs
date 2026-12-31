@@ -450,7 +450,9 @@ export async function drain(ctx, env, checks) {
           return;
         const res = await fetch(s.endpoint, {
           ...payload,
-          redirect: "error",
+          // The pinned Workers runtime rejects "error" before dispatch. A
+          // manual 3xx is a failed attempt and never forwards VAPID headers.
+          redirect: "manual",
           signal: AbortSignal.timeout(8000),
         });
         status = res.status;

@@ -4303,20 +4303,25 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(send.mock.callCount(), 1);
   const { body, headers, redirect } = send.mock.calls[0].arguments[1];
   assert.equal(body.byteLength, 4096);
-  assert.equal(redirect, "error");
+  assert.equal(redirect, "manual");
   assert.match(headers.authorization, /^vapid /);
   assert.equal(get().attempts, 1);
+  status = 307;
+  await run();
+  assert.ok(get().due > Date.now());
   status = 201;
   await run();
   assert.equal(get().due, null);
   status = 410;
   await run();
   assert.equal(get(), undefined);
+  const beforeRevocation = send.mock.callCount();
+  assert.equal(beforeRevocation, 4);
   await call();
   enqueue(sql, bridge);
   clear(sql, "phone");
   await run();
-  assert.equal(send.mock.callCount(), 3);
+  assert.equal(send.mock.callCount(), beforeRevocation);
 
   await call();
   assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true, checks))[0], 200);
@@ -5262,8 +5267,33 @@ test("federated custody survives restart and fences prior policy and membership"
     join(text("mesh-talk-device-cert-v1"), bytes(recipient.account, 32), bytes(recipient.device, 32)),
   );
   const source = await officeModules();
+  // Intercept the provider only after workerd has built and dispatched the
+  // encrypted request. A Node fetch mock cannot verify Worker request options.
+  const vapid = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+  );
+  const pushKey = Buffer.from(await crypto.subtle.exportKey("raw", vapid.publicKey)).toString("base64url");
+  const endpoint = "https://web.push.apple.com/fixture";
+  const pushes = [];
+  source.outboundService = async (req) => {
+    pushes.push({
+      url: req.url,
+      method: req.method,
+      signed: req.headers.get("authorization")?.startsWith("vapid "),
+      encoding: req.headers.get("content-encoding"),
+      bytes: (await req.arrayBuffer()).byteLength,
+    });
+    // Accept the first alert so a retry cannot stand in for the second.
+    // A redirect must not pass the subscription request to another origin.
+    if (pushes.length === 2)
+      return new Response(null, { status: 307, headers: { Location: "https://redirect.invalid/push" } });
+    return new Response(null, { status: 201 });
+  };
   const bindings = {
     PWA_ORIGIN: "https://phone.test",
+    VAPID_SUBJECT: "https://phone.test",
+    VAPID_PUBLIC_KEY: pushKey,
+    VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", vapid.privateKey)).d,
     ACCOUNT_KEYS: [account, recipient.account].join(","),
     DIRECT_ACCOUNTS: [account, recipient.account].join(","),
     ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
@@ -5306,7 +5336,8 @@ test("federated custody survives restart and fences prior policy and membership"
       ? { account: sender.account ?? account, device: sender.device, certificate: sender.certificate, mailbox: box }
       : { account: scope, device: sender.device, mailbox: box };
   const request = async (sender, action, value, expected = 200, age = {}, dispatch = post) => {
-    const b = context(sender, action === "presence-bridge" ? control : mailbox);
+    const anchor = "4d544633" + "22".repeat(28);
+    const b = context(sender, action === "presence-bridge" ? control : action === "mobile" ? anchor : mailbox);
     const { nonce } = await dispatch("challenge", b);
     let payload =
       action === "read"
@@ -5570,8 +5601,22 @@ test("federated custody survives restart and fences prior policy and membership"
       assert.equal(proof.to, to);
       await post("deposit", { ...proof, to: await address(recipient.account, sibling.device) }, 403);
       assert.deepEqual((await destination.read()).items, []);
+      const token = "ab".repeat(16);
+      const notify = data => request(recipient, "mobile", { inbox: 1, ...data });
+      await notify({
+        op: "subscribe", token, previous: null, targets: [[mailbox, "cd".repeat(16)]],
+        subscription: { endpoint, keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pushKey } },
+      });
+      await notify({ op: "test", previous: token });
       const acceptedDirect = await origin.deposit(direct);
       assert.equal((await origin.deposit(direct)).cursor, acceptedDirect.cursor);
+      await t.test("Worker alarms dispatch a self-test and one direct alert without following redirects", async t => {
+        await t.waitFor(() => assert.equal(pushes.length, 2), { timeout: 8000 });
+        await notify({ op: "unsubscribe", previous: token });
+        for (const push of pushes) assert.deepEqual(push, {
+          url: endpoint, method: "POST", signed: true, encoding: "aes128gcm", bytes: 4096,
+        });
+      });
       const delivered = await destination.read();
       assert.deepEqual(delivered.items.map(row => row.event), [hex(direct)]);
       assert.equal(delivered.items[0].id, acceptedDirect.id);
@@ -5586,6 +5631,7 @@ test("federated custody survives restart and fences prior policy and membership"
     await request(phone, "deposit", await envelope(), 201, { to });
     await post("grant", { account: recipient.account, role: "account" });
     assert.equal((await request(recipient, "read")).items.length, 2);
+    assert.equal(pushes.length, 2, "no redirects or alerts after unsubscribe");
     const old = await envelope();
     await request(phone, "deposit", old, 201);
     assert.deepEqual((await inventory(relay)).mailboxes, []);

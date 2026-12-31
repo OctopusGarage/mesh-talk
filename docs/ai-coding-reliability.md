@@ -3517,6 +3517,13 @@ preflight headers. The [office proxy regression](../services/public-post-office/
 checks the bytes received over loopback and rejection of an unrelated origin
 with the Worker runtime loaded.
 
+For background HTTP delivery, exercise the configured runtime through its
+outbound request boundary. A mock replacing `fetch` can accept options the
+host rejects before dispatch. The [office alarm test](../services/public-post-office/custody.test.mjs)
+intercepts the provider outside the Worker. It requires encrypted requests
+for an explicit test and a fresh deposit, including a redirect that must
+never receive a second request at the new location.
+
 Treat positional bincode fields and enum discriminants as persisted identifiers,
 including nested records. A default on an inserted field cannot recover an
 untagged sequence. Freeze the previous writer's bytes independently of the new
