@@ -176,6 +176,36 @@ export async function phoneProfiles(browser, origin) {
       // receipt leaves the phone. Reconnect with the very same mailbox head.
       const receiver = pages[high];
       const scope = { office, peer: contacts[low] };
+      // First project the sender's actual logical ID as a paired desktop
+      // would. The later verified envelope must still commit its receipt.
+      const projection = await pages[low].evaluate(async peer => {
+        const { replies } = await import("./outbox.js");
+        const row = (await replies(peer, false)).find(m => m.text === "after recovery");
+        return { native: row.id, clock: row.clock, text: row.text, own: false, delivered: false };
+      }, contacts[high]);
+      assert.match(projection.native, /^[a-f0-9]{64}$/);
+      await receiver.evaluate(async ({ peer, projection }) => {
+        const { openDatabase, savedBinding } = await import("./device.js");
+        const { checkpoint, committed, restore, result, storageKey } = await import("./message-storage.js");
+        const { fingerprint } = await import("./wire.js");
+        const { certificate } = await savedBinding();
+        const name = await fingerprint("mesh-talk-account-v1",
+          new Uint8Array(certificate.account_ed25519_pub)) + "/" + peer.device;
+        const db = await openDatabase();
+        try {
+          const key = await storageKey(db);
+          const saved = await result(db.transaction("sessions").objectStore("sessions").get(name));
+          const { state, next, inbox } = await restore(key, name, saved);
+          inbox.messages.push(projection);
+          const updated = await checkpoint(key, name, state, next, inbox);
+          const tx = db.transaction("sessions", "readwrite");
+          const done = committed(tx);
+          tx.objectStore("sessions").put(updated, name);
+          await done;
+        } finally {
+          db.close();
+        }
+      }, { peer: contacts[low], projection });
       const tail = await receiver.evaluate(async ({ peer, office }) => {
         const { replies, hasOfficeWork } = await import("./outbox.js");
         const send = window.fetch;
@@ -253,6 +283,9 @@ export async function phoneProfiles(browser, origin) {
       assert.equal(recovery.reads, 0);
       assert.ok(recovery.reused, "Lost custody response must reuse the receipt envelope");
       const received = recovery.rows;
+      const copies = received.filter(m => m.id === projection.native);
+      assert.equal(copies.length, 1);
+      assert.ok(copies[0].receivedAt, "Keep the verified delivery time after reload");
       assert.equal(
         received.filter((m) => m.text === "after recovery").length,
         1,

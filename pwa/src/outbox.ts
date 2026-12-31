@@ -129,6 +129,17 @@ interface SubmitOptions {
 // Order the visible window by send time before eviction. Stable ties keep
 // the existing order. Mailbox cursors and ratchet processing stay in wire order.
 function recentMessages(rows: StoredMessage[]) {
+  // A desktop projection can precede or follow the same office delivery.
+  // Keep the local record (including its receipt times) in both the live
+  // window and the eviction candidates. Also repairs older mixed snapshots
+  // on read without touching the durable cursor or skipping a receipt.
+  const local = new Set(rows.map((row) => row.id));
+  let kept = 0;
+  for (const row of rows) {
+    if (row.native && local.has(row.native)) continue;
+    rows[kept++] = row;
+  }
+  rows.length = kept;
   return rows.sort((a, b) => a.clock - b.clock).slice(-32);
 }
 
@@ -1267,18 +1278,15 @@ export async function replies(
             // Reconcile only the desktop projection. Never discard pending drafts or
             // independently verified office messages when a desktop page changes.
             const local = inbox.messages.filter((m) => !m.native);
-            const ids = new Set(local.map((m) => m.id));
             const merged = [
               ...local,
-              ...answer.messages
-                .filter((m) => !ids.has(m.id))
-                .map((m) => ({
-                  native: m.id,
-                  clock: m.clock,
-                  text: m.text,
-                  own: m.own,
-                  delivered: m.delivered,
-                })),
+              ...answer.messages.map((m) => ({
+                native: m.id,
+                clock: m.clock,
+                text: m.text,
+                own: m.own,
+                delivered: m.delivered,
+              })),
             ];
             const messages = recentMessages(merged);
             if (

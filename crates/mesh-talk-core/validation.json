@@ -66,6 +66,10 @@
             "reference": "docs/decisions.md#keep-one-conversation-across-installed-window-sizes"
           },
           {
+            "name": "Merge desktop and office copies by logical ID before window eviction. Preserve verified receipt times, separate identical text with different IDs and reconcile mixed checkpoints on reopen.",
+            "reference": "docs/decisions.md#merge-phone-history-by-logical-message-id"
+          },
+          {
             "name": "Message actions reject empty selections, preserve the selected range on denial and ignore superseded clipboard results. Previewing a return to the directory cannot activate it, start a transfer or consume a draft.",
             "reference": "docs/decisions.md#keep-phone-message-actions-compatible-with-desktop-text-chat"
           },

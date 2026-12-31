@@ -3517,6 +3517,12 @@ interrupt receipt submission, reload, replay the same head and lose the
 first custody response. Require the same receipt ID, one verified delivery
 at the sender and no further mailbox traffic on a duplicate hint.
 
+Exercise both arrival orders when a desktop history row and a verified
+delivery share a logical ID. Merge before applying the window bound and
+keep the delivery times. Reopen an older mixed checkpoint with a distinct
+ID carrying the same text and time in the
+[installed shell fixture](../scripts/validation/pwa-shell.mjs).
+
 When one stream carries independently encrypted event kinds, verify the
 envelope before dispatch. Advance the shared cursor for authenticated controls
 without consuming a chat key or generating a message receipt. Exercise a

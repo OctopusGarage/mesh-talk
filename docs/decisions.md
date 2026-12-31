@@ -2898,6 +2898,15 @@ original delivery path and message ID. Authorization and proof errors stop
 automatic submissions of the affected message. The same timer continues
 authorized foreground reads while manual retry is available.
 
+## Merge phone history by logical message ID
+
+Within one verified conversation, a desktop history row and a phone
+delivery with the same logical ID represent one message. Keep the phone
+record and its delivery times before trimming or archiving the window,
+including on reopening an older checkpoint. A desktop row cannot advance
+an office cursor or satisfy a receipt. Equal text and timestamps never
+identify a message.
+
 ## Keep one conversation across installed window sizes
 
 Use the available window width for navigation. At 900 CSS pixels and above,

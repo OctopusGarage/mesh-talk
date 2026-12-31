@@ -643,6 +643,30 @@ export async function verifyTablet(page, home, worker) {
         tokens: { [contacts[0].account + "/" + contacts[0].device]: token },
       },
     });
+    // A previous app version could commit the desktop projection and
+    // mailbox delivery for one ID. Another send can share the text and time.
+    const { openDatabase } = await import("./device.js");
+    const { checkpoint, committed, storageKey } = await import("./message-storage.js");
+    const { startRatchet } = await import("./ratchet.js");
+    const peer = contacts[0];
+    const scope = await fingerprint("mesh-talk-account-v1",
+      new Uint8Array(certificate.account_ed25519_pub)) + "/" + peer.device;
+    const state = await startRatchet(device.exchange, new Uint8Array(peer.public.x25519_pub), true);
+    const shared = { clock: Date.now(), text: "See you there" };
+    const native = { ...shared, native: "12".repeat(32), own: false, delivered: false };
+    const local = { ...shared, id: native.native, receivedAt: shared.clock + 1 };
+    const db = await openDatabase();
+    try {
+      const saved = await checkpoint(await storageKey(db), scope, state, null, {
+        sequence: 1, messages: [native, local, { ...native, native: "13".repeat(32) }],
+      });
+      const tx = db.transaction("sessions", "readwrite");
+      const done = committed(tx);
+      tx.objectStore("sessions").put(saved, scope);
+      await done;
+    } finally {
+      db.close();
+    }
   }, token);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
@@ -703,6 +727,16 @@ export async function verifyTablet(page, home, worker) {
   };
   await tap(false);
   await checkChat("River", "");
+  const history = await page.locator("#reply-list li > button").evaluateAll(buttons =>
+    buttons.map(button => ({
+      id: button.parentElement.dataset.message,
+      received: !!JSON.parse(button.dataset.times).receivedAt,
+    })),
+  );
+  assert.deepEqual(history, [
+    { id: "12".repeat(32), received: true },
+    { id: "13".repeat(32), received: false },
+  ]);
   const panes = await page.evaluate(() => {
     const list = document.querySelector("#choose").getBoundingClientRect();
     const chat = document.querySelector("#chat").getBoundingClientRect();
