@@ -408,6 +408,19 @@ before capturing the routes for that pull. Preserve new observations that
 arrive during work. A later observation of the same routes only refreshes
 the lease.
 
+The receive worker keeps one monotonic deadline for pending work. A route
+change or direct repair runs a pass immediately. If it covers the queue and
+eligible sources, keep that deadline and the next backoff interval. Use the
+existing ninth-ticket lookahead and the size of the authorized source set
+before truncation. A busy gate, failure to finish selection, another page,
+unresolved native transfer or independent short-custody fallback can require
+an earlier pass. In those cases keep the earlier of the interrupted deadline
+and three seconds. Local preparation also bounds the wait at three seconds.
+Fresh demand retains its 500 ms publication retry. Progress notifications,
+network changes, sibling availability and channel policy changes restart
+the ordinary schedule. Clearing the queue retires its deadline. Only the deadline and backoff interval belong to this clock. Durable
+downloads remain with the file book. Inspect live authority on every pass.
+
 Reuse the entry point that already owns the business work. Reference examples
 show the scheduling pattern to follow when a different lifecycle or authority
 requires its own owner.

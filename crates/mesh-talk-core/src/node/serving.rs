@@ -189,10 +189,22 @@ const SIGNED_PULL_AVAILABILITY_LIMIT: u32 = 32;
 const SIGNED_PULL_WINDOWS_PER_TURN: usize = 4;
 const SIGNED_PULL_MULTI_SOURCE_WINDOW: u32 = 4;
 
+const RECOVERY_SOURCE_LIMIT: usize = 3;
+
+/// Scheduling evidence for a route-triggered pass only. This says nothing
+/// about whether a transfer completed or a peer is authorized.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) enum FilePullCoverage {
+    AllCandidates,
+    #[default]
+    Partial,
+}
+
 #[derive(Default)]
 struct AttachmentPullStatus {
     complete: bool,
     notify: bool,
+    coverage: FilePullCoverage,
 }
 
 struct ChunkClaim<'a> {
@@ -2306,24 +2318,25 @@ impl Node {
         }
     }
 
-    pub(super) async fn pull_pending_files_in_runtime(self: &Arc<Self>) {
+    pub(super) async fn pull_pending_files_in_runtime(self: &Arc<Self>) -> FilePullCoverage {
         let (result, ()) = tokio::join!(
             self.pull_download_queue(super::session::MAX_HAVE_IDS_TOTAL, Some(self)),
             self.flush_plain_custody_withdrawals()
         );
-        if let Err(error) = result {
+        result.unwrap_or_else(|error| {
             log::warn!("pull_pending_files deferred after storage failure: {error}");
-        }
+            FilePullCoverage::Partial
+        })
     }
 
     async fn pull_download_queue(
         &self,
         inventory_limit: usize,
         runtime: Option<&Arc<Self>>,
-    ) -> Result<(), NodeError> {
+    ) -> Result<FilePullCoverage, NodeError> {
         use futures_util::{StreamExt, future::Abortable, stream::FuturesUnordered};
         let Ok(_pull) = self.file_pull_gate.try_lock() else {
-            return Ok(());
+            return Ok(FilePullCoverage::Partial);
         };
         // Subscribe before observing the durable queue. Progress-only
         // notifications are separate from this attachment demand signal.
@@ -2334,11 +2347,20 @@ impl Node {
             network: *self.network_changes.borrow(),
         });
         let book = self.files.lock().expect("files lock").clone();
-        let (mut frontier, pending) = self
+        let super::filebook::DownloadTurn {
+            mut frontier,
+            jobs: pending,
+            has_more,
+        } = self
             .attachment_consent
             .lock()
             .expect("consent lock")
             .begin_download_turn(&book)?;
+        let mut coverage = if has_more {
+            FilePullCoverage::Partial
+        } else {
+            FilePullCoverage::AllCandidates
+        };
         let mut observed_end = frontier;
         let cursor = self
             .file_pull_cursor
@@ -2379,7 +2401,7 @@ impl Node {
                 turns.push(async move {
                     let outcome = if let Some(runtime) = runtime {
                         let Some(permit) = runtime.runtime_work.admit() else {
-                            return (file, Ok(Ok(())));
+                            return (file, Ok(Ok(FilePullCoverage::Partial)));
                         };
                         let runtime = Arc::clone(runtime);
                         let book = book.clone();
@@ -2428,7 +2450,10 @@ impl Node {
                         .expect("download completion belongs to an active turn");
                     let turn = active.remove(index);
                     match result {
-                        Ok(Err(error)) => log::warn!("file receive deferred after storage failure: {error}"),
+                        Ok(Err(error)) => {
+                            coverage = FilePullCoverage::Partial;
+                            log::warn!("file receive deferred after storage failure: {error}");
+                        }
                         Err(_) => {
                             // The original durable ticket is still pending.
                             // Give the promoted job first use of the slot, then
@@ -2438,7 +2463,8 @@ impl Node {
                             job.wait_for_previous_receive = true;
                             pending.insert(next, job);
                         }
-                        Ok(Ok(())) => {}
+                        Ok(Ok(FilePullCoverage::Partial)) => coverage = FilePullCoverage::Partial,
+                        Ok(Ok(FilePullCoverage::AllCandidates)) => {}
                     }
                 }
                 _ = tokio::time::sleep_until(next_preemption),
@@ -2479,6 +2505,7 @@ impl Node {
                             }
                             Err(error) => {
                                 log::warn!("new download demand observation deferred: {error}");
+                                coverage = FilePullCoverage::Partial;
                                 demand_available = false;
                                 continue;
                             }
@@ -2504,7 +2531,7 @@ impl Node {
                 }
             }
         }
-        Ok(())
+        Ok(coverage)
     }
 
     async fn run_download_job(
@@ -2514,7 +2541,7 @@ impl Node {
         cursor: usize,
         inventory_limit: usize,
         epoch: Option<RepairEpoch>,
-    ) -> Result<(), NodeError> {
+    ) -> Result<FilePullCoverage, NodeError> {
         if job.wait_for_previous_receive {
             self.raw_receive_claims
                 .wait_until_released(job.work.file)
@@ -2528,7 +2555,7 @@ impl Node {
         let work = job.work;
         let Some((offer, source)) = self.accepted_download_source(work.file)? else {
             book.finish_download(work)?;
-            return Ok(());
+            return Ok(FilePullCoverage::AllCandidates);
         };
         let status = match job.manifest? {
             Some(manifest) if !manifest.transfer_mode().is_encrypted() => {
@@ -2572,7 +2599,7 @@ impl Node {
         if status.notify {
             self.note_file_change();
         }
-        Ok(())
+        Ok(status.coverage)
     }
 
     async fn pull_native_attachment(
@@ -2584,6 +2611,7 @@ impl Node {
             return Ok(AttachmentPullStatus {
                 complete: true,
                 notify: false,
+                coverage: FilePullCoverage::AllCandidates,
             });
         }
         self.check_attachment_space(manifest)?;
@@ -2604,6 +2632,11 @@ impl Node {
         Ok(AttachmentPullStatus {
             complete,
             notify: complete,
+            coverage: if complete {
+                FilePullCoverage::AllCandidates
+            } else {
+                FilePullCoverage::Partial
+            },
         })
     }
 
@@ -2718,20 +2751,28 @@ impl Node {
                 return Ok(AttachmentPullStatus {
                     complete: !pending,
                     notify: false,
+                    coverage: FilePullCoverage::AllCandidates,
                 });
             }
         }
         let (initial, cached) = self.encrypted_receive_state(fc)?;
         let mut attempts = Vec::new();
+        let mut coverage = FilePullCoverage::AllCandidates;
         if initial.is_none_or(|p| p.done < p.total)
             && self.encrypted_attachment_receive_available(fc)?
         {
-            let mut candidates = match self.file_recovery_sources(fc, cursor, Some(&source)) {
+            let (mut candidates, page) = match self.file_recovery_page(fc, cursor, Some(&source)) {
                 Ok(candidates) => candidates,
                 Err(error) => {
                     log::warn!("file recovery deferred: {error}");
                     return Ok(AttachmentPullStatus::default());
                 }
+            };
+            // A short-custody fallback selects its own office independently.
+            coverage = if short_custody {
+                FilePullCoverage::Partial
+            } else {
+                page
             };
             let signed_author = Author::from_ed25519(source.ed25519_pub);
             if let (Some((epoch, media)), Some(progress)) = (repair, initial)
@@ -2749,7 +2790,10 @@ impl Node {
                     std::time::Instant::now(),
                 );
                 if candidates.is_empty() {
-                    return Ok(AttachmentPullStatus::default());
+                    return Ok(AttachmentPullStatus {
+                        coverage,
+                        ..Default::default()
+                    });
                 }
             }
             let range_required = initial
@@ -2783,6 +2827,10 @@ impl Node {
                     && let Some(attempt) = attempts.iter_mut().find(|a| a.key == key)
                 {
                     attempt.confirmed_empty = true;
+                } else {
+                    // A returning route may be busy or temporarily unavailable.
+                    // Keep its prompt follow-up unless the round proves empty.
+                    coverage = FilePullCoverage::Partial;
                 }
                 let progress = self.encrypted_receive_progress(fc)?;
                 let next = progress.as_ref().map(|progress| progress.done);
@@ -2829,6 +2877,7 @@ impl Node {
             return Ok(AttachmentPullStatus {
                 complete,
                 notify: saved || complete,
+                coverage: FilePullCoverage::AllCandidates,
             });
         }
         // Only a finished, unchanged turn earns a delay. A skip, cancellation,
@@ -2845,7 +2894,10 @@ impl Node {
                 attempt.record_result(&mut retries, progress.done, cached, now);
             }
         }
-        Ok(AttachmentPullStatus::default())
+        Ok(AttachmentPullStatus {
+            coverage,
+            ..Default::default()
+        })
     }
 
     async fn pull_encrypted_attachment_source(
@@ -3331,6 +3383,16 @@ impl Node {
         cursor: usize,
         original: Option<&crate::identity::device::PublicIdentity>,
     ) -> Result<Vec<PeerRecord>, NodeError> {
+        self.file_recovery_page(file, cursor, original)
+            .map(|(peers, _)| peers)
+    }
+
+    fn file_recovery_page(
+        &self,
+        file: ConversationId,
+        cursor: usize,
+        original: Option<&crate::identity::device::PublicIdentity>,
+    ) -> Result<(Vec<PeerRecord>, FilePullCoverage), NodeError> {
         let files = self.files.lock().expect("files lock").clone();
         // Only routing-peer metadata is retained. Scope pages remain bounded
         // and are traversed once for this call, rather than once per peer.
@@ -3341,7 +3403,7 @@ impl Node {
             .map(|peer| (peer, false))
             .collect();
         if candidates.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), FilePullCoverage::AllCandidates));
         }
         let mut channel_bound = false;
         for scope in self.manifest_scopes(file) {
@@ -3391,8 +3453,13 @@ impl Node {
             let author = peers.remove(index);
             peers.insert(1, author);
         }
-        peers.truncate(3);
-        Ok(peers)
+        let coverage = if peers.len() > RECOVERY_SOURCE_LIMIT {
+            peers.truncate(RECOVERY_SOURCE_LIMIT);
+            FilePullCoverage::Partial
+        } else {
+            FilePullCoverage::AllCandidates
+        };
+        Ok((peers, coverage))
     }
 
     /// Run the channel book over `conv`'s events and stream any newly-decryptable
@@ -6857,9 +6924,10 @@ mod file_recovery_tests {
                 .collect();
             assert_eq!(actual, expected_three(&expected, cursor));
             let original = &expected[4];
-            let candidates = node
-                .file_recovery_sources(file, cursor, Some(original))
+            let (candidates, coverage) = node
+                .file_recovery_page(file, cursor, Some(original))
                 .unwrap();
+            assert_eq!(coverage, super::FilePullCoverage::Partial);
             assert!(
                 candidates
                     .iter()
@@ -6909,12 +6977,9 @@ mod file_recovery_tests {
             .await
             .unwrap();
         expected.retain(|public| public != &identities[1].public());
-        let actual: Vec<_> = node
-            .file_recovery_sources(file, 0, None)
-            .unwrap()
-            .into_iter()
-            .map(|peer| peer.public)
-            .collect();
+        let (candidates, coverage) = node.file_recovery_page(file, 0, None).unwrap();
+        assert_eq!(coverage, super::FilePullCoverage::AllCandidates);
+        let actual: Vec<_> = candidates.into_iter().map(|peer| peer.public).collect();
         assert_eq!(actual, expected_three(&expected, 0));
     }
 

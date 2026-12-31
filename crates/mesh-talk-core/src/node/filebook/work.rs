@@ -16,6 +16,12 @@ pub(crate) struct FileDownload {
     pub file: ConversationId,
     pub revision: i64,
 }
+pub(in crate::node) struct DownloadTurn {
+    pub frontier: i64,
+    pub jobs: Vec<FileDownload>,
+    pub has_more: bool,
+}
+
 pub(in crate::node) struct DownloadSchedule {
     pub pending: bool,
     pub preparing: bool,
@@ -158,16 +164,18 @@ impl IndexedFileBook {
         &self,
         c: &Connection,
         generation: u64,
-    ) -> Result<(i64, Vec<FileDownload>), LogError> {
+    ) -> Result<DownloadTurn, LogError> {
         let frontier = self.discover_downloads_on(c, generation)?;
-        Ok((frontier, self.claim_downloads_on(c)?))
+        let (jobs, has_more) = self.claim_downloads_on(c)?;
+        Ok(DownloadTurn {
+            frontier,
+            jobs,
+            has_more,
+        })
     }
 
     #[cfg(test)]
-    pub(crate) fn begin_download_turn(
-        &self,
-        generation: u64,
-    ) -> Result<(i64, Vec<FileDownload>), LogError> {
+    pub(super) fn begin_download_turn(&self, generation: u64) -> Result<DownloadTurn, LogError> {
         self.profile.database().transaction(|c| {
             self.check(c)?;
             self.begin_download_turn_on(c, generation)
@@ -287,11 +295,11 @@ impl IndexedFileBook {
     pub(crate) fn claim_downloads(&self) -> Result<Vec<FileDownload>, LogError> {
         self.profile.database().transaction(|c| {
             self.check(c)?;
-            self.claim_downloads_on(c)
+            self.claim_downloads_on(c).map(|(jobs, _)| jobs)
         })
     }
 
-    fn claim_downloads_on(&self, c: &Connection) -> Result<Vec<FileDownload>, LogError> {
+    fn claim_downloads_on(&self, c: &Connection) -> Result<(Vec<FileDownload>, bool), LogError> {
         let mut selected = Vec::new();
         let mut has_more = false;
         {
@@ -327,7 +335,7 @@ impl IndexedFileBook {
                 ])?;
             }
         }
-        Ok(selected)
+        Ok((selected, has_more))
     }
 
     pub(crate) fn finish_download(&self, work: FileDownload) -> Result<(), LogError> {

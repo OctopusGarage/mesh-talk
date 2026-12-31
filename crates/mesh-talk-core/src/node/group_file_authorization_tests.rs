@@ -3474,7 +3474,7 @@ async fn isolated_file_lane_group_notifications_do_not_wake_receives() {
                 &mut available,
                 &mut channels,
                 &mut peers,
-                Duration::from_secs(300)
+                tokio::time::Instant::now() + Duration::from_secs(300)
             )
         )
         .await

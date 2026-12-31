@@ -3343,6 +3343,13 @@ wait result in `receive_due`, `receive_signal`, `receive_network`,
 Network interruptions during pulls count as network wakes. A notification
 may represent progress or demand. These counts exclude the independent
 group file sender and do not establish which item caused a wake.
+If a route or direct repair interrupts a pending deadline, the next
+download pass reports `receive_covered` for complete candidate selection
+or `receive_partial` when a prompt follow-up may still be needed. These
+counts describe the pass after a wake and may fall in a later window.
+Do not add them to wake totals. A covered pass can have no eligible source.
+It proves neither progress nor delivery. Empty queues have no pending
+deadline and a network interruption can cancel a pass before it reports.
 
 The desktop reports aggregate retained receive work only. On a completed
 message page, `dm_loaded` counts verified bodies read, including receipts.

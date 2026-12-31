@@ -12566,7 +12566,7 @@ async fn failed_media_completion_metadata_keeps_durable_bytes_pending() {
         &mut available,
         &mut channels,
         &mut peers,
-        Duration::from_secs(300),
+        tokio::time::Instant::now() + Duration::from_secs(300),
     );
     tokio::pin!(waiting);
     assert!(
@@ -12583,6 +12583,7 @@ async fn failed_media_completion_metadata_keeps_durable_bytes_pending() {
         tokio::time::timeout(Duration::from_secs(1), &mut waiting)
             .await
             .expect("a real consent decision must wake recovery before its repair deadline")
+            == super::participant_runtime::AttachmentWake::Signal
     );
     b.pull_pending_files().await;
     assert!(b.has_verified_file_completion(file));

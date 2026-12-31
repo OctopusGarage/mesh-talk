@@ -1,7 +1,7 @@
 //! Owned participant producers shared by desktop and headless hosts.
 //! Preparation binds resources without spawning work; launch is synchronous so
 //! hosts can perform their final session authorization around it.
-use super::{Node, runtime_work::RuntimeWork};
+use super::{Node, runtime_work::RuntimeWork, serving::FilePullCoverage};
 use crate::discovery::service::{
     RoutedDiscovery, SharedAnnounce, shared_announce, spawn_discovery_with_network_changes,
     spawn_routed_listener, swap_announce,
@@ -20,13 +20,84 @@ pub(super) const FILE_PULL_INTERVAL_SECS: u64 = 3;
 pub(super) const FILE_REPAIR_INTERVAL_SECS: u64 = 300;
 
 // Shared wait semantics. Only the receive owner reports receive wakeups.
-enum AttachmentWake {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AttachmentWake {
     Deadline,
     Signal,
     Network,
     Availability,
     Channel,
     Route,
+}
+
+/// A route observation earns a pass immediately. It cannot restart the
+/// retry sequence for every blocked attachment, or postpone an earlier turn.
+struct FileReceiveClock {
+    delay: Duration,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl Default for FileReceiveClock {
+    fn default() -> Self {
+        Self {
+            delay: Duration::from_secs(FILE_PULL_INTERVAL_SECS),
+            deadline: None,
+        }
+    }
+}
+
+impl FileReceiveClock {
+    fn arm(
+        &mut self,
+        now: tokio::time::Instant,
+        wait: Duration,
+        pending: bool,
+        fresh: bool,
+    ) -> tokio::time::Instant {
+        let next = now + wait;
+        if !pending {
+            *self = Self::default();
+            return next;
+        }
+        // A route may interrupt even the first 500 ms publication retry.
+        // Local preparation and new demand may always bring the turn forward.
+        if let Some(armed) = self.deadline
+            && armed <= next
+            && !fresh
+        {
+            return armed;
+        }
+        self.deadline = Some(next);
+        self.delay = if fresh {
+            Duration::from_secs(FILE_PULL_INTERVAL_SECS)
+        } else {
+            (wait * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
+        };
+        next
+    }
+
+    fn after_pull(&mut self, coverage: FilePullCoverage) {
+        // Only a route interruption leaves a deadline armed. A busy worker
+        // or a partial page may not have seen the returning sender yet.
+        if self.deadline.is_none() {
+            return;
+        }
+        match coverage {
+            FilePullCoverage::AllCandidates => activity(Activity::ReceiveCovered),
+            FilePullCoverage::Partial => {
+                activity(Activity::ReceivePartial);
+                self.delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+            }
+        }
+    }
+
+    fn woke(&mut self, wake: AttachmentWake) {
+        match wake {
+            AttachmentWake::Route => {}
+            AttachmentWake::Deadline => self.deadline = None,
+            _ => *self = Self::default(),
+        }
+    }
 }
 
 // Scheduling evidence only. Actual file admission keeps current consent and
@@ -96,8 +167,8 @@ impl Node {
         available: &mut tokio::sync::watch::Receiver<u64>,
         channels: &mut tokio::sync::broadcast::Receiver<crate::eventlog::ConversationId>,
         peers: &mut Vec<FilePullPeer>,
-        wait: Duration,
-    ) -> bool {
+        deadline: tokio::time::Instant,
+    ) -> AttachmentWake {
         let wake = self
             .wait_for_attachment_work(
                 &self.file_pull_notify,
@@ -106,7 +177,7 @@ impl Node {
                 available,
                 channels,
                 peers,
-                wait,
+                deadline,
             )
             .await;
         activity(match wake {
@@ -117,7 +188,7 @@ impl Node {
             AttachmentWake::Channel => Activity::ReceiveChannel,
             AttachmentWake::Route => Activity::ReceiveRoute,
         });
-        !matches!(wake, AttachmentWake::Deadline)
+        wake
     }
 
     // Both lanes observe the same meaningful route/policy events but consume
@@ -131,9 +202,8 @@ impl Node {
         available: &mut tokio::sync::watch::Receiver<u64>,
         channels: &mut tokio::sync::broadcast::Receiver<crate::eventlog::ConversationId>,
         peers: &mut Vec<FilePullPeer>,
-        wait: Duration,
+        deadline: tokio::time::Instant,
     ) -> AttachmentWake {
-        let deadline = tokio::time::Instant::now() + wait;
         let mut channels_open = true;
         loop {
             tokio::select! {
@@ -173,7 +243,7 @@ impl Node {
         let mut available = node.subscribe_sibling_availability();
         let mut channels = node.subscribe_channel_changes();
         let mut peers = node.file_pull_peers();
-        let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+        let mut clock = FileReceiveClock::default();
         let mut demand = node.file_download_demand.borrow().generation;
         let mut repairs = node
             .roster
@@ -208,29 +278,26 @@ impl Node {
                 log::warn!("file receive worker failed: {error}");
             }
             tokio::select! {
-                _ = node.pull_pending_files_in_runtime() => {},
-                _ = network.changed() => { activity(Activity::ReceiveNetwork); delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
+                coverage = node.pull_pending_files_in_runtime() => clock.after_pull(coverage),
+                _ = network.changed() => { activity(Activity::ReceiveNetwork); clock.woke(AttachmentWake::Network); continue; },
             }
-            let (wait, pending) = node.file_pull_schedule(delay, fresh);
-            let changed = tokio::select! {
+            let (wait, pending) = node.file_pull_schedule(clock.delay, fresh);
+            let deadline = clock.arm(tokio::time::Instant::now(), wait, pending, fresh);
+            let wake = tokio::select! {
                 _ = repairs.changed(), if pending => {
                     node.capture_file_repair(&mut roster, &mut peers);
-                    true
+                    AttachmentWake::Route
                 },
-                changed = node.wait_for_file_pull(
+                wake = node.wait_for_file_pull(
                     &mut network,
                     &mut roster,
                     &mut available,
                     &mut channels,
                     &mut peers,
-                    wait,
-                ) => changed,
+                    deadline,
+                ) => wake,
             };
-            delay = if changed || fresh {
-                Duration::from_secs(FILE_PULL_INTERVAL_SECS)
-            } else {
-                (delay * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
-            };
+            clock.woke(wake);
         }
     }
 
@@ -562,7 +629,7 @@ impl PreparedParticipant {
                     tokio::select! {
                         _ = node.wait_for_attachment_work(
                             &node.group_file_notify, &mut network, &mut roster,
-                            &mut available, &mut channels, &mut peers, wait,
+                            &mut available, &mut channels, &mut peers, tokio::time::Instant::now() + wait,
                         ) => {},
                         _ = files.changed() => {},
                     }
@@ -848,6 +915,93 @@ impl ParticipantWork {
             work()
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod file_receive_clock_tests {
+    use super::*;
+    use tokio::time::Instant;
+
+    #[test]
+    fn route_passes_preserve_the_blocked_queue_deadline() {
+        let start = Instant::now();
+        let mut now = start;
+        let mut clock = FileReceiveClock::default();
+        let mut routes = 0;
+        let mut deadlines = Vec::new();
+        loop {
+            let deadline = clock.arm(now, clock.delay, true, false);
+            let route = start + Duration::from_secs(20 * (routes + 1));
+            now = deadline.min(route);
+            if now >= start + Duration::from_secs(900) {
+                break;
+            }
+            if now == deadline {
+                deadlines.push((now - start).as_secs());
+                clock.woke(AttachmentWake::Deadline);
+            } else {
+                routes += 1;
+                clock.woke(AttachmentWake::Route);
+            }
+            clock.after_pull(FilePullCoverage::AllCandidates);
+        }
+        assert_eq!(routes, 44);
+        assert_eq!(deadlines, [3, 9, 21, 45, 93, 189, 381, 681]);
+    }
+
+    #[test]
+    fn receive_repairs_respect_publication_local_work_and_partial_pages() {
+        let now = Instant::now();
+        let fast = Duration::from_millis(500);
+        let normal = Duration::from_secs(3);
+        let idle = Duration::from_secs(300);
+        let mut clock = FileReceiveClock::default();
+        let armed = clock.arm(now, idle, true, false);
+        clock.woke(AttachmentWake::Route);
+        clock.after_pull(FilePullCoverage::AllCandidates);
+        assert_eq!(clock.arm(now + normal, clock.delay, true, false), armed);
+        clock.woke(AttachmentWake::Route);
+        clock.after_pull(FilePullCoverage::Partial);
+        assert_eq!(
+            clock.arm(now + normal, clock.delay, true, false),
+            now + normal * 2
+        );
+        let fresh = now + normal * 2;
+        clock.woke(AttachmentWake::Signal);
+        assert_eq!(clock.arm(fresh, fast, true, true), fresh + fast);
+        clock.woke(AttachmentWake::Route);
+        clock.after_pull(FilePullCoverage::Partial);
+        assert_eq!(
+            clock.arm(fresh + fast / 2, normal, true, false),
+            fresh + fast
+        );
+        clock.woke(AttachmentWake::Deadline);
+        assert_eq!(clock.delay, normal);
+        for change in [
+            AttachmentWake::Channel,
+            AttachmentWake::Availability,
+            AttachmentWake::Network,
+            AttachmentWake::Signal,
+        ] {
+            clock.arm(now, idle, true, false);
+            clock.woke(change);
+            assert!(clock.deadline.is_none());
+            assert_eq!(clock.delay, normal);
+        }
+        clock.arm(now, idle, true, false);
+        clock.woke(AttachmentWake::Route);
+        assert_eq!(
+            clock.arm(now + normal, normal, true, false),
+            now + normal * 2
+        );
+        clock.woke(AttachmentWake::Route);
+        assert_eq!(
+            clock.arm(now + normal, idle, false, false),
+            now + normal + idle
+        );
+        assert!(clock.deadline.is_none());
+        assert_eq!(clock.delay, normal);
     }
 }
 

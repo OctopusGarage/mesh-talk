@@ -397,6 +397,18 @@ test("client separates account and replay progress from cursor admissions", () =
   assert.equal(totals.budget_replay_private, undefined);
 });
 
+test("client separates route wakes from completed receive passes", () => {
+  const { totals } = client([
+    desktop("12:00:30", "receive_route=3 receive_covered=2 receive_id=999"),
+    desktop("12:01:00", "receive_repair=2 receive_covered=1 receive_partial=2"),
+  ]);
+  assert.equal(totals.receive_route, 3);
+  assert.equal(totals.receive_repair, 2);
+  assert.equal(totals.receive_covered, 3);
+  assert.equal(totals.receive_partial, 2);
+  assert.equal(totals.receive_id, undefined);
+});
+
 test("client distinguishes retained DM attempts from skips without including event IDs", () => {
   const { totals } = client([
     desktop("12:00:30", "dm_loaded=57 dm_unresolved=1 dm_receipt=2 dm_unopened=54 dm_id=999"),

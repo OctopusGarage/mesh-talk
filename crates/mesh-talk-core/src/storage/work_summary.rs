@@ -1104,6 +1104,8 @@ impl fmt::Display for Summary {
             ("receive_channel", w.work[Activity::ReceiveChannel as usize]),
             ("receive_route", w.work[Activity::ReceiveRoute as usize]),
             ("receive_repair", w.work[Activity::ReceiveRepair as usize]),
+            ("receive_covered", w.work[Activity::ReceiveCovered as usize]),
+            ("receive_partial", w.work[Activity::ReceivePartial as usize]),
             ("dm_loaded", w.work[Activity::DmLoaded as usize]),
             ("dm_unresolved", w.work[Activity::DmUnresolved as usize]),
             ("dm_held", w.work[Activity::DmHeld as usize]),
@@ -1660,6 +1662,8 @@ pub(crate) enum Activity {
     ReceiveChannel,
     ReceiveRoute,
     ReceiveRepair,
+    ReceiveCovered,
+    ReceivePartial,
     DmLoaded,
     DmUnresolved,
     DmHeld,
@@ -2371,6 +2375,28 @@ mod tests {
             quiet.len() + 1068 + extra.len() + paced.len()
         );
         assert!(saturated.len() < 1536);
+    }
+
+    #[test]
+    fn receive_pass_coverage_is_sparse_and_bounded_separately_from_wakes() {
+        let now = Instant::now();
+        let mut window = Window::new(now);
+        window.record_activity(Activity::ReceiveCovered, 3);
+        window.record_activity(Activity::ReceivePartial, 2);
+        let text = window.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(" receive_covered=3 receive_partial=2"));
+        assert!(!text.contains("receive_route=") && !text.contains("receive_repair="));
+        let quiet = window.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("receive_"));
+        for event in [Activity::ReceiveCovered, Activity::ReceivePartial] {
+            window.record_activity(event, u64::MAX);
+        }
+        let saturated = window.take_due(now + INTERVAL * 3).unwrap().to_string();
+        let n = u64::MAX;
+        let fields = format!(" receive_covered={n} receive_partial={n}");
+        assert!(saturated.contains(&fields));
+        assert_eq!(saturated.len(), quiet.len() + fields.len());
+        assert!(fields.len() <= 74);
     }
 
     #[test]

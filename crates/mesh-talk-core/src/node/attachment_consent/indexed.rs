@@ -5,7 +5,7 @@ use crate::{
     eventlog::{ConversationId, EventId, LogError},
     identity::account::AccountPublic,
     node::{
-        filebook::{FileDownload, indexed::IndexedFileBook},
+        filebook::{DownloadTurn, indexed::IndexedFileBook},
         transcript_repository::{ATTACHMENT_CONSENT, publication::PublishedHistorySource},
     },
     storage::{
@@ -524,7 +524,7 @@ impl IndexedAttachmentConsent {
     pub(in crate::node) fn begin_download_turn(
         &self,
         book: &IndexedFileBook,
-    ) -> Result<(i64, Vec<FileDownload>), LogError> {
+    ) -> Result<DownloadTurn, LogError> {
         self.with_download_policy(book, |c, _, generation| {
             book.begin_download_turn_on(c, generation)
         })

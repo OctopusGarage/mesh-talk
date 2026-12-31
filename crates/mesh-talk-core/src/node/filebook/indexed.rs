@@ -2850,8 +2850,9 @@ mod tests {
         })
         .unwrap();
         for generation in 1..=4 {
-            let (end, jobs) = f.book.begin_download_turn(generation).unwrap();
-            assert_eq!(jobs.len(), 2);
+            let turn = f.book.begin_download_turn(generation).unwrap();
+            let end = turn.frontier;
+            assert_eq!(turn.jobs.len(), 2);
             let (all, _) = f.book.download_ticket_page(0, end).unwrap();
             assert_eq!(all.len(), 2);
             assert!(f.book.download_ticket_page(end, end).unwrap().0.is_empty());
@@ -2876,8 +2877,9 @@ mod tests {
     fn download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier() {
         let f = Fixture::new();
         let db = f.book.profile.database();
-        let (empty, queue) = f.book.begin_download_turn(7).unwrap();
-        assert!(queue.is_empty());
+        let turn = f.book.begin_download_turn(7).unwrap();
+        let empty = turn.frontier;
+        assert!(turn.jobs.is_empty() && !turn.has_more);
         for count in 0..=9 {
             if count > 0 {
                 let (row, event, _) = f.fixture(count);
@@ -2889,8 +2891,10 @@ mod tests {
             let before = OWNER_CHECKS.get();
             let turns = if count == 9 { 1 } else { 16 };
             for _ in 0..turns {
-                let (frontier, selected) = f.book.begin_download_turn(7).unwrap();
-                assert_eq!(frontier, expected);
+                let turn = f.book.begin_download_turn(7).unwrap();
+                assert_eq!(turn.has_more, count == 9);
+                let selected = turn.jobs;
+                assert_eq!(turn.frontier, expected);
                 assert_eq!(selected.len(), usize::from(count.min(8)));
                 assert!(selected.iter().all(|work| work.revision == 1));
             }
@@ -2900,9 +2904,9 @@ mod tests {
                 usize::from(count == 9)
             );
         }
-        let (frontier, selected) = f.book.begin_download_turn(7).unwrap();
-        assert_eq!(frontier, empty + 9 + 8);
-        assert_eq!(selected[0].file, ConversationId::new([9; 32]));
+        let turn = f.book.begin_download_turn(7).unwrap();
+        assert_eq!(turn.frontier, empty + 9 + 8);
+        assert_eq!(turn.jobs[0].file, ConversationId::new([9; 32]));
         assert_eq!(f.records.body_reads(), 0);
     }
 
@@ -3098,12 +3102,13 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let (frontier, first) = f.book.begin_download_turn(7).unwrap();
-        assert_eq!(frontier, 19);
+        let turn = f.book.begin_download_turn(7).unwrap();
+        assert_eq!(turn.frontier, 19);
+        let first = turn.jobs;
         assert_eq!(first.len(), 8);
         assert!(first.iter().all(|work| work.revision == 2));
         assert_eq!(
-            f.book.begin_download_turn(7).unwrap().1[0].file,
+            f.book.begin_download_turn(7).unwrap().jobs[0].file,
             ConversationId::new([9; 32])
         );
         // The full reservation must fit before any row can move.

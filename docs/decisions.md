@@ -1289,6 +1289,11 @@ A participant can stay visible while a direct path fails and returns at the
 same address. Let the [receive worker](architecture/scheduled-work.md#choose-an-existing-owner)
 observe the roster's rate-limited recovery signal independently of DM delivery.
 Keep the existing permission checks and sparse repair for unchanged routes.
+A route change earns an immediate inspection. When that inspection covers
+the pending download page and eligible sources, retain the original repair
+deadline across the interruption. Repeated endpoint changes previously
+restarted three-second retries for unrelated blocked downloads. Keep prompt
+continuations when the page could not cover a returning sender.
 
 ## Preserve mailbox progress across isolated session-only controls
 

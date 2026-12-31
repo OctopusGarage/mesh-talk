@@ -1,3 +1,4 @@
+use super::participant_runtime::AttachmentWake;
 use super::*;
 use crate::discovery::{DiscoveryVisibility, Roster};
 use crate::identity::{account::Account, device::DeviceIdentity};
@@ -297,7 +298,7 @@ async fn file_producer_ignores_presence_renewal_but_wakes_for_new_route() {
         &mut available,
         &mut channels,
         &mut peers,
-        Duration::from_secs(300),
+        tokio::time::Instant::now() + Duration::from_secs(300),
     );
     tokio::pin!(waiting);
     assert!(
@@ -325,7 +326,8 @@ async fn file_producer_ignores_presence_renewal_but_wakes_for_new_route() {
     assert!(
         tokio::time::timeout(Duration::from_secs(1), &mut waiting)
             .await
-            .unwrap(),
+            .unwrap()
+            == AttachmentWake::Route,
         "new endpoint resumes recovery immediately"
     );
 }
@@ -368,7 +370,7 @@ async fn ignored_file_heartbeats_do_not_extend_the_original_deadline() {
         &mut available,
         &mut channels,
         &mut peers,
-        Duration::from_millis(100),
+        tokio::time::Instant::now() + Duration::from_millis(100),
     );
     tokio::pin!(waiting);
     for _ in 0..3 {
@@ -380,9 +382,10 @@ async fn ignored_file_heartbeats_do_not_extend_the_original_deadline() {
         update();
     }
     assert!(
-        !tokio::time::timeout(Duration::from_millis(50), &mut waiting)
+        tokio::time::timeout(Duration::from_millis(50), &mut waiting)
             .await
             .unwrap()
+            == AttachmentWake::Deadline
     );
     assert_eq!(
         tokio::time::Instant::now() - started,
@@ -454,13 +457,13 @@ async fn group_metadata_change_wakes_file_recovery_before_sparse_deadline() {
             &mut available,
             &mut channels,
             &mut peers,
-            Duration::from_secs(300),
+            tokio::time::Instant::now() + Duration::from_secs(300),
         ),
     )
     .await
     .unwrap();
     assert!(
-        changed,
+        changed == AttachmentWake::Channel,
         "accepted group information invalidates file recovery immediately"
     );
 }
@@ -490,11 +493,12 @@ async fn lagged_group_metadata_subscription_repairs_file_recovery() {
                 &mut available,
                 &mut channels,
                 &mut peers,
-                Duration::from_secs(300)
+                tokio::time::Instant::now() + Duration::from_secs(300)
             )
         )
         .await
-        .unwrap(),
+        .unwrap()
+            == AttachmentWake::Channel,
         "lag is missed invalidation, not proof of no work"
     );
 }
@@ -540,7 +544,7 @@ async fn file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint() 
         &mut available,
         &mut channels,
         &mut peers,
-        Duration::from_secs(300),
+        tokio::time::Instant::now() + Duration::from_secs(300),
     );
     tokio::pin!(waiting);
     assert!(
@@ -552,7 +556,7 @@ async fn file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint() 
     // A different endpoint still matters inside the repair cooldown.
     authenticate(12347);
     assert!(!repairs.has_changed().unwrap());
-    assert!(waiting.await);
+    assert_eq!(waiting.await, AttachmentWake::Route);
 }
 
 #[tokio::test]
@@ -586,11 +590,12 @@ async fn route_change_during_file_work_survives_until_the_next_wait() {
                 &mut available,
                 &mut channels,
                 &mut peers,
-                Duration::from_secs(300)
+                tokio::time::Instant::now() + Duration::from_secs(300)
             )
         )
         .await
-        .unwrap(),
+        .unwrap()
+            == AttachmentWake::Route,
         "a route update during work must not be recaptured as an unchanged heartbeat"
     );
 }

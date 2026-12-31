@@ -15,6 +15,7 @@ pub(crate) mod scopes;
 mod work;
 pub(crate) use custody_dispatch::CustodySettlement;
 pub(in crate::node) use custody_dispatch::DispatchCheck;
+pub(in crate::node) use work::DownloadTurn;
 pub(crate) use work::FileDownload;
 
 /// A received file announcement, surfaced to the application.

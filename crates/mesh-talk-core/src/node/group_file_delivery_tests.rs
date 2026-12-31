@@ -843,7 +843,7 @@ async fn one_attachment_decision_does_not_rediscover_other_offers() {
             .unwrap()
             .begin_download_turn(&book)
             .unwrap()
-            .1
+            .jobs
     };
     let initial = turn();
     assert_eq!(initial.len(), 2);
@@ -973,8 +973,18 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         "first repair stays prompt"
     );
     f.b.decide_attachment(other, false).unwrap();
+    {
+        let _busy = f.b.file_pull_gate.lock().await;
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            crate::node::serving::FilePullCoverage::Partial
+        );
+    }
     for _ in 0..8 {
-        f.b.pull_pending_files_in_runtime().await;
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            crate::node::serving::FilePullCoverage::AllCandidates
+        );
     }
     assert_eq!(
         attempts.load(Ordering::Relaxed),

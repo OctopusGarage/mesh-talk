@@ -423,6 +423,13 @@ Drain only a bounded backlog before the read and retain later signals
 For candidate discovery, test an unrelated
 address through qualification before expiring successful comparisons.
 Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`.
+Separate an event's immediate pass from its effect on the next timer.
+Test repeated events during a blocked workload against the same clock
+without events. Verify both immediate wakes and the exact repair times.
+A bounded page can only claim coverage after checking its lookahead and
+source limits. Keep a prompt retry for incomplete scans and preserve an
+earlier deadline across interruptions. See `route_passes_preserve_the_blocked_queue_deadline`
+and `receive_repairs_respect_publication_local_work_and_partial_pages`.
 Include the actual persistence path in these tests. A directory-wide
 revision can otherwise defeat per-device selection after a snapshot save.
 Check a proof-only change and an endpoint-only change separately. A failed

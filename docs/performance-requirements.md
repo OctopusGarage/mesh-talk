@@ -2934,6 +2934,21 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    must wake a new pass. Exercise
    `file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint`
    and `route_change_during_file_work_survives_until_the_next_wait`.
+   On a blocked receive queue with complete coverage, a route interruption
+   costs one immediate pass. Reuse the pending deadline on the same worker.
+   In a 900-second simulated window with instantaneous passes and an event
+   every 20 seconds, require 44 route wakes and 8 deadline wakes, down from
+   44 and 90. The deadline times must match the run without those events.
+   Use one in-memory deadline and the existing queue lookahead without new
+   database reads or subscriptions. A ninth job, fourth eligible source or
+   incomplete inspection keeps a prompt continuation. Exercise
+   `route_passes_preserve_the_blocked_queue_deadline`,
+   `receive_repairs_respect_publication_local_work_and_partial_pages`,
+   `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`,
+   `attachment_recovery_keeps_current_members_replica_policy_and_rotation` and
+   `file_producer_retries_accepted_download_on_same_address_recovery`.
+   Compare actual wake causes and file receive database calls on a settled
+   host. Scheduling counts alone cannot predict physical reads.
    A duplicate installed file card must check erasure and binding without
    enumerating pending journal entries. For new cards, count distinct
    pending reservations only if the transaction count could fill capacity.
