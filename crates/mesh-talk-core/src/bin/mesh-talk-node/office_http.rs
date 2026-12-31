@@ -1808,6 +1808,7 @@ impl Office {
 
 fn public_rejection(error: LogError) -> StatusCode {
     match error {
+        LogError::RelayCopyRetired => StatusCode::GONE,
         LogError::RelayMailboxUnavailable => StatusCode::FORBIDDEN,
         LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
         LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
@@ -1817,6 +1818,7 @@ fn public_rejection(error: LogError) -> StatusCode {
 
 fn custody_rejection(error: LogError) -> StatusCode {
     match error {
+        LogError::RelayCopyRetired => StatusCode::GONE,
         LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     }

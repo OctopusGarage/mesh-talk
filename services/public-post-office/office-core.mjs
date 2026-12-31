@@ -285,6 +285,29 @@ function pruneAlerts(sql) {
   }
 }
 
+// Calculate a prefix without mutating custody. The protocol's normal admission
+// decision owns both limits. Neither sender clocks nor expiry order set age.
+function oldestPrefix(sql, usage, decide) {
+  const fits = value => value === "Append" || value === "AppendAndNotify";
+  if (!fits(decide({ n: 0, bytes: 0 }))) return;
+  let { n, bytes } = usage;
+  for (const row of sql.exec("SELECT cursor,length(wire) AS size FROM mail ORDER BY cursor")) {
+    n--;
+    bytes -= row.size;
+    const decision = decide({ n, bytes });
+    if (fits(decision)) return { cursor: row.cursor, count: usage.n - n, decision };
+  }
+}
+
+// A federated peer may still hold the evicted copy. Fence late reimports by
+// outer id only, until the original deadline or 1,024 more evictions.
+function retirePrefix(sql, cursor) {
+  sql.exec("INSERT OR REPLACE INTO mail_retired(id,expires) SELECT id,expires FROM mail WHERE cursor<=? ORDER BY cursor", cursor);
+  sql.exec("DELETE FROM mail_retired WHERE rowid <= (SELECT MAX(rowid) FROM mail_retired) - 1024");
+  sql.exec("DELETE FROM transit_mail WHERE cursor<=?", cursor);
+  sql.exec("DELETE FROM mail WHERE cursor<=?", cursor);
+}
+
 export function accountClass(Base, checks) {
   function certified(b) {
     return (
@@ -329,8 +352,15 @@ export function accountClass(Base, checks) {
         "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
       );
       this.challenges = new AccountChallenges(this.sql, checks);
+      // Both the due sweep and the next alarm must cost only the expired
+      // prefix, even when an unrelated push wakes a large mailbox.
+      this.sql.exec("CREATE INDEX IF NOT EXISTS mail_expiry ON mail(expires)");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS mail_retired(id TEXT PRIMARY KEY,expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS retired_expiry ON mail_retired(expires)");
     }
     #snapshotBusy = false;
+    // One negative capacity hint per live owner. Never admit a new row from
+    // memory. SQLite is authoritative on every append, restart and expiry.
+    #pressure;
     #requireMigrationAccount(account, maintenance) {
       const configured = this.config.OFFICE_MIGRATION_ACCOUNT;
       if (
@@ -348,6 +378,7 @@ export function accountClass(Base, checks) {
     }
     async importSnapshot(account, identity, snapshot) {
       this.#requireMigrationAccount(account, true);
+      this.#pressure = undefined;
       await this.#runSnapshot(() =>
         importOfficeSnapshot(
           this.ctx.storage,
@@ -1236,10 +1267,28 @@ export function accountClass(Base, checks) {
         (action === "deposit" || action === "presence" || action === "directory");
       const policyRequest = eligible && [1,2].includes(directoryItem?.transit);
       const subscribed = eligible && action !== "directory" && transitState(sql,b.device,network.id).enabled;
-      if ((policyRequest && directoryItem.enabled === false) || (subscribed && (wire || !sql.exec(
+      const id = wire && hex(wire.subarray(0, 32));
+      const deadline = delivery?.expires ?? b.expires;
+      // A retained copy already owns its expiry timer. A replay may still
+      // repair the other partition, but cannot queue a new local alert.
+      // This hint never grants custody. Verify it again in the transaction.
+      const localDeposit = wire && (!member || forwarded);
+      const held = localDeposit && sql.exec(
+        "SELECT expires FROM mail WHERE id=? AND expires>?", id, Date.now(),
+      ).toArray()[0];
+      const reuseOnly = held && held.expires <= (deadline ?? Number.MAX_SAFE_INTEGER);
+      const retireOldest = (this.config.MAIL_OVERFLOW ?? "oldest") === "oldest";
+      const retired = now => sql.exec(
+        "SELECT 1 FROM mail_retired WHERE id=? AND expires>?", id, now,
+      ).toArray().length;
+      const goneOnly = localDeposit && !held && retired(Date.now());
+      const fullOnly = localDeposit && !held && !retireOldest && this.#pressure?.expires > Date.now() &&
+        checks.publicDeposit(now,undefined,this.#pressure,wire.length,"AccountPhone") === "Full";
+      const needsAlarm = !reuseOnly && !fullOnly && !goneOnly;
+      if ((policyRequest && directoryItem.enabled === false) || (subscribed && needsAlarm && (wire || !sql.exec(
           "SELECT 1 FROM transit_routes WHERE device=? AND mailbox=? AND expires>?",b.device,b.mailbox,now).toArray().length)))
         await arm(this.ctx,now+30000);
-      if (wire && (!member || forwarded)) {
+      if (localDeposit && needsAlarm) {
         const alert = mailClass === "Normal" && sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
           .toArray().length;
         const due = Math.min(now + (alert ? 1600 : checks.retentionMs),delivery?.expires ?? b.expires ?? Infinity);
@@ -1255,6 +1304,7 @@ export function accountClass(Base, checks) {
       };
       let notifyDirectory;
       let publishAnnouncement = false;
+      let pressure, evicted = 0;
       const answer = this.ctx.storage.transactionSync(() => {
         if (!allowed()) return [403, {}];
         if (!delivery && !forwarded) {
@@ -1485,13 +1535,11 @@ export function accountClass(Base, checks) {
           }
           return [200, { items, more: false }];
         }
-        const id = hex(wire.subarray(0, 32));
         // An echo identified before this call can only reuse that exact
         // eligible row. A withdrawal or expiry must not turn it into a write.
         if (forwarded?.echo !== undefined &&
             transitEcho(sql,forwarded.id,b.mailbox,id)?.cursor !== forwarded.echo)
           return [403,{}];
-        const deadline = delivery?.expires ?? b.expires;
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
@@ -1499,23 +1547,44 @@ export function accountClass(Base, checks) {
           checks.publicDeposit(custodyNow, existing?.expires, usage, wire.length, writer);
         if (existing && decide() === "Reuse") {
           if (deadline < existing.expires) {
+            this.#pressure = undefined;
             sql.exec("UPDATE mail SET expires=? WHERE id=?",deadline,id);
             existing.expires = deadline;
           }
           publishRoute?.();
           return [200, { id, ...existing }];
         }
+        // Expiry at the transaction boundary needs a fresh armed attempt.
+        if (retired(custodyNow)) return [410, {}];
+        if (reuseOnly || goneOnly) return [503, {}];
+        if (fullOnly) {
+          if (!(this.#pressure?.expires > custodyNow) || decide(this.#pressure) !== "Full")
+            return [503, {}];
+          pressure = this.#pressure;
+          return [507, {}];
+        }
         sql.exec("DELETE FROM mail WHERE expires<=?", custodyNow);
         const usage = sql
           .exec(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes, MIN(expires) AS expires FROM mail",
           )
           .one();
-        const decision = decide(usage);
-        if (decision !== "Append" && decision !== "AppendAndNotify")
+        let decision = decide(usage);
+        const prefix = retireOldest && decision === "Full" && oldestPrefix(sql, usage, decide);
+        if (prefix) decision = prefix.decision;
+        if (decision !== "Append" && decision !== "AppendAndNotify") {
+          pressure = usage;
           return [507, {}];
+        }
         if (publish && !transitCapacity(sql,b,network))
           return [507,{}];
+        // Returning an error status commits transactionSync. All refusal paths
+        // must precede deletion. A thrown insert rolls back the entire change.
+        if (prefix) {
+          retirePrefix(sql, prefix.cursor);
+          evicted = prefix.count;
+        }
+        this.#pressure = undefined;
         const receipt = sql
           .exec(
             "INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?) RETURNING cursor,expires",
@@ -1535,6 +1604,11 @@ export function accountClass(Base, checks) {
         }
         return [201, { id, ...receipt }];
       });
+      if (evicted) this.mailEvicted?.(evicted);
+      if (pressure) {
+        this.#pressure = pressure;
+        this.mailFull?.(checks.publicDeposit(now,undefined,{n:pressure.n,bytes:0},wire.length,"AccountPhone") === "Full");
+      }
       if (member && !forwarded && answer[0] === 202)
         return routeTransit(this.ctx,this.config,network,action,b,checks);
       if (wire && answer[0] === 201) {
@@ -1712,6 +1786,7 @@ export function accountClass(Base, checks) {
           wakeTransit && this.#flushTransit(singleWake, singleWake ? undefined : b.mailbox),
           answer[0] === 201 && arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity)),
         ]);
+        if (status === 410) return [410, {}];
         if (status >= 500) return [503, {}];
       }
       return answer;
@@ -1726,8 +1801,10 @@ export function accountClass(Base, checks) {
           this.ctx.id.equals(this.config.MAIL.idFromName(migrating)))
       )
         return;
-      this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
-      expireTransit(this.sql,Date.now());
+      const now = Date.now();
+      this.sql.exec("DELETE FROM mail WHERE expires<=?", now);
+      this.sql.exec("DELETE FROM mail_retired WHERE expires<=?", now);
+      expireTransit(this.sql,now);
       await this.#flushTransit();
       await drain(this.ctx, this.config, checks);
       await this.#armStoredWork();
@@ -1735,7 +1812,7 @@ export function accountClass(Base, checks) {
     async #armStoredWork() {
       const next = this.sql
         .exec(
-          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order)",
+          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(expires) FROM mail_retired UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order)",
         )
         .one().due;
       if (next !== null) await arm(this.ctx, Math.max(Date.now() + 200, next));

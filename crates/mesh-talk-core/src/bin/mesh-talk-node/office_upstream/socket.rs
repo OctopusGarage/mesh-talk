@@ -1,5 +1,5 @@
 //! One in-flight mailbox request on an authenticated upstream session.
-use super::{IO_TIMEOUT, Socket, invalid, reply_status};
+use super::{IO_TIMEOUT, Socket, action_status, invalid};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,8 +29,8 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    pub(super) fn into_value(self) -> io::Result<Value> {
-        reply_status(self.status)?;
+    pub(super) fn into_value(self, action: &str) -> io::Result<Value> {
+        action_status(action, self.status)?;
         Ok(self.value)
     }
 }
@@ -83,7 +83,7 @@ impl AccountSocket {
     ) -> io::Result<Option<Value>> {
         self.dispatch(action, body, true)
             .await?
-            .map(Reply::into_value)
+            .map(|reply| reply.into_value(action))
             .transpose()
     }
 
@@ -214,6 +214,31 @@ impl MailSocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_terminal_deposit_can_skip_a_retired_copy() {
+        for (action, status, terminal) in [
+            ("deposit", 410, true),
+            ("challenge", 410, false),
+            ("read", 410, false),
+            ("deposit", 507, false),
+            ("deposit", 403, false),
+            ("deposit", 503, false),
+        ] {
+            let response = Reply {
+                id: 1,
+                status,
+                value: Value::Null,
+            };
+            let error = response.into_value(action).unwrap_err();
+            assert_eq!(
+                error
+                    .get_ref()
+                    .is_some_and(|e| e.is::<super::super::DepositGone>()),
+                terminal
+            );
+        }
+    }
 
     #[tokio::test]
     async fn mailbox_presence_waits_for_this_connections_challenge() {

@@ -146,6 +146,22 @@ export function routePanel(t: Translate, locale = navigator.language) {
   function refresh() {
     for (const row of entries.values()) paint(row);
   }
+  // Directory reads are account work. A chat change or a newer request must
+  // not let an old computer's result clear the current row's failure.
+  function desktopRead() {
+    const row = entries.get("desktop");
+    const token = row?.token;
+    return (url: string) => {
+      if (!row || row !== entries.get("desktop") || row.url !== url || token !== row.token) return;
+      row.requestFailed = false;
+      row.state = "reachable";
+      row.time = Date.now();
+      paint(row);
+    };
+  }
+  function desktopStale() {
+    return entries.get("desktop")?.status.dataset.state === "stale";
+  }
   function configure(
     binding: Binding | undefined,
     peer: Peer | undefined,
@@ -262,13 +278,14 @@ export function routePanel(t: Translate, locale = navigator.language) {
   }
   function reset() {
     for (const row of entries.values()) {
-      row.token = row.time = row.connected = row.rtt = undefined;
+      row.token = {};
+      row.time = row.connected = row.rtt = undefined;
       row.requestFailed = false;
       row.state = "unknown";
     }
     refresh();
   }
-  return { live, configure, watch, refresh, reset, localize };
+  return { live, configure, watch, refresh, reset, localize, desktopRead, desktopStale };
 }
 
 // Only callers that already have consent for this conversation may add rows.

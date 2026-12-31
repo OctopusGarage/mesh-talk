@@ -359,6 +359,19 @@ impl EventRepository {
             params![domain, advance(source)?],
         )?;
         c.execute("INSERT INTO event_retirement_jobs(domain,conversation,store_uuid,epoch,revision) VALUES(?1,?2,?3,?4,?5)",params![domain,conversation,self.store_uuid.as_slice(),scope.epoch,scope.revision])?;
+        self.invalidate_retired_views_on(c, conv)?;
+        Ok(RetirementBegin::Started(
+            self.retirement_token(*conv, &scope),
+        ))
+    }
+
+    fn invalidate_retired_views_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+    ) -> Result<(), LogError> {
+        let domain = self.domain.0.as_slice();
+        let conversation = conv.as_bytes().as_slice();
         c.execute(
             "DELETE FROM event_profile_requests WHERE domain=?1 AND conversation=?2",
             params![domain, conversation],
@@ -367,9 +380,7 @@ impl EventRepository {
             c.execute("DELETE FROM event_order_current WHERE domain=?1 AND conversation=?2 AND order_kind=?3",params![domain,conversation,kind])?;
             c.execute("UPDATE event_order_jobs SET phase=4 WHERE domain=?1 AND conversation=?2 AND order_kind=?3",params![domain,conversation,kind])?;
         }
-        Ok(RetirementBegin::Started(
-            self.retirement_token(*conv, &scope),
-        ))
+        Ok(())
     }
     #[cfg(test)]
     pub(crate) fn reclaim_retirement(

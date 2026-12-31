@@ -1838,10 +1838,13 @@ The browser and native mailbox clients defer network attempts for that pinned
 endpoint. Reuse the existing retry and reconnect owners. A successful CORS
 preflight may be reused for ten minutes. Each POST still checks the origin.
 
-Choose alternatives only from the user's approved routes. An unassigned phone
-send can follow an available standby. A pinned submission, an ambiguous reply,
-an access denial or a full mailbox does not grant permission to move a saved
-message. Preserve per-office progress and pending receipts. Two Workers under
+Choose alternatives only from the user's approved routes. A new phone
+submission records the approved office keys for that peer when it is queued.
+Until a custody receipt arrives, a temporary transport failure or HTTP 507
+can move the same signed event to an office still approved in that set.
+The foreground sender tries at most two alternatives per turn. Access denial,
+an identity change or an invalid receipt stops the turn. Preserve per-office
+progress and pending receipts. Two Workers under
 one provider account can share the same quota failure. Independent offices
 need their own identities, grants and storage. See
 [offline transfer](#transfer-a-public-account-offline) for an identity move.
@@ -1962,10 +1965,13 @@ An idle matching session is optional. Use HTTPS for a busy or absent socket,
 a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late
 replies. Never repeat a possibly committed deposit at the transport layer.
-The outbox retains the selected office and original event for reconciliation.
-An office submission requires its pinned office key. A missing key blocks
-submission, even when the user selects a new route. Only a custody receipt
-from the pinned office permits an explicit transfer to another office.
+The outbox owns retries. Preserve the original event ID, encrypted bytes and
+recipient. The same ID can have custodians on more than one route after a
+lost response. Recipient storage deduplicates that event. Legacy single-office
+rows remain pinned unless the user selects the exact pending IDs and confirms
+a currently approved backup of the original route. Desktop attempts, manual
+pauses and recovery rows cannot use that exception. After custody, an explicit
+transfer requires proof from the current owner.
 Once the transfer pins a new office, an earlier office's receipt remains
 historical evidence. It cannot suppress retries to the new office if the
 transfer response is lost.
@@ -2008,8 +2014,8 @@ The fixture also tests one-time transfers. Each round transfers up to
 32 envelopes in each direction, verifies the target custody receipt, and saves
 progress after each confirmed transfer. Lost responses retry the deterministic
 outer ID. The public office allows 256 envelopes or 4 MiB per account, with
-seven-day expiry. Its storage alarm reclaims expired rows. The native office
-applies its existing retention and capacity policies.
+seven-day expiry. Its storage alarm reclaims expired rows. All office types
+apply the [ciphertext eviction rule](#ciphertext-eviction).
 
 ## One-to-one call deployment
 
@@ -2493,6 +2499,38 @@ supports custody, scoped access, sealed phone contact lists, account
 bridges and their route deadlines. For credentials and pending alerts,
 verify the original origin, authenticator and VAPID configuration during
 [restore](#restore-a-public-account-into-a-stopped-native-relay).
+
+### Ciphertext eviction
+
+Each office enforces its own configured limits. Clear expired mail first.
+When a valid new encrypted envelope still needs space, remove the shortest
+prefix in local admission order that makes it fit. A duplicate, read or
+earlier timestamp at another office cannot change that order. Never evict
+for unauthorized or impossible growth. Keep recipient history, device
+credentials, access grants and separate file leases outside this policy.
+A custody receipt records past acceptance. An offline device may miss mail
+evicted before its next read.
+
+Both public adapters use the account cursor across mailboxes and commit
+replacement in one transaction. The indexed LAN and desktop relay uses its
+local commit ordinal across opaque mail, with bounded maintenance turns.
+The compatibility file store preserves append order across compaction
+for independent opaque mail. It uses the available file order for imported
+legacy data. Historical dependency graphs still require whole-scope retirement.
+A direct indexed deposit can run one turn and retry once. If more work is required,
+HTTP 507 indicates temporary pressure. Other quotas, including route slots,
+remain independent. Each public account remembers up to 1,024 evicted IDs.
+The indexed relay remembers up to 4,096. Forget them by the old deadline
+or earlier on turnover. These local markers contain no message body and
+are outside the version-one offline transfer format.
+
+An authenticated deposit replay while a marker is live returns HTTP 410.
+The bridge can advance past this terminal refusal without claiming custody.
+A verified upstream copy matching a local marker advances the import cursor
+without publication. Challenges, denied access and temporary failures never
+provide that evidence.
+
+### Presence leases
 
 Both public hosts apply the same Rust presence lease and visit rules.
 A signed presence lease uses Unix seconds and may lead the office clock by

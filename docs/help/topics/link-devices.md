@@ -255,7 +255,7 @@ desktop app before downloading. Trusting a root can affect other sites.
 
 - On macOS, [Keychain Access](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac)
   shows imported certificates and their separate trust settings.
-  [Chromium skips Mac trust rules restricted to one hostname](https://github.com/chromium/chromium/blob/main/net/cert/internal/trust_store_mac.cc#L100-L106).
+  Chrome and Edge skip Mac trust rules restricted to one hostname.
   If Safari accepts the hostname but Chrome or Edge reports a certificate
   warning, you can use Safari with a fresh code.
 - **Chrome on the Mac running the desktop app** can trust that computer's
@@ -274,9 +274,11 @@ desktop app before downloading. Trusting a root can affect other sites.
   User**. Place it in **Trusted Root Certification Authorities** for the
   [current user](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores).
 
-Return to the web app, select **Connect after setup** and allow access to
-the local network if prompted. An expired code needs a new invitation.
-The trusted certificate remains usable for the same gateway.
+Return to the web app and allow local network access if prompted.
+If you see **Test connection**, select it, check the computer name, then
+choose **Link this device**. In the LAN certificate guide, use **Connect
+after setup**. An expired code needs a new invitation. Keep the trusted
+certificate for the same gateway.
 
 On a wide tablet, choose a chat in the list on the left. The conversation
 opens alongside it. Narrowing the window keeps your current chat and draft.

@@ -10,6 +10,14 @@ export default {
 export class AccountMail extends accountClass(DurableObject, checks) {
   #usage = new OfficeUsage();
 
+  mailEvicted(count) {
+    this.#usage.mailEvicted(count);
+  }
+
+  mailFull(rows) {
+    this.#usage.mailFull(rows);
+  }
+
   async handle(action, body, socket, ...rest) {
     const result = await super.handle(action, body, socket, ...rest);
     const sample = this.#usage.record(action, socket, result[0]);

@@ -167,7 +167,7 @@ impl IndexedPostOffice {
     pub fn ingest_bridge(&self, event: &Event, expires_ms: u64) -> Result<AppendOutcome, LogError> {
         let now = super::network::unix_now();
         self.state
-            .record(event, now, Some(custody_origin(expires_ms, now)?))
+            .record_with_reclaim(event, Some(custody_origin(expires_ms, now)?))
     }
 
     /// Process-local hint for outbound preparation waiters. Every exchange
@@ -243,7 +243,7 @@ impl NetworkSyncStore for IndexedPostOffice {
             .network_export_at(view, have, after, budget, super::network::unix_now())
     }
     fn ingest(&mut self, event: Event) -> Result<AppendOutcome, LogError> {
-        self.state.record(&event, super::network::unix_now(), None)
+        self.state.record_with_reclaim(&event, None)
     }
     fn durable_have(&self, conv: &ConversationId, id: &EventId) -> Result<bool, LogError> {
         self.state

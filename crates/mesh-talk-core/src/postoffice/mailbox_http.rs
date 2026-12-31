@@ -61,6 +61,24 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+/// Only a completed deposit can report terminal expiry or eviction. A
+/// challenge refusal or transport error must never advance the export cursor.
+#[derive(Debug)]
+pub struct DepositGone;
+impl std::fmt::Display for DepositGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("office no longer accepts this envelope")
+    }
+}
+impl std::error::Error for DepositGone {}
+
+pub fn action_status(action: &str, status: u16) -> io::Result<()> {
+    if action == "deposit" && status == 410 {
+        return Err(io::Error::other(DepositGone));
+    }
+    reply_status(status)
+}
+
 pub fn reply_status(status: u16) -> io::Result<()> {
     match status {
         200..=299 => Ok(()),
@@ -289,7 +307,7 @@ impl MailboxHttp {
             .await
             .map_err(io::Error::other)?;
         self.observe_unavailable(response.status().as_u16(), response.headers());
-        reply_status(response.status().as_u16())?;
+        action_status(action, response.status().as_u16())?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
             if chunk.len() > MAX_RESPONSE - data.len() {

@@ -24,6 +24,7 @@ export interface OutboxPolicy {
       officeKey?: string;
       fallbackKey?: string;
       alternates?: string[];
+      officeSet?: string[];
       custody?: { office: string };
     },
     office?: { key: string },

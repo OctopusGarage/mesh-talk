@@ -105,9 +105,25 @@ async function verifyFirstFrame(browser, options, home) {
       results.push(state());
       await panel.watch(undefined, async () => ({}));
       results.push(state());
+      const before = Date.now;
+      try {
+        const old = panel.desktopRead();
+        Date.now = () => before() + 61000;
+        panel.refresh();
+        results.push(panel.desktopStale());
+        old("https://other.test");
+        results.push(state());
+        old("https://desktop.test");
+        results.push(state());
+        await panel.watch(undefined, async () => {
+          throw Object.assign(new Error("Revoked"), { status: 403 });
+        }).catch(() => {});
+        old("https://desktop.test");
+        results.push(state());
+      } finally { Date.now = before; }
       return results;
     });
-    assert.deepEqual(states, ["reachable", "error", "error", "reachable"]);
+    assert.deepEqual(states, ["reachable", "error", "error", "reachable", true, "stale", "reachable", "denied"]);
     // An aborted request can leave a non-null sheet in both engines.
     // The repair link belongs to the inline launch UI, even when CSS fails.
     const failStyle = (route) => route.abort("failed");

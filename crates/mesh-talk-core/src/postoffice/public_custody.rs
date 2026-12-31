@@ -41,7 +41,7 @@ impl PublicCustody {
                 |r| r.get::<_, bool>(0),
             )?)
         })?;
-        Ok(exists.then(|| Self::new(profile)))
+        exists.then(|| Self::open(profile)).transpose()
     }
 
     pub(super) fn open(profile: Arc<ProfileStorage>) -> Result<Self, LogError> {
@@ -68,7 +68,17 @@ impl PublicCustody {
                  CREATE INDEX IF NOT EXISTS public_custody_page
                  ON public_custody_mail(account,mailbox,cursor);
                  CREATE INDEX IF NOT EXISTS public_custody_expiry
-                 ON public_custody_mail(expires,account,id);",
+                 ON public_custody_mail(expires,account,id);
+                 CREATE TABLE IF NOT EXISTS public_custody_retired(
+                     account BLOB NOT NULL REFERENCES public_custody_cursor(account),
+                     id BLOB NOT NULL CHECK(length(id)=32),
+                     cursor INTEGER NOT NULL,
+                     expires INTEGER NOT NULL,
+                     PRIMARY KEY(account,id),
+                     UNIQUE(account,cursor)
+                 ) STRICT, WITHOUT ROWID;
+                 CREATE INDEX IF NOT EXISTS public_custody_retired_expiry
+                 ON public_custody_retired(expires,account,id);",
         )?;
         alerts::create_tables(db)?;
         directory::create_tables(db)?;
@@ -153,25 +163,54 @@ impl PublicCustody {
                     }
                     return Ok((cursor, end, false, route, false));
                 }
-                let (rows, bytes): (u32, u32) = db
+                let owner = account.as_slice();
+                if db.prepare_cached("SELECT EXISTS(SELECT 1 FROM public_custody_retired
+                    WHERE account=?1 AND id=?2 AND expires>?3)")?
+                    .query_row(params![owner,id,now], |r| r.get::<_,bool>(0))? {
+                    return Err(LogError::RelayCopyRetired);
+                }
+                db.prepare_cached(
+                    "DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2",
+                )?.execute(params![owner, now])?;
+                let (mut rows, mut bytes): (u32, u32) = db
                     .prepare_cached(
                         "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
-                 WHERE account=?1 AND expires>?2",
+                 WHERE account=?1",
                     )?
-                    .query_row(params![account.as_slice(), now], |row| {
+                    .query_row([owner], |row| {
                         Ok((row.get(0)?, row.get(1)?))
                     })?;
-                let decision = decide(Some(rows), Some(bytes));
+                let mut decision = decide(Some(rows), Some(bytes));
+                let mut through = None;
+                if decision == PublicDeposit::Full {
+                    let mut stmt = db.prepare_cached("SELECT cursor,length(wire) FROM public_custody_mail
+                         WHERE account=?1 ORDER BY cursor")?;
+                    let mut oldest = stmt.query([owner])?;
+                    while let Some(row) = oldest.next()? {
+                        rows = rows.checked_sub(1).ok_or(LogError::RepositoryCounterExhausted)?;
+                        bytes = bytes.checked_sub(row.get(1)?).ok_or(LogError::RepositoryCounterExhausted)?;
+                        decision = decide(Some(rows), Some(bytes));
+                        if decision != PublicDeposit::Full {
+                            through = Some(row.get::<_,i64>(0)?);
+                            break;
+                        }
+                    }
+                }
                 if !matches!(
                     decision,
                     PublicDeposit::Append | PublicDeposit::AppendAndNotify
                 ) {
                     return Err(LogError::RelayCapacityUnavailable);
                 }
-                db.prepare_cached(
-                    "DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2",
-                )?
-                .execute(params![account.as_slice(), now])?;
+                if let Some(last) = through {
+                    db.execute("INSERT OR REPLACE INTO public_custody_retired(account,id,cursor,expires)
+                         SELECT account,id,cursor,expires FROM public_custody_mail WHERE account=?1 AND cursor<=?2",
+                         params![owner,last])?;
+                    db.execute("DELETE FROM public_custody_retired WHERE account=?1 AND cursor<=(
+                         SELECT cursor FROM public_custody_retired WHERE account=?1 ORDER BY cursor DESC LIMIT 1 OFFSET 1024)", [owner])?;
+                    db.execute("DELETE FROM public_custody_mail WHERE account=?1 AND cursor<=?2",
+                         params![owner,last])?;
+                }
                 let cursor = db
                     .prepare_cached(
                         "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
@@ -316,9 +355,12 @@ impl PublicCustody {
         let now = sql_timestamp(now)?;
         let next = |db: &rusqlite::Connection| -> Result<Option<i64>, LogError> {
             Ok(db
-                .prepare_cached("SELECT expires FROM public_custody_mail ORDER BY expires LIMIT 1")?
-                .query_row([], |row| row.get(0))
-                .optional()?)
+                .prepare_cached(
+                    "SELECT MIN(deadline) FROM (
+                    SELECT MIN(expires) AS deadline FROM public_custody_mail
+                    UNION ALL SELECT MIN(expires) FROM public_custody_retired)",
+                )?
+                .query_row([], |row| row.get(0))?)
         };
         let deadline = self.profile.database().read(next)?;
         if deadline.is_none_or(|at| at > now) {
@@ -330,6 +372,11 @@ impl PublicCustody {
                      SELECT account,id FROM public_custody_mail WHERE expires<=?1 ORDER BY expires LIMIT ?2
                  )",
             )?.execute(params![now, EXPIRE_BATCH])?;
+            db.prepare_cached(
+                "DELETE FROM public_custody_retired WHERE (account,id) IN (
+                     SELECT account,id FROM public_custody_retired WHERE expires<=?1 ORDER BY expires LIMIT ?2
+                 )",
+            )?.execute(params![now, EXPIRE_BATCH - removed as i64])?;
             Ok((removed, next(db)?))
         })?;
         if changes != 0 {
@@ -434,10 +481,31 @@ mod tests {
         assert_eq!(tail.items[1].cursor, 256);
         assert!(!tail.more);
         let overflow = bincode::serialize(&envelope(257)).unwrap();
+        assert_eq!(
+            public
+                .deposit(&first, box_id, &wire, Access::Scoped)
+                .unwrap(),
+            (cursor, expires, None)
+        );
+        assert_eq!(
+            public
+                .deposit(&first, box_id, &overflow, Access::Scoped)
+                .unwrap()
+                .0,
+            257
+        );
         assert!(matches!(
-            public.deposit(&first, box_id, &overflow, Access::Scoped),
-            Err(LogError::RelayCapacityUnavailable)
+            public.deposit(&first, box_id, &wire, Access::Scoped),
+            Err(LogError::RelayCopyRetired)
         ));
+        assert_eq!(
+            public
+                .read_page(&first, box_id, 0, Access::Scoped, &[7; 32])
+                .unwrap()
+                .items[0]
+                .cursor,
+            2
+        );
         assert!(
             public
                 .read_page(&second, box_id, 0, Access::Scoped, &[7; 32])
@@ -452,12 +520,6 @@ mod tests {
                 .unwrap()
                 .items
                 .is_empty()
-        );
-        assert_eq!(
-            public
-                .deposit(&first, box_id, &wire, Access::Scoped)
-                .unwrap(),
-            (cursor, expires, None)
         );
         assert_eq!(
             public
@@ -513,16 +575,20 @@ mod tests {
         let mut office = open();
         assert!(office.public_custody.is_some());
         let public = office.enable_public_custody().unwrap();
+        assert!(matches!(
+            public.deposit(&first, box_id, &wire, Access::Scoped),
+            Err(LogError::RelayCopyRetired)
+        ));
         assert_eq!(
             public
                 .deposit(&first, box_id, &overflow, Access::Scoped)
                 .unwrap()
                 .0,
-            257
+            258
         );
         assert_eq!(
             public.watch_cursors(&first, &[*box_id]).unwrap(),
-            [Some(257)]
+            [Some(258)]
         );
         assert_eq!(
             public.watch_cursors(&second, &[*box_id]).unwrap(),
@@ -535,7 +601,7 @@ mod tests {
             .database()
             .transaction(|db| {
                 db.execute(
-                    "UPDATE public_custody_mail SET expires=1 WHERE account=?1 AND cursor=257",
+                    "UPDATE public_custody_mail SET expires=1 WHERE account=?1 AND cursor=258",
                     [first.as_slice()],
                 )?;
                 Ok(())
@@ -544,7 +610,7 @@ mod tests {
         let (next, deadline, _) = public
             .deposit(&first, box_id, &overflow, Access::Scoped)
             .unwrap();
-        assert_eq!(next, 258);
+        assert_eq!(next, 259);
         assert!(deadline > 1);
     }
 }

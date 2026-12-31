@@ -31,8 +31,8 @@ function challengePressure(office, body, response) {
 const unavailable = new Map();
 const endpoint = (office) => office.key + "/" + new URL(office.url).origin;
 export class OfficeUnavailable extends ConnectionProblem {
-  constructor(origin) {
-    super(origin, 503);
+  constructor(origin, status = 503) {
+    super(origin, status);
   }
 }
 export function officeRetryDelay(office) {
@@ -316,6 +316,10 @@ async function request(office, action, body, phoneSocket = false) {
       body: JSON.stringify(body),
     }));
   if (!exchange) recordUnavailable(office, response);
+  // An older office or a native office still reclaiming space can reject
+  // this deposit. Do not suppress reads or turn a grant denial into failover.
+  if (action === "deposit" && response.status === 507)
+    throw new OfficeUnavailable(url.origin, 507);
   if (action === "challenge") challengePressure(office, body, response);
   if (action === "identity") return identityReply(response);
   return officeResult(response);

@@ -2088,6 +2088,17 @@ same run on a fresh scoped bridge measured 21 writes including the initial
 device index entry. Production billing, fan-out and reconnect traffic need
 separate observation.
 
+Apply [ciphertext eviction](network/post-office-federation.md#ciphertext-eviction)
+only on authenticated growth or an outstanding pressure request. Use the
+existing expiry alarm or maintenance owner after startup and at idle. Keep
+public admission scans within the 256 live rows for that account. The
+indexed selector regression uses 10,000 expired scopes, fewer than 100 VM
+steps per selector and no full scan or sort. Reclaim at most one independent
+live head per pressure turn and sweep up to 64 expired ID markers. Test a
+failed transaction, restart, a late replay and return to an empty work queue.
+File reserves retain their own low watermark. A lab limit does not estimate
+the production distribution of mailbox sizes or write latency.
+
 Reserve up to four attempts on an authenticated socket. After a verified
 inventory proof in the same device window, an inventory request can reserve
 up to eight. All transports spend from the same 60-attempt allowance.

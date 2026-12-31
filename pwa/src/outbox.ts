@@ -1,5 +1,6 @@
 import {
   result,
+  localPreference,
   committed,
   storageKey,
   protect,
@@ -85,6 +86,9 @@ interface Row {
   officeKey?: string;
   fallbackKey?: string;
   alternates?: string[];
+  // Same immutable event, bounded by the approvals at enqueue time.
+  // Absence on older installations preserves the single-office decision.
+  officeSet?: string[];
   custody?: { office: string; receipt: CustodyReceipt; observedAt?: number };
   requiresRetry?: boolean;
   historyCustody?: boolean;
@@ -123,6 +127,8 @@ interface SubmitOptions {
   recoveryOnly?: boolean;
   explicitRetry?: boolean;
   transfer?: boolean;
+  // User-confirmed retry of a specific batch of older, single-office rows.
+  confirmedMove?: { from: string; to: string };
   probe?: () => Promise<boolean>;
 }
 
@@ -370,9 +376,13 @@ export async function queueText(
       archive(tx);
       tx.objectStore("sessions").put(saved, scope);
       if (intent) outbox.delete(intent.eventId);
+      const approved = office && [...new Set([
+        office.key,
+        ...(intent ? [intent.fallbackKey!, ...(intent.alternates ?? [])] : fallbackKeys ?? []),
+      ])].slice(0, officeCandidateLimit);
       const row: Row = {
         ...(office
-          ? { officeKey: office.key }
+          ? { officeKey: office.key, ...(approved && approved.length > 1 ? { officeSet: approved } : {}) }
           : fallbackKeys?.length
             ? {
                 fallbackKey: fallbackKeys[0],
@@ -576,7 +586,10 @@ async function pinRoute(
   }
   delete current.fallbackKey;
   delete current.alternates;
-  if (office) current.officeKey = office.key;
+  if (office) {
+    current.officeKey = office.key;
+    if (transfer) delete current.officeSet;
+  }
   else {
     current.route = "desktop";
     if (!current.desktop && desktop) current.desktop = desktop;
@@ -597,7 +610,8 @@ function hasLiveCustody(row: Row, now: number) {
   );
 }
 
-// Only on chat open, route changes or submission. The window of 32 rendered
+// On open, route change, submission or a receipt while retry is visible.
+// The window of 32 rendered
 // messages cannot prove that the bounded, durable queue is empty.
 export async function pendingWork(target: Target, office?: Office) {
   const binding = await savedBinding();
@@ -708,6 +722,7 @@ export async function deliverPending(
     recoveryOnly = false,
     explicitRetry = false,
     transfer = false,
+    confirmedMove,
     probe,
   }: SubmitOptions = {},
 ) {
@@ -722,6 +737,17 @@ export async function deliverPending(
     const db = await borrowDatabase();
     let attempted;
     try {
+      if (confirmedMove) {
+        if (!office || !explicitRetry || !current?.() || !eventIds?.length ||
+            transfer || recoveryOnly || confirmedMove.to !== office.key ||
+            confirmedMove.from === office.key) return 0;
+        const saved = await localPreference<{office?: Office; backups?: Office[]}>(
+          "route/" + target.account + "/" + target.device,
+        );
+        if (saved?.office?.key !== confirmedMove.from ||
+            !saved.backups?.some(o => o.key === office.key && o.url === office.url))
+          return 0;
+      }
       const store = db.transaction("outbox").objectStore("outbox");
       // Recheck only this batch under the submission lock. A receipt in
       // another window may have retired a row since the account scan.
@@ -745,6 +771,12 @@ export async function deliverPending(
         if (recoveryOnly && (!office || row.recoveryOffice !== office.key))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
+        if (confirmedMove) {
+          if (confirmedMove.from !== row.officeKey ||
+              row.route !== "office" || !row.event || row.custody || row.desktop ||
+              row.recoveryOffice || row.requiresRetry || row.officeSet) continue;
+          row = { ...row, officeSet: [confirmedMove.from, confirmedMove.to] };
+        }
         if (!policy.canSubmit(row, office, transfer)) continue;
         const action = policy.retryAction(
           await hasLiveCustody(row, Date.now()),
@@ -791,7 +823,7 @@ export async function deliverPending(
             throw Error("Missing assigned message");
           row = converted;
           attempted = row.eventId;
-        } else if (office && row.officeKey !== office.key) {
+        } else if (office && row.officeKey !== office.key && transfer) {
           const pinned = await pinRoute(policy, db, row, office, transfer);
           if (!pinned) {
             attempted = undefined;
@@ -885,12 +917,15 @@ export async function deliverPending(
           continue;
         }
         if (!row.event) throw Error("Missing queued event");
+        if (row.eventId !== hex(row.event.subarray(0, 32)))
+          throw Error("Queued message identity changed");
         let receipt;
         {
           const box = await federatedMailbox(device, peer);
           await announceAtOffice(office, device, binding, peer, box).catch(
             () => {},
           );
+          if (current && !current()) break;
           receipt = await mailRequest(
             { ...office, recipient: peer },
             device,
@@ -917,6 +952,8 @@ export async function deliverPending(
         )
           tx.objectStore("outbox").put({
             ...row,
+            officeKey: office.key,
+            officeSet: undefined,
             requiresRetry: false,
             custody: { office: office.key, receipt, observedAt },
           });

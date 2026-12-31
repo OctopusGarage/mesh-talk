@@ -100,6 +100,13 @@ impl IndexedRelayState {
         validate(profile.database())?;
         profile.database().transaction(|c| {
             require_ready(c)?;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS relay_pressure_retired(
+                id BLOB PRIMARY KEY CHECK(length(id)=32), expires INTEGER NOT NULL
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS relay_pressure_expiry ON relay_pressure_retired(expires);
+            CREATE TABLE IF NOT EXISTS relay_pressure_target(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), cost INTEGER NOT NULL CHECK(cost>0)
+            ) STRICT;")?;
             policy::initialize_short_retention(c)
         })?;
         let repository = profile.events()?;
@@ -365,6 +372,24 @@ impl IndexedRelayState {
             Ok(event)
         })
     }
+    /// A full direct deposit may spend one existing maintenance slice and
+    /// retry once. Never wait for a sweeper under the caller's grant lock.
+    /// Larger deficits stay with the durable maintenance owner.
+    pub(crate) fn record_with_reclaim(
+        &self,
+        event: &Event,
+        origin: Option<u64>,
+    ) -> Result<AppendOutcome, LogError> {
+        let now = crate::postoffice::network::unix_now;
+        match self.record(event, now(), origin) {
+            Err(LogError::RelayCapacityUnavailable) => {
+                self.maintenance_step_at(now(), maintenance::RelayMaintenanceBudget::default())?;
+                self.record(event, now(), origin)
+            }
+            result => result,
+        }
+    }
+
     /// `origin` is a session hint from an authenticated trusted federation peer.
     /// Unknown inventory alone has no durable-write operation. Validate again at
     /// actual acceptance; an earlier origin can correct a signed duplicate.
@@ -434,7 +459,15 @@ impl IndexedRelayState {
             // Check it before accepting mail under the same write transaction.
             upstream.validate_import_on(c, previous, cursor)?;
             let origin = super::super::indexed::custody_origin(expires_ms, now)?;
-            let outcome = self.record_on(c, cutoff, event, now, Some(origin))?;
+            let outcome = match self.record_on(c, cutoff, event, now, Some(origin)) {
+                // A verified replay of an intentionally discarded envelope
+                // must not pin the import cursor ahead of newer mail.
+                Err(LogError::RelayCopyRetired) => {
+                    upstream.advance_on(c, previous, cursor)?;
+                    return Ok(AppendOutcome::Duplicate);
+                }
+                result => result?,
+            };
             if self
                 .eligible_on(c, &event.conversation_id, cutoff)?
                 .is_none()
@@ -518,6 +551,18 @@ impl IndexedRelayState {
                     .checked_add(1)
                     .ok_or(LogError::RepositoryCounterExhausted)?,
             );
+            if c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM relay_pressure_retired WHERE id=?1 AND expires>?2)",
+            )?
+            .query_row(
+                params![
+                    event.id.as_bytes().as_slice(),
+                    i64::try_from(now).unwrap_or(i64::MAX)
+                ],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(LogError::RelayCopyRetired);
+            }
             self.capacity_gate_on(c, cost)
         })?;
         let outcome = match outcome {

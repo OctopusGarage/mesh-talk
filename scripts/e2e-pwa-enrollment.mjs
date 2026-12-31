@@ -942,6 +942,8 @@ try {
       "Return via paired computer",
       "Paused preflight denied",
       "Direct native office delivery",
+      "Automatic office retry",
+      "Confirmed legacy change",
     ])
       if (line.includes(text))
         observed.set(text, (observed.get(text) || 0) + 1);
@@ -3794,6 +3796,8 @@ try {
         "offline reloads.",
       );
       assert.equal(observed.get("Offline custody via public office"), 1);
+      assert.equal(observed.get("Automatic office retry"), 1);
+      assert.equal(observed.get("Confirmed legacy change"), 1);
       assert.equal(
         observed.get("Direct native office delivery"),
         1,

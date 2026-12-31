@@ -95,6 +95,7 @@ try {
     const office = { key: "b" };
     const pinned = { route: "office", officeKey: "a" };
     const held = { ...pinned, custody: { office: "a" } };
+    const routed = { ...pinned, officeSet: ["a", "b"] };
     const intent = { route: "desktop", fallbackKey: "a", alternates: ["b"] };
     if (
       !outbox.canSubmit(intent) ||
@@ -102,6 +103,13 @@ try {
       outbox.canSubmit({ route: "desktop" }, office) ||
       outbox.canSubmit({ route: "office" }, office, true) ||
       outbox.canSubmit(pinned, office, true) ||
+      !outbox.canSubmit(routed, office) ||
+      outbox.canSubmit(routed, { key: "c" }) ||
+      outbox.canSubmit({ ...routed, requiresRetry: true }, office) ||
+      outbox.canSubmit({ ...routed, recoveryOffice: "a" }, office) ||
+      outbox.canSubmit({ ...routed, ...held }, office) ||
+      outbox.canSubmit({ ...routed, officeSet: ["b"] }, office) ||
+      outbox.canSubmit({ ...routed, route: "office-set" }, office) ||
       outbox.canSubmit(held, office) ||
       !outbox.canSubmit(held, office, true) ||
       outbox.canSubmit({ ...held, officeKey: "c" }, office, true) ||

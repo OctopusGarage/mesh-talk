@@ -2602,8 +2602,10 @@ share a 512 MiB sublimit and retain the same partial transfer cap. The
 compatibility store stays at 512 MiB. Rebuilding without the setting or
 with `512` restores the default and can trigger normal pressure retirement.
 An authenticated new event exceeding either
-envelope requests persistent draining and returns local retryable backpressure
-without inserting its body or arrival. An event unable to fit even an empty
+envelope requests persistent draining without inserting its body or arrival.
+A direct deposit can spend one maintenance turn and retry once. A larger
+shortfall returns retryable backpressure. Remember the largest outstanding
+admission cost so a small shortfall need not drain the entire slack. An event unable to fit even an empty
 envelope has a distinct local failure and cannot trigger futile eviction.
 Validation and permanent counter failures remain errors rather than capacity
 pressure. These local resource outcomes are not peer-event rejections.
@@ -2617,8 +2619,11 @@ Draining aims for the base event count and 16 MiB of file headroom, capped at
 half the budget left after plaintext reservations. Only the expiry owner frees
 plaintext leases. Those leases alone cannot trigger encrypted mailbox eviction.
 
-Indexed expiry selection
-precedes least-recently-touched capacity selection. At most one selected mailbox
+Indexed expiry selection precedes capacity selection by local commit ordinal.
+Under pressure an opaque relay can remove a single independent message head
+and update the remaining indexes, charges and visibility in the same transaction.
+The last head and expired scopes use resumable retirement. Participant logs
+cannot use this operation. At most one selected mailbox
 is pending physical reclamation, preventing unchanged physical charge from
 causing repeated over-selection. Role pending state and repository retirement
 change together; completion removes the matching arrival in the same transaction
@@ -3970,7 +3975,13 @@ loss and privacy rules. Do not add them as billable operations.
 The public Worker emits a fixed `office_usage` object to its runtime console
 on a completed call at least five minutes after writer creation or the last
 sample. It includes elapsed seconds and aggregate operation, socket, 429
-and 503 counts. It contains no request fields, principal, route, raw action,
+and 503 counts. Fixed deposit counters distinguish new custody (201),
+reuse (200), denied (403), expired or retired (410) and full (507).
+The eviction count records discarded live copies only after commit. The same transfer can visit multiple
+partitions. Two additional counters split local custody pressure into row
+and byte limits. Count a submission hitting both under rows. These totals
+measure operations and can include repeated attempts for the same message.
+It contains no request fields, principal, route, raw action,
 error text or URL. The counters die on eviction. No log sink, durable row
 or wake is required. See the [public usage check](network/post-office-federation.md#check-public-office-usage).
 

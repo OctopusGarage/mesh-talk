@@ -4192,16 +4192,24 @@ open directory view and exclude mailbox proofs and access requests.
 An operator may authorize the entire account or delegate a single mailbox.
 While on backup, reuse foreground checks to probe the computer at most every
 30 seconds or on explicit refresh. Return only after an authorized chat read
-and a second check for pending submissions and receipts. A pinned office
-does not switch automatically.
+and a second check for pending submissions and receipts. Before custody,
+new browser mail may retry its original signed event within the intersection
+of its saved and current approved offices. A single-office pin still needs
+explicit authority to move. Keep retries separate from receipt ownership.
 
 An office receives only opaque mail. Linking with automatic setup enables signed
 checks of desktop recommendations. Existing installations can opt in by
 verifying all suggestions. Restricted offices retain manual setup. Keep
-ambiguous submissions with their original delivery owner. Publish
+ambiguous desktop submissions with their original delivery owner. Publish
 short-lived signed device presence through the approved directory while the
 phone is unlocked and visible. Directory visibility, custody and delivery are
 independent. See [office setup](network/post-office-federation.md#browser-access-and-public-post-office).
+
+Office capacity protects new mail by expiring old ciphertext first and
+then reclaiming only the earliest local admissions needed for space.
+Use the same [eviction rule](network/post-office-federation.md#ciphertext-eviction)
+on public, LAN and desktop offices. A bounded ID history discourages immediate
+reimports. Offline recipients can miss evicted mail. Device history is independent.
 
 An expired office introduction removes the route. It must not erase an
 authenticated browser mailbox binding. When an account DM is accepted, include

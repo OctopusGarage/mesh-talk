@@ -288,8 +288,11 @@ test("storage exhaustion pauses one pinned office and the phone reads its approv
     assert.equal(cold.headers.get("Mesh-Talk-Unavailable"), "storage-quota");
     assert.equal(cold.headers.get("Retry-After"), "10");
   }
+  let depositStatus;
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push(url.origin + url.pathname);
+    if (depositStatus && url.pathname === "/v1/deposit")
+      return new Response("{}", {status: depositStatus});
     return fetchOffice(url, init);
   });
   const read = route => mailRequest(route, { signing }, account, mailbox, "read", 0);
@@ -306,6 +309,15 @@ test("storage exhaustion pauses one pinned office and the phone reads its approv
   failure = null;
   assert.equal(pool.rank(approved)[0], primary);
   assert.deepEqual(await read(primary), { items: [], more: false });
+  // A full mailbox can accept reads. Only a temporary refusal allows
+  // another approved route, never an access denial or a retired ID.
+  const submit = () => mailRequest(primary, { signing }, account, mailbox, "deposit", new Uint8Array(64));
+  for (depositStatus of [507, 403, 410]) {
+    await assert.rejects(submit(), e =>
+      e.status === depositStatus && (e instanceof OfficeUnavailable) === (depositStatus === 507));
+    assert.equal(officeRetryDelay(primary), 0);
+    assert.deepEqual(await read(primary), { items: [], more: false });
+  }
   failure = Error("unrelated failure");
   await assert.rejects(fetchOffice(path, probe), /unrelated failure/);
   failure = Error("Exceeded allowed rows written in mailbox");
@@ -442,12 +454,25 @@ test("office activity uses fixed counters and emits only on a completed operatio
   assert.deepEqual(usage.record("directory", null, 429, 300000), {
     operation: "office_usage", seconds: 300, challenges: 1, reads: 1, deposits: 1,
     presence: 2, other: 1, socket: 5, limited: 1, unavailable: 0,
+    accepted: 0, reused: 1, denied: 0, full: 0, rowLimit: 0, byteLimit: 0, evicted: 0, retired: 0,
   });
   assert.equal(usage.record("read", "mail", 503, 300010), undefined);
+  usage.mailFull(true);
+  usage.mailFull(false);
+  usage.mailEvicted(2);
+  for (const status of [201, 200, 403, 507, 410])
+    assert.equal(usage.record("deposit", "mail", status, 300100), undefined);
   const next = usage.record("challenge", null, 200, 999000);
   assert.equal(next.unavailable, 1);
   assert.equal(next.limited, 0);
-  assert.equal(next.deposits, 0);
+  assert.equal(next.deposits, 5);
+  assert.equal(next.evicted, 2);
+  assert.equal(next.retired, 1);
+  assert.equal(next.rowLimit, 1);
+  assert.equal(next.byteLimit, 1);
+  for (const outcome of ["accepted", "reused", "denied", "full"])
+    assert.equal(next[outcome], 1);
+  assert.equal(usage.record("directory", null, 507, 1299000).full, 0);
 });
 
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
@@ -959,6 +984,12 @@ test("office migration pauses expiry only for the selected account", async () =>
             MAIL: { idFromName: (name) => name },
           },
         );
+        if (id === "other") {
+          const plan = (query) => storage.sql.exec("EXPLAIN QUERY PLAN " + query, 0)
+            .toArray().map(row => row.detail).join(" ");
+          assert.match(plan("DELETE FROM mail WHERE expires<=?"), /USING .*mail_expiry/);
+          assert.match(plan("SELECT MIN(expires) FROM mail WHERE expires>?"), /USING .*mail_expiry/);
+        }
         storage.sql.exec(
           "INSERT INTO mail(mailbox,id,wire,expires) VALUES('','',X'01',1)",
         );
@@ -1065,7 +1096,7 @@ test("custody survives process replacement, retries and account revocation", asy
     await crypto.subtle.exportKey("raw", keys.publicKey),
   ).toString("base64url");
   const source = await officeModules();
-  function start(origins = "https://example.org") {
+  function start(origins = "https://example.org", reject = false) {
     return startOfficeRuntime({
       source,
       resourcePersistencePath: dir,
@@ -1074,6 +1105,7 @@ test("custody survives process replacement, retries and account revocation", asy
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [...roots, owner].join(","),
         PWA_ORIGIN: origins,
+        ...(reject ? { MAIL_OVERFLOW: "reject" } : {}),
         ...(push
           ? {
               VAPID_PUBLIC_KEY: pubKey,
@@ -1233,7 +1265,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(result.status, 200);
       assert.deepEqual((await result.json()).mailboxes, [], "rejected deposit published a route");
     }
-    return { firstReceipt, lastReceipt, rejected };
+    return { firstReceipt, lastReceipt, firstEvent, rejected };
   }
 
   const certificate = hex(
@@ -3796,10 +3828,24 @@ test("custody survives process replacement, retries and account revocation", asy
     assert.equal((await call("read", roots[1], stale)).status, 403);
 
     const [rowAccount, byteAccount] = roots.slice(2);
+    await runtime.dispose();
+    runtime = start(undefined, true);
     const largeSize = 61440 + 28;
     const largeCount = Math.floor((4 * 1024 * 1024) / (largeSize + 212));
     await checkQuota(rowAccount, 540, 256);
-    await checkQuota(byteAccount, largeSize, largeCount);
+    const filled = await checkQuota(byteAccount, largeSize, largeCount);
+    // Restart a real full Worker with the default policy. The same
+    // signed event previously refused now fits. The old one stays retired
+    // through process replacement even when the operator disables eviction.
+    await runtime.dispose();
+    runtime = start();
+    const replacement = await deposit(byteAccount, filled.rejected, 201);
+    assert.ok(replacement.cursor > filled.lastReceipt.cursor);
+    assert.deepEqual(await deposit(byteAccount, filled.rejected, 200), replacement);
+    await runtime.dispose();
+    runtime = start(undefined, true);
+    assert.deepEqual(await deposit(byteAccount, filled.firstEvent, 410), {});
+    assert.deepEqual(await deposit(byteAccount, await makeEnvelope(largeSize), 507), {});
 
     const nodeDir = await mkdtemp(pathJoin(dir, "quota-"));
     await writeFile(
@@ -3808,6 +3854,7 @@ test("custody survives process replacement, retries and account revocation", asy
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [rowAccount, byteAccount].join(","),
+        MAIL_OVERFLOW: "reject",
         PWA_ORIGIN: "https://example.org",
       }),
       { mode: 0o600 },
@@ -5458,8 +5505,16 @@ test("federated custody survives restart and fences prior policy and membership"
         assert.deepEqual(pending(receiver), [recipient.device]);
         await request(recipient, "read", null, 200, {after:receipt.cursor}, dispatch);
         assert.deepEqual(pending(receiver), []);
+        // Simulate the first timer firing, leaving only actual expiry work.
+        for (const [owner, store] of [[inbox, receiver], [outbox, sender]]) {
+          store.clearAlarm();
+          await owner.alarm();
+          assert.ok(store.getAlarm() > Date.now() + 60000);
+        }
+        const deadlines = [sender.getAlarm(), receiver.getAlarm()];
         await request(phone, "deposit", wire, 200, {to}, dispatch);
         assert.deepEqual(pending(receiver), []);
+        assert.deepEqual([sender.getAlarm(), receiver.getAlarm()], deadlines);
         await dispatch("revoke",{account:recipient.account,role:"account"});
         assert.equal(receiver.sql.exec("SELECT COUNT(*) AS n FROM alerts").one().n, 0);
       } finally {
@@ -5474,7 +5529,7 @@ test("federated custody survives restart and fences prior policy and membership"
         }, checks);
         const storage = openOfficeStorage(":memory:");
         try {
-          const office = new Account({ storage, getWebSockets: () => [] }, bindings);
+          const office = new Account({ storage, getWebSockets: () => [] }, { ...bindings, MAIL_OVERFLOW: "reject" });
           const dispatch = async (action, body, expected = 200) => {
             const [status, value] = await office.handle(action, body);
             assert.equal(status, expected, action);
@@ -5503,7 +5558,8 @@ test("federated custody survives restart and fences prior policy and membership"
           const first = await deposit(quiet, 201);
           assert.equal((await deposit(quiet, 200)).cursor, first.cursor);
           assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
-          const second = await deposit(await envelope(recipient), 201);
+          const original = await envelope(recipient);
+          const second = await deposit(original, 201);
           assert.ok(second.cursor > first.cursor);
           const queued = () => storage.sql.exec("SELECT due, revision FROM alerts").one();
           const pending = queued();
@@ -5514,14 +5570,118 @@ test("federated custody survives restart and fences prior policy and membership"
           const page = await request(phone, "read", null, 200, { after: second.cursor }, dispatch);
           await request(phone, "read", null, 200, { after: page.items.at(-1).cursor }, dispatch);
           assert.equal(queued().due, null);
+          storage.clearAlarm();
+          await office.alarm();
+          const expiry = storage.getAlarm();
+          assert.ok(expiry > Date.now() + 60000);
+          assert.equal((await deposit(original, 200)).cursor, second.cursor);
+          assert.equal(storage.getAlarm(), expiry, "a replay cannot schedule an empty alert alarm");
           await deposit(await envelope(recipient), 201);
           assert.ok(queued().due > 0);
+          assert.ok(storage.getAlarm() < expiry);
           assert.notEqual(queued().revision, pending.revision);
+          // A full mailbox must not rescan its retained ciphertext or arm
+          // another push on every bridge retry. Reuse still wins at capacity.
+          const sql = storage.sql, exec = sql.exec;
+          const clock = Date.now;
+          let scans = 0;
+          const limits = [];
+          office.mailFull = rows => limits.push(rows);
+          const now = clock();
+          try {
+            Date.now = () => now;
+            const limit = 256;
+            const free = limit - exec("SELECT COUNT(*) AS n FROM mail").one().n;
+            for (let i = 0; i < free; ++i)
+              exec("INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?)", mailbox, "fill-"+i, new Uint8Array(4), now+30000);
+            sql.exec = (query,...args) => {
+              if (query.includes("SUM(length(wire))")) scans++;
+              return exec(query,...args);
+            };
+            const blocked = await envelope(recipient);
+            await deposit(blocked,507);
+            storage.clearAlarm();
+            storage.setAlarm(now+30000);
+            for (let n=0;n<4;n++) await deposit(blocked,507);
+            assert.equal(scans,1);
+            assert.equal(storage.getAlarm(),now+30000);
+            assert.deepEqual(limits,[true,true,true,true,true]);
+            assert.equal((await deposit(quiet,200)).cursor,first.cursor);
+            Date.now = () => now+30001;
+            await deposit(blocked,201);
+            assert.equal(scans,2);
+          } finally { Date.now = clock; sql.exec = exec; }
         } finally {
           storage.close();
         }
       });
     }
+    await t.test("default overflow expires first, evicts the minimum oldest prefix and fences replays", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const storage = openOfficeStorage(":memory:");
+      const { exec } = storage.sql;
+      const reopen = () => new Account({ storage, getWebSockets: () => [] }, bindings);
+      let office = reopen();
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, value] = await office.handle(action, body);
+        assert.equal(status, expected, action);
+        return value;
+      };
+      const deposit = (event, status) => request(phone, "deposit", event, status, {}, dispatch);
+      const count = () => exec("SELECT COUNT(*) AS n FROM mail").one().n;
+      const now = Date.now();
+      const fill = (id, size, expires = now + 60000) =>
+        exec("INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,zeroblob(?),?)", mailbox, id, size, expires);
+      try {
+        await dispatch("grant", { account, role: "account" });
+        const original = await envelope();
+        const first = await deposit(original, 201);
+        exec("INSERT INTO transit_mail VALUES(?,?,?)", first.cursor, phone.device, 1);
+        for (let i = 0; i < 254; i++) fill("fill-"+i, 20);
+        fill("expired", 20, now - 1);
+        const saved = await deposit(await envelope(), 201);
+        assert.equal(count(), 256);
+        assert.equal((await deposit(original, 200)).cursor, first.cursor);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+        const incoming = await envelope();
+        storage.sql.exec = (query, ...args) => {
+          if (query.startsWith("INSERT INTO mail(")) throw Error("injected insert failure");
+          return exec(query, ...args);
+        };
+        await assert.rejects(deposit(incoming, 201), /injected insert failure/);
+        storage.sql.exec = exec;
+        assert.equal(count(), 256);
+        assert.equal((await deposit(original, 200)).cursor, first.cursor);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+        const fresh = await deposit(incoming, 201);
+        assert.ok(fresh.cursor > saved.cursor);
+        assert.equal(count(), 256);
+        assert.equal(exec("SELECT MIN(cursor) AS head FROM mail").one().head, first.cursor + 1);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM transit_mail").one().n, 0);
+        office = reopen();
+        storage.clearAlarm();
+        await deposit(original, 410);
+        assert.equal(storage.getAlarm(), null);
+        assert.equal((await deposit(incoming, 200)).cursor, fresh.cursor);
+        assert.equal(count(), 256);
+        // A byte deficit requires two rows. A newer, larger row expires
+        // sooner than either and must survive.
+        exec("DELETE FROM mail");
+        const large = await envelope();
+        fill("one", 8, now+120000);
+        fill("two", large.length, now+120000);
+        fill("newer", 4*1024*1024 - large.length - 8);
+        await deposit(large, 201);
+        assert.equal(count(), 2);
+        assert.equal(exec("SELECT id FROM mail ORDER BY cursor LIMIT 1").one().id, "newer");
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 3);
+        exec("UPDATE mail_retired SET expires=?", now - 1);
+        await office.alarm();
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+      } finally { storage.close(); }
+    });
     await t.test("a pending transit wake keeps the new mailbox urgent without losing repair", async () => {
       const Account = accountClass(class {
         constructor(ctx) { this.ctx = ctx; }

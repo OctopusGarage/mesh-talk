@@ -39,6 +39,8 @@ pub enum LogError {
     ConversationRetiring,
     /// The local relay mailbox is no longer eligible for custody.
     RelayMailboxUnavailable,
+    /// An authenticated retry refers to a capacity-evicted ciphertext.
+    RelayCopyRetired,
     /// Retryable local relay pressure; durable drain work has been requested.
     RelayCapacityUnavailable,
     /// The event cannot fit an empty local relay envelope; retrying cannot help.
@@ -74,6 +76,7 @@ impl LogError {
         matches!(
             self,
             Self::AdmissionRejected(_)
+                | Self::RelayCopyRetired
                 | Self::NonCanonical
                 | Self::CorruptId
                 | Self::BadSignature
@@ -101,6 +104,7 @@ impl std::fmt::Display for LogError {
                 write!(f, "event exceeds the empty local relay capacity")
             }
             LogError::RelayMailboxUnavailable => write!(f, "relay mailbox is unavailable"),
+            LogError::RelayCopyRetired => write!(f, "relay copy was evicted"),
             LogError::StaleCursor => write!(f, "stale event page cursor"),
             LogError::InvalidPageBudget => write!(f, "invalid event page budget"),
             LogError::PageBudgetTooSmall { required } => {

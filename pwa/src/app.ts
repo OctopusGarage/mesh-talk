@@ -1506,6 +1506,8 @@ function detailPage(page: string) {
   if (network) {
     showRoute();
     panel.refresh();
+    if (panel.desktopStale() && !gatewayRead && !gatewayTimer && !directoryRead)
+      void refreshGateways().catch(() => {});
     void showTrust();
     void checkSentCopy();
     if (officeRoute && $("office-settings").open) void refreshSuggestions();
@@ -2345,6 +2347,7 @@ async function syncDirectory(
   let discovered: Gateway[] = [],
     offices: unknown[] = [];
   let noteLinks: NoteLink[] | undefined;
+  const reportDesktop = panel.desktopRead();
   const contacts = await listContacts(
     previous,
     online,
@@ -2386,6 +2389,8 @@ async function syncDirectory(
     throw error;
   });
   guard();
+  const answered = activeDesktop(binding);
+  if (source === hex(answered.source.ed25519_pub)) reportDesktop(answered.gateway);
   if (!gatewayRevision)
     await applyDirectory(binding, discovered, offices, guard);
   guard();
@@ -3407,6 +3412,17 @@ function checkOnOpen() {
   }
 }
 const archive = historyReader(t, () => recipient);
+// A lost response can surface as a spent challenge even after the recipient
+// has accepted the event. Only clear the submission warning after the durable
+// queue agrees. A receipt for a different pending row cannot clear a denial.
+async function reconcileSubmission(peer: Contact, receipt: string) {
+  const via = officeRoute, epoch = routeEpoch, warning = status.textContent;
+  if (await pendingWork(peer, via)) return;
+  if (peer !== recipient || via !== officeRoute || epoch !== routeEpoch ||
+      sending || retry.hidden || status.textContent !== warning ||
+      deliveredCopy?.id !== receipt) return;
+  showRetry(null);
+}
 function paint(rows: View, bottom = false, opening = false) {
   if (!recipient) return;
   archive.update(rows.archive, opening);
@@ -3414,6 +3430,8 @@ function paint(rows: View, bottom = false, opening = false) {
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
   deliveredCopy = { peer: recipient, id: rows.lastDelivery };
+  if (changed && rows.lastDelivery && !opening && !sending && !retry.hidden)
+    void reconcileSubmission(recipient, rows.lastDelivery).catch(() => {});
   if (changed && dialog.open && !$("connections").hidden) void checkSentCopy();
   const history = $("history"),
     list = $("reply-list");
@@ -4173,12 +4191,16 @@ function refreshGateways(force = false): Promise<number | undefined> {
     )
       throw new DOMException("Inactive", "AbortError");
   };
+  const reportDesktop = panel.desktopRead();
   const run: Promise<number | undefined> = readGateways(
     force ? undefined : gatewayRevision,
   )
     .then(async (result) => {
       guard();
       if (!result) return;
+      const selected = activeDesktop(owner);
+      if (result.owner === selected.gateway + "/" + hex(selected.source.ed25519_pub))
+        reportDesktop(selected.gateway);
       if (result.desktops && result.offices) {
         await applyDirectory(owner, result.desktops, result.offices, guard);
         guard();
@@ -5112,6 +5134,47 @@ async function check(now = false) {
     finishChatWork();
   }
 }
+// Only offices can submit the exact same sealed event. The outbox intersects
+// these currently trusted routes with each envelope's original approvals.
+async function submitOffices(
+  via: Office,
+  choices: Office[],
+  peer: Parameters<typeof deliverPending>[1],
+  current: () => boolean,
+  eventIds?: string[],
+  explicitRetry = false,
+) {
+  const alternatives = listener.rank(choices).filter(o =>
+    o.key !== via.key && !officeRetryDelay(o)).slice(0, 2);
+  const routes = [via, ...alternatives];
+  const ready = alternatives.find(o => listener.ready(o));
+  // A disconnected watch says nothing about the HTTPS deposit endpoint.
+  if (ready && officeRetryDelay(via)) {
+    routes.splice(routes.indexOf(ready), 1);
+    routes.unshift(ready);
+  }
+  let last: unknown;
+  for (const office of routes) {
+    if (!current()) return 0;
+    try {
+      const count = await panel.watch(office, () =>
+        deliverPending(office, peer, { current, eventIds, explicitRetry }),
+      );
+      if (count) {
+        listener.result(office, true);
+        if (!eventIds && office.key !== via.key && current() && via === officeRoute)
+          await useBackup(office);
+        return count;
+      }
+    } catch (error) {
+      if (!temporaryDeliveryFailure(error)) throw error;
+      listener.result(office, false);
+      last = error;
+    }
+  }
+  if (last) throw last;
+  return 0;
+}
 // Resume the account queue without navigating or marking any chat read.
 let accountRetry: number | undefined;
 let recovering = false,
@@ -5180,9 +5243,11 @@ async function recoverAccount(step = 0) {
         if (!current()) continue;
         let count = useBackup
           ? 0
-          : await deliverPending(via, peer, { current, eventIds, probe });
+          : via
+            ? await submitOffices(via, offices, peer, current, eventIds)
+            : await deliverPending(undefined, peer, { current, eventIds, probe });
         if (useBackup && backup && current())
-          count += await deliverPending(backup, peer, { current, eventIds });
+          count += await submitOffices(backup, offices, peer, current, eventIds);
         if (count === eventIds.length) blocked = undefined;
         else retryLater = true;
         if (
@@ -5459,14 +5524,14 @@ async function send(text?: string, automatic = false) {
             }
           }
         : undefined;
-    await panel.watch(via, () =>
-      deliverPending(via, target, { explicitRetry, probe }),
+    const current = () => sending === turn && target === recipient && active();
+    if (via) await submitOffices(via, backups, target, current, undefined, explicitRetry);
+    else await panel.watch(undefined, () =>
+      deliverPending(undefined, target, { explicitRetry, probe }),
     );
     if (sending !== turn) return;
     if (probe && officeRoute)
-      await panel.watch(officeRoute, () =>
-        deliverPending(officeRoute, target, { explicitRetry }),
-      );
+      await submitOffices(officeRoute, backups, target, current, undefined, explicitRetry);
     if (sending !== turn) return;
     if (await pendingWork(target, officeRoute))
       throw Error(
@@ -5478,6 +5543,10 @@ async function send(text?: string, automatic = false) {
     if (sending === turn) delay = 5000;
   } catch (error) {
     if (sending !== turn) return;
+    if (queued && httpStatus(error) === 403 && officeRoute) {
+      const pending = await pendingWork(target, officeRoute).catch(() => true);
+      if (sending !== turn || target !== recipient || !pending) return;
+    }
     chatStatus(chatProblem(error, queued));
     if (!queued) rejectedEdit = status.textContent;
     retry.hidden = !queued;

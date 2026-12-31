@@ -176,7 +176,7 @@ fn capacity_request_faults_do_not_insert_or_notify_and_true_commit_failure_fault
     }
 }
 #[test]
-fn expired_scopes_precede_lru_and_many_mailboxes_do_not_over_retire() {
+fn expired_scopes_precede_fifo_and_many_mailboxes_do_not_over_retire() {
     let root = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
     let profile = open(&root, &identity);
@@ -243,6 +243,112 @@ fn expired_scopes_precede_lru_and_many_mailboxes_do_not_over_retire() {
             .retained
             .retiring
     );
+}
+
+#[test]
+fn pressure_evicts_only_the_oldest_opaque_copy_and_preserves_other_heads() {
+    let root = tempfile::tempdir().unwrap();
+    let sender = DeviceIdentity::generate();
+    let wrap = |peer: &DeviceIdentity, seq| {
+        crate::postoffice::opaque::RelayMailbox::federated(&sender, &peer.public())
+            .unwrap()
+            .wrap(&event(&sender, seq, vec![]))
+            .unwrap()
+    };
+    let peer = DeviceIdentity::generate();
+    let a = wrap(&peer, 1);
+    let b = wrap(&DeviceIdentity::generate(), 2);
+    let c = wrap(&peer, 3);
+    let incoming = wrap(&peer, 4);
+    let now = crate::postoffice::network::unix_now();
+    let profile = open(&root, &sender);
+    let mut state =
+        IndexedRelayState::from_profile(profile.clone(), RelayAdmission::OpaqueOnly).unwrap();
+    state.set_limits_for_test(1, 2, 1_000_000, 0).unwrap();
+    state.record(&a, now, None).unwrap();
+    // A remote custody origin is older, but its local commit is newer.
+    state.record(&b, now, Some(now - 10)).unwrap();
+    state.record(&c, now, None).unwrap();
+    let original = state
+        .browser_mail_receipt(&c.conversation_id, &c.id)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        state.record(&incoming, now, None),
+        Err(LogError::RelayCapacityUnavailable)
+    ));
+    CUT.with(|p| p.set(Some("reclaim")));
+    assert!(
+        state
+            .maintenance_step_at(now, RelayMaintenanceBudget::tiny())
+            .is_err()
+    );
+    CUT.with(|p| p.set(None));
+    assert_eq!(state.physical_charge().unwrap().event_count, 3);
+    assert!(state.retained_event(&a.id).unwrap().is_some());
+    let p = state
+        .maintenance_step_at(now, RelayMaintenanceBudget::tiny())
+        .unwrap();
+    assert_eq!(p.reclaim.unwrap().deleted_vertices, 1);
+    assert!(!state.next_work_at(now).unwrap().has_work());
+    assert_physical(&profile);
+    assert!(state.retained_event(&a.id).unwrap().is_none());
+    assert!(state.retained_event(&b.id).unwrap().is_some());
+    assert_eq!(
+        state
+            .browser_mail_receipt(&c.conversation_id, &c.id)
+            .unwrap(),
+        Some(original)
+    );
+    state.record(&incoming, now, None).unwrap();
+    assert_physical(&profile);
+    drop(state);
+    drop(profile);
+    let profile = open(&root, &sender);
+    let mut reopened =
+        IndexedRelayState::from_profile(profile.clone(), RelayAdmission::OpaqueOnly).unwrap();
+    assert!(matches!(
+        reopened.record(&a, now, None),
+        Err(LogError::RelayCopyRetired)
+    ));
+    let ingress = crate::postoffice::office_ingress::OfficeIngress::open(
+        profile.clone(),
+        [4; 32],
+        [6; 32],
+        *a.conversation_id.as_bytes(),
+    )
+    .unwrap();
+    let expires = (now + 86400) * 1000;
+    reopened
+        .record_upstream(&ingress, &a, 0, 7, expires)
+        .unwrap();
+    assert_eq!(ingress.cursor().unwrap(), 7);
+    assert!(
+        reopened
+            .browser_mail_receipt(&a.conversation_id, &a.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        reopened.record_upstream(&ingress, &a, 0, 9, expires),
+        Err(LogError::StaleCursor)
+    ));
+    let page = reopened.browser_mail_page(&c.conversation_id, 0).unwrap();
+    assert_eq!(
+        page.items.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [*c.id.as_bytes(), *incoming.id.as_bytes()]
+    );
+    assert!(page.items[1].cursor > original.0);
+    // A same-sized direct deposit needs one turn, even after restart.
+    reopened.set_limits_for_test(1, 2, 1_000_000, 0).unwrap();
+    let next = wrap(&peer, 5);
+    assert!(matches!(
+        reopened.record_with_reclaim(&next, None),
+        Ok(AppendOutcome::Appended)
+    ));
+    assert!(reopened.retained_event(&b.id).unwrap().is_none());
+    assert!(reopened.retained_event(&c.id).unwrap().is_some());
+    assert_eq!(reopened.physical_charge().unwrap().event_count, 3);
 }
 #[test]
 fn oversized_corrupt_body_is_not_decoded_and_reports_atomic_gc_exception() {

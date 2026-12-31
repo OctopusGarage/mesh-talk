@@ -3381,8 +3381,11 @@ When a storage rejection controls a client's next action, preserve its
 typed meaning at the responding boundary. The native browser-office adapter
 maps relay pressure to the [custody quota response](network/post-office-federation.md#browser-access-and-public-post-office).
 Cover the mapping and the storage decision separately. Verify that valid
-growth receives no receipt under pressure and that a duplicate retains its
-previous receipt while the event remains eligible. A normal return from a
+growth receives no receipt until admission commits and that a duplicate
+retains its previous receipt while the event remains eligible. Exercise
+full-store replacement, rollback and replay after restart. A retired copy
+must neither displace fresh mail nor block a later item in a relay batch.
+Check receiver history independently of office custody. A normal return from a
 storage transaction can commit even when the response reports rejection.
 Defer dependent writes until admission succeeds. In the public office quota
 test, query bridge inventory after a rejected phone deposit to verify that

@@ -184,7 +184,10 @@ export async function verifyNativeOffice({
     let phoneWatch = false,
       localSocketUnavailable = false;
     let rejectPresence = true,
-      loseDeposit = false;
+      loseDeposit = false,
+      spentDeposit = false,
+      lostRequest;
+    let lostReplays = 0;
     const localServer = tlsServer(tls, async (req, res) => {
       const chunks = [];
       try {
@@ -201,15 +204,33 @@ export async function verifyNativeOffice({
           res.writeHead(503).end();
           return;
         }
+        // Chromium can repeat a POST on a stale pooled connection, even
+        // though fetch was called once. Keep that exact request disconnected
+        // so the browser sees the simulated outage, not a spent proof (403).
+        if (req.url === "/v1/deposit" && lostRequest?.equals(body)) {
+          lostReplays++;
+          res.destroy();
+          return;
+        }
         const reply = await forwardNativeOfficeRequest(url, req, body);
         if (
-          loseDeposit &&
+          (loseDeposit || spentDeposit) &&
           req.method === "POST" &&
           req.url === "/v1/deposit" &&
           JSON.parse(body).mailbox === grant.mailbox &&
           reply.ok
         ) {
+          if (spentDeposit) {
+            spentDeposit = false;
+            await reply.arrayBuffer();
+            res.writeHead(403, {
+              "Access-Control-Allow-Origin": origin,
+              "Content-Type": "application/json",
+            }).end("{}");
+            return;
+          }
           loseDeposit = false;
+          lostRequest = body;
           await reply.arrayBuffer();
           res.destroy();
           return;
@@ -522,6 +543,19 @@ export async function verifyNativeOffice({
       if (body.mailbox === grant.mailbox) envelopes.push([office, body.event]);
     };
     page.on("request", track);
+    // Reproduce one persisted pre-upgrade submission. A later route choice
+    // alone must never expand its original authorization.
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (row, ...args) {
+        if (this.name === "outbox" && row.route === "office") {
+          IDBObjectStore.prototype.add = add;
+          row = { ...row };
+          delete row.officeSet;
+        }
+        return add.call(this, row, ...args);
+      };
+    });
     loseDeposit = true;
     await page.locator("#message-text").fill("Direct native office delivery");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -783,6 +817,89 @@ export async function verifyNativeOffice({
       .getByText("Post office · Loopback")
       .waitFor();
 
+    // A single-use confirmation applies only to the selected legacy ids,
+    // the saved source and an already approved destination including its URL.
+    assert.deepEqual(await page.evaluate(async ({ local, office }) => {
+      const { localPreference, queueText, deliverPending } = await import("./outbox.js");
+      const peer = await localPreference("last-recipient");
+      const id = await queueText(peer, "Confirmed legacy change", local);
+      const permit = {
+        current: () => true,
+        explicitRetry: true,
+        confirmedMove: { from: local.key, to: office.key },
+        eventIds: [id],
+      };
+      return [
+        await deliverPending(office, peer, { eventIds: [id] }),
+        await deliverPending(office, peer, { ...permit, eventIds: [] }),
+        await deliverPending(office, peer, { ...permit, current: () => false }),
+        await deliverPending({ ...office, url: local.url }, peer, permit),
+        await deliverPending(office, peer, permit),
+        await deliverPending(office, peer, permit),
+      ];
+    }, { local: { url: local, key: identity.publicKey }, office: { url: office, key } }),
+    [0, 0, 0, 0, 1, 0]);
+    await bridge();
+    await readMatch(peerLines, /Confirmed legacy change/);
+    await page.locator("#close").click();
+    // The selected LAN office still accepts the signed HTTPS deposit, but
+    // its response is lost. A newly queued message already has both grants.
+    localSocketUnavailable = true;
+    for (const socket of localSockets) socket.destroy();
+    // A browser transport can repeat a POST on its own after a lost
+    // response. The one-use proof has already been consumed. The signed
+    // recipient receipt should clear the stale denial without any resend.
+    spentDeposit = true;
+    await page.locator("#message-text").fill("Committed before refusal");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const committed = page.locator("#reply-list li.own").filter({ hasText: "Committed before refusal" });
+    await readMatch(peerLines, /Committed before refusal/);
+    await bridge();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await committed.filter({ hasText: "Delivered" }).waitFor({timeout: 30000});
+    await page.locator("#deliver").waitFor({state:"hidden"});
+    assert.equal(spentDeposit, false);
+    assert.doesNotMatch(await page.locator("#send-status").textContent(), /denied/i);
+    console.log("Passed verified receipt after a spent challenge with no stale retry.");
+    envelopes.length = 0;
+    page.on("request", track);
+    endpoint.trackDeposit = (body) => {
+      if (body.mailbox === grant.mailbox) envelopes.push([office, body.event]);
+    };
+    loseDeposit = true;
+    await page.locator("#message-text").fill("Automatic office retry");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const automatic = page.locator("#reply-list li.own").filter({ hasText: "Automatic office retry" });
+    await automatic.waitFor();
+    await waitForCommit(
+      () => !loseDeposit && envelopes.some(([url]) => url === office),
+      "Missing same-envelope fallback after a lost authenticated LAN response",
+      100,
+      25000,
+    ).catch(async (error) => {
+      console.log("Failover fixture", {
+        lost: !loseDeposit,
+        lostReplays,
+        via: envelopes.map(([url]) => url === local ? "LAN" : "public"),
+        state: await page.locator("#send-status").textContent(),
+        target: await automatic.textContent(),
+        selected: await page.locator("#nodes li.current bdi").textContent(),
+      });
+      throw error;
+    });
+    localSocketUnavailable = false;
+    delete endpoint.trackDeposit;
+    page.off("request", track);
+    const copies = envelopes.filter(([, event]) => event.slice(0, 64) === envelopes[0][1].slice(0, 64));
+    assert.deepEqual(copies.map(([url]) => url), [local, office]);
+    assert.equal(copies[0][1].slice(0, -128), copies[1][1].slice(0, -128));
+    await readMatch(peerLines, /Automatic office retry/);
+    await bridge();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await automatic.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
+    assert.equal(await automatic.count(), 1);
+    await openChatConnections(page);
+    console.log("Passed confirmed legacy retry and automatic failover with one sealed event and receipt.", { lostReplays });
     await phones.exchange({ url: local, key: identity.publicKey });
     await crossing.crossed({ url: local, key: identity.publicKey });
     if (live)

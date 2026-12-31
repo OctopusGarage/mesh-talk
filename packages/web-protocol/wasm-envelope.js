@@ -46,13 +46,17 @@ export async function ratchetProfile() {
 // stored row must not yield to network or WASM initialization.
 const outbox = Object.freeze({
   canSubmit(row, office, transfer = false) {
-    if (row.custody && !row.custody.office) return false;
+    if (!["office", "desktop"].includes(row.route) || (row.custody && !row.custody.office)) return false;
+    const alternate = row.route === "office" && !!office && office.key !== row.officeKey &&
+      !transfer && !row.custody && !row.desktop && !row.recoveryOffice && !row.requiresRetry &&
+      Array.isArray(row.officeSet) && row.officeSet.includes(row.officeKey) &&
+      row.officeSet.includes(office.key);
     return outbox_route_allowed(
-      row.route ?? "",
+      alternate ? "office-set" : row.route,
       row.officeKey ?? "",
       row.custody?.office ?? "",
       row.fallbackKey ?? "",
-      !!office && Array.isArray(row.alternates) && row.alternates.includes(office.key),
+      alternate || (!!office && Array.isArray(row.alternates) && row.alternates.includes(office.key)),
       office ? office.key ?? "" : undefined,
       transfer,
     );

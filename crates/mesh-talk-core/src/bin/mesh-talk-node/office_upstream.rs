@@ -9,7 +9,7 @@ use super::office_http::Office;
 use crate::service_output::live::{Stage, Upstream, count, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::postoffice::mailbox_http::{
-    IO_TIMEOUT, MailPage, MailboxHttp, Socket, fixed_hex, reply_status,
+    DepositGone, IO_TIMEOUT, MailPage, MailboxHttp, Socket, action_status, fixed_hex,
 };
 use mesh_talk_core::{
     eventlog::ConversationId,
@@ -371,7 +371,7 @@ impl Remote {
             None => self.account_socket.request(action, &body).await,
         };
         match result {
-            Ok(Some(reply)) => return reply.into_value(),
+            Ok(Some(reply)) => return reply.into_value(action),
             Ok(None) => {} // The proof has not been submitted.
             Err(error)
                 if matches!(
@@ -622,8 +622,8 @@ impl OfficeUpstream {
         wire: &[u8],
         expires_ms: u64,
         socket: &mut Option<MailSocket>,
-    ) -> io::Result<()> {
-        let receipt = self
+    ) -> io::Result<bool> {
+        let result = self
             .remote
             .signed_request(
                 &self.mailbox,
@@ -636,7 +636,13 @@ impl OfficeUpstream {
                 socket,
                 || self.check_mail_authority(),
             )
-            .await?;
+            .await;
+        // A terminal refusal on this authorized route releases the export
+        // cursor only. It is never a custody receipt or a delivery signal.
+        let receipt = match result {
+            Err(e) if e.get_ref().is_some_and(|e| e.is::<DepositGone>()) => return Ok(false),
+            result => result?,
+        };
         let end =
             self.remote
                 .http
@@ -644,7 +650,7 @@ impl OfficeUpstream {
         if end as u64 > expires_ms {
             return Err(invalid("upstream extended custody"));
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn export_arrival(
@@ -675,10 +681,13 @@ impl OfficeUpstream {
         let Some(item) = item else { return Ok(()) };
         let mut socket = None;
         let started = Instant::now();
-        tokio::select! {
+        let accepted = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
             result = self.deposit(&item.id, &item.wire, item.expires_ms, &mut socket) => result?,
+        };
+        if !accepted {
+            return Ok(());
         }
         note(Stage::Exported, started.elapsed());
         let upstream = Arc::clone(self);
@@ -726,12 +735,14 @@ impl OfficeUpstream {
             if !excluded {
                 self.check_mail_authority()?;
                 let started = Instant::now();
-                tokio::select! {
+                let accepted = tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
                     result = self.deposit(&item.id, &item.wire, item.expires_ms, socket) => result?,
+                };
+                if accepted {
+                    note(Stage::Repaired, started.elapsed());
                 }
-                note(Stage::Repaired, started.elapsed());
             }
             let upstream = Arc::clone(self);
             let next = item.cursor;
