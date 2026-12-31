@@ -200,6 +200,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       await page.locator("#scan").waitFor();
       await page.locator("#launch").waitFor({ state: "hidden" });
       assert.equal(await page.locator("#install-tip").isHidden(), standalone);
+      await checkTopEdge(page, standalone, 0);
       if (standalone) {
         const snapshot = await page.evaluate(() => {
           const surface = document.querySelector("main");
@@ -593,6 +594,48 @@ export async function verifyPrivatePush(page, home) {
   );
 }
 
+// WebKit's system effect is outside the document. Check the solid edge,
+// space below the OS inset and actual hit targets independently of screenshots.
+async function checkTopEdge(page, installed, inset) {
+  const result = await page.evaluate(async ({ installed, inset }) => {
+    const root = document.documentElement;
+    const previous = root.style.getPropertyValue("--inset-top");
+    try {
+      root.style.setProperty("--inset-top", inset + "px");
+      const main = document.querySelector("main");
+      await Promise.all(main.querySelector("header").getAnimations().map(a => a.finished));
+      const top = main.getBoundingClientRect().top;
+      const header = main.querySelector("#lookup:not([hidden])") ?? main.querySelector("header");
+      const edge = document.querySelector("#status-edge");
+      const box = edge?.getBoundingClientRect();
+      if (!installed) {
+        return !box?.height && header.getBoundingClientRect().top === top + inset;
+      }
+      const start = top + inset + 24;
+      for (const node of main.querySelectorAll(
+        "header, #list-bar, #title, #list-title, #return, #new-chat, #settings, #find, #audio-call, #query, #end-find",
+      )) {
+        if (!node.getClientRects().length) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.top < start - 0.5) return [node.id || node.tagName, rect.top, start];
+        if (node.matches("button,input") && !node.disabled &&
+            !node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)))
+          return ["covered", node.id];
+      }
+      if (!box || box.top || box.left || box.width !== innerWidth ||
+          box.bottom !== start || header.getBoundingClientRect().top !== start)
+        return "missing or doubled inset";
+      const style = getComputedStyle(edge);
+      return style.position === "fixed" && style.pointerEvents === "none" &&
+        style.backgroundColor.startsWith("rgb(") &&
+        (style.backdropFilter || style.webkitBackdropFilter || "none") === "none";
+    } finally {
+      root.style.setProperty("--inset-top", previous);
+    }
+  }, { installed, inset });
+  assert.equal(result, true, "Top edge clearance and actionability: " + JSON.stringify(result));
+}
+
 // Exercise the installed shell and its real local resolver. Only the two
 // synthetic contacts and the delivery of the OS click are supplied here.
 export async function verifyTablet(page, home, worker) {
@@ -682,6 +725,7 @@ export async function verifyTablet(page, home, worker) {
   await page.reload();
   await page.locator("#new-chat").waitFor();
   await resize(1180, 788);
+  await checkTopEdge(page, true, 0);
   await page.locator("#start-chat").click();
   await page.locator("#contacts button").filter({ hasText: "Valley" }).click();
   const field = page.locator("#message-text");
@@ -727,6 +771,7 @@ export async function verifyTablet(page, home, worker) {
   };
   await tap(false);
   await checkChat("River", "");
+  await checkTopEdge(page, true, 24);
   const history = await page.locator("#reply-list li > button").evaluateAll(buttons =>
     buttons.map(button => ({
       id: button.parentElement.dataset.message,
@@ -749,6 +794,39 @@ export async function verifyTablet(page, home, worker) {
   await resize(507, 788);
   assert.ok(await page.locator("#choose").isHidden());
   await checkChat("Valley", "Valley's unsent text");
+  await checkTopEdge(page, true, 59);
+  await resize(390, 844);
+  await checkTopEdge(page, true, 0);
+  await page.locator("#find").click();
+  await page.locator("#query").waitFor();
+  await checkTopEdge(page, true, 59);
+  // Hiding the keyboard should restore both the title and its solid backdrop.
+  const pan = (active) => page.evaluate(async active => {
+    const view = visualViewport;
+    if (active) {
+      Object.defineProperties(view, {
+        offsetTop: { configurable: true, value: 64 },
+        height: { configurable: true, value: 340 },
+      });
+    } else {
+      delete view.offsetTop;
+      delete view.height;
+    }
+    view.dispatchEvent(new Event("resize"));
+    await new Promise(requestAnimationFrame);
+    if (document.querySelector("main").getBoundingClientRect().top !== view.offsetTop)
+      throw Error("Search lost the panned viewport");
+  }, active);
+  await pan(true);
+  try {
+    await checkTopEdge(page, true, 59);
+  } finally {
+    await pan(false);
+  }
+  await checkTopEdge(page, true, 59);
+  await page.locator("#end-find").click();
+  await resize(844, 390);
+  await checkTopEdge(page, true, 0);
   await resize(1180, 788);
   await checkChat("Valley", "Valley's unsent text");
   await page.locator("#return").click();

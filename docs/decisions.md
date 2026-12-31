@@ -2123,6 +2123,13 @@ without a second app-specific size preference. Suppress selection on interface t
 editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
+Apple Home Screen windows reserve one opaque, full-width edge outside the
+animated panes. Add 24 CSS pixels below the reported top inset, including
+when the system has already excluded the status bar and reports zero.
+The [system effect can reach below the inset](https://bugs.webkit.org/show_bug.cgi?id=301994).
+Keep the space tied to installation mode across phone, tablet and window
+resizes. Browser tabs and other installed platforms retain their normal insets.
+
 Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
 verified directory and keep search and scroll state in memory per tab.
 Switching tabs must not start directory requests or chat timers. Restore the

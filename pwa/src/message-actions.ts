@@ -44,8 +44,9 @@ export function messageActions(
       (view?.scale || 1);
     const x0 = view?.offsetLeft ?? 0,
       y0 = view?.offsetTop ?? 0;
+    const edgeSpace = parseFloat(style.getPropertyValue("--edge-space")) || 0;
     const left = x0 + padding("left"),
-      top = y0 + padding("top");
+      top = y0 + padding("top") + edgeSpace;
     const right = x0 + (view?.width ?? innerWidth) - padding("right");
     const bottom = y0 + (view?.height ?? innerHeight) - padding("bottom");
     if (node === menu) {

@@ -10,6 +10,38 @@ html[data-standalone] body {
   min-height: 100vh;
   min-height: 100dvh;
 }
+/* Home Screen WebKit can blur below the status bar even when it reports a
+   zero inset. Give it a full-width solid edge outside the animated panes.
+   Keep every control clear even if iPadOS still draws its scroll effect. */
+html[data-standalone="apple"] {
+  --edge-space: 24px;
+  --edge-bottom: calc(var(--visible-top, 0px) + var(--safe-top));
+}
+[data-standalone="apple"] #status-edge {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--edge-bottom);
+  z-index: 5;
+  background: var(--paper);
+  pointer-events: none;
+}
+[data-standalone="apple"] main {
+  position: fixed;
+  inset-inline: 0;
+}
+[data-standalone="apple"] main::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--safe-top) + var(--root-bar));
+  background: linear-gradient(var(--paper) var(--safe-top), transparent);
+  z-index: -1;
+  pointer-events: none;
+}
+[data-standalone="apple"] dialog[open]:not(#privacy-gate, #message-actions) {
+  top: var(--edge-bottom);
+  bottom: var(--keyboard-gap, 0px);
+}
 [data-standalone]
   :is(
     body,
@@ -80,11 +112,11 @@ code,
     max(16px, env(safe-area-inset-right));
   max-height: min(
     88dvh,
-    calc(var(--visible-height, 100dvh) - env(safe-area-inset-top))
+    calc(var(--visible-height, 100dvh) - var(--safe-top))
   );
 }
 @media (max-width: 600px) {
-  #details[open],
+  html:not([data-standalone="apple"]) #details[open],
   #message-actions[open] {
     margin-bottom: var(--keyboard-gap, 0px);
   }
@@ -111,6 +143,7 @@ code,
 /* Navigation floats over the list. Keep the last row clear of the dock
    even while the software keyboard is open and the viewport is shorter. */
 main {
+  top: var(--visible-top, 0px);
   --safe-foot: max(0px, env(safe-area-inset-bottom) - var(--keyboard-gap, 0px));
   --dock-space: calc(92px + var(--safe-foot));
   --top-bar: 60px;
@@ -561,7 +594,7 @@ html.private body {
 }
 @media (max-height: 540px) {
   .lock-screen {
-    padding-block: max(env(safe-area-inset-top), 10px)
+    padding-block: max(var(--safe-top), 10px)
       max(env(safe-area-inset-bottom), 10px);
   }
   .lock-gem {
@@ -1342,7 +1375,7 @@ main header #avatar {
 #older-history[open] {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
-  max-height: 80dvh;
+  max-height: min(80dvh, calc(var(--visible-height, 100dvh) - var(--safe-top)));
 }
 #older-history :is(header, footer) {
   display: flex;
@@ -1707,7 +1740,7 @@ main.returning {
    The previous tab is inert until the existing history owner commits Back. */
 main.returning #choose {
   position: absolute;
-  inset: calc(var(--root-bar) + env(safe-area-inset-top))
+  inset: calc(var(--root-bar) + var(--safe-top))
     env(safe-area-inset-right) 0 env(safe-area-inset-left);
   width: auto;
   margin: 0;
@@ -1716,7 +1749,7 @@ main.returning #choose {
 main.returning #choose::before {
   content: attr(data-caption);
   position: fixed;
-  top: env(safe-area-inset-top);
+  top: calc(var(--visible-top, 0px) + var(--safe-top));
   height: var(--root-bar);
   display: flex;
   align-items: center;
@@ -1851,7 +1884,6 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
 #bubble-more,
 #copy-notice {
   --inset-left: env(safe-area-inset-left, 0px);
-  --inset-top: env(safe-area-inset-top, 0px);
   --inset-right: env(safe-area-inset-right, 0px);
   --inset-bottom: env(safe-area-inset-bottom, 0px);
 }

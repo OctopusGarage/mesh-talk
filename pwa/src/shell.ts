@@ -16,7 +16,8 @@
   function updateMode() {
     const installed = !!navigator.standalone || mode.matches;
     if (root.hasAttribute("data-standalone") === installed) return;
-    root.toggleAttribute("data-standalone", installed);
+    if (installed) root.dataset.standalone = navigator.standalone ? "apple" : "";
+    else delete root.dataset.standalone;
     for (const type of ["gesturestart", "gesturechange"]) {
       if (installed)
         document.addEventListener(type, keepScale, {

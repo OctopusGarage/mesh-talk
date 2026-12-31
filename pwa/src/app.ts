@@ -504,14 +504,13 @@ function viewport() {
   const pinned = $("lookup").hidden && !messages.closest("[hidden]") && tools.nearEnd();
   const root = document.documentElement.style;
   root.setProperty("--visible-height", viewport.height + "px");
+  root.setProperty("--visible-top", viewport.offsetTop + "px");
   root.setProperty(
     "--keyboard-gap",
     Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
   );
   required(document.querySelector("main")).style.height =
     viewport.height + "px";
-  required(document.querySelector("main")).style.top =
-    viewport.offsetTop + "px";
   if (pinned) messages.scrollTop = messages.scrollHeight;
   tools.update();
   // Resizing and pinning can both move the selected bubble.

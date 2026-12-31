@@ -3213,6 +3213,11 @@ draft. A captured launch URL alone cannot prove navigation. See
 For a panned keyboard viewport, verify hit targets as well as rectangles.
 An ancestor can clip a correctly positioned control. Exercise both the header
 and composer with a nonzero viewport offset in `MT-PWA-008`.
+The system can composite an effect beyond the CSS safe area. Exercise both
+zero and nonzero insets, including both tablet columns, keyboard dismissal
+and a browser tab in [the installed shell fixture](../scripts/validation/pwa-shell.mjs).
+Verify text clarity on the installed device separately. A page screenshot
+does not capture the system status bar.
 For directional gestures, test a reversal across many small movements as well
 as one large movement. Check the computed stationary cue under reduced motion
 in `MT-PWA-032`, since focus styles can override it.

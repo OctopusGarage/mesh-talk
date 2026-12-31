@@ -13,6 +13,8 @@
   --bg: #f6f9f8;
   --line: #d8e4e0;
   --gap: clamp(18px, 6vw, 36px);
+  --inset-top: env(safe-area-inset-top, 0px);
+  --safe-top: calc(var(--inset-top) + var(--edge-space, 0px));
   color-scheme: light;
 }
 * {
@@ -41,7 +43,7 @@ main {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
+  padding: var(--safe-top) env(safe-area-inset-right) 0
     env(safe-area-inset-left);
 }
 button,
@@ -947,7 +949,7 @@ main .avatar[data-tone="3"] {
     max-width: 100%;
     margin: auto 0 0;
     border-radius: 24px 24px 0 0;
-    max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top)));
+    max-height: min(88dvh, calc(100dvh - var(--safe-top)));
     padding: 0 16px calc(16px + env(safe-area-inset-bottom));
   }
 }

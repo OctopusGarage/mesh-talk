@@ -2411,7 +2411,11 @@ listeners on completion, including failure. Keep the inline recovery entry usabl
 when either sheet stalls. The first frame can schedule one check at 600 ms.
 Only a frozen animation clock needs the remaining four-second repair deadline.
 Cancel the pending deadline at load. Never keep a launch timer running on idle.
-Reserve header space in layout. Search reuses the bounded recent rows and
+Reserve header space in layout. Keep the installed top edge opaque and
+independent of the scrollers. Reuse the viewport frame for keyboard offsets
+without extra observers, polling or per-scroll measurements. Check the
+[installed edge](decisions.md#keep-the-installed-phone-layout-stable-during-touch-gestures)
+before and after keyboard panning. Search reuses the bounded recent rows and
 keeps one in-memory reading anchor only while open. Neither a directory
 warning nor a delivery label schedules a read, retry or layout observer.
 
