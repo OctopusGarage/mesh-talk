@@ -486,13 +486,10 @@ impl OpaqueReceiveCache {
                         let cold = page.iter().copied().filter(|(outer, _)| {
                             !self.recorded.keys.contains_key(&(mailbox, *outer))
                         });
-                        let complete =
-                            source
-                                .profile()
-                                .database()
-                                .transport_hint_transaction(|c| {
-                                    Self::put_page_on(c, mailbox, cold, &ids, self.record_bytes)
-                                })?;
+                        let complete = source.profile().database().retained_hint_transaction(
+                            &mut self.wrapper_reads.get_mut().revision,
+                            |c| Self::put_page_on(c, mailbox, cold, &ids, self.record_bytes),
+                        )?;
                         if !complete {
                             return Ok(false);
                         }

@@ -1910,9 +1910,14 @@ between unchanged rounds.
 
 To preserve cached results across an unrelated commit, prove the write
 scope under the connection guard and compare the old stamp before the
-commit. Copying the latest stamp alone can hide an earlier write. Test
-cached hits and misses around an intervening change, a forbidden trigger
-and a rollback with the [checkpoint writer](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+commit. Copying the latest stamp alone can hide an earlier write. A keyed
+writer must also invalidate the target and every displaced key in all
+cache generations, including cached misses. If it cannot account for
+every side effect, discard the cache. Test an intervening write, an
+indirect mutation and rollback after eviction with the
+[mailbox writers](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+in `wrapper_writers_do_not_hide_prior_changes_or_learn_failed_evictions`
+and `wrapper_and_retention_writers_reject_cross_table_and_indirect_changes`.
 
 When coalescing notifications, measure connection callbacks separately
 from statement steps. An unchanged statement count can hide callbacks

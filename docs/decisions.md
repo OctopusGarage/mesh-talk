@@ -1449,6 +1449,15 @@ scattered index pages. No cached mapping
 authorizes an upload or proves custody. See the
 [read budget](performance-requirements.md).
 
+## Keep unchanged wrapper mappings warm during mailbox progress
+
+One mailbox can make progress between two reads of another mailbox's
+mapping page. Separate checkpoint, retained binding and wrapper writes
+under the profile connection guard. Only the wrapper writer can change
+mappings. It forgets the target and all displaced keys before mutation.
+Carry other hits and misses past a successful commit only if the previous
+stamp still matches. See the [writer rules](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Preserve confirmed mailbox keys across overflow
 
 Retire one dispersed group of 128 keys when the open profile reaches

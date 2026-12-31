@@ -8,7 +8,8 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 #[derive(Clone, Copy)]
 pub(super) enum Purpose {
     Selection,
-    TransportHint,
+    WrapperMapping,
+    RetainedHint,
     MailboxCheckpoint,
     OfferScan,
     MediaLocator,
@@ -46,7 +47,8 @@ impl Purpose {
                 b"reaction_decoded",
             ],
             Self::ChannelScheduling => &[b"channel_runtime_work"],
-            Self::TransportHint | Self::MailboxCheckpoint => &[
+            Self::WrapperMapping | Self::RetainedHint => &[], // Checked by operation and column.
+            Self::MailboxCheckpoint => &[
                 b"opaque_checkpoints",
                 b"opaque_publication_reserve",
                 b"opaque_publication_prefixes",
@@ -186,31 +188,39 @@ unsafe extern "C" fn authorize(
                     ffi::SQLITE_DENY
                 };
             }
-            if database == b"main" && matches!(purpose, Purpose::TransportHint) {
-                if table == b"opaque_wrapper_ids" {
-                    return ffi::SQLITE_OK;
+            // Only the mapping owner can replace or evict wrapper keys. The
+            // caller invalidates those exact keys before carrying a stamp.
+            // Triggers and TEMP shadows cannot supply that evidence.
+            if matches!(purpose, Purpose::WrapperMapping | Purpose::RetainedHint) {
+                if !origin.is_null() || database != b"main" {
+                    return ffi::SQLITE_DENY;
                 }
-                if table == b"opaque_retained_hints" {
-                    return if action == ffi::SQLITE_INSERT {
-                        ffi::SQLITE_OK
-                    } else {
-                        ffi::SQLITE_DENY
-                    };
-                }
-                if table == b"opaque_hint_owner" {
-                    // The singleton also stores identity. Only usage counters
-                    // belong to optional retention, never the owner columns.
-                    return if action == ffi::SQLITE_UPDATE
-                        && !column.is_null()
-                        && matches!(
-                            unsafe { CStr::from_ptr(column).to_bytes() },
-                            b"records" | b"bytes"
-                        ) {
-                        ffi::SQLITE_OK
-                    } else {
-                        ffi::SQLITE_DENY
-                    };
-                }
+                let allowed = match (purpose, table, action) {
+                    (
+                        Purpose::WrapperMapping,
+                        b"opaque_wrapper_ids",
+                        ffi::SQLITE_INSERT | ffi::SQLITE_DELETE,
+                    )
+                    | (Purpose::RetainedHint, b"opaque_retained_hints", ffi::SQLITE_INSERT) => true,
+                    (_, _, ffi::SQLITE_UPDATE) if !column.is_null() => {
+                        // SAFETY: SQLite supplies the updated column name for this callback.
+                        let column = unsafe { CStr::from_ptr(column).to_bytes() };
+                        match (purpose, table) {
+                            (Purpose::WrapperMapping, b"opaque_wrapper_ids") => column == b"value",
+                            (Purpose::WrapperMapping, b"opaque_checkpoint_usage")
+                            | (Purpose::RetainedHint, b"opaque_hint_owner") => {
+                                matches!(column, b"records" | b"bytes")
+                            }
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                return if allowed {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
             }
             // TEMP scratch is not part of MAIN work evidence. Trigger writes
             // back into MAIN are authorized independently and remain fenced.
@@ -375,7 +385,8 @@ impl Guard {
             });
         }
         static SELECTION: Purpose = Purpose::Selection;
-        static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static WRAPPER_MAPPING: Purpose = Purpose::WrapperMapping;
+        static RETAINED_HINT: Purpose = Purpose::RetainedHint;
         static MAILBOX_CHECKPOINT: Purpose = Purpose::MailboxCheckpoint;
         static MEDIA_LOCATOR: Purpose = Purpose::MediaLocator;
         static OFFER_SCAN: Purpose = Purpose::OfferScan;
@@ -385,7 +396,8 @@ impl Guard {
         static CHANNEL_SCHEDULING: Purpose = Purpose::ChannelScheduling;
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
-            Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::WrapperMapping => &WRAPPER_MAPPING,
+            Purpose::RetainedHint => &RETAINED_HINT,
             Purpose::MailboxCheckpoint => &MAILBOX_CHECKPOINT,
             Purpose::MediaLocator => &MEDIA_LOCATOR,
             Purpose::OfferScan => &OFFER_SCAN,

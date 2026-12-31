@@ -4080,11 +4080,16 @@ policy and mailbox recovery checkpoints are unchanged. Optional transport-hint w
 `opaque_checkpoints`, `opaque_publication_reserve`, `opaque_publication_prefixes`,
 `opaque_wrapper_ids` and
 `opaque_checkpoint_usage`, plus insert-only retained hints and their usage
-columns. The checkpoint writer is restricted to direct MAIN writes
-to the three checkpoint buckets and their usage table. It can carry
-a sealed wrapper cache across that commit only when the previous stamp
-still matches under the writer guard. A general transport-hint transaction
-can change mappings and cannot supply this evidence. Only the session
+columns. Three writers have separate direct MAIN permissions. The checkpoint
+writer owns the three checkpoint buckets and their usage table. The retained
+hint writer can append bindings and update only the owner's usage counts.
+The wrapper writer can insert, replace a value or evict a mapping and update
+usage counts. Before each mutation it forgets the affected key, including
+each FIFO victim returned by the existing eviction query, in both batches.
+All three preserve unaffected cached results only if the prior stamp still
+matches under the writer guard and the commit succeeds. An earlier unknown
+write invalidates the entire cache. No writer publishes a speculative value.
+Only the session
 progress purpose may write the TEMP
 `opaque_runtime_session_hints` and `opaque_runtime_session_usage` tables
 among derived writers. It cannot write MAIN or other scratch tables. Its

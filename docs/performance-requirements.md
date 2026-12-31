@@ -2825,11 +2825,22 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page
    write stamp. TEMP session progress and zero-row updates must keep warm
    hits and misses. Eight receipt updates and a removal must add zero
-   mapping statements after warming one hit and one miss. Reuse only the
-   existing pre-commit and post-commit samples of a checkpoint-only writer.
+   mapping statements after warming one hit and one miss. After warming a
+   16-key page, eight rounds of retained appends, unrelated mapping inserts
+   and replacements must also add zero mapping statements on reread.
+   Reuse the existing pre-commit and post-commit samples of the three
+   [restricted writers](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+   Forget the changed key and each FIFO victim in both batches. Use the
+   existing eviction query and at most one transient wrapper key (256 bytes).
+   A warm exact key also avoids the separate value preflight. Eight equal
+   retries, an observed absence and a replacement should run zero preflight
+   statements in `wrapper_preflight_reuses_only_committed_hits_and_misses`.
+   The writer still rechecks the actual row and capacity before any mutation.
    Any intervening or unclassified MAIN change invalidates both batches.
-   Exercise `wrapper_reads_reuse_hits_and_misses_across_receipt_updates`
-   and `mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback`.
+   Exercise `wrapper_reads_reuse_hits_and_misses_across_receipt_updates`,
+   `wrapper_reads_keep_hot_page_during_independent_mailbox_progress`,
+   `wrapper_fifo_forgets_only_victims_and_the_changed_slot` and
+   `mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback`.
    Bypass reuse inside transactions or without a supported stamp. Rotate two
    256-key batches. A mixed page may hit the batch being discarded.
    Restore those positions from the validated page so an immediate repeat

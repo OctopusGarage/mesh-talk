@@ -781,27 +781,60 @@ impl EncryptedDatabase {
         self.transaction_with_purpose(Some(selection_work::Purpose::SessionProgress), operation)
     }
 
-    /// Optional protocol checkpoints/wrapper hints and their bounded usage only.
-    /// These do not change consent authority, source history or current custody.
-    /// Writes outside explicitly allowed hint tables and usage columns are denied.
+    /// One keyed wrapper write, including any FIFO victims. The mapping
+    /// owner must forget every affected key before installing the new stamp.
     #[track_caller]
-    pub(crate) fn transport_hint_transaction<T>(
+    pub(crate) fn wrapper_mapping_transaction<T>(
         &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
-        self.transaction_with_purpose(Some(selection_work::Purpose::TransportHint), operation)
+        self.commit_mailbox_hint(
+            selection_work::Purpose::WrapperMapping,
+            wrapper_revision,
+            operation,
+        )
     }
-    /// Preserve a warm wrapper revision only across a proven checkpoint-only
-    /// commit. Both stamps are sampled under the same exclusive guard. A write
-    /// before this transaction must not disappear behind the receipt update.
+
+    /// Append-only retained bindings and their usage fields. No wrapper writes.
+    #[track_caller]
+    pub(crate) fn retained_hint_transaction<T>(
+        &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.commit_mailbox_hint(
+            selection_work::Purpose::RetainedHint,
+            wrapper_revision,
+            operation,
+        )
+    }
+
+    /// Direct checkpoint writes cannot change any wrapper mapping.
     #[track_caller]
     pub(crate) fn mailbox_checkpoint_transaction<T>(
         &self,
         wrapper_revision: &mut Option<MainWriteStamp>,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
-        let (value, before, after) =
-            self.commit_with_stamps(Some(selection_work::Purpose::MailboxCheckpoint), operation)?;
+        self.commit_mailbox_hint(
+            selection_work::Purpose::MailboxCheckpoint,
+            wrapper_revision,
+            operation,
+        )
+    }
+
+    // The same leased connection observes both sides of this commit. An
+    // earlier write, an unavailable stamp or a failed commit cannot teach
+    // the reader that an unrelated mapping is still current.
+    #[track_caller]
+    fn commit_mailbox_hint<T>(
+        &self,
+        purpose: selection_work::Purpose,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let (value, before, after) = self.commit_with_stamps(Some(purpose), operation)?;
         *wrapper_revision = match (*wrapper_revision, before) {
             (Some(old), Some(prior)) if old.unchanged_since(&prior) => after,
             _ => None,
@@ -1398,12 +1431,11 @@ mod tests {
         }).unwrap();
         let before = db.work_hint_stamp().unwrap().unwrap();
         let raw = db.main_write_stamp().unwrap().unwrap();
-        db.transport_hint_transaction(|c| {
+        db.mailbox_checkpoint_transaction(&mut None, |c| {
             c.execute(
                 "INSERT INTO opaque_checkpoints VALUES('mailbox','cursor')",
                 [],
             )?;
-            c.execute("INSERT INTO opaque_wrapper_ids VALUES('inner','outer')", [])?;
             c.execute(
                 "INSERT INTO opaque_publication_prefixes VALUES('mailbox','ranks')",
                 [],
@@ -1412,6 +1444,11 @@ mod tests {
                 "INSERT INTO opaque_checkpoint_usage VALUES('checkpoint',1,12)",
                 [],
             )?;
+            Ok(())
+        })
+        .unwrap();
+        db.wrapper_mapping_transaction(&mut None, |c| {
+            c.execute("INSERT INTO opaque_wrapper_ids VALUES('inner','outer')", [])?;
             Ok(())
         })
         .unwrap();
@@ -1433,7 +1470,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute(
                     "INSERT INTO participant_sync_progress VALUES(1,'forbidden')",
                     [],
@@ -1450,7 +1487,7 @@ mod tests {
         })
         .unwrap();
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_checkpoints SET value='uncommitted'", [])?;
                 c.prepare_cached("UPDATE messages SET body=?1")?
                     .execute(["forbidden"])?;
@@ -1471,7 +1508,7 @@ mod tests {
             Ok(())
         }).unwrap();
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_checkpoints SET value='forbidden'", [])?;
                 Ok(())
             })
@@ -1484,7 +1521,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.transport_hint_transaction(|c| {
+        db.wrapper_mapping_transaction(&mut None, |c| {
             c.execute("DELETE FROM opaque_wrapper_ids", [])?;
             Ok(())
         })
@@ -1492,6 +1529,117 @@ mod tests {
         assert_ne!(db.work_hint_stamp().unwrap(), Some(prior));
         assert_eq!(body(&db), "real change");
     }
+    #[test]
+    fn wrapper_and_retention_writers_reject_cross_table_and_indirect_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT);
+                 CREATE TABLE opaque_retained_hints(id INTEGER);
+                 CREATE TABLE opaque_hint_owner(identity TEXT, records INTEGER, bytes INTEGER);
+                 CREATE TABLE opaque_checkpoint_usage(bucket TEXT, records INTEGER, bytes INTEGER);
+                 INSERT INTO opaque_wrapper_ids VALUES('target','before'),('other','unchanged');
+                 INSERT INTO opaque_hint_owner VALUES('owner',0,0);
+                 INSERT INTO opaque_checkpoint_usage VALUES('wrapper',0,0);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let mut revision = db.main_write_stamp().unwrap();
+        for sql in [
+            "INSERT INTO opaque_retained_hints VALUES(1)",
+            "UPDATE opaque_hint_owner SET bytes=1",
+            "UPDATE opaque_wrapper_ids SET key='moved' WHERE key='target'",
+            "UPDATE opaque_checkpoint_usage SET bucket='changed'",
+            "UPDATE messages SET body='changed'",
+        ] {
+            assert!(
+                db.wrapper_mapping_transaction(&mut revision, |tx| {
+                    tx.prepare_cached(sql)?.execute([])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        for sql in [
+            "UPDATE opaque_wrapper_ids SET value='forbidden'",
+            "DELETE FROM opaque_retained_hints",
+            "UPDATE opaque_checkpoint_usage SET records=1",
+            "UPDATE messages SET body='changed'",
+        ] {
+            assert!(
+                db.retained_hint_transaction(&mut revision, |tx| {
+                    tx.prepare_cached(sql)?.execute([])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER rewrite_another AFTER UPDATE ON opaque_wrapper_ids
+                 BEGIN UPDATE opaque_wrapper_ids SET value='side effect' WHERE key='other'; END;
+                 CREATE TEMP TRIGGER rewrite_retained AFTER INSERT ON main.opaque_retained_hints
+                 BEGIN UPDATE opaque_wrapper_ids SET value='side effect' WHERE key='other'; END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.wrapper_mapping_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "UPDATE opaque_wrapper_ids SET value='after' WHERE key='target'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.retained_hint_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "DROP TRIGGER rewrite_another;
+                 DROP TRIGGER rewrite_retained;
+                 CREATE TEMP TABLE opaque_wrapper_ids(key TEXT, value TEXT);
+                 CREATE TEMP TABLE opaque_retained_hints(id INTEGER);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.wrapper_mapping_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_wrapper_ids VALUES('temp','shadow')", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.retained_hint_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            let changed: i64 = c.query_row(
+                "SELECT (SELECT count(*) FROM main.opaque_retained_hints)
+                     + (SELECT count(*) FROM main.opaque_wrapper_ids WHERE value NOT IN ('before','unchanged'))",
+                [], |row| row.get(0)
+            )?;
+            assert_eq!(changed, 0);
+            Ok(())
+        }).unwrap();
+    }
+
     #[test]
     fn session_progress_has_a_private_temp_write_clock() {
         let directory = tempfile::tempdir().unwrap();
@@ -1519,7 +1667,7 @@ mod tests {
         .unwrap();
         let warm = db.session_progress_stamp().unwrap();
         assert_ne!(warm, initial);
-        db.transport_hint_transaction(|c| {
+        db.mailbox_checkpoint_transaction(&mut None, |c| {
             c.execute("INSERT INTO opaque_checkpoints VALUES(1)", [])?;
             Ok(())
         })
@@ -1532,7 +1680,7 @@ mod tests {
         assert_eq!(db.session_progress_stamp(), Some(warm));
         assert_eq!(db.work_hint_stamp().unwrap(), Some(source));
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.prepare_cached(CHANGE)?.execute([3])?;
                 Ok(())
             })
@@ -1565,7 +1713,7 @@ mod tests {
         })
         .unwrap();
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_checkpoints SET value=2", [])?;
                 Ok(())
             })
@@ -1602,7 +1750,7 @@ mod tests {
         })
         .unwrap();
         let stamp = db.work_hint_stamp().unwrap();
-        db.transport_hint_transaction(|c| {
+        db.retained_hint_transaction(&mut None, |c| {
             c.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
             c.execute("UPDATE opaque_hint_owner SET records=1,bytes=64", [])?;
             Ok(())
@@ -1610,7 +1758,7 @@ mod tests {
         .unwrap();
         assert_eq!(db.work_hint_stamp().unwrap(), stamp);
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.retained_hint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_hint_owner SET identity='replacement'", [])?;
                 Ok(())
             })
@@ -1654,7 +1802,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("DELETE FROM channel_runtime_work", [])?;
                 Ok(())
             })

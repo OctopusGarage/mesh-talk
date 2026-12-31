@@ -49,8 +49,9 @@ impl ProtectedUsage {
 }
 
 // Runtime-only sealed hints, scoped to one profile connection. No authority
-// or decoded payload is cached. A guarded checkpoint-only commit can
-// preserve both hits and misses. Unclassified MAIN writes invalidate both.
+// or decoded payload is cached. Receipt and retention writers cannot
+// change mappings. The mapping writer forgets its key and FIFO victims.
+// An unclassified MAIN write invalidates both hits and misses.
 // Keep the last full batch while filling the next, so one more key cannot
 // discard an entire recently read page at the capacity boundary.
 const WRAPPER_READ_LIMIT: usize = 512;
@@ -61,7 +62,7 @@ const WRAPPER_PAIR_SQL: &str = "SELECT value,0 FROM opaque_wrapper_ids WHERE key
 
 #[derive(Default)]
 pub(super) struct WrapperReads {
-    revision: Option<MainWriteStamp>,
+    pub(super) revision: Option<MainWriteStamp>,
     entries: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
     previous: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
     #[cfg(test)]
@@ -162,6 +163,32 @@ enum WrapperMode {
 }
 
 impl WrapperReads {
+    // Forget before mutation. Even if a later statement rolls back, losing a
+    // hit is harmless. Never publish speculative values from a writer.
+    fn forget(&mut self, key: &[u8]) {
+        self.entries.remove(key);
+        self.previous.remove(key);
+    }
+
+    // An exact committed hit can finish a retry. A known absence or
+    // different value still needs the ordinary checked write transaction.
+    fn matches_committed(
+        &self,
+        c: &Connection,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<Option<bool>, LogError> {
+        let Some(stamp) = self.revision else {
+            return Ok(None);
+        };
+        let Some(cached) = self.entries.get(key).or_else(|| self.previous.get(key)) else {
+            return Ok(None);
+        };
+        Ok(committed_revision(c)?
+            .filter(|now| stamp.unchanged_since(now))
+            .map(|_| cached.as_deref() == Some(value)))
+    }
+
     fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
         self.select_page(c, keys, WrapperMode::All, &mut WrapperLookup::default())
     }
@@ -473,6 +500,14 @@ impl Bucket {
         admission: Admission<'_>,
     ) -> Result<Option<bool>, LogError> {
         profile.database().read(|c| {
+            if self.table == WRAPPERS.table
+                && let Some(same) = cache
+                    .wrapper_reads
+                    .borrow()
+                    .matches_committed(c, key, value)?
+            {
+                return Ok(same.then_some(true));
+            }
             let existing: Option<(i64, bool)> = c
                 .prepare_cached(&format!(
                     "SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",
@@ -524,7 +559,14 @@ impl Bucket {
         operation: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
         if self.table == WRAPPERS.table {
-            return profile.database().transport_hint_transaction(operation);
+            // Release the RefCell borrow before the writer invalidates individual
+            // keys. Only a successful commit can advance the remaining batch.
+            let mut revision = cache.wrapper_reads.borrow().revision;
+            let value = profile
+                .database()
+                .wrapper_mapping_transaction(&mut revision, operation)?;
+            cache.wrapper_reads.borrow_mut().revision = revision;
+            return Ok(value);
         }
         profile.database().mailbox_checkpoint_transaction(
             &mut cache.wrapper_reads.borrow_mut().revision,
@@ -607,11 +649,25 @@ impl Bucket {
                 }
             }
             while records+added > self.entries || bytes+charge > self.bytes {
-                let oldest: Option<(i64,i64)> = c.query_row(&format!("SELECT sequence,length(key)+length(value) FROM {} WHERE key<>?1 ORDER BY sequence LIMIT 1",self.table), [key], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+                let oldest = c.query_row(
+                    &format!("SELECT sequence,length(key)+length(value),key FROM {} WHERE key<>?1 ORDER BY sequence LIMIT 1", self.table),
+                    [key],
+                    |row| {
+                        if self.table == WRAPPERS.table {
+                            // Same victim row, no additional lookup or retained key list.
+                            let victim: Vec<u8> = row.get(2)?;
+                            cache.wrapper_reads.borrow_mut().forget(&victim);
+                        }
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                    },
+                ).optional()?;
                 let Some((sequence,charged)) = oldest else { return Err(invalid("inconsistent opaque cache capacity")); };
                 if records <= 0 || charged < 0 || charged > bytes { return Err(invalid("invalid opaque cache eviction charge")); }
                 c.execute(&format!("DELETE FROM {} WHERE sequence=?1",self.table), [sequence])?;
                 records -= 1; bytes -= charged;
+            }
+            if self.table == WRAPPERS.table {
+                cache.wrapper_reads.borrow_mut().forget(key);
             }
             if existing.is_some() {
                 c.execute(&format!("UPDATE {} SET value=?2 WHERE key=?1",self.table), params![key,value])?;
@@ -1286,6 +1342,191 @@ mod tests {
             Some(b"new".to_vec())
         );
         assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+    }
+
+    #[test]
+    fn wrapper_reads_keep_hot_page_during_independent_mailbox_progress() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let keys: Vec<_> = (0u8..WRAPPER_PAGE_IDS as u8).map(|i| vec![i]).collect();
+        let mut expected = vec![None; keys.len()];
+        for i in (0..keys.len()).step_by(2) {
+            assert!(cache.put_wrapper_hint(&keys[i], &[i as u8]).unwrap());
+            expected[i] = Some(vec![i as u8]);
+        }
+        let mailbox = ConversationId::new([77; 32]);
+        let read = |cache: &OpaqueReceiveCache| {
+            assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        };
+        read(&cache);
+        let before = cache.wrapper_reads.borrow().queries;
+        for i in 0u8..8 {
+            let other = [99, i];
+            cache.remember(mailbox, &[(EventId::new([i; 32]), EventId::new([88; 32]))]);
+            read(&cache);
+            assert!(cache.put_wrapper_hint(&other, b"new").unwrap());
+            read(&cache);
+            assert!(cache.put_wrapper_hint(&other, b"updated").unwrap());
+            read(&cache);
+        }
+        let count = profile
+            .database()
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT count(*) FROM opaque_retained_hints", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(count, 8);
+        assert_eq!(cache.wrapper_reads.borrow().queries - before, 0);
+    }
+
+    #[test]
+    fn wrapper_preflight_reuses_only_committed_hits_and_misses() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let db = profile.database();
+        let runs = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(
+                    "SELECT length(key)+length(value),value=?2 FROM opaque_wrapper_ids WHERE key=?1"
+                )?.reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        assert!(cache.put_wrapper_hint(b"a", b"one").unwrap());
+        assert_eq!(runs(), 1);
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap().as_deref(),
+            Some(b"one".as_slice())
+        );
+        assert_eq!(cache.get_wrapper_hint(b"b").unwrap(), None);
+        for _ in 0..8 {
+            assert!(cache.put_wrapper_hint(b"a", b"one").unwrap());
+        }
+        assert!(cache.put_wrapper_hint(b"b", b"two").unwrap());
+        assert!(cache.put_wrapper_hint(b"a", b"three").unwrap());
+        assert_eq!(runs(), 0);
+        assert_eq!(
+            cache.get_wrapper_hint(b"b").unwrap().as_deref(),
+            Some(b"two".as_slice())
+        );
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap().as_deref(),
+            Some(b"three".as_slice())
+        );
+        // An outside update makes the previously equivalent retry necessary.
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE opaque_wrapper_ids SET value=?1 WHERE key=?2",
+                params![b"changed", b"a"],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(cache.put_wrapper_hint(b"a", b"three").unwrap());
+        assert_eq!(runs(), 1);
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap().as_deref(),
+            Some(b"three".as_slice())
+        );
+    }
+
+    #[test]
+    fn wrapper_writers_do_not_hide_prior_changes_or_learn_failed_evictions() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let db = profile.database();
+        let bucket = Bucket {
+            entries: 2,
+            ..WRAPPERS
+        };
+        let put = |cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]| {
+            bucket.put(cache, key, value, Admission::Fifo)
+        };
+        assert!(put(&cache, b"a", b"first").unwrap());
+        assert!(put(&cache, b"b", b"hot").unwrap());
+        let read = |cache: &OpaqueReceiveCache, key: &[u8]| cache.get_wrapper_hint(key).unwrap();
+        for (i, value) in [b"next".as_slice(), b"latest"].into_iter().enumerate() {
+            assert!(read(&cache, b"a").is_some());
+            db.transaction(|tx| {
+                tx.execute(
+                    "UPDATE opaque_wrapper_ids SET value=?1 WHERE key=?2",
+                    params![value, b"a"],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            if i == 0 {
+                assert!(put(&cache, b"b", b"other").unwrap());
+            } else {
+                cache.remember(ConversationId::new([11; 32]), &retained_pairs()[..1]);
+            }
+            assert_eq!(read(&cache, b"a").as_deref(), Some(value));
+        }
+        // Eviction precedes insertion. An aborted INSERT must leave both
+        // the victim and the previously observed absence readable as before.
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER fail_wrapper BEFORE INSERT ON opaque_wrapper_ids
+                 BEGIN SELECT RAISE(ABORT,'injected mapping failure'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read(&cache, b"a"), Some(b"latest".to_vec()));
+        assert_eq!(read(&cache, b"c"), None);
+        assert!(put(&cache, b"c", b"new").is_err());
+        assert_eq!(read(&cache, b"a"), Some(b"latest".to_vec()));
+        assert_eq!(read(&cache, b"c"), None);
+        db.transaction(|tx| {
+            tx.execute_batch("DROP TRIGGER fail_wrapper")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(put(&cache, b"c", b"new").unwrap());
+        assert_eq!(read(&cache, b"a"), None);
+        assert_eq!(read(&cache, b"c"), Some(b"new".to_vec()));
+    }
+
+    #[test]
+    fn wrapper_fifo_forgets_only_victims_and_the_changed_slot() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        let bucket = Bucket {
+            entries: 3,
+            ..WRAPPERS
+        };
+        let put = |key: &[u8], value: &[u8]| {
+            assert!(bucket.put(&cache, key, value, Admission::Fifo).unwrap());
+        };
+        put(b"a", b"A");
+        put(b"b", b"B");
+        put(b"c", b"C");
+        let read = |key: &[u8]| cache.get_wrapper_hint(key).unwrap();
+        assert_eq!(read(b"a"), Some(b"A".to_vec()));
+        assert_eq!(read(b"b"), Some(b"B".to_vec()));
+        assert_eq!(read(b"d"), None);
+        assert_eq!(read(b"missing"), None);
+        // Keep the victim, a surviving mapping and an absence in the older batch.
+        for n in 0..WRAPPER_READ_LIMIT / 2 {
+            assert_eq!(read(&n.to_be_bytes()), None);
+        }
+        assert!(
+            cache
+                .wrapper_reads
+                .borrow()
+                .previous
+                .contains_key(&b"a"[..])
+        );
+        let before = cache.wrapper_reads.borrow().queries;
+        put(b"d", b"D");
+        assert_eq!(read(b"b"), Some(b"B".to_vec()));
+        assert_eq!(read(b"missing"), None);
+        let repeated = cache.wrapper_reads.borrow().queries - before;
+        assert_eq!(read(b"a"), None);
+        assert_eq!(read(b"d"), Some(b"D".to_vec()));
+        put(b"b", b"replacement");
+        assert_eq!(read(b"b"), Some(b"replacement".to_vec()));
+        assert_eq!(repeated, 0);
     }
 
     #[test]
