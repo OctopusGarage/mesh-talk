@@ -1845,7 +1845,7 @@
     "computerPane": "电脑互联",
     "syncPane": "同步与安全",
     "webTitle": "连接手机、平板或浏览器",
-    "webSteps": "在这台电脑上，直接把截图粘贴到网页版。使用其他设备时，请连接同一 Wi-Fi，再用 Mesh Talk 扫码。请确保局域网接入已运行。如未开启，在下方设置后重启 Mesh Talk。",
+    "webSteps": "先打开你要使用的应用。主屏幕应用和 Safari 标签页可能需要分别配对。同一 Wi-Fi 下用 Mesh Talk 扫码，也可在这台电脑的网页版粘贴二维码截图。如未开启局域网接入，请在下方设置后重启 Mesh Talk。",
     "phone": "显示二维码",
     "phoneTarget": "连接后打开对话（可选）",
     "gateway": "手机局域网接入",

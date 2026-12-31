@@ -116,9 +116,19 @@ function linkFailureKey(error: unknown) {
 
 const INVITATION_LIFETIME_MS = 120_000;
 
-// The native stop command targets this desktop runtime. Replacing a
-// launcher cannot retire a stop that the host has not yet acknowledged.
-function usePairingStops() {
+// Issuance and cancellation both target one native desktop runtime. A
+// second launcher must wait for a late reply and its cleanup before issuing.
+function usePairingOperations(scope: string) {
+  type Issue = { scope: string; kind: "computer" | "phone" };
+  const issuance = useRef<Issue | null>(null);
+  const [issuing, setIssuing] = useState<Issue | null>(null);
+  const isIssuing = () => issuance.current?.scope === scope;
+  function setIssuance(kind: Issue["kind"] | null) {
+    // A previous login cannot release the current login's in-flight request.
+    if (!kind && !isIssuing()) return;
+    issuance.current = kind ? { scope, kind } : null;
+    setIssuing(issuance.current);
+  }
   const pending = useRef(new Set<Promise<void>>());
   const [waitingForStop, setWaitingForStop] = useState(false);
   const [unconfirmedUntil, setUnconfirmedUntil] = useState(0);
@@ -140,6 +150,10 @@ function usePairingStops() {
     });
   }
   return {
+    isIssuing,
+    creatingCode: issuing?.scope === scope,
+    creatingPhone: issuing?.scope === scope && issuing.kind === "phone",
+    setIssuance,
     stopping,
     trackStop,
     setUnconfirmedUntil,
@@ -147,7 +161,7 @@ function usePairingStops() {
     waitingForStop: waitingForStop || unconfirmedUntil > 0,
   };
 }
-type PairingScope = ReturnType<typeof usePairingStops> & {
+type PairingScope = ReturnType<typeof usePairingOperations> & {
   onLinkResult: (success: boolean) => void;
 };
 const PairingFeedback = createContext<PairingScope | null>(null);
@@ -158,8 +172,9 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
   const { t } = useTranslation();
-  const stops = usePairingStops();
   const scope = `${owner}:${generation}`;
+  const source = useChat((state) => state.myAccountId);
+  const operations = usePairingOperations(`${scope}:${source}`);
   const [linkedScope, setLinkedScope] = useState<{
     scope: string;
     success: boolean;
@@ -172,7 +187,7 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   return (
     <PairingFeedback.Provider
       value={{
-        ...stops,
+        ...operations,
         onLinkResult: (success) => {
           const current = useAuth.getState();
           if (
@@ -258,6 +273,10 @@ function OwnedLinkDeviceDialog({
   menuItem,
   phoneGrant,
   pairing: {
+    isIssuing,
+    creatingCode,
+    creatingPhone,
+    setIssuance,
     onLinkResult,
     stopping,
     trackStop,
@@ -326,7 +345,6 @@ function OwnedLinkDeviceDialog({
     until: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [creatingCode, setCreatingCode] = useState(false);
   const code = invitation?.value;
   const activeInvitation = useRef<HTMLDivElement>(null);
   const returnToGenerate = useRef(false);
@@ -383,8 +401,6 @@ function OwnedLinkDeviceDialog({
     setAccountChangeConfirmed(false);
     setJoinCode("");
   }, [open, joinPeer, selectedPeer?.user_id, selectedPeer?.account_id]);
-  const [creatingPhone, setCreatingPhone] = useState(false);
-  const creatingCodeRef = useRef(false);
   const openRef = useRef(false);
   const dialogSession = useRef(0);
   const { status: copyStatus, copy, reset: resetCopy } = useCopyFeedback();
@@ -472,13 +488,7 @@ function OwnedLinkDeviceDialog({
   );
 
   const setSyncCategory = async (category: SyncCategory, enabled: boolean) => {
-    if (
-      !syncPolicy ||
-      syncBusy ||
-      invitation ||
-      phoneUrl ||
-      creatingCodeRef.current
-    )
+    if (!syncPolicy || syncBusy || invitation || phoneUrl || isIssuing())
       return;
     setSyncAll(false);
     const session = dialogSession.current;
@@ -673,7 +683,7 @@ function OwnedLinkDeviceDialog({
     if (
       stopping() ||
       waitingForStop ||
-      creatingCodeRef.current ||
+      isIssuing() ||
       syncBusy ||
       busy ||
       invitation ||
@@ -684,11 +694,9 @@ function OwnedLinkDeviceDialog({
     const sourceAccount = myAccountId;
     const ownsSourceAccount = () =>
       ownsSession() && useChat.getState().myAccountId === sourceAccount;
-    creatingCodeRef.current = true;
-    setCreatingPhone(phone);
+    setIssuance(phone ? "phone" : "computer");
     setCancellation(undefined);
     setExpiredRoot(undefined);
-    setCreatingCode(true);
     setCodeExpired(false);
     setMsg(null);
     setMsgIsError(false);
@@ -722,6 +730,19 @@ function OwnedLinkDeviceDialog({
             setExpiredRoot("");
             return;
           }
+          const url = typeof issued === "string" ? issued : issued.url;
+          const origins = typeof issued === "string" ? [] : issued.origins;
+          // The first configured site need not be the one the host issued.
+          // Accept only a canonical origin before replacing that prefix.
+          const origin = trustedOrigin(
+            url.match(/^https:\/\/[^/]+/)?.[0] ?? "",
+          );
+          if (
+            !origin ||
+            !url.startsWith(origin + "/") ||
+            (origins.length && !origins.includes(origin))
+          )
+            throw new Error(t("linkDevice.gatewayInvalid"));
           invitationDeadline.current = deadline;
           setExpiredRoot(undefined);
           // Returning from the QR must not reuse the unmounted gateway's
@@ -732,9 +753,9 @@ function OwnedLinkDeviceDialog({
           siteAttempt.current++;
           setFailedSite("");
           setPhoneTarget("");
-          setPhoneOrigins(typeof issued === "string" ? [] : issued.origins);
-          setPhoneOrigin("");
-          setPhoneUrl(typeof issued === "string" ? issued : issued.url);
+          setPhoneOrigins(origins);
+          setPhoneOrigin(origin);
+          setPhoneUrl(url);
           displayed = true;
         }
         return;
@@ -832,9 +853,7 @@ function OwnedLinkDeviceDialog({
     } finally {
       if (cleanupDeadline && !displayed && ownsSourceAccount())
         stopLinking(cleanupDeadline);
-      creatingCodeRef.current = false;
-      setCreatingCode(false);
-      setCreatingPhone(false);
+      setIssuance(null);
     }
   };
 
@@ -849,7 +868,7 @@ function OwnedLinkDeviceDialog({
       !selectedPeer ||
       !pairingCode ||
       !accountChangeConfirmed ||
-      creatingCodeRef.current ||
+      isIssuing() ||
       !!invitation ||
       !!phoneUrl ||
       busy ||
@@ -1057,7 +1076,7 @@ function OwnedLinkDeviceDialog({
               <AppSelect
                 aria-label={t("linkDevice.gatewayOrigin")}
                 className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
-                value={phoneOrigin || phoneOrigins[0]}
+                value={phoneOrigin}
                 onChange={(e) => {
                   siteAttempt.current++;
                   setFailedSite("");

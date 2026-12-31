@@ -1669,13 +1669,32 @@ it.each(["ready", "error"])(
   },
 );
 
+it("revokes an invitation for an unlisted origin without rendering a code or exposing its fragment", async () => {
+  await QRCodeSVG.warm();
+  vi.spyOn(chat, "startPhoneLinking").mockResolvedValueOnce({
+    url: "https://old.test/mesh-talk/pwa/#link=private",
+    origins: ["https://current.test"],
+  });
+  await render();
+  await open("web");
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=link-phone]")!
+      .click(),
+  );
+  expect(chat.stopLinking).toHaveBeenCalledOnce();
+  expect(dialog()!.querySelector("[data-testid=phone-qr]")).toBeNull();
+  expect(dialog()!.textContent).toContain(i18n.t("linkDevice.gatewayInvalid"));
+  expect(dialog()!.textContent).not.toContain("#link=");
+});
+
 it("offers only the active hosts for a single QR and keeps the original expiry", async () => {
   vi.mocked(openUrl).mockReset().mockResolvedValue();
   await QRCodeSVG.warm();
   vi.useFakeTimers();
   const origins = ["https://app.test", "https://preview.test"];
   const issue = vi.spyOn(chat, "startPhoneLinking").mockResolvedValue({
-    url: origins[0] + "/mesh-talk/pwa/#link=private",
+    url: origins[1] + "/mesh-talk/pwa/#link=private",
     origins,
   });
   await render();
@@ -1686,24 +1705,25 @@ it("offers only the active hosts for a single QR and keeps the original expiry",
       .click(),
   );
   const site = dialog()!.querySelector<HTMLSelectElement>("select")!;
+  expect(site.value).toBe(origins[1]);
   expect([...site.options].map((o) => o.value)).toEqual(origins);
   const qr = () => dialog()!.querySelector("[data-testid=phone-qr]")?.outerHTML;
   const original = qr();
   const openSite = () =>
     dialog()!.querySelector<HTMLButtonElement>("[data-open-pwa]")!.click();
   await act(async () => openSite());
-  expect(openUrl).toHaveBeenLastCalledWith(origins[0] + "/mesh-talk/pwa/");
+  expect(openUrl).toHaveBeenLastCalledWith(origins[1] + "/mesh-talk/pwa/");
   act(() => {
     vi.advanceTimersByTime(60000);
   });
   act(() => {
-    site.value = origins[1];
+    site.value = origins[0];
     site.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(qr()).toBeDefined();
   expect(qr()).not.toBe(original);
   await act(async () => openSite());
-  expect(openUrl).toHaveBeenLastCalledWith(origins[1] + "/mesh-talk/pwa/");
+  expect(openUrl).toHaveBeenLastCalledWith(origins[0] + "/mesh-talk/pwa/");
   expect(openUrl).toHaveBeenCalledTimes(2);
   const first = deferred<void>();
   vi.mocked(openUrl).mockReturnValueOnce(first.promise);
@@ -1872,6 +1892,45 @@ it.each(["confirmed", "rejected"])(
     expect(chat.startLinking).toHaveBeenCalledOnce();
   },
 );
+
+it("serializes issuance and cleanup across launchers before allowing a second invitation", async () => {
+  await QRCodeSVG.warm();
+  const issued = deferred<string>();
+  const stopped = deferred<void>();
+  const issue = vi
+    .spyOn(chat, "startPhoneLinking")
+    .mockReturnValueOnce(issued.promise)
+    .mockResolvedValueOnce("https://app.test/#link=second");
+  vi.mocked(chat.stopLinking).mockReturnValueOnce(stopped.promise);
+  const mount = async (key: string) =>
+    act(async () =>
+      root.render(
+        createElement(PairingFeedbackProvider, {
+          children: createElement(LinkDeviceDialog, { key }),
+        }),
+      ),
+    );
+  const button = () =>
+    dialog()!.querySelector<HTMLButtonElement>("[data-testid=link-phone]")!;
+  await mount("menu");
+  await open("web");
+  await act(async () => button().click());
+  await closePairing();
+  await mount("devices");
+  await open("web");
+  expect(button().disabled).toBe(true);
+  await act(async () => button().click());
+  expect(issue).toHaveBeenCalledOnce();
+  await act(async () => issued.resolve("https://app.test/#link=first"));
+  expect(chat.stopLinking).toHaveBeenCalledOnce();
+  expect(button().disabled).toBe(true);
+  await act(async () => stopped.resolve());
+  expect(button().disabled).toBe(false);
+  await act(async () => button().click());
+  expect(issue).toHaveBeenCalledTimes(2);
+  expect(dialog()!.querySelector("[data-testid=phone-qr]")).not.toBeNull();
+  expect(chat.stopLinking).toHaveBeenCalledOnce();
+});
 
 it("keeps a late invitation blocked when closing during issuance and cleanup fails", async () => {
   await QRCodeSVG.warm();

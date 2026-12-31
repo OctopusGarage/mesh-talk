@@ -1845,7 +1845,7 @@
     "computerPane": "Computers",
     "syncPane": "Sync & security",
     "webTitle": "Link a phone, tablet or browser",
-    "webSteps": "On this computer, paste a screenshot into the web app. On another device, join the same Wi-Fi and scan in Mesh Talk. LAN phone access must be running. If it’s off, set it up below and restart Mesh Talk.",
+    "webSteps": "Open the app you’ll use. A Home Screen app and a Safari tab may need separate codes. On the same Wi-Fi, scan in Mesh Talk or paste a QR screenshot into the web app on this computer. If LAN access is off, enable it below and restart Mesh Talk.",
     "phone": "Show QR code",
     "phoneTarget": "Open a chat after linking (optional)",
     "gateway": "LAN phone access",
