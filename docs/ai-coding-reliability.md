@@ -4611,6 +4611,11 @@ For two sources sharing a requester, verify both routes and restore the
 requester's original observer in reverse installation order. The
 `queued_setup_requires_both_startup_routes_on_the_shared_requester` test
 checks peer isolation and observer cleanup.
+For idle publication tests, admit the real startup Wake before the sibling's
+cold History work can compete for its socket. Keep the acknowledgement and
+initial convergence inside one setup budget. Verify the subsequent publication
+under its own five-second deadline without periodic repair. See
+`idle_publication_pair_receives_startup_wake_before_cold_history`.
 Both single-executor partial-page cases keep the real owner Wake. Check that
 no requester Wake reached the owner during prefix setup, then start that
 publisher at admission within the original receipt budget. Multi-executor

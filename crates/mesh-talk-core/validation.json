@@ -1306,6 +1306,8 @@
             "unsupported_control_domains_do_not_pause_legacy_draft_updates",
             "unsupported_channel_custody_does_not_pause_v2_controls_or_legacy_drafts",
             "account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions",
+            "idle_publication_pair_receives_startup_wake_before_cold_history",
+            "phone_history_reaches_an_idle_sibling_before_periodic_repair",
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",
             "channel_custody_noop_",

@@ -3344,18 +3344,76 @@ async fn idle_publication_pair(
             .clone()
             .run_inbound_connections_for_test(receiver_listener),
     );
+    // Admit the real startup Wake before cold pulls compete for the same
+    // sockets. Its pending demand is retained until the receiver starts.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let startup = source.account_wake_token_for_test();
+    let expected = receiver.identity.public();
+    let ack = format!("wake_send_ack revision={}", startup.1);
+    let ready = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut hook = source.account_client_test_hook.lock().unwrap();
+        assert!(hook.is_none());
+        let ready = ready.clone();
+        *hook = Some(Arc::new(move |peer, phase| {
+            if peer == expected && phase == ack {
+                ready.notify_one();
+            }
+        }));
+    }
     servers.spawn(source.clone().run_account_wake_loop());
+    let result = tokio::time::timeout_at(deadline, ready.notified()).await;
+    *source.account_client_test_hook.lock().unwrap() = None;
+    result.expect("cold sibling setup must acknowledge the startup Wake");
+    assert!(receiver.received_wake_for_test(source, startup));
+
     servers.spawn(receiver.clone().run_account_history_loop_with_tick(None));
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !receiver.device_sync_status().iter().any(|status| {
-            status.phase == SyncPhase::UpToDate && status.document_phase == SyncPhase::UpToDate
-        }) {
+    let device = source.user_id();
+    let phases = || {
+        receiver
+            .device_sync_status()
+            .into_iter()
+            .find(|status| status.device_id == device)
+            .map(|status| (status.phase, status.document_phase))
+    };
+    tokio::time::timeout_at(deadline, async {
+        while phases() != Some((SyncPhase::UpToDate, SyncPhase::UpToDate)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("cold sibling setup must settle before testing publication");
+    .unwrap_or_else(|_| panic!("cold sibling setup after Wake stalled at {:?}", phases()));
     servers
+}
+
+#[tokio::test]
+async fn idle_publication_pair_receives_startup_wake_before_cold_history() {
+    let (_dir, source, receiver) = sibling_nodes();
+    for node in [&source, &receiver] {
+        node.set_device_sync_category(SyncCategory::Appearance, true)
+            .unwrap();
+    }
+    let expected = source.identity.public();
+    let startup = format!(
+        "wake_received revision={}",
+        source.account_wake_token_for_test().1
+    );
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    *receiver.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let events = events.clone();
+        move |peer, phase| {
+            if peer == expected && (phase == startup || phase.starts_with("history_begin ")) {
+                let mut events = events.lock().unwrap();
+                if events.len() < 2 {
+                    events.push(if phase == startup { "wake" } else { "history" });
+                }
+            }
+        }
+    }));
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    servers.shutdown().await;
+    *receiver.account_client_test_hook.lock().unwrap() = None;
+    assert_eq!(*events.lock().unwrap(), ["wake", "history"]);
 }
 
 #[tokio::test]
