@@ -785,7 +785,7 @@
       ],
       "consumers": ["release-publication"],
       "escalation": [
-        "Keep capacity windows read-only and bounded. Validate same-source attempts, app bindings, dispatch, copied jobs, unknowns and half-open peaks. Rehearse supersession and current main, policy and group identity changes offline. A real queue still requires hosted proof and administrator authorization.",
+        "Keep capacity windows read-only and bounded. Validate same-source attempts, app bindings, dispatch, copied jobs, unknowns and half-open peaks. For merged PR costs bind the complete source and run inventory. Require a single intact first-pass ASan matrix for overlap timing. Count an isolated native guard rejection with its failing Host while retaining both costs. Rehearse supersession and current main, policy and group identity changes offline. A real queue still requires hosted proof and administrator authorization.",
         "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Verify Linux crash diagnostics have both pinned Cargo tools on fresh and reused runs. Main frontend coverage requires a verified unit and browser pair or fresh execution of both producers. Validate both uploads and candidate checks independently.",

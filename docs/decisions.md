@@ -1601,7 +1601,10 @@ coverage while rebuilding version consumers and running security checks. See
 Record main push outcomes by first-parent commit. Preserve the first failed
 workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
-time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+time to green. For merged PRs, compare costs across the full branch lifetime
+from opening to merge, keeping incomplete samples visible. Count the macOS
+collector's rejection of a failed Host once with its upstream cause and retain
+both execution costs. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
 Allow one targeted PR retry when GitHub confirms a lost runner during Linux
 archive production and the dependent tests never started. Also allow a confirmed

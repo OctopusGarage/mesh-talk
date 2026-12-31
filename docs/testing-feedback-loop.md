@@ -2304,6 +2304,23 @@ IDs and observed Actions jobs. They cannot reconstruct historic policy or
 replace GitHub acceptance. The window can truncate a PR's observed lifetime.
 Measure merge groups, pushes and retries separately before claiming savings.
 
+For a merged PR into main, run
+`node scripts/ci/timing-report.mjs OWNER/REPO --pr-cost NUMBER`. The report
+looks up pull-request runs created between opening and merge on the source
+branch. It checks the source repository and PR number, requiring a commit
+in the final PR history if the provider omitted the PR number. A missing
+fork, ambiguous source, truncated history or changing run inventory prevents
+a reliable sample. `jobs.runnerMinutes` counts known intervals across attempts.
+Use `prCost.runnerMinutes` for comparisons only when available. Report the
+number of incomplete PRs alongside comparable samples, including scope and
+cache conditions. Match the merge commit to its main push separately.
+
+For a single first-pass ASan archive with all eight successful shards,
+`candidates[].asan` reports the first and last shard starts and the final
+completion relative to the end of the producer. These intervals include matrix
+limits and runner dispatch. Compare them with the actual overlap (`peak`) and
+summed execution (`runnerSeconds`) before moving tests between shards.
+
 Runner cost uses completed assigned intervals, including cancelled work.
 Peak concurrency uses half-open intervals. Dispatch can include dependencies.
 The retry and cancellation ranking counts an interrupted retry once. Inspect

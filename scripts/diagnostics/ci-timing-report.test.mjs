@@ -194,6 +194,8 @@ test("same-head rerun invalidates a failure while collecting the report", async 
 test("classify the operation and exclude jobs associated with another PR on the same SHA", () => {
   assert.equal(stepArea("Execute the exact archive cohort"), "tests");
   assert.equal(stepArea("Run validated serial shard and export partial coverage"), "tests");
+  assert.equal(stepArea("Test + coverage (macOS)"), "tests");
+  assert.equal(stepArea("Run native remaining cases alongside Host"), "tests");
   assert.equal(stepArea("Install nextest"), "environment");
   assert.equal(stepArea("Build test archive"), "build");
   assert.equal(stepArea("Run ESLint"), "static");
@@ -387,6 +389,36 @@ test("window counts actual intervals once, with half-open peaks, job phases and 
   assert.equal(report.reliability.recovered, 1);
 });
 
+test("inline macOS counts the upstream failure once, retaining unrelated collector errors", () => {
+  const path = ".github/workflows/ci.yml";
+  const lost = sampleJob(77, 922, 922, { name: "macOS native Host", labels: ["macos-latest"],
+    runner_id: 0, runner_name: "", conclusion: "cancelled" });
+  const guard = sampleJob(78, 923, 930, { name: "checks (macos-latest)", conclusion: "failure", steps: [
+    { name: "Accept native-only macOS validation when remaining archive is unnecessary", conclusion: "failure" },
+  ] });
+  const report = jobs => summarizeWindow({ runs: [prRun(8, jobs, { path, conclusion: "failure" })], allocations: new Set([77]) });
+  const allocation = report([lost, guard]);
+  assert.equal(allocation.candidates[0].firstAllocationFailure, 922);
+  assert.equal(allocation.candidates[0].firstFailure, null);
+  assert.deepEqual(allocation.rankings.failures, [{ name: lost.name, value: 1 }]);
+  assert.equal(allocation.jobs.knownSeconds, 7);
+
+  const failed = sampleJob(79, 10, 922, { name: lost.name, conclusion: "failure", steps: [
+    { name: "Run native remaining cases alongside Host", conclusion: "failure", completed_at: stamp(880) },
+  ] });
+  const executed = report([failed, guard]);
+  assert.equal(executed.candidates[0].firstTestFailure, 880);
+  assert.deepEqual(executed.rankings.failures, [{ name: lost.name, value: 1 }]);
+  for (const jobs of [
+    [guard], [sampleJob(80, 10, 922, { name: lost.name }), guard],
+    [lost, { ...guard, steps: [...guard.steps, { name: "Write receipt", conclusion: "failure" }] }],
+    [lost, { ...guard, steps: [{ name: "Write receipt", conclusion: "failure" }] }],
+    [lost, { ...guard, name: "other job" }],
+  ]) assert.equal(report(jobs).candidates[0].firstFailure, 930);
+  const split = summarizeWindow({ runs: [prRun(8, [lost], { path }), prRun(9, [guard], { path })] });
+  assert.equal(split.candidates[0].firstFailure, 930);
+});
+
 test("missing runner, skipped and malformed timing stay separate from provider-confirmed 922s dispatch", () => {
   const lost = sampleJob(77, 922, 922, { name: "macOS native Host", labels: ["macos-latest"],
     runner_id: 0, runner_name: "", conclusion: "cancelled" });
@@ -491,4 +523,77 @@ test("Windows admission projection charges overlap to a passing candidate withou
   assert.equal(evaluate(windows.slice(1)).windowsAfterQuick, null);
   assert.equal(evaluate([...windows, windows[0]]).windowsAfterQuick, null);
   assert.equal(evaluate([{ ...windows[0], conclusion: "failure" }, ...windows.slice(1)]).windowsAfterQuick, null);
+});
+
+test("merged PR cost binds the whole branch window and rejects unprovable heads and changing membership", async () => {
+  const { collectPullRequestCost } = await import("../ci/timing-window.mjs");
+  const repo = "example/repo", branch = "fix/trial&event=push", last = "b".repeat(40);
+  const pr = { number: 81, state: "closed", created_at: stamp(0), merged_at: stamp(200), commits: 2,
+    head: { repo: { full_name: repo }, ref: branch, sha: last }, base: { ref: "main" } };
+  const source = [run({ id: 1, pull_requests: [] }), run({ id: 2, head_sha: last, pull_requests: [{ number: 81 }] })]
+    .map(item => ({ ...item, head_branch: branch, head_repository: pr.head.repo }));
+  const foreign = { ...source[0], id: 3, head_repository: { full_name: "other/repo" } };
+  let reads = 0, change = {}, incomplete = false, late = false, committed = source;
+  const get = async route => {
+    if (route.endsWith("/pulls/81")) return pr;
+    if (route.includes("/pulls/81/commits?")) return committed.map(row => ({ sha: row.head_sha }));
+    if (route.includes("/actions/runs?")) {
+      const query = new URL(route, "https://api.github.com").searchParams;
+      assert.equal(query.get("branch"), branch);
+      assert.equal(query.get("event"), "pull_request");
+      assert.equal(query.get("created"), pr.created_at + ".." + pr.merged_at);
+      const items = [{ ...source[0], ...change }, source[1], foreign];
+      if (late && ++reads > 1) items.push({ ...source[1], id: 4 });
+      return { workflow_runs: items, total_count: items.length };
+    }
+    const match = route.match(/runs\/(1|2)\/attempts\/1\/jobs/u);
+    if (match) {
+      const id = Number(match[1]);
+      return { total_count: 1, jobs: [sampleJob(id, 1, 61, { run_id: id, run_attempt: 1,
+        head_sha: source[id - 1].head_sha, runner_id: incomplete ? null : 5, name: "scan" })] };
+    }
+    if (route.endsWith("/required_status_checks")) return { ...policy, checks: policy.checks.slice(1) };
+    if (route.includes("/check-runs?")) {
+      const row = source.find(item => route.includes(item.head_sha));
+      return { total_count: 1, check_runs: [bound(row.id, "scan", 15368, 61, { head_sha: row.head_sha })] };
+    }
+    throw Error("unexpected API read");
+  };
+  const inspect = () => collectPullRequestCost(repo, 81, get);
+  const sample = await inspect();
+  assert.equal(sample.prs[81].heads, 2);
+  assert.equal(sample.prCost.runnerMinutes, 2);
+  assert.equal(sample.prCost.elapsedSeconds, 200);
+  assert.ok(!JSON.stringify(sample).includes(branch));
+  incomplete = true;
+  assert.equal((await inspect()).prCost.runnerMinutes, null);
+  incomplete = false;
+  for (change of [{ head_sha: "c".repeat(40) }, { pull_requests: [{ number: 12 }] }])
+    await assert.rejects(inspect, /association/);
+  change = {};
+  for (committed of [source.slice(1), [...source, source[1]], [{ head_sha: "invalid" }, source[1]]])
+    await assert.rejects(inspect, /commit inventory/);
+  committed = source;
+  late = true;
+  await assert.rejects(inspect, /membership/);
+  pr.merged_at = null;
+  await assert.rejects(inspect, /merged/);
+});
+
+test("ASan timing separates waiting after archive publication from shard execution", () => {
+  const build = sampleJob(50, 0, 100, { name: "Build ASan test archive" });
+  const shards = Array.from({ length: 8 }, (_, i) => {
+    const t = 105 + Math.floor(i / 2) * 10;
+    return sampleJob(51 + i, t, t + 10, { name: "ASan core shard (" + (i + 1) + "/8)" });
+  });
+  const measure = jobs => summarizeWindow({ runs: [prRun(81, [build, ...jobs],
+    { path: ".github/workflows/sanitizers.yml" })] }).candidates[0].asan;
+  const result = measure(shards);
+  assert.equal(result.peak, 2);
+  assert.equal(result.firstStartSeconds, 5);
+  assert.equal(result.lastStartSeconds, 35);
+  assert.equal(result.wallSeconds, 45);
+  assert.equal(result.runnerSeconds, 80);
+  for (const invalid of [shards.slice(1), [...shards, shards[0]], [{ ...shards[0], conclusion: "cancelled" }, ...shards.slice(1)],
+    [{ ...shards[0], started_at: stamp(99) }, ...shards.slice(1)]]) assert.equal(measure(invalid), null);
 });

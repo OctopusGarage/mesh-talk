@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { attemptExecutions, collectAttempts, percentile, readPages } from "./timing-report.mjs";
 import { stepArea } from "./pr-feedback.mjs";
 import { releaseSourceChecks, uiPrerequisites } from "./required-checks.mjs";
-import { allocationMessage, confirmedRunnerError, unallocated } from "./runner-recovery.mjs";
+import { allocationMessage, confirmedRunnerError, failedOnlyAt, macNativeGuard, unallocated } from "./runner-recovery.mjs";
 
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const time = s => typeof s === "string" && Number.isFinite(Date.parse(s)) ? Date.parse(s) / 1000 : null;
@@ -38,13 +38,20 @@ function phase(name) {
   if (/download|restore|checkout|setup|install/i.test(name)) return "setup";
   return stepArea(name);
 }
+function nativeRejection(job, run) {
+  if (run.path !== ".github/workflows/ci.yml" || job.name !== "checks (macos-latest)" ||
+      !failedOnlyAt(job, macNativeGuard)) return false;
+  const hosts = run.jobs.filter(item => item.name === "macOS native Host");
+  return hosts.length === 1 && ["failure", "timed_out", "cancelled"].includes(hosts[0].conclusion);
+}
 function measure(job, run, allocations) {
   const begin = time(job.started_at), end = time(job.completed_at);
   const skipped = job.conclusion === "skipped", missing = unallocated(job);
   const duration = job.status === "completed" && !skipped && positive(job.runner_id) ? delta(begin, end) : null;
   const steps = job.steps ?? [];
   const failed = steps.find(step => ["failure", "timed_out"].includes(step.conclusion));
-  const guard = /^Require every actual .* lane before collection$|^Verify every actual shard and complete exact-source union$/.test(failed?.name);
+  const guard = nativeRejection(job, run) ||
+    /^Require every actual .* lane before collection$|^Verify every actual shard and complete exact-source union$/.test(failed?.name);
   return { id: job.id, name: job.name, attempt: run.run_attempt, run: run.id, event: run.event,
     head: run.head_sha, path: run.path, platform: platform(job.labels ?? []), conclusion: job.conclusion,
     begin, end, duration, skipped, missing, allocation: missing && allocations.has(job.id),
@@ -112,6 +119,25 @@ function projectWindows(rows, start, quick, green) {
   const delayedStart = Math.max(0, start + quick - begin);
   return { delayedStart, addedTail: Math.max(0, end + delayedStart - start - green) };
 }
+// Elapsed since the producer finished includes matrix throttling and dispatch.
+// A partial or repeated matrix has no single first-pass schedule.
+function asanTiming(runs, rows) {
+  const sources = runs.filter(run => run.path === ".github/workflows/sanitizers.yml");
+  if (sources.length !== 1 || sources[0].run_attempt !== 1) return null;
+  const jobs = rows.filter(row => row.run === sources[0].id);
+  const builds = jobs.filter(row => row.name === "Build ASan test archive");
+  const shards = jobs.filter(row => row.name.startsWith("ASan core shard "));
+  if (builds.length !== 1 || builds[0].conclusion !== "success" || builds[0].duration === null ||
+      shards.length !== 8 || new Set(shards.map(row => row.name)).size !== shards.length ||
+      shards.some(row => !/^ASan core shard \([1-8]\/8\)$/u.test(row.name) ||
+        row.conclusion !== "success" || row.duration === null || row.begin < builds[0].end)) return null;
+  const start = builds[0].end;
+  return { peak: peak(shards), runnerSeconds: total(shards.map(row => row.duration)),
+    firstStartSeconds: Math.min(...shards.map(row => row.begin)) - start,
+    lastStartSeconds: Math.max(...shards.map(row => row.begin)) - start,
+    wallSeconds: Math.max(...shards.map(row => row.end)) - start };
+}
+
 function summarizeCandidate(runs, rows, policy, checks) {
   const { event, head_sha: head } = runs[0];
   const starts = runs.map(run => time(run.created_at));
@@ -127,7 +153,7 @@ function summarizeCandidate(runs, rows, policy, checks) {
   const incomplete = runs.some(run => run.status !== "completed" || !run.jobs.length ||
     run.jobs.some(job => job.status !== "completed")) || rows.some(row => row.duration === null && !row.skipped && !row.missing);
   const gate = required(ambiguous ? null : policy, checks[head], head, start, runs);
-  return { head, event, scope: observedScope(rows),
+  return { head, event, scope: observedScope(rows), asan: asanTiming(runs, rows),
     pr: event === "pull_request" && !ambiguous && options.size === 1 ? [...options][0] : null,
     runs: runs.map(run => run.id), incomplete, ...usage(rows),
     firstTestFailure: earliestResult(row => row.failure && ["tests", "scenario"].includes(row.area), "failureAt"),
@@ -210,6 +236,56 @@ export function summarizeWindow({ runs, checks = {}, policy, allocations = new S
 export async function collectWindow(repo, count, get, cache = []) {
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
   assert.ok(Number.isInteger(count) && count >= 1 && count <= 100, "Window must contain 1 to 100 workflows");
+  return observe(repo, get, cache, async (read, base) => {
+    const { workflow_runs: items } = await read(base + "/actions/runs?per_page=" + count);
+    assert.ok(items.length <= count, "Oversized run window");
+    return items;
+  });
+}
+
+// A head window can cut off a PR's early pushes. For a merged PR bind both
+// ends of the observation to its source, time range and final commit list.
+export async function collectPullRequestCost(repo, number, get, cache = []) {
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
+  assert.ok(positive(number), "Invalid PR number");
+  const path = "repos/" + repo + "/pulls/" + number;
+  const pr = await get(path);
+  const elapsedSeconds = delta(time(pr.created_at), time(pr.merged_at));
+  const owner = pr.head?.repo?.full_name, branch = pr.head?.ref;
+  assert.ok(pr.number === number && pr.base?.ref === "main" && pr.state === "closed" &&
+    elapsedSeconds !== null && owner && branch && positive(pr.commits), "Expected a merged main PR with an identifiable source");
+  const commits = await readPages(async url => (await get(url)).map(commit => ({ id: commit.sha })), path + "/commits");
+  const heads = new Set(commits.map(commit => commit.id));
+  assert.ok(commits.length === pr.commits && heads.size === pr.commits && heads.has(pr.head.sha) &&
+    commits.every(commit => /^[0-9a-f]{40}$/u.test(commit.id)), "Incomplete PR commit inventory");
+  const query = new URLSearchParams({ event: "pull_request", branch, created: pr.created_at + ".." + pr.merged_at });
+  let membership;
+  const report = await observe(repo, get, cache, async (read, base) => {
+    const index = await readPages(read, base + "/actions/runs?" + query, "workflow_runs");
+    assert.ok(index.length < 1000, "PR run search may be capped");
+    const items = [];
+    for (const run of index) {
+      const created = time(run.created_at);
+      assert.ok(run.head_repository?.full_name && run.head_branch === branch && run.event === "pull_request" &&
+        created !== null && created >= time(pr.created_at) && created <= time(pr.merged_at), "Wrong PR run scope");
+      if (run.head_repository.full_name !== owner) continue;
+      assert.ok(run.pull_requests?.length ? association(run) === number : heads.has(run.head_sha),
+        "Unproven PR association for run " + run.id);
+      items.push({ ...run, pull_requests: [{ number }] });
+    }
+    const ids = items.map(run => run.id).sort((a, b) => a - b);
+    membership ??= ids;
+    assert.deepEqual(ids, membership, "PR run membership changed");
+    return items;
+  });
+  const final = report.candidates.find(candidate => candidate.head === pr.head.sha);
+  const complete = final && !report.gaps.length && !report.jobs.ambiguousCopies &&
+    report.candidates.every(candidate => !candidate.incomplete && candidate.pr === number);
+  return { ...report, prCost: { number, head: pr.head.sha, elapsedSeconds,
+    runnerMinutes: complete ? report.jobs.runnerMinutes : null } };
+}
+
+async function observe(repo, get, cache, loadIndex) {
   const base = "repos/" + repo;
   // Serial reads avoid competing with CI. Retry transient reads once, never
   // retry a consistency error by combining responses from different snapshots.
@@ -222,8 +298,8 @@ export async function collectWindow(repo, count, get, cache = []) {
     }
   };
   const index = async () => {
-    const { workflow_runs: items } = await read(base + "/actions/runs?per_page=" + count);
-    assert.ok(items.length <= count && new Set(items.map(item => item.id)).size === items.length &&
+    const items = await loadIndex(read, base);
+    assert.ok(new Set(items.map(item => item.id)).size === items.length &&
       items.every(item => /^[0-9a-f]{40}$/.test(item.head_sha)), "Invalid run window");
     return items;
   };
