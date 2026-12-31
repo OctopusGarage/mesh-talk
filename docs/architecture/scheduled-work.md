@@ -540,6 +540,12 @@ notifications and independent lease, contention and repair deadlines. An
 exhausted or invalidated page returns to ordinary admission for a fresh
 check before any request or source mutation.
 
+A completed stale Profile job can wait on existing source wakes and
+the five-minute repair deadline while the full request set is provably
+below the byte gate. Check again before sleeping. Losing that proof
+keeps the ordinary retry, even when the source revision did not change.
+A pending scan or incomplete migration retains its own continuation.
+
 Retained receipt retries reuse the receive queue's existing wakes. Keep
 the [bounded waits](../performance-requirements.md#preserve-interactive-send-and-receive-capacity)
 with the delivery owner. A new proof, original or outbox transition releases

@@ -1177,6 +1177,20 @@ These bounds cover scan work, with no wall-time guarantee for a single
 statement, commit or atomic apply. Exercise
 `background_profile_compaction_releases_the_database_and_resumes_after_reopen`.
 
+Before rebuilding a stale completed Profile selection with at least
+eight candidates, inspect at most 32 indexed requests. At most 31
+active conversations with qualified cuts may defer. Use the full
+conversation estimates, including unrelated events, as an upper bound.
+A missing scope, a 32nd request or a sum reaching one eighth of the
+current domain charge requires normal selection. Repeat the proof at
+the existing pre-sleep guard. Neither check reads event bodies, writes
+candidate rows, advances a revision or owns a new timer. Pending
+requests stay durable and the stale selection cannot authorize a drop.
+Verify zero scan steps, write commits and changed rows for a six-event
+update over 832 staged keys in `profile_background_budget_`. Reopen,
+lower the domain charge and require fresh selection and atomic apply.
+Measure host bytes separately on installations with different scope sizes.
+
 Use the relay ordering owner's recent route cost for mailbox observation,
 rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
 seconds on LAN or 15 elsewhere without a sample. Admitted progress renews

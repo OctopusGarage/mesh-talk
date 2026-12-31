@@ -622,6 +622,14 @@ fn profile_scan_reopens_and_stale_work_is_cleaned_within_budget() {
         (progress.examined, progress.charged_bytes),
         (7, 7 * WORK_BYTES)
     );
+    assert_eq!(
+        (
+            progress.headers_examined,
+            progress.staged,
+            progress.stale_removed
+        ),
+        (0, 0, 7)
+    );
     assert_eq!(remaining(), 6);
     db.read(|c| {
         let stmt = c.prepare_cached(scan::DELETE_STALE_CANDIDATES)?;
@@ -1656,6 +1664,10 @@ fn profile_scan_checkpoints_once_per_bounded_run() {
     let before = changes();
     let first = repo.step_profile_maintenance(token, page(32)).unwrap();
     assert_eq!((first.examined, first.candidates), (32, 30));
+    assert_eq!(
+        (first.headers_examined, first.staged, first.stale_removed),
+        (32, 30, 0)
+    );
     // 30 candidates, two protected leaves and one cursor.
     let first_changes = changes() - before;
     let saved = repo.observe_profile_work().unwrap();
@@ -1697,4 +1709,188 @@ fn profile_scan_checkpoints_once_per_bounded_run() {
     assert_eq!(finish(&repo, token).candidates, 64);
     assert_eq!(repo.apply_profile_maintenance(token).unwrap().dropped, 64);
     assert!(repo.has(&message.id).unwrap());
+}
+
+#[test]
+fn profile_background_budget_skips_impossible_rebuild_and_recovers_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let author = DeviceIdentity::generate();
+    let conv = ConversationId::new([1; 32]);
+    let other = ConversationId::new([9; 32]);
+    repo.append(&Event::new(
+        &author,
+        other,
+        1,
+        vec![],
+        1,
+        1,
+        EventKind::Message,
+        vec![42; 3 * 1024 * 1024],
+    ))
+    .unwrap();
+    for seq in 1..=834 {
+        repo.append(&event(&author, seq, vec![], seq, EventKind::Profile))
+            .unwrap();
+    }
+    repo.request_profile_maintenance(&conv).unwrap();
+    let old = repo.begin_profile_maintenance().unwrap();
+    assert_eq!(finish(&repo, old).candidates, 832);
+    assert_eq!(repo.apply_profile_maintenance(old).unwrap().dropped, 0);
+    for seq in 835..=840 {
+        repo.append(&event(&author, seq, vec![], seq, EventKind::Profile))
+            .unwrap();
+    }
+    repo.request_profile_maintenance(&conv).unwrap();
+    let before = repo.observe_profile_work().unwrap();
+    let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+    let start = changes();
+    let writes = db.successful_write_commits();
+    let bodies = repo.body_read_counts();
+    let mut pages = 0;
+    for _ in 0..128 {
+        let token = match repo.begin_profile_turn().unwrap() {
+            ProfileStart::Quiet => break,
+            ProfileStart::Checkpoint(token) | ProfileStart::Full(token) => token,
+        };
+        pages += 1;
+        let page = PageBudget {
+            rows: 32,
+            bytes: 32 * WORK_BYTES,
+        };
+        if repo.checkpoint_profile_scan(token, page).unwrap() {
+            continue;
+        }
+        if repo.step_profile_maintenance(token, page).unwrap().state == MaintenanceState::Ready {
+            assert_eq!(repo.apply_profile_maintenance(token).unwrap().dropped, 0);
+            break;
+        }
+    }
+    assert_eq!(
+        (
+            pages,
+            db.successful_write_commits() - writes,
+            changes() - start
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(repo.observe_profile_work().unwrap(), before);
+    assert_eq!(
+        repo.profile_scan_status().unwrap(),
+        ProfileScanStatus::Waiting
+    );
+    assert_eq!(repo.body_read_counts(), bodies);
+    assert_eq!(
+        repo.apply_profile_maintenance(old).unwrap().state,
+        MaintenanceState::Stale
+    );
+    drop(repo);
+    drop(db);
+    let repo = EventRepository::new(database(&dir), domain).unwrap();
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Quiet
+    ));
+    assert_eq!(repo.observe_profile_work().unwrap(), before);
+    use crate::eventlog::repository::retirement::{RetirementBegin, RetirementBudget};
+    let RetirementBegin::Started(retirement) = repo.begin_retirement(&other).unwrap() else {
+        panic!("other conversation was active");
+    };
+    let retiring = repo.source_revision().unwrap();
+    assert_eq!(
+        repo.profile_scan_status().unwrap(),
+        ProfileScanStatus::Waiting
+    );
+    for _ in 0..8 {
+        if repo
+            .reclaim_retirement(&retirement, RetirementBudget::default())
+            .unwrap()
+            .complete
+        {
+            break;
+        }
+    }
+    assert_eq!(repo.source_revision().unwrap(), retiring);
+    assert_eq!(repo.estimated_bytes().unwrap(), 840 * 384);
+    assert_eq!(
+        repo.profile_scan_status().unwrap(),
+        ProfileScanStatus::Retry
+    );
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Checkpoint(_)
+    ));
+    let fresh = repo.begin_profile_maintenance().unwrap();
+    assert_eq!(finish(&repo, fresh).candidates, 838);
+    assert_eq!(repo.apply_profile_maintenance(fresh).unwrap().dropped, 838);
+    assert_eq!(repo.count(&conv).unwrap(), 2);
+}
+
+#[test]
+fn profile_background_budget_requires_all_scopes_and_strict_headroom() {
+    use rusqlite::StatementStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    repo.begin_profile_maintenance().unwrap();
+    let fits = |total| {
+        db.read(|c| repo.can_defer_rebuild_on(c, total, MIN_PROFILE_CANDIDATES))
+            .unwrap()
+    };
+    assert!(!fits(i64::MAX));
+    for index in 1..=32 {
+        let conv = ConversationId::new([index; 32]);
+        repo.append(&Event::new(
+            &author,
+            conv,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Profile,
+            vec![42; 128],
+        ))
+        .unwrap();
+        repo.request_profile_maintenance(&conv).unwrap();
+        if index == 31 {
+            let charge = repo.estimated_bytes().unwrap() as i64;
+            assert!(!fits(charge * 8));
+            assert!(fits(charge * 8 + 1));
+            db.transaction(|c| {
+                c.execute(
+                    "DELETE FROM event_profile_request_bounds WHERE domain=?1 AND conversation=?2",
+                    params![repo.domain.0.as_slice(), conv.as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            assert!(!fits(i64::MAX));
+            repo.request_profile_maintenance(&conv).unwrap();
+            assert!(fits(i64::MAX));
+        }
+    }
+    db.read(|c| {
+        let statement = c.prepare_cached(scan::REQUEST_COSTS)?;
+        for status in [
+            StatementStatus::Run,
+            StatementStatus::FullscanStep,
+            StatementStatus::Sort,
+        ] {
+            statement.reset_status(status);
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(!fits(i64::MAX));
+    db.read(|c| {
+        let statement = c.prepare_cached(scan::REQUEST_COSTS)?;
+        assert_eq!(statement.get_status(StatementStatus::Run), 1);
+        assert_eq!(statement.get_status(StatementStatus::FullscanStep), 0);
+        assert_eq!(statement.get_status(StatementStatus::Sort), 0);
+        Ok(())
+    })
+    .unwrap();
 }

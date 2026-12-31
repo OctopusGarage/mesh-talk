@@ -41,6 +41,13 @@ pub(crate) enum ProfileStart {
     Full(ProfileMaintenanceToken),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileScanStatus {
+    Idle,
+    Waiting,
+    Retry,
+}
+
 const MIN_PROFILE_CANDIDATES: i64 = 8;
 
 fn minimum_profile_bytes(total: i64) -> i64 {
@@ -60,6 +67,9 @@ pub(crate) struct MaintenanceProgress {
     pub charged_bytes: usize,
     pub candidates: u64,
     pub candidate_bytes: u64,
+    stale_removed: usize,
+    headers_examined: usize,
+    staged: usize,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MaintenanceApply {

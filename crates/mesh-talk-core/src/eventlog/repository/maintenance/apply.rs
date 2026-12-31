@@ -12,6 +12,8 @@ impl EventRepository {
             .database
             .transaction(|c| self.apply_profile_maintenance_on(c, token))?;
         if applied.dropped > 0 {
+            use crate::storage::work_summary::{Activity, activity_count};
+            activity_count(Activity::ProfileScanDropped, applied.dropped as u64);
             self.reap_payload_files()?;
         }
         Ok(applied)

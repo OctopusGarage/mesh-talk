@@ -791,6 +791,26 @@ impl fmt::Display for Summary {
                 "profile_appended",
                 w.work[Activity::ProfileAppended as usize],
             ),
+            (
+                "profile_scan_deferred",
+                w.work[Activity::ProfileScanDeferred as usize],
+            ),
+            (
+                "profile_scan_stale",
+                w.work[Activity::ProfileScanStale as usize],
+            ),
+            (
+                "profile_scan_headers",
+                w.work[Activity::ProfileScanHeaders as usize],
+            ),
+            (
+                "profile_scan_staged",
+                w.work[Activity::ProfileScanStaged as usize],
+            ),
+            (
+                "profile_scan_dropped",
+                w.work[Activity::ProfileScanDropped as usize],
+            ),
             ("group_dial_busy", w.work[Activity::GroupDialBusy as usize]),
             (
                 "rejection_paused",
@@ -1715,6 +1735,11 @@ pub(crate) enum Activity {
     ProfileNoHint,
     ProfileOriginalMissing,
     ProfileMismatch,
+    ProfileScanDeferred,
+    ProfileScanStale,
+    ProfileScanHeaders,
+    ProfileScanStaged,
+    ProfileScanDropped,
     GroupDialBusy,
     RejectionPaused,
     RejectionRepeated,
@@ -3544,6 +3569,11 @@ mod tests {
             (Activity::ProfileEndpoint, "profile_endpoint"),
             (Activity::ProfileRelay, "profile_relay"),
             (Activity::ProfilePairKept, "profile_pair_kept"),
+            (Activity::ProfileScanDeferred, "profile_scan_deferred"),
+            (Activity::ProfileScanStale, "profile_scan_stale"),
+            (Activity::ProfileScanHeaders, "profile_scan_headers"),
+            (Activity::ProfileScanStaged, "profile_scan_staged"),
+            (Activity::ProfileScanDropped, "profile_scan_dropped"),
         ];
         let mut labels = Vec::new();
         for (index, (cause, name)) in causes.into_iter().enumerate() {

@@ -918,17 +918,14 @@ impl Node {
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ));
         }
-        let after = self
+        use crate::eventlog::repository::maintenance::ProfileScanStatus;
+        let scan = self
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .observe_profile_work()?;
-        if after
-            .job
-            .as_ref()
-            .is_some_and(|job| !job.complete || job.revision != after.source_revision)
-        {
+            .profile_scan_status()?;
+        if scan == ProfileScanStatus::Retry {
             return Ok(ProfileTurn::Retry);
         }
         let pending = self
@@ -937,7 +934,7 @@ impl Node {
             .expect("profile receive owner")
             .retry_upper()?
             .is_some();
-        if pending || after.requests_pending {
+        if pending || scan == ProfileScanStatus::Waiting {
             Ok(ProfileTurn::Blocked(
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ))

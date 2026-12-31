@@ -1454,6 +1454,13 @@ is waiting. Use a smaller [background scan budget](performance-requirements.md)
 and resume the persisted selection on the existing maintenance turn.
 Keep the final verified deletion atomic.
 
+A stale completed selection with enough staged candidates for the count
+gate can still be too small to reclaim anything. Before rebuilding, bound
+the largest possible recovery by the current size of every requested
+conversation. Use this proof only to postpone background work. Preserve
+the stale token fence, request cutoffs and explicit compaction path.
+See the [scan budget](performance-requirements.md).
+
 ## Check parked range progress on checkout
 
 For a scalar fingerprint response, the existing projection cache can

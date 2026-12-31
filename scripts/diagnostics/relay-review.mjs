@@ -504,6 +504,8 @@ const counters = [
   "rejection_repeated",
   "profile_no_hint", "profile_original_missing", "profile_mismatch",
   "profile_reused", "profile_appended",
+  "profile_scan_deferred", "profile_scan_stale", "profile_scan_headers",
+  "profile_scan_staged", "profile_scan_dropped",
   "profile_relay_wakes",
   "profile_direct_kept",
   "profile_start", "profile_revision", "profile_binding", "profile_policy",

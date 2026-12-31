@@ -3744,6 +3744,16 @@ record, including first contact, changed payload or eviction.
 `profile_mismatch` means its kind, conversation, author or dependencies
 did not qualify. Read errors propagate without counting an append. These
 aggregate counts can land in adjacent windows or drop under contention.
+The desktop also reports committed Profile maintenance activity.
+`profile_scan_deferred` counts admissions that proved all requested
+conversations together too small for a rebuild. It excludes the final
+check before sleep. `profile_scan_stale` counts discarded staging keys,
+`profile_scan_headers` counts Profile headers examined and
+`profile_scan_staged` counts new candidate keys.
+Only `profile_scan_dropped` counts actual superseded Profile events
+removed in a committed apply. A cleanup can span several windows.
+These optional counts contain no identifiers, bodies or estimates.
+
 The separate `publication_missing` counter concerns relay checkpoints.
 `profile_relay_wakes` counts observations where only the eligible relay
 roster changed. `profile_direct_kept` counts live recipient states retained

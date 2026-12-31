@@ -2401,6 +2401,10 @@ a protected leaf can change which older leaf is protected. Carry unfinished
 work across a revision only if its ordering, eligibility and staged results
 remain valid. Require a fresh token and check current thresholds before apply.
 Exercise an intervening write in `profile_scan_checkpoints_once_per_bounded_run`.
+A fresh upper bound can postpone a rebuild without validating any old
+candidates. Include the full request set and recheck the live denominator
+before waiting. Reclamation can lower it without another source revision.
+Exercise overflow, equality and reopen with `profile_background_budget_`.
 Stale jobs and completed positive decisions keep their invalidation rules.
 
 Create durable demand from changes to its actual inputs, not from a callback that

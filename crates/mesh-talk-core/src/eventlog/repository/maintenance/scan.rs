@@ -1,5 +1,6 @@
 //! Durable bounded snapshot collection and abandoned candidate cleanup.
 use super::*;
+use crate::storage::work_summary::{Activity, activity, activity_count};
 
 // Keep the two cursor shapes stable across rows. Only the prepared programs
 // are reused. Each step reads the current job and request bound in its transaction.
@@ -24,6 +25,101 @@ pub(super) const DELETE_STALE_CANDIDATES: &str = "DELETE FROM event_profile_cand
        SELECT conversation,id FROM event_profile_candidates
        WHERE job=CAST(?1 AS BLOB) ORDER BY conversation,id LIMIT ?2
      )";
+
+// A requested conversation's total includes all its possible candidates,
+// including protected, referenced and post-cut events. The last row is an
+// overflow sentinel. A partial list can never justify skipping selection.
+const REQUEST_WINDOW: i64 = 32;
+pub(super) const REQUEST_COSTS: &str = "SELECT s.estimated_bytes, s.lifecycle, b.through_commit
+     FROM event_profile_requests r
+     LEFT JOIN event_conversations s ON s.domain=r.domain AND s.conversation=r.conversation
+     LEFT JOIN event_profile_request_bounds b ON b.domain=r.domain AND b.conversation=r.conversation
+     WHERE r.domain=?1 ORDER BY r.conversation LIMIT ?2";
+
+impl EventRepository {
+    // Leave smaller jobs on the ordinary cleanup path. A stale candidate
+    // count only decides whether to try this proof. It cannot establish it.
+    pub(super) fn can_defer_rebuild_on(
+        &self,
+        c: &Connection,
+        total: i64,
+        candidates: i64,
+    ) -> Result<bool, LogError> {
+        if candidates < MIN_PROFILE_CANDIDATES {
+            return Ok(false);
+        }
+        let mut remaining = minimum_profile_bytes(total);
+        let mut statement = c.prepare_cached(REQUEST_COSTS)?;
+        let mut rows = statement.query(params![self.domain.0.as_slice(), REQUEST_WINDOW])?;
+        let mut seen = 0;
+        while let Some(row) = rows.next()? {
+            seen += 1;
+            if seen == REQUEST_WINDOW
+                || row.get::<_, Option<i64>>(1)? != Some(0)
+                || row.get::<_, Option<i64>>(2)?.is_none()
+            {
+                return Ok(false);
+            }
+            let cost = nonnegative(row.get(0)?)?;
+            if cost >= remaining {
+                return Ok(false);
+            }
+            remaining -= cost;
+        }
+        Ok(seen > 0)
+    }
+
+    /// Re-evaluate under the final guard. A retirement can reduce the total
+    /// byte charge even without advancing the source revision again.
+    pub(crate) fn profile_scan_status(&self) -> Result<ProfileScanStatus, LogError> {
+        self.database.read(|c| {
+            let mut stmt = c.prepare_cached(
+                "SELECT d.source_revision,d.estimated_bytes,j.source_revision,j.complete,j.candidate_count,
+                    EXISTS(SELECT 1 FROM event_profile_requests r WHERE r.domain=d.domain)
+                 FROM event_domains d LEFT JOIN event_profile_jobs j ON j.domain=d.domain WHERE d.domain=?1"
+            )?;
+            let mut rows = stmt.query([self.domain.0.as_slice()])?;
+            let row = rows.next()?.ok_or_else(|| corrupt("profile maintenance domain missing"))?;
+            let revision = nonnegative(row.get(0)?)?;
+            let total = nonnegative(row.get(1)?)?;
+            if let Some(selected) = row.get::<_, Option<i64>>(2)? {
+                if nonnegative(selected)? > revision {
+                    return Err(corrupt("invalid profile job revision"));
+                }
+                if !row.get::<_, bool>(3)? {
+                    return Ok(ProfileScanStatus::Retry);
+                }
+                if selected != revision {
+                    let staged = nonnegative(row.get(4)?)?;
+                    if !self.profile_request_bounds_ready_on(c)?
+                        || !self.can_defer_rebuild_on(c, total, staged)?
+                    {
+                        return Ok(ProfileScanStatus::Retry);
+                    }
+                }
+            }
+            Ok(if row.get(5)? {
+                ProfileScanStatus::Waiting
+            } else {
+                ProfileScanStatus::Idle
+            })
+        })
+    }
+}
+
+impl MaintenanceProgress {
+    fn record_committed_scan(&self) {
+        for (cause, count) in [
+            (Activity::ProfileScanStale, self.stale_removed),
+            (Activity::ProfileScanHeaders, self.headers_examined),
+            (Activity::ProfileScanStaged, self.staged),
+        ] {
+            if count != 0 {
+                activity_count(cause, count as u64);
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScanScope {
@@ -135,13 +231,22 @@ impl EventRepository {
     /// A completed negative result is reusable only at the current revision.
     /// Check the job, scratch and migration under this same connection guard.
     pub(crate) fn begin_profile_turn(&self) -> Result<ProfileStart, LogError> {
-        self.database.transaction(|c| {
+        let mut deferred = false;
+        let start = self.database.transaction(|c| {
             let (token, total) = self.begin_profile_maintenance_on(c)?;
             let Some(job) = self.profile_job(c, token)? else {
                 return Err(corrupt("profile job missing after begin"));
             };
             if !self.profile_request_bounds_ready_on(c)? {
                 return Ok(ProfileStart::Full(token));
+            }
+            if job.revision != token.revision
+                && job.complete
+                && self.can_defer_rebuild_on(c, total, job.count)?
+            {
+                check_profile_leaves(c, token.job.as_slice())?;
+                deferred = true;
+                return Ok(ProfileStart::Quiet);
             }
             if job.revision != token.revision || (!job.complete && job.conversation.is_some()) {
                 return Ok(ProfileStart::Checkpoint(token));
@@ -151,7 +256,11 @@ impl EventRepository {
                 return Ok(ProfileStart::Quiet);
             }
             Ok(ProfileStart::Full(token))
-        })
+        })?;
+        if deferred {
+            activity(Activity::ProfileScanDeferred);
+        }
+        Ok(start)
     }
 
     pub(super) fn profile_job(
@@ -198,8 +307,11 @@ impl EventRepository {
         budget: PageBudget,
     ) -> Result<MaintenanceProgress, LogError> {
         validate_scan_budget(budget)?;
-        self.database
-            .transaction(|c| self.step_profile_maintenance_on(c, token, budget, ScanScope::Full))
+        let page = self
+            .database
+            .transaction(|c| self.step_profile_maintenance_on(c, token, budget, ScanScope::Full))?;
+        page.record_committed_scan();
+        Ok(page)
     }
 
     /// Only an intermediate scan or stale cleanup page can commit here.
@@ -211,10 +323,11 @@ impl EventRepository {
         budget: PageBudget,
     ) -> Result<bool, LogError> {
         validate_scan_budget(budget)?;
-        self.database.profile_scan_transaction(|c| {
-            let page = self.step_profile_maintenance_on(c, token, budget, ScanScope::Checkpoint)?;
-            Ok(page.examined != 0)
-        })
+        let page = self.database.profile_scan_transaction(|c| {
+            self.step_profile_maintenance_on(c, token, budget, ScanScope::Checkpoint)
+        })?;
+        page.record_committed_scan();
+        Ok(page.examined != 0)
     }
 
     fn step_profile_maintenance_on(
@@ -230,6 +343,9 @@ impl EventRepository {
             charged_bytes: 0,
             candidates: 0,
             candidate_bytes: 0,
+            stale_removed: 0,
+            headers_examined: 0,
+            staged: 0,
         };
         // Foreign or stale work has no authority even to advance migration.
         let Some(current) = self.profile_job(c, token)? else {
@@ -282,6 +398,7 @@ impl EventRepository {
                     .prepare_cached(DELETE_STALE_CANDIDATES)?
                     .execute(params![job_id, limit as i64])?;
                 if removed != 0 {
+                    progress.stale_removed += removed;
                     progress.examined += removed;
                     progress.charged_bytes += removed * WORK_BYTES;
                     if scope == ScanScope::Checkpoint {
@@ -309,8 +426,10 @@ impl EventRepository {
                 };
                 let limit = (budget.rows - progress.examined)
                     .min((budget.bytes - progress.charged_bytes) / WORK_BYTES);
-                let examined = self.scan_profile_run(c, token, job, through, limit)?;
+                let (examined, staged) = self.scan_profile_run(c, token, job, through, limit)?;
                 if examined != 0 {
+                    progress.headers_examined += examined;
+                    progress.staged += staged;
                     progress.examined += examined;
                     progress.charged_bytes += examined * WORK_BYTES;
                     if scope == ScanScope::Checkpoint {
@@ -352,7 +471,7 @@ impl EventRepository {
         mut job: ProfileJob,
         through: i64,
         limit: usize,
-    ) -> Result<usize, LogError> {
+    ) -> Result<(usize, usize), LogError> {
         let conv = job
             .conversation
             .ok_or_else(|| corrupt("missing profile conversation"))?;
@@ -371,6 +490,7 @@ impl EventRepository {
             limit as i64
         ])?;
         let mut examined = 0;
+        let mut staged = 0;
         let mut leaves = std::collections::VecDeque::with_capacity(2);
         let mut leaves_changed = false;
         while let Some(row) = rows.next()? {
@@ -401,6 +521,7 @@ impl EventRepository {
             if nonnegative(row.get(5)?)? <= through && !referenced {
                 if leaves.len() == 2 {
                     let (_, old, cost) = leaves.pop_front().expect("two protected leaves");
+                    staged += 1;
                     job.count = advance(job.count)?;
                     job.bytes = checked_total(job.bytes, cost)?;
                     c.prepare_cached(
@@ -423,7 +544,7 @@ impl EventRepository {
             examined += 1;
         }
         if examined == 0 {
-            return Ok(0);
+            return Ok((0, 0));
         }
         if leaves_changed {
             clear_profile_leaves(c, job_id)?;
@@ -436,7 +557,7 @@ impl EventRepository {
             .execute(params![job_id, job.author.as_ref().map(|v| v.as_slice()),
                     job.clock.as_ref().map(|v| v.as_slice()),
                     job.id.as_ref().map(|v| v.as_slice()), job.count, job.bytes])?;
-        Ok(examined)
+        Ok((examined, staged))
     }
     fn advance_profile_conversation(
         &self,

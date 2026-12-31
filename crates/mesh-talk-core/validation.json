@@ -2703,6 +2703,10 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
+            "name": "Background Profile rebuilds can wait only under a fresh strict byte bound over every requested conversation. Overflow, missing bounds and a shrinking domain preserve recovery. Committed scan counters distinguish staging from actual event reclamation.",
+            "reference": "docs/performance-requirements.md"
+          },
+          {
             "name": "Legacy profile maintenance preserves required ancestors, latest leaves and paced rewrites; indexed participant maintenance uses at most 32 charged selection units per background transaction, resumable across reopen, and atomic SQL application with the same reclamation thresholds. Receipt classification resolves the stored scope and BLOB rowid together and checks retirement before reading a bounded prefix. Indexed reads retain fresh body/header/canonical/integrity checks while a repository-local 256-entry positive memo reuses only exact event-ID/author/signature proofs; failed, tampered, retired and reopened inputs retain their original authentication and visibility boundaries.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },

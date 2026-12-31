@@ -318,7 +318,7 @@ test("client separates profile scheduling causes from retained payload counts", 
   const { totals, windows } = client([
     row("12:00:30", "profile_start=2 profile_revision=3 profile_binding=4 profile_policy=5 profile_reused=6"),
     row("12:01:00", "profile_revived=7 profile_endpoint=8 profile_relay=9 profile_pair_kept=10 profile_unknown=99"),
-    row("12:01:30", "profile_endpoint=1 profile_relay_wakes=2"),
+    row("12:01:30", "profile_endpoint=1 profile_relay_wakes=2 profile_scan_deferred=3 profile_scan_stale=4 profile_scan_headers=12 profile_scan_staged=10 profile_scan_dropped=8"),
   ]);
   assert.equal(windows, 3);
   assert.equal(totals.profile_start, 2);
@@ -331,6 +331,11 @@ test("client separates profile scheduling causes from retained payload counts", 
   assert.equal(totals.profile_relay, 9);
   assert.equal(totals.profile_pair_kept, 10);
   assert.equal(totals.profile_relay_wakes, 2);
+  assert.equal(totals.profile_scan_deferred, 3);
+  assert.equal(totals.profile_scan_stale, 4);
+  assert.equal(totals.profile_scan_headers, 12);
+  assert.equal(totals.profile_scan_staged, 10);
+  assert.equal(totals.profile_scan_dropped, 8);
   assert.equal(totals.profile_unknown, undefined);
 });
 
